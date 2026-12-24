@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -11,10 +12,15 @@ from advisor import (
     SAMPLE_STATE, PolicyRunner, buff_to_dict, build_env_from_state_dict, parse_buff, recommend_turn, resolve_default_model,
 )
 from bridge_server import _normalize_request, decide
-from env.fgo_sim_env import FGOSimEnv, OBS_DIM, TRAINING_FIELD_TRAITS, _buff_sum, _encode_effects, _has_any_buff
+from env.fgo_sim_env import (
+    IRREGULAR_WAVES, OBS_DIM, PARTY_ARCHETYPES, STARTING_NP_CE_KEYS, TRAINING_FIELD_TRAITS, FGOSimEnv, _buff_sum,
+    _encode_effects, _has_any_buff,
+)
 from lookahead import _PlanEnv
 from servant_lookup import find_servant
-from simulator import CRAFT_ESSENCES, SERVANT_POOL, Buff, CardType, Effect, EffectType as E, Skill, TargetType as T
+from simulator import (
+    CRAFT_ESSENCES, SERVANT_POOL, Buff, CardType, Effect, EffectType as E, Enemy, Skill, TargetType as T, equip_ce,
+)
 from simulator.quests import load_quest
 from simulator.servant_pool import FIELD_TRAITS
 
@@ -114,6 +120,179 @@ def test_observation_follows_the_field_during_a_battle():
         assert e.eng.field_traits == {SUN}
     for obs in (env._get_obs(), plan.observe()):
         assert obs[card_up] == pytest.approx([0.3, 0.1])
+
+
+# ---------- farming party archetypes ----------
+
+
+def _meta_battles(archetype, seeds=300, **kw):
+    """The env, and its party as pool indices, for every seed that gives this archetype."""
+    env = FGOSimEnv(**{"pool_mode": "atlas_na_train", "meta_prob": 1.0, **kw})
+    index = {id(s.skills): i for i, s in enumerate(env.servant_pool)}  # battle copies keep them; some names are not unique
+    assert len(index) == len(env.servant_pool)
+    for seed in range(seeds):
+        env.reset(seed=seed)
+        if env.meta_archetype == archetype:
+            yield env, [index[id(s.skills)] for s in (*env.eng.party, *env.eng.reserve)]
+
+
+def test_meta_prob_mixes_the_three_archetypes():
+    env = FGOSimEnv(pool_mode="atlas_na_train", meta_prob=0.75, farming_prob=1.0, ce_prob=0.5)
+    seen = []
+    for seed in range(400):
+        obs, _ = env.reset(seed=seed)
+        assert obs.shape == (338,) == (OBS_DIM,) and env.observation_space.contains(obs)
+        assert (env.meta_system is not None) == (env.meta_archetype == "1dps_system")
+        seen.append(env.meta_archetype)
+    assert all(70 < seen.count(a) < 130 for a in (None, *PARTY_ARCHETYPES))
+
+
+@pytest.mark.parametrize("pool_mode, expected", [
+    ("atlas_na_train", {"Zhuge Liang (Lord El-Melloi II)", "Sima Yi (Reines)", "Helena Blavatsky", "Altria Caster",
+                        "Koyanskaya of Light", "Scáthach-Skadi"}),
+    ("atlas_na_unseen", {"Oberon", "Xu Fu", "Lady Avalon"}),
+])
+def test_1dps_system_has_a_support_first_in_reserve(pool_mode, expected):
+    seen, n = set(), 0
+    for env, members in _meta_battles("1dps_system", pool_mode=pool_mode):
+        dealers, supports = env.meta_rosters[env.meta_system]
+        assert any(d in dealers and s in supports for d in members[:3] for s in members[:3] if d != s)
+        assert members[3] in {*supports, *env.core_rosters["universal"]} and members[3] not in members[:3]
+        s = env.servant_pool[members[3]]
+        assert s.name != "Scáthach-Skadi" or env.meta_system == "quick"
+        assert s.name != "Koyanskaya of Light" or env.meta_system == "buster"
+        seen.add(s.name)
+        n += 1
+    assert n > 70 and expected <= seen
+
+
+def test_2dps_multicore_party_and_irregular_waves():
+    counts, second_support = [], []
+    for env, members in _meta_battles("2dps_multicore", farming_prob=1.0):
+        r = env.core_rosters
+        assert len(set(members)) == 6
+        assert any(a in r["aoe"] and b in r["aoe"] + r["st"] and c in r["universal"]
+                   for a, b, c in permutations(members[:3]))
+        second_support.append(members[3] in r["universal"])
+        waves = env.eng.waves
+        counts.append(tuple(map(len, waves)))
+        assert all(w[0].max_hp >= 45_000 for w in waves if len(w) == 1)  # alone, so no ordinary mob
+        assert waves[-1][0].np_aoe  # the boss
+    irregular = [c for c in counts if c in IRREGULAR_WAVES]
+    assert set(irregular) == set(IRREGULAR_WAVES) and 0.35 < len(irregular) / len(counts) < 0.75
+    assert 0.4 < np.mean(second_support) < 0.8
+
+    # Only they have a single enemy before the last wave: no other party, no harder quest, no other number of waves
+    for archetype, kw in (("1dps_system", dict(farming_prob=1.0)), ("3dps_relay", dict(farming_prob=1.0)),
+                          ("2dps_multicore", {}), ("2dps_multicore", dict(farming_prob=1.0, fixed_total_waves=2))):
+        for env, _ in _meta_battles(archetype, 100, **kw):
+            assert all(len(w) > 1 for w in env.eng.waves[:-1])
+            assert len(env.eng.waves) == kw.get("fixed_total_waves", len(env.eng.waves))
+
+
+def test_3dps_relay_party_and_starting_np_ces():
+    names = {CRAFT_ESSENCES[key].name for key in STARTING_NP_CE_KEYS}
+    assert {"Kaleidoscope", "Imaginary Element", "Aerial Drive", "Golden Sumo"} <= names
+    core, exits, fourth_dealer = [], set(), []
+    for env, members in _meta_battles("3dps_relay", ce_prob=1.0):
+        r = env.core_rosters
+        assert len(set(members)) == 6 and all(i in r["relay"] for i in members[:3])
+        for s in (env.servant_pool[i] for i in members[:3]):
+            if s.name in ("Arash", "Habetrot", "Oda Nobukatsu", "Chen Gong"):
+                exits.add(s.name)
+                continue
+            assert s.noble_phantasm.is_aoe and s.noble_phantasm.damage_mult > 0
+            assert 20 <= sum(ef.value for sk in s.skills for ef in sk.effects if ef.effect_type is E.NP_CHARGE
+                             and ef.target in (T.SELF, T.ONE_ALLY, T.ALL_ALLIES))
+        assert members[3] in r["relay"] + r["budget"]
+        fourth_dealer.append(members[3] in r["relay"])
+        core += [s.ce.name in names for s in (*env.eng.party, env.eng.reserve[0])]
+    assert exits == {"Arash", "Habetrot", "Oda Nobukatsu", "Chen Gong"}
+    assert len(fourth_dealer) > 70 and 0.4 < np.mean(fourth_dealer) < 0.8 and np.mean(core) > 0.88
+    others = [s.ce.name in names for env, _ in _meta_battles("1dps_system", ce_prob=1.0) for s in env.eng.party]
+    assert np.mean(others) < 0.75
+    assert not any(s.ce for env, _ in _meta_battles("3dps_relay", 30) for s in env.eng.party)  # ce_prob is still 0
+
+
+# ---------- self-sacrifice ----------
+
+
+HARMLESS, DEADLY = dict(atk=0, charge_max=0), dict(atk=1_000_000, charge_max=0)  # one enemy, so one death per turn
+
+
+def _play_turn(first, skill=None, np_=True, np_first=False, hp=None, enemy=HARMLESS, enemy_hp=5_000_000, **kw):
+    """One turn with `first` in slot 0: its NP, or a card, after two cards of the others. Returns the reward and the env."""
+    waves = [[Enemy(name="foe", class_name="shielder", max_hp=enemy_hp, **enemy)] for _ in range(2)]
+    env = FGOSimEnv(custom_party=[equip_ce(first, "kaleidoscope_mlb"), *(SERVANT_POOL[k] for k in ("artoria", "mash", "emiya"))],
+                    custom_waves=waves, **kw)
+    env.reset(seed=3)
+    if hp:
+        env.eng.party[0].hp = hp
+    if skill is not None:
+        env.step(skill)
+    cards = [48 + i for i, c in enumerate(env.eng.hand) if c.servant_idx]
+    chain = [*cards[:2], 53 if np_ else cards[2]]
+    for action in reversed(chain) if np_first else chain:
+        _, reward, *_ = env.step(action)
+    assert "_apply_effects" not in vars(env.eng)  # nothing stays behind on the engine
+    return reward, env
+
+
+def _allies(env):
+    return sum(s.alive for s in (*env.eng.party, *env.eng.reserve))
+
+
+def _immortal(s):
+    """The same servant, but its NP and skills no longer cost its life."""
+    def keep(effects):
+        return tuple(ef for ef in effects if ef.effect_type not in (E.FORCE_DEATH, E.HP_LOSS_LETHAL)
+                     and all(sub.effect_type is not E.FORCE_DEATH for sub in ef.sub_effects))
+
+    np_ = s.noble_phantasm
+    return replace(s, noble_phantasm=replace(np_, effects=keep(np_.effects), overcharged=()),
+                   skills=tuple(replace(sk, effects=keep(sk.effects)) for sk in s.skills))
+
+
+@pytest.mark.parametrize("name, turn", [
+    ("Arash", {}), ("Arash", dict(speed_clear_mode=True)), ("Arash", dict(record_replay=True)),
+    ("Arash", dict(enemy_hp=1000, np_first=True)),  # clears the wave
+    ("Oda Nobukatsu", {}),  # an NP without damage
+    ("Jing Ke", dict(hp=500)),  # HP_LOSS_LETHAL
+    ("Habetrot", dict(skill=2 * 3 + 1, np_=False)),  # leaves at the end of the turn, not through its NP
+])
+def test_sacrifice_is_not_punished(name, turn):
+    s = find_servant(name)
+    reward, env = _play_turn(s, **turn)
+    survived, other = _play_turn(_immortal(s), **turn)
+    assert (_allies(env), _allies(other)) == (3, 4) and env.eng.party[0].name == SERVANT_POOL["emiya"].name
+    assert reward == pytest.approx(survived, abs=0.01)  # without the effect the damage dice can fall differently
+
+
+def test_deaths_by_the_enemy_are_still_punished():
+    mash = replace(SERVANT_POOL["mash"], passives=(Effect(E.TAUNT, 0, -1),))
+    calm, _ = _play_turn(mash, np_=False)
+    reward, env = _play_turn(mash, np_=False, enemy=DEADLY)
+    assert _allies(env) == 3 and reward == pytest.approx(calm - 1.5)
+
+    # Arash gives his life and the enemy takes another one: one of the two counts
+    arash = find_servant("Arash")
+    calm, _ = _play_turn(arash)
+    reward, env = _play_turn(arash, enemy=DEADLY)
+    assert _allies(env) == 2 and reward == pytest.approx(calm - 1.5)
+
+    # He is brought back by Guts, or would have lived with that much HP, and then the enemy gets him
+    taunt = Effect(E.TAUNT, 0, -1)
+    for s in (replace(arash, passives=(taunt, Effect(E.GUTS, 1000, -1, times=1))),
+              replace(find_servant("Jing Ke"), passives=(taunt,))):
+        calm, env = _play_turn(s)
+        assert _allies(env) == 4
+        reward, env = _play_turn(s, enemy=DEADLY)
+        assert _allies(env) == 3 and reward == pytest.approx(calm - 1.5)
+
+    # With an NP that costs a life but was not used
+    s = replace(arash, passives=(taunt,))
+    reward, env = _play_turn(s, np_=False, enemy=DEADLY)
+    assert _allies(env) == 3 and reward == pytest.approx(_play_turn(s, np_=False)[0] - 1.5)
 
 
 def test_onnx_policy_advisor_and_fga_bridge_modes():

@@ -10,7 +10,7 @@ import scout_redeck as sr
 import train
 from advisor import PolicyRunner
 from bridge_server import DEFAULT_ENEMY_HP, BridgeContext, decide
-from env.fgo_sim_env import META_ARCHETYPES, OBS_DIM, FGOSimEnv, _ally_effects, get_servant_pool
+from env.fgo_sim_env import META_ARCHETYPES, OBS_DIM, PARTY_ARCHETYPES, FGOSimEnv, _ally_effects, get_servant_pool
 from simulator import CRAFT_ESSENCES, EffectType as E, Enemy
 from simulator import formulas as F
 
@@ -46,8 +46,12 @@ def test_meta_parties_are_systems_from_the_training_split_only():
         assert len(party) == 6
         assert all(_is(s, train_split) and not _is(s, unseen) for s in party)
 
-        archetypes.add(env.meta_archetype)
-        card, known, buffs = META_ARCHETYPES[env.meta_archetype]
+        assert env.meta_archetype in PARTY_ARCHETYPES
+        if env.meta_archetype != "1dps_system":  # the others are in test_phase4.py
+            assert env.meta_system is None and len({id(s) for s in party}) == 6
+            continue
+        archetypes.add(env.meta_system)
+        card, known, buffs = META_ARCHETYPES[env.meta_system]
         dealers = [s for s in party[:3] if s.noble_phantasm.is_aoe and s.noble_phantasm.damage_mult > 0
                    and s.noble_phantasm.card_type is card]
         supports = [s for s in party[:3] if (s.name, s.class_name) in known
@@ -104,10 +108,11 @@ def test_meta_prob_is_off_by_default_and_a_probability():
 
 
 def test_meta_prob_with_small_pools_and_given_parties():
-    env = FGOSimEnv(pool_mode="preset", meta_prob=1.0)  # has no AoE Arts or Quick damage dealer
+    env = FGOSimEnv(pool_mode="preset", meta_prob=1.0)
+    assert env.party_archetypes == ("1dps_system",)  # not enough dealers and supports for the others
     for seed in range(20):
-        env.reset(seed=seed)
-        assert env.meta_archetype == "buster" and len(env.party_names) == 6 and "Zhuge Liang" in env.party_names[:3]
+        env.reset(seed=seed)  # and no AoE Arts or Quick damage dealer
+        assert env.meta_system == "buster" and len(env.party_names) == 6 and "Zhuge Liang" in env.party_names[:3]
     env = FGOSimEnv(fixed_party_keys=("artoria", "mash", "emiya"), meta_prob=1.0)
     env.reset(seed=0)
     assert env.meta_archetype is None and len(env.party_names) == 3

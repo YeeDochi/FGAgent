@@ -26,6 +26,7 @@ from simulator import (
     load_servants,
 )
 from simulator import formulas as F
+from simulator.engine import TurnResult
 from simulator.replay import RecordingEngine
 
 
@@ -45,14 +46,17 @@ TRAINING_CE_KEYS: tuple[str, ...] = (
     "fragment_of_2030_mlb",
     "prisma_cosmos_mlb",
 )
+# What a "3dps_relay" mostly wears: every NP has to be ready once, without the big supports
+STARTING_NP_CE_KEYS: tuple[str, ...] = tuple(key for key, ce in CRAFT_ESSENCES.items() if ce.starting_np > 0)
+RELAY_CE_BIAS = 0.85
 
 # Battlefields for `field_prob`, by Atlas trait name. Waterside maps are "fieldShore"; there is no "fieldWaterside".
 TRAINING_FIELD_TRAITS: tuple[str, ...] = ("fieldSunlight", "fieldShore", "fieldCity", "fieldForest", "fieldBurning")
 
 _WAVER = {("Zhuge Liang (Lord El-Melloi II)", "caster"), ("Zhuge Liang", "caster")}  # Atlas NA and preset name
-# The classic farming systems, for `meta_prob`: (NP card of the damage dealer, well-known supports, ally buffs of which
-# any other support needs one on top of an NP charge). Supports come with their class, because the Berserker "Altria
-# Caster" is a damage dealer.
+# The classic farming systems, for the "1dps_system" parties of `meta_prob`: (NP card of the damage dealer, well-known
+# supports, ally buffs of which any other support needs one on top of an NP charge). Supports come with their class,
+# because the Berserker "Altria Caster" is a damage dealer.
 META_ARCHETYPES: dict[str, tuple[CardType, set[tuple[str, str]], set[E]]] = {
     "buster": (CardType.BUSTER, _WAVER | {
         ("Koyanskaya of Light", "assassin"), ("Oberon", "pretender"), ("Merlin", "caster"),
@@ -64,6 +68,26 @@ META_ARCHETYPES: dict[str, tuple[CardType, set[tuple[str, str]], set[E]]] = {
         ("Scáthach-Skadi", "caster"), ("Scáthach-Skadi (Ruler)", "ruler"), ("Oberon", "pretender"),
     }, {E.QUICK_UP}),
 }
+# The party types of `meta_prob`
+PARTY_ARCHETYPES: tuple[str, ...] = ("1dps_system", "2dps_multicore", "3dps_relay")
+# Fit any NP card
+_UNIVERSAL_SUPPORTS = _WAVER | {("Oberon", "pretender"), ("Helena Blavatsky", "caster"), ("Sima Yi (Reines)", "rider")}
+# Worth an Order Change on the last turn: these and the ones made for the NP card of the system
+_TOP_SUPPORTS = _UNIVERSAL_SUPPORTS.union(*(known for _, known, _ in META_ARCHETYPES.values()))
+_BUDGET_SUPPORTS = {(name, "caster") for name in (
+    "Hans Christian Andersen", "William Shakespeare", "Asclepius", "Paracelsus von Hohenheim", "Chen Gong")}
+# Low rarity servants whose NP or skills cost a life and so make room for the reserve. Chen Gong's NP takes an ally in
+# the game, but not in the simulator's data.
+_RELAY_EXITS = {("Arash", "archer"), ("Habetrot", "rider"), ("Oda Nobukatsu", "archer"), ("Chen Gong", "caster")}
+RELAY_EXIT_PROB = 0.4  # chance that one is in front for certain; as batteries they can also come by themselves
+RELAY_MIN_CHARGE, MULTICORE_MIN_CHARGE = 20.0, 30.0  # NP % a dealer can give itself
+
+# Enemies per wave of quests that an AoE dealer alone is a poor fit for, with this chance for "2dps_multicore" parties
+IRREGULAR_WAVES: tuple[tuple[int, int, int], ...] = ((1, 2, 1), (2, 1, 1), (1, 1, 3), (2, 1, 2), (1, 3, 1))
+IRREGULAR_WAVE_PROB = 0.5
+
+_ALLY_TARGETS = frozenset({T.SELF, T.ONE_ALLY, T.ALL_ALLIES, T.OTHER_ALLIES, T.NOT_ONE_ALLY})
+_LETHAL = frozenset({E.FORCE_DEATH, E.INSTANT_DEATH, E.HP_LOSS_LETHAL})
 
 
 def _ally_effects(s: Servant) -> set[E]:
@@ -91,6 +115,35 @@ def get_meta_rosters(pool: list[Servant]) -> dict[str, tuple[list[int], list[int
         if dealers:
             rosters[key] = dealers, supports
     return rosters
+
+
+def _charge(s: Servant, *targets: T) -> float:
+    """NP % that all skills of the servant together give to these targets."""
+    return sum(ef.value for sk in s.skills for ef in sk.effects
+               if ef.effect_type is E.NP_CHARGE and not ef.needs and ef.target in targets)
+
+
+def get_core_rosters(pool: list[Servant]) -> dict[str, list[int]]:
+    """Pool indices of the roles in "2dps_multicore" and "3dps_relay" parties."""
+    def named(names: set[tuple[str, str]]) -> list[int]:
+        return [i for i, s in enumerate(pool) if (s.name, s.class_name) in names]
+
+    def dealers(aoe: bool, charge: float) -> list[int]:
+        return [i for i, s in enumerate(pool) if s.noble_phantasm.damage_mult > 0 and s.noble_phantasm.is_aoe is aoe
+                and _charge(s, T.SELF, T.ONE_ALLY, T.ALL_ALLIES) >= charge]
+
+    charge_and_damage = [i for i, s in enumerate(pool) if _charge(s, T.ONE_ALLY, T.ALL_ALLIES, T.OTHER_ALLIES) >= 20
+                         and _ally_effects(s) & {E.ATK_UP, E.NP_DMG_UP, E.POWER_UP, E.COOLDOWN_DOWN}]
+    exits = named(_RELAY_EXITS)
+    return {
+        "aoe": dealers(True, MULTICORE_MIN_CHARGE),
+        "st": dealers(False, MULTICORE_MIN_CHARGE),
+        "universal": sorted({*named(_UNIVERSAL_SUPPORTS), *charge_and_damage}),
+        "top": named(_TOP_SUPPORTS),
+        "relay": sorted({*dealers(True, RELAY_MIN_CHARGE), *exits}),
+        "exits": exits,
+        "budget": named(_BUDGET_SUPPORTS),
+    }
 
 
 def get_servant_pool(pool_mode: str = "atlas_train", atlas_path: str | Path = ATLAS_DEFAULT_PATH) -> list[Servant]:
@@ -243,6 +296,7 @@ class FGOSimEnv(gym.Env):
       - 6-servant parties (3 frontline + 3 reserve) sampled from real Atlas Academy servants
       - Mystic Codes (Chaldea Combat Uniform with Order Change, Chaldea default)
       - Manual enemy targeting, critical stars, class/attribute affinity, Overcharge
+      - Farming party archetypes (`meta_prob`): 1-DPS systems, 2-DPS multi-core and 3-DPS relays (PARTY_ARCHETYPES)
       - Recording mode (`record_replay=True`) to export interactive HTML replays
     """
 
@@ -292,7 +346,10 @@ class FGOSimEnv(gym.Env):
 
         self.servant_pool: list[Servant] = get_servant_pool(pool_mode)
         self.meta_rosters = get_meta_rosters(self.servant_pool) if self.meta_prob > 0.0 else {}
-        self.meta_archetype: str | None = None  # of the current party; None = not sampled as one
+        self.core_rosters = get_core_rosters(self.servant_pool) if self.meta_prob > 0.0 else {}
+        self.party_archetypes = self._possible_archetypes()
+        self.meta_archetype: str | None = None  # one of PARTY_ARCHETYPES; None = the party was not sampled as one
+        self.meta_system: str | None = None  # "1dps_system" only: which of META_ARCHETYPES
         self.obs_dim = OBS_DIM + (NUM_ENEMY_SLOTS if include_break_obs else 0)
         self.action_space = spaces.Discrete(NUM_ACTIONS)
         self.observation_space = spaces.Box(
@@ -312,13 +369,25 @@ class FGOSimEnv(gym.Env):
         self.truncated: bool = False
         self.party_names: list[str] = []
 
+    def _possible_archetypes(self) -> tuple[str, ...]:
+        """The PARTY_ARCHETYPES that the servant pool has enough servants for."""
+        if not self.core_rosters:
+            return ()
+        r = self.core_rosters
+        possible = {
+            "1dps_system": bool(self.meta_rosters),
+            "2dps_multicore": bool(r["aoe"]) and len(r["aoe"]) + len(r["st"]) >= 2 and len(r["universal"]) >= 3,
+            "3dps_relay": len(r["relay"]) >= FRONT_SIZE + 1,
+        }
+        return tuple(a for a in PARTY_ARCHETYPES if possible[a])
+
     def _sample_party(self) -> list[Servant]:
-        self.meta_archetype = None
+        self.meta_archetype = self.meta_system = None
         if self.custom_party is not None:
             party = list(self.custom_party)
         elif self.fixed_party_keys is not None:
             party = [SERVANT_POOL[k] for k in self.fixed_party_keys]
-        elif self.meta_rosters and self.np_random.random() < self.meta_prob:
+        elif self.party_archetypes and self.np_random.random() < self.meta_prob:
             party = self._sample_meta_party()
         else:
             k = min(self.party_size, len(self.servant_pool))
@@ -327,9 +396,13 @@ class FGOSimEnv(gym.Env):
 
         if self.ce_prob > 0.0:
             equipped: list[Servant] = []
-            for s in party:
+            for slot, s in enumerate(party):
                 if s.ce is None and self.np_random.random() < self.ce_prob:
-                    ce_key = TRAINING_CE_KEYS[int(self.np_random.integers(len(TRAINING_CE_KEYS)))]
+                    keys = TRAINING_CE_KEYS
+                    if (self.meta_archetype == "3dps_relay" and slot <= FRONT_SIZE  # the front and the first reserve
+                            and self.np_random.random() < RELAY_CE_BIAS):
+                        keys = STARTING_NP_CE_KEYS
+                    ce_key = keys[int(self.np_random.integers(len(keys)))]
                     s = equip_ce(s, CRAFT_ESSENCES[ce_key])
                 equipped.append(s)
             party = equipped
@@ -339,20 +412,61 @@ class FGOSimEnv(gym.Env):
         return party
 
     def _sample_meta_party(self) -> list[Servant]:
-        """A Buster, Arts or Quick system: one AoE damage dealer and 1-2 supports in front, the rest random."""
+        """One of PARTY_ARCHETYPES: its core in front and in the first reserve slot, everyone else random."""
         rng = self.np_random
-        self.meta_archetype = list(self.meta_rosters)[int(rng.integers(len(self.meta_rosters)))]
-        dealers, supports = self.meta_rosters[self.meta_archetype]
+        self.meta_archetype = self.party_archetypes[int(rng.integers(len(self.party_archetypes)))]
+        front, first_reserve = {
+            "1dps_system": self._pick_system, "2dps_multicore": self._pick_multicore, "3dps_relay": self._pick_relay,
+        }[self.meta_archetype]()
+        reserve = [] if first_reserve is None or self.party_size <= FRONT_SIZE else [first_reserve]
+        others = [i for i in range(len(self.servant_pool)) if i not in front and i not in reserve]
+        rest = rng.choice(others, size=min(self.party_size - len(front) - len(reserve), len(others)), replace=False)
+        gap = FRONT_SIZE - len(front)
+        # Shuffled, so that the policy does not learn to expect the damage dealer in one slot
+        front = rng.permutation([*front, *rest[:gap]])
+        return [self.servant_pool[int(i)] for i in (*front, *reserve, *rest[gap:])]
+
+    def _pick(self, *rosters: Collection[int], but: Collection[int] = ()) -> int | None:
+        """Somebody from the first roster that has anyone who is not in `but`; None if no roster does."""
+        for roster in rosters:
+            if left := [i for i in roster if i not in but]:
+                return int(self.np_random.choice(left))
+        return None
+
+    def _pick_system(self) -> tuple[list[int], int | None]:
+        """A Buster, Arts or Quick system: an AoE damage dealer and 1-2 supports, another one for Order Change."""
+        rng = self.np_random
+        self.meta_system = list(self.meta_rosters)[int(rng.integers(len(self.meta_rosters)))]
+        dealers, supports = self.meta_rosters[self.meta_system]
         dealer = int(rng.choice(dealers))
         # The same support can come twice: the player's own and a friend's, as in double Koyanskaya or double Skadi
         helpers = rng.choice([i for i in supports if i != dealer], size=int(rng.integers(1, 3)))
-        core = [dealer, *(int(i) for i in helpers)]
-        others = [i for i in range(len(self.servant_pool)) if i not in core]
-        rest = rng.choice(others, size=min(self.party_size - len(core), len(others)), replace=False)
-        members = [*core, *(int(i) for i in rest)]
-        # Shuffled, so that the policy does not learn to expect the damage dealer in one slot
-        front = rng.permutation(members[:FRONT_SIZE])
-        return [self.servant_pool[int(i)] for i in (*front, *members[FRONT_SIZE:])]
+        front = [dealer, *(int(i) for i in helpers)]
+        known = META_ARCHETYPES[self.meta_system][1] | _UNIVERSAL_SUPPORTS
+        top = [i for i in self.core_rosters["top"]
+               if (self.servant_pool[i].name, self.servant_pool[i].class_name) in known]
+        return front, self._pick(top, supports, self.core_rosters["universal"], but=front)
+
+    def _pick_multicore(self) -> tuple[list[int], int | None]:
+        """Two damage dealers that charge themselves, one of them AoE, and 1-2 supports that suit any NP card."""
+        r = self.core_rosters
+        front = [self._pick(r["aoe"])]
+        kinds = (r["st"], r["aoe"]) if self.np_random.random() < 0.6 else (r["aoe"], r["st"])
+        front.append(self._pick(*kinds, but=front))
+        front.append(self._pick(r["universal"], but=front))  # there are three, so one is always left
+        second = self._pick(r["universal"], but=front) if self.np_random.random() < 0.5 else None
+        return front, second
+
+    def _pick_relay(self) -> tuple[list[int], int | None]:
+        """Three dealers with their own NP charge, or an NP that costs their life, and a fourth or a cheap support."""
+        r = self.core_rosters
+        front: list[int] = []
+        if r["exits"] and self.np_random.random() < RELAY_EXIT_PROB:
+            front.append(self._pick(r["exits"]))
+        while len(front) < FRONT_SIZE:
+            front.append(self._pick(r["relay"], but=front))
+        fourth = (r["relay"],) if self.np_random.random() < 0.5 else (r["budget"], r["universal"], r["relay"])
+        return front, self._pick(*fourth, but=front)
 
     def _roll_appends(self, s: Servant) -> Servant:
         """Unlock Append 2 (level 10) and Append 5 (level 1-10), each with chance append_prob, where still locked."""
@@ -419,6 +533,11 @@ class FGOSimEnv(gym.Env):
             for i in self.np_random.choice(len(ENEMY_CLASSES), size=2, replace=False)
         ]
 
+        if (farming and self.meta_archetype == "2dps_multicore" and self.fixed_total_waves in (None, MAX_WAVES)
+                and self.np_random.random() < IRREGULAR_WAVE_PROB):
+            counts = IRREGULAR_WAVES[int(self.np_random.integers(len(IRREGULAR_WAVES)))]
+            return self._irregular_waves(counts, quest_classes)
+
         waves: list[list[Enemy]] = []
         for w in range(total):
             is_final = w == total - 1
@@ -443,6 +562,18 @@ class FGOSimEnv(gym.Env):
                     for i in range(n_mobs):
                         enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)], farming=farming))
             waves.append(enemies)
+        return waves
+
+    def _irregular_waves(self, counts: tuple[int, ...], quest_classes: list[str]) -> list[list[Enemy]]:
+        """Farming waves with this many enemies. Whoever stands alone is a midboss, and the last wave has the boss."""
+        waves = []
+        for w, count in enumerate(counts):
+            if w == len(counts) - 1:
+                leader = "boss"
+            else:
+                leader = "midboss" if count == 1 or self.np_random.random() < 0.5 else "mob"
+            waves.append([self._make_enemy(leader if i == 0 else "mob", i, quest_classes[i % len(quest_classes)],
+                                           farming=True) for i in range(count)])
         return waves
 
     def _sample_field(self) -> tuple[str, ...]:
@@ -532,6 +663,33 @@ class FGOSimEnv(gym.Env):
             mask[48] = True
         return mask
 
+    def _execute_cards(self) -> tuple[TurnResult, int]:
+        """Play the selected cards. Also tells how many servants fell to an effect of their own side: Arash's NP, or
+        Habetrot's third skill when its time is up.
+
+        The engine only reports who is dead afterwards, and a servant with Guts can survive its sacrifice and then fall
+        to an enemy, so the effects are watched while they are applied.
+        """
+        eng = self.eng
+        apply_effects = eng._apply_effects
+        sacrificed: set[int] = set()
+
+        def watched(effects, actor, allies, *args, **kwargs):
+            if allies is not eng.party or not any(
+                    ef.effect_type in _LETHAL and ef.target in _ALLY_TARGETS for ef in effects):
+                return apply_effects(effects, actor, allies, *args, **kwargs)
+            standing = [s for s in eng.party if s.alive]
+            stars = apply_effects(effects, actor, allies, *args, **kwargs)
+            sacrificed.update(id(s) for s in standing if not s.alive)
+            return stars
+
+        eng._apply_effects = watched  # on this engine only, and only for this turn
+        try:
+            result = eng.execute_cards(self.selected_cards)
+        finally:
+            del eng._apply_effects
+        return result, len(sacrificed)
+
     def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         action = int(action)
         mask = self.action_masks()
@@ -585,7 +743,7 @@ class FGOSimEnv(gym.Env):
             bars_before = sum(e.break_bars_remaining for e in self.eng.enemies if e.alive)
             wave_hp_denom = self.wave_initial_hp
 
-            res = self.eng.execute_cards(self.selected_cards)
+            res, sacrifices = self._execute_cards()
             self.selected_cards = []
             self.target_switched_this_turn = False
             self.turns_in_wave += 1
@@ -612,7 +770,7 @@ class FGOSimEnv(gym.Env):
                 reward += 1.0 * kills + 0.8 * bars_broken
 
             allies_after = sum(1 for s in (*self.eng.party, *self.eng.reserve) if s.alive)
-            deaths = max(0, allies_before - allies_after)
+            deaths = max(0, allies_before - allies_after - sacrifices)  # giving up a servant on purpose is no mistake
             if deaths > 0:
                 reward -= 1.5 * deaths
 

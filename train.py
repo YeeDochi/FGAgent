@@ -289,7 +289,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--farming-prob", type=float, default=0.0,
                         help="Probability of generating 3T-clearable farming HP quests")
     parser.add_argument("--meta-prob", type=float, default=0.0,
-                        help="Probability of a Buster/Arts/Quick system party (AoE damage dealer + 1-2 matching supports)")
+                        help="Probability of a farming party: 1-DPS Buster/Arts/Quick system, 2-DPS multi-core or 3-DPS relay")
     parser.add_argument("--field-prob", type=float, default=0.0,
                         help="Probability of a battlefield with 1-2 field traits (sunlight, shore, city, forest, burning)")
     parser.add_argument("--speed-clear", action="store_true", help="Enable minimum-turn (N-wave N-turn) speed-clear rewards")
