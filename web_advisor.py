@@ -39,6 +39,7 @@ from deck_builder import (
 from servant_lookup import ALIASES, SERVANT_INDEX, find_servant
 from simulator import CRAFT_ESSENCES, MYSTIC_CODES, Enemy, TargetType as T, load_quest
 from simulator.formulas import CLASS_ATK_MOD
+from simulator.models import append2_np
 
 MAX_BODY_BYTES = 1_000_000
 FRONT_SIZE = 3
@@ -230,10 +231,14 @@ class _CardsOnlyRunner:
 
 
 def recommend(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
-    """Full turn plan: the bridge decision, plus named steps with the runner-up actions of each step."""
+    """Full turn plan: the bridge decision, plus named steps with the runner-up actions of each step.
+
+    With "lookahead": true the turn comes from `plan_turn_with_lookahead`, and the confidences are what the policy alone
+    thinks of it.
+    """
     decision = decide(dict(payload, mode="turn_plan"), runner)
 
-    # `decide` reports only the chosen actions; `recommend_turn` walks the same seeded state and ranks the others.
+    # `decide` reports only the chosen actions; `recommend_turn` repeats them on the same seeded state and ranks the others.
     state, _ = _normalize_request(payload)
     env = build_env_from_state_dict(state)
     for units, specs in ((env.eng.party, state["party"]), (env.eng.enemies, state["enemies"])):
@@ -241,7 +246,8 @@ def recommend(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
             if spec.get("alive") is False:
                 unit.hp = 0
     ranker = _CardsOnlyRunner(runner) if payload.get("cards_only") else runner
-    plan = recommend_turn(env, ranker, top_k=NUM_ALTERNATIVES + 1)
+    chosen = [act["raw_action"] for act in flatten_actions(decision)]
+    plan = recommend_turn(env, ranker, top_k=NUM_ALTERNATIVES + 1, actions=chosen)
 
     names = BattleNames(payload)
     steps = []
@@ -256,6 +262,7 @@ def recommend(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
         "decision": decision,
         "latency_ms": decision["latency_ms"],
         "warnings": decision["warnings"],
+        "lookahead_used": decision.get("lookahead_used", False),
         "model": str(runner.model_path),
         "backend": runner.backend,
     }
@@ -314,9 +321,15 @@ def _deck_view(rank: int, result: DeckEval, waves: list[list[Enemy]], base: dict
     deck = result.candidate
     members = [
         {"key": key, "name": s.name, "class_name": s.class_name, "np_level": s.np_level,
-         "skill_levels": list(s.skill_levels), "ce": ce, "ce_name": CRAFT_ESSENCES[ce].name if ce else None}
+         "skill_levels": list(s.skill_levels), "append2_level": s.append2_level, "append5_level": s.append5_level, "ce": ce, "ce_name": CRAFT_ESSENCES[ce].name if ce else None}
         for key, s, ce in zip(deck.keys, deck.party, deck.ce_keys, strict=True)
     ]
+    # Always written, or the lists of the previous party in `base` would be applied to this one
+    config = to_harness_config(result, waves, base) | {
+        "append2": [m["append2_level"] for m in members],
+        "append5": [m["append5_level"] for m in members],
+        "ces": [m["ce"] or "" for m in members],
+    }
     return {
         "rank": rank,
         "party": [m["name"] for m in members],
@@ -328,7 +341,7 @@ def _deck_view(rank: int, result: DeckEval, waves: list[list[Enemy]], base: dict
         "avg_progress": result.avg_progress,
         "score": result.score,
         "episodes": result.episodes,
-        "harness_config": to_harness_config(result, waves, base),
+        "harness_config": config,
     }
 
 
@@ -456,7 +469,10 @@ def make_handler(runner: PolicyRunner, traces_dir: Path | None, deck_runner: Pol
                         for e in wave] for wave in load_quest(path)]}
             for k, path in QUESTS.items()
         ],
-        "craft_essences": [{"key": k, "name": ce.name} for k, ce in CRAFT_ESSENCES.items()],
+        "craft_essences": [
+            {"key": k, "name": ce.name, "hp": ce.hp, "starting_np": ce.starting_np} for k, ce in CRAFT_ESSENCES.items()
+        ],
+        "append2_np": [append2_np(level) for level in range(11)],  # starting NP by level
     }
 
     def run_deck_search(payload: dict[str, Any]) -> dict[str, Any]:
@@ -789,6 +805,8 @@ dialog .bar { display: flex; justify-content: space-between; align-items: center
     <div id="board" class="board"></div>
     <aside class="side">
       <button id="go" class="btn primary" data-t="recommend"></button>
+      <label class="check"><input type="checkbox" id="lookahead" aria-describedby="lookaheadHint"><span data-t="lookahead"></span></label>
+      <p id="lookaheadHint" class="soft" data-t="lookaheadHint"></p>
       <label class="check"><input type="checkbox" id="cardsOnly"><span data-t="cardsOnly"></span></label>
       <div id="plan" aria-live="polite"></div>
     </aside>
@@ -813,6 +831,9 @@ dialog .bar { display: flex; justify-content: space-between; align-items: center
 const TEXT = {
   ko: {
     tabAdvisor: "실시간 전황 추천", tabTraces: "실전 로그 뷰어", recommend: "AI 행동 추천", working: "계산 중…",
+    lookahead: "수읽기 모드 (Lookahead)", lookaheadHint: "다음 웨이브까지 모의 전투로 비교해 고릅니다. 다음 웨이브의 적을 입력할수록 정확합니다.", lookaheadUsed: "수읽기로 고른 순서입니다. 퍼센트는 정책 모델 단독의 확신도라 낮을 수 있습니다.",
+    append2: "어펜드 2 (마력장전)", append5: "어펜드 5 (스킬 재장전)", locked: "미해금", ce: "개념예장",
+    upcoming: "다음 웨이브", upcomingHint: (n, from) => `적 정보가 없는 웨이브가 ${n}개 있습니다 (웨이브 ${from}부터). 약한 적으로 가정하므로 입력해 두는 편이 좋습니다.`,
     cardsOnly: "스킬은 이미 썼어요 (카드 3장만 추천)", sample: "예시 전황 불러오기",
     situation: "전투 상황", wave: "웨이브", waves: "총 웨이브", turn: "턴", stars: "스타", mystic: "마술예장", masterCd: n => `마스터 S${n} 쿨`,
     enemies: "적", enemyName: "이름", cls: "클래스", hp: "현재 HP", maxHp: "최대 HP", charge: "차지", chargeMax: "최대 차지",
@@ -854,6 +875,9 @@ const TEXT = {
   },
   en: {
     tabAdvisor: "Battle advisor", tabTraces: "Recorded battles", recommend: "Recommend this turn", working: "Working…",
+    lookahead: "Lookahead mode", lookaheadHint: "Compares turns by simulating the battle into the next waves. Works best when the enemies of those waves are entered.", lookaheadUsed: "Chosen by lookahead. The percentages are the confidence of the policy model alone, so they can be low.",
+    append2: "Append 2 (starting NP)", append5: "Append 5 (skill reload)", locked: "Locked", ce: "Craft Essence",
+    upcoming: "Upcoming waves", upcomingHint: (n, from) => `${n === 1 ? "1 wave has" : n + " waves have"} no enemies entered (from wave ${from}). Weak enemies are assumed, so it is better to enter them.`,
     cardsOnly: "Skills already used (recommend 3 cards only)", sample: "Load sample battle",
     situation: "Battle", wave: "Wave", waves: "Total waves", turn: "Turn", stars: "Stars", mystic: "Mystic Code", masterCd: n => `Master S${n} CD`,
     enemies: "Enemies", enemyName: "Name", cls: "Class", hp: "HP", maxHp: "Max HP", charge: "Charge", chargeMax: "Max charge",
@@ -942,11 +966,28 @@ async function profile(spec) {
 }
 const specOf = p => String(p.servant_id || p.collection_no || p.name || "mash");
 
+const ceOf = key => meta.craft_essences.find(c => c.key === key);
+const ceOptions = () => [["", t.noCe], ...meta.craft_essences.map(c => [c.key, c.name])];
+const levels = () => Array.from({ length: 11 }, (_, n) => [n, n ? "Lv. " + n : t.locked]);
+/* HP and NP a servant enters the battle with. */
+function startOf(p, info) {
+  const ce = ceOf(p.ce) || { hp: 0, starting_np: 0 }, limit = p.np_level === 1 ? 100 : p.np_level < 5 ? 200 : 300;
+  return { hp: info.max_hp + ce.hp, np: Math.min(meta.append2_np[p.append2] + ce.starting_np, limit) };
+}
+/* Enemies of a wave that has not started, from a draft or a recorded request. */
+const waveOf = w => (Array.isArray(w) ? w : []).filter(Boolean).slice(0, 3).map(e => ({
+  name: String(e.name || ""), class_name: meta.classes.includes(e.class_name) ? e.class_name : "saber", max_hp: int(e.max_hp ?? e.hp, 1, 99999999, 50000),
+  charge_max: int(e.charge_max, 0, 9, 3), break_bars: (Array.isArray(e.break_bars) ? e.break_bars : []).map(Number).filter(n => n > 0).slice(0, 9), np_aoe: !!e.np_aoe,
+}));
+
 /* Accepts the sample, a saved draft, or any recorded bridge request. */
 async function setState(src) {
   const ally = async p => {
     const spec = specOf(p), info = await profile(spec);
-    return { spec, hp: p.alive === false ? 0 : int(p.hp, 0, 9999999, info.max_hp), np: int(p.np, 0, 300, 0), np_level: int(p.np_level, 1, 5, 1), cooldowns: [0, 1, 2].map(i => int((p.cooldowns || [])[i], 0, 99, 0)) };
+    const unit = { spec, np_level: int(p.np_level, 1, 5, 1), cooldowns: [0, 1, 2].map(i => int((p.cooldowns || [])[i], 0, 99, 0)),
+      append2: int(p.append2, 0, 10, 0), append5: int(p.append5, 0, 10, 0), ce: ceOf(p.ce) ? p.ce : "" };
+    const start = startOf(unit, info);  // for values the screen reader left out
+    return { ...unit, hp: p.alive === false ? 0 : int(p.hp, 0, 9999999, start.hp), np: int(p.np, 0, 300, start.np) };
   };
   const pad = a => [0, 1, 2].map(i => a[i] || null);
   const all = await Promise.all([...(src.party || []), ...(src.reserve || [])].map(ally));
@@ -960,6 +1001,7 @@ async function setState(src) {
       const max = int(e.max_hp ?? e.hp, 1, 99999999, 100000);
       return { name: String(e.name || `Enemy ${i + 1}`), class_name: meta.classes.includes(e.class_name) ? e.class_name : "shielder", hp: e.alive === false ? 0 : int(e.hp, 0, 99999999, max), max_hp: max, atk: e.atk, np_aoe: e.np_aoe, charge: int(e.charge, 0, 9, 0), charge_max: int(e.charge_max, 1, 9, 3), break_bars: (e.break_bars || []).map(Number) };
     }),
+    remaining_waves: (Array.isArray(src.remaining_waves) ? src.remaining_waves : []).slice(0, 8).map(waveOf).filter(w => w.length),
     hand: (hand || ["B", "A", "Q", "B", "A"].map((card, i) => ({ card, servant_idx: i % 3 }))).map(c => ({
       servant_idx: int(c.servant_idx, 0, 2, 0), card: CARD[c.card] ? c.card : "B", stars: int(c.stars ?? (c.crit_pct ?? 0) / 10, 0, 10, 0),
     })),
@@ -970,8 +1012,8 @@ async function setState(src) {
   renderAdvisor();
 }
 function toRequest() {
-  const unit = p => ({ [/^\d+$/.test(p.spec) ? "servant_id" : "name"]: /^\d+$/.test(p.spec) ? Number(p.spec) : p.spec, hp: p.hp, alive: p.hp > 0, np: p.np, np_level: p.np_level, cooldowns: p.cooldowns });
-  return { ...S, total_waves: Math.max(S.wave, S.total_waves), party: S.party.filter(Boolean).map(unit), reserve: S.reserve.filter(Boolean).map(unit), enemies: S.enemies.map(e => ({ ...e, max_hp: Math.max(e.hp, e.max_hp), alive: e.hp > 0 })) };
+  const unit = p => ({ [/^\d+$/.test(p.spec) ? "servant_id" : "name"]: /^\d+$/.test(p.spec) ? Number(p.spec) : p.spec, hp: p.hp, alive: p.hp > 0, np: p.np, np_level: p.np_level, cooldowns: p.cooldowns, append2: p.append2, append5: p.append5, ce: p.ce || null });
+  return { ...S, total_waves: Math.max(S.wave + S.remaining_waves.length, S.total_waves), party: S.party.filter(Boolean).map(unit), reserve: S.reserve.filter(Boolean).map(unit), enemies: S.enemies.map(e => ({ ...e, max_hp: Math.max(e.hp, e.max_hp), alive: e.hp > 0 })) };
 }
 function changed() {
   if (S.party.every(Boolean)) store.set("state", toRequest());
@@ -995,16 +1037,25 @@ function allyCard(list, i, isFront) {
   const p = list[i];
   const pick = () => openPicker(async spec => {
     const info = await profile(spec);
-    list[i] = { spec, hp: info.max_hp, np: 0, np_level: 1, cooldowns: [0, 0, 0] };
+    list[i] = { spec, hp: info.max_hp, np: 0, np_level: 1, cooldowns: [0, 0, 0], append2: 0, append5: 0, ce: "" };
     changed(); renderAdvisor();
   });
   if (!p) return h("div", { className: "unit empty" }, h("button", { className: "btn", onclick: pick }, t.choose));
   const info = profiles.get(p.spec);
+  /* HP and NP fields that still show the starting values follow the new Append 2 or CE. */
+  const equip = (key, value) => {
+    const before = startOf(p, info); p[key] = value; const after = startOf(p, info);
+    if (p.hp === before.hp) p.hp = after.hp;
+    if (p.np === before.np && (S.turn === 1 || !isFront)) p.np = after.np;
+    const [hp, np] = box.querySelectorAll("input"); hp.value = p.hp; np.value = p.np;
+  };
   const box = h("div", { className: "unit" + (p.hp ? "" : " down") },
     h("button", { className: "pick", onclick: pick, "aria-label": `${info.name}, ${t.change}` }, h("span", null, info.name), h("small", null, className(info.class_name))),
     h("div", { className: "fields" },
       numField(t.hp, p, "hp", 0, 9999999, "", () => mark(box, !p.hp, "down")), numField(t.np, p, "np", 0, 300), numField(t.npLv, p, "np_level", 1, 5),
-      [0, 1, 2].map(k => { const f = numField(t.cd(k + 1), p.cooldowns, k, 0, 99); f.title = info.skills[k] ? info.skills[k].name : ""; return f; })),
+      [0, 1, 2].map(k => { const f = numField(t.cd(k + 1), p.cooldowns, k, 0, 99); f.title = info.skills[k] ? info.skills[k].name : ""; return f; }),
+      choice(t.append2, levels(), p.append2, v => equip("append2", Number(v)), "w3"), choice(t.append5, levels(), p.append5, v => { p.append5 = Number(v); }, "w3"),
+      choice(t.ce, ceOptions(), p.ce, v => equip("ce", v), "w6")),
     !isFront && h("div", null, h("button", { className: "link", onclick() { list[i] = null; changed(); renderAdvisor(); } }, t.remove)));
   return box;
 }
@@ -1036,15 +1087,29 @@ function handCard(c, i) {
     choice(t.crit, Array.from({ length: 11 }, (_, k) => [k, k * 10 + "%"]), c.stars, v => { c.stars = Number(v); }));
   return box;
 }
+/* The enemies of the waves after this one; lookahead plays into them. */
+function upcomingView() {
+  const list = S.remaining_waves, redraw = () => { changed(); renderAdvisor(); }, missing = S.total_waves - S.wave - list.length;
+  return h("section", null, h("h2", null, t.upcoming),
+    missing > 0 && h("p", { className: "soft" }, t.upcomingHint(missing, S.wave + list.length + 1)),
+    list.map((wave, w) => h("div", { className: "wave" },
+      h("div", { className: "toolbar" }, h("h3", null, t.waveNo(S.wave + w + 1)), h("button", { className: "link", onclick() { list.splice(w, 1); redraw(); } }, t.dropWave)),
+      h("div", { className: "three" }, wave.map((e, i) => waveEnemy(wave, e, i, changed, renderAdvisor)),
+        wave.length < 3 && h("div", { className: "unit empty" }, h("button", { className: "btn", onclick() { wave.push(newEnemy()); redraw(); } }, t.addEnemy))))),
+    S.wave + list.length < 9 && h("button", { className: "btn", style: "margin-top:12px", onclick() {
+      list.push([newEnemy()]); S.total_waves = Math.max(S.total_waves, S.wave + list.length); redraw();
+    } }, t.addWave));
+}
 function renderAdvisor() {
-  const codes = meta.mystic_codes, code = codes.find(m => m.key === S.mystic_code);
+  const codes = meta.mystic_codes, code = codes.find(m => m.key === S.mystic_code), wave = S.wave;
   $("board").replaceChildren(
     h("section", null,
       h("div", { className: "toolbar", style: "justify-content:space-between;margin-bottom:8px" }, h("h2", { style: "font-size:16px" }, t.situation),
         h("button", { className: "btn", onclick: () => setState(meta.sample) }, t.sample)),
       note && h("p", { className: "notice", style: "margin-bottom:8px" }, t[note]),
       h("div", { className: "situation" },
-        numField(t.wave, S, "wave", 1, 9), numField(t.waves, S, "total_waves", 1, 9), numField(t.turn, S, "turn", 1, 999), numField(t.stars, S, "stars", 0, 50),
+        numField(t.wave, S, "wave", 1, 9, "", () => { S.remaining_waves.splice(0, Math.max(S.wave - wave, 0)); S.total_waves = Math.max(S.total_waves, S.wave + S.remaining_waves.length); changed(); renderAdvisor(); }),
+        numField(t.waves, S, "total_waves", 1, 9, "", () => { S.total_waves = Math.max(S.total_waves, S.wave + S.remaining_waves.length); changed(); renderAdvisor(); }), numField(t.turn, S, "turn", 1, 999), numField(t.stars, S, "stars", 0, 50),
         choice(t.mystic, codes.map(m => [m.key, m.name.replace("Mystic Code: ", "")]), S.mystic_code, v => { S.mystic_code = v; renderAdvisor(); }, "wide"),
         [0, 1, 2].map(k => { const f = numField(t.masterCd(k + 1), S.master_cooldowns, k, 0, 99); f.title = code ? code.skills[k] : ""; return f; }))),
     h("section", null, h("h2", null, t.enemies), h("div", { className: "three" }, S.enemies.map(enemyCard),
@@ -1053,7 +1118,8 @@ function renderAdvisor() {
       } }, t.addEnemy)))),
     h("section", null, h("h2", null, t.front), h("div", { className: "three" }, S.party.map((_, i) => allyCard(S.party, i, true)))),
     h("section", null, h("h2", null, t.hand), h("ol", { className: "hand" }, S.hand.map(handCard))),
-    h("section", null, h("h2", null, t.reserve), h("div", { className: "three" }, S.reserve.map((_, i) => allyCard(S.reserve, i, false)))));
+    h("section", null, h("h2", null, t.reserve), h("div", { className: "three" }, S.reserve.map((_, i) => allyCard(S.reserve, i, false)))),
+    upcomingView());
   renderPlan();
 }
 
@@ -1095,6 +1161,7 @@ function renderPlan() {
   box.replaceChildren(...[
     stale && h("p", { className: "notice", style: "margin-bottom:12px" }, t.stale),
     h("div", { className: "toolbar", style: "justify-content:space-between" }, h("h2", { style: "margin:0" }, t.planTitle), h("span", { className: "soft" }, t.latency(plan.latency_ms.toFixed(1)))),
+    plan.lookahead_used && h("p", { className: "soft" }, t.lookaheadUsed),
     toggle, ...stepsView(plan.steps),
     plan.steps.some(a => a.type === "order_change") && h("p", { className: "notice", style: "margin-top:12px" }, t.ocNote),
     warningsView(plan.warnings),
@@ -1106,13 +1173,15 @@ $("go").onclick = async () => {
   const go = $("go"), asked = JSON.stringify(toRequest());
   go.disabled = true; go.textContent = t.working;
   try {
-    plan = await api("/api/recommend", { ...toRequest(), cards_only: $("cardsOnly").checked });
+    plan = await api("/api/recommend", { ...toRequest(), cards_only: $("cardsOnly").checked, lookahead: $("lookahead").checked });
     stale = asked !== JSON.stringify(toRequest());
   } catch (e) { plan = { error: () => e.status ? t.failed(e.message) : e.message }; stale = false; }
   go.disabled = false; go.textContent = t.recommend;
   renderPlan();
 };
 $("cardsOnly").onchange = changed;
+$("lookahead").checked = store.get("lookahead") === true;
+$("lookahead").onchange = ev => { store.set("lookahead", ev.target.checked); changed(); };
 
 /* ---------- servant picker ---------- */
 let onPick = null, keepOpen = false, searchNo = 0, timer;
@@ -1163,7 +1232,7 @@ function turnView(turn) {
       h("button", { className: "btn", async onclick() { await setState(r); location.hash = "advisor"; scrollTo(0, 0); } }, t.openState)),
     h("div", { className: "recorded" },
       h("div", null, h("h4", null, t.enemies), h("ul", { className: "rows" }, units(r.enemies, n.enemies, e => `${t.charge} ${e.charge ?? 0}/${e.charge_max ?? 3}`))),
-      h("div", null, h("h4", null, t.front), h("ul", { className: "rows" }, units(r.party, n.party, p => `NP ${Math.round(p.np ?? 0)}%`))),
+      h("div", null, h("h4", null, t.front), h("ul", { className: "rows" }, units(r.party, n.party, p => p.np == null ? null : `NP ${Math.round(p.np)}%`))),
       Array.isArray(r.hand) && r.hand.length > 0 && h("div", null, h("h4", null, t.hand), h("ul", { className: "chips" }, r.hand.map(c =>
         h("li", { className: CARD[c.card] ? c.card : "" }, `${CARD[c.card] || "?"} ${n.party[c.servant_idx] || "?"}`))))),
     h("div", null, h("h4", null, t.decision), turn.steps.length ? stepsView(turn.steps).filter(Boolean) : h("p", { className: "soft" }, t.noDecision), warningsView(turn.response.warnings)));
@@ -1192,10 +1261,7 @@ const newEnemy = () => ({ name: "", class_name: "saber", max_hp: 50000, charge_m
 /* A saved draft, checked field by field because it may come from an older version of this page. */
 async function loadDeck() {
   const d = store.get("deck") || {}, keys = meta.craft_essences.map(c => c.key), list = v => Array.isArray(v) ? v : [];
-  const waves = list(d.waves).slice(0, 3).map(w => list(w).slice(0, 3).map(e => ({
-    name: String(e.name || ""), class_name: meta.classes.includes(e.class_name) ? e.class_name : "saber", max_hp: int(e.max_hp, 1, 99999999, 50000),
-    charge_max: int(e.charge_max, 0, 9, 3), break_bars: list(e.break_bars).map(Number).filter(n => n > 0).slice(0, 9), np_aoe: !!e.np_aoe,
-  }))).filter(w => w.length);
+  const waves = list(d.waves).slice(0, 3).map(waveOf).filter(w => w.length);
   D = {
     quest: d.quest === "" || meta.quests.some(q => q.key === d.quest) ? d.quest : meta.quests.length ? meta.quests[0].key : "",
     waves: waves.length ? waves : [[newEnemy()]], box: list(d.box).filter(u => u && u.spec).map(boxEntry),
@@ -1203,9 +1269,9 @@ async function loadDeck() {
   };
   await Promise.all(D.box.map(u => profile(u.spec)));
 }
-const boxEntry = u => ({ spec: String(u.spec), np_level: int(u.np_level, 1, 5, 1), skills: [0, 1, 2].map(k => int((u.skills || [])[k], 1, 10, 10)), stats: int(u.stats, 1, 125, 100), fou_atk: int(u.fou_atk, 0, 2000, 0), fou_hp: int(u.fou_hp, 0, 2000, 0) });
+const boxEntry = u => ({ spec: String(u.spec), np_level: int(u.np_level, 1, 5, 1), skills: [0, 1, 2].map(k => int((u.skills || [])[k], 1, 10, 10)), stats: int(u.stats, 1, 125, 100), fou_atk: int(u.fou_atk, 0, 2000, 0), fou_hp: int(u.fou_hp, 0, 2000, 0), append2_level: int(u.append2_level, 0, 10, 0), append5_level: int(u.append5_level, 0, 10, 0) });
 function deckRequest() {
-  const servants = D.box.map(u => ({ name: u.spec, np_level: u.np_level, skill_levels: u.skills, level_scale: u.stats / 100, fou_atk: u.fou_atk, fou_hp: u.fou_hp }));
+  const servants = D.box.map(u => ({ name: u.spec, np_level: u.np_level, skill_levels: u.skills, level_scale: u.stats / 100, fou_atk: u.fou_atk, fou_hp: u.fou_hp, append2_level: u.append2_level, append5_level: u.append5_level }));
   return { roster: { servants, ce_pool: D.ces }, ...(D.quest ? { quest: D.quest } : { waves: D.waves }) };
 }
 function deckChanged() {
@@ -1231,21 +1297,22 @@ function boxCard(u, i) {
     h("div", { className: "fields" },
       [0, 1, 2].map(k => { const f = field(t.skillLv(k + 1), u.skills, k, 1, 10); f.title = info.skills[k] ? info.skills[k].name : f.title; return f; }),
       field(t.npLv, u, "np_level", 1, 5, "w3"), field(t.statPct, u, "stats", 1, 125, "w3"),
-      field(t.fouAtk, u, "fou_atk", 0, 2000, "w3"), field(t.fouHp, u, "fou_hp", 0, 2000, "w3")),
+      field(t.fouAtk, u, "fou_atk", 0, 2000, "w3"), field(t.fouHp, u, "fou_hp", 0, 2000, "w3"),
+      ["append2", "append5"].map(k => choice(t[k], levels(), u[k + "_level"], v => { u[k + "_level"] = Number(v); }, "w3", boxChanged))),
     h("div", null, h("button", { className: "link", "aria-label": `${info.name}, ${t.remove}`, onclick() { D.box.splice(i, 1); boxChanged(); renderDeck(); } }, t.remove)));
 }
-function waveEnemy(wave, e, i) {
+function waveEnemy(wave, e, i, notify = deckChanged, render = renderDeck) {
   return h("div", { className: "unit" },
     h("div", { className: "fields" },
-      h("label", { className: "w3" }, h("span", null, t.enemyName), h("input", { value: e.name, placeholder: `Enemy ${i + 1}`, onchange(ev) { e.name = ev.target.value.trim(); deckChanged(); } })),
-      choice(t.cls, meta.classes.map(c => [c, className(c)]), e.class_name, v => { e.class_name = v; }, "w3", deckChanged),
-      numField(t.maxHp, e, "max_hp", 1, 99999999, "w3", null, deckChanged), numField(t.chargeTurns, e, "charge_max", 0, 9, "w3", null, deckChanged),
+      h("label", { className: "w3" }, h("span", null, t.enemyName), h("input", { value: e.name, placeholder: `Enemy ${i + 1}`, onchange(ev) { e.name = ev.target.value.trim(); notify(); } })),
+      choice(t.cls, meta.classes.map(c => [c, className(c)]), e.class_name, v => { e.class_name = v; }, "w3", notify),
+      numField(t.maxHp, e, "max_hp", 1, 99999999, "w3", null, notify), numField(t.chargeTurns, e, "charge_max", 0, 9, "w3", null, notify),
       h("label", { className: "w6" }, h("span", null, t.breakBars), h("input", { value: e.break_bars.join(", "), inputMode: "numeric", onchange(ev) {
-        e.break_bars = ev.target.value.split(/[\s,]+/).map(v => int(v, 0, 99999999, 0)).filter(n => n > 0).slice(0, 9); ev.target.value = e.break_bars.join(", "); deckChanged();
+        e.break_bars = ev.target.value.split(/[\s,]+/).map(v => int(v, 0, 99999999, 0)).filter(n => n > 0).slice(0, 9); ev.target.value = e.break_bars.join(", "); notify();
       } }))),
     h("div", { className: "toolbar" },
-      h("label", { className: "check" }, h("input", { type: "checkbox", checked: e.np_aoe, onchange(ev) { e.np_aoe = ev.target.checked; deckChanged(); } }), h("span", null, t.npAoe)),
-      wave.length > 1 && h("button", { className: "link", onclick() { wave.splice(i, 1); deckChanged(); renderDeck(); } }, t.remove)));
+      h("label", { className: "check" }, h("input", { type: "checkbox", checked: e.np_aoe, onchange(ev) { e.np_aoe = ev.target.checked; notify(); } }), h("span", null, t.npAoe)),
+      wave.length > 1 && h("button", { className: "link", onclick() { wave.splice(i, 1); notify(); render(); } }, t.remove)));
 }
 function questView() {
   const quest = meta.quests.find(q => q.key === D.quest);

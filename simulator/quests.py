@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .formulas import CLASS_ATK_MOD
 from .models import CardType, Enemy, Skill
-from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, at_level, parse_effects, parse_identity, parse_special
+from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, FIELD_TRAITS, _names, at_level, parse_effects, parse_identity, parse_special
 
 FIELD_SIZE = 3
 
@@ -58,6 +58,13 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
         np_mod=mods["tdRate"] / 1000, def_np_mod=mods["tdAttackRate"] / 1000, star_mod=mods["starRate"] / 1000,
         break_bars=break_bars, skills=_parse_skills(data.get("skills"), skipped),
     )
+
+
+def load_quest_field(path: str | Path) -> tuple[str, ...]:
+    """What the battlefield of a downloaded quest phase is, for the `field_traits` of BattleEngine.reset."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    names = _names(data.get("phaseIndividuality") or data.get("individuality") or [])  # a phase can have its own
+    return tuple(n for n in names if n in FIELD_TRAITS)
 
 
 def load_quest(path: str | Path, skipped: list[str] | None = None) -> list[list[Enemy]]:

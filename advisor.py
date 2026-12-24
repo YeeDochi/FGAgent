@@ -13,6 +13,7 @@ import argparse
 import copy
 import json
 import os
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from simulator import (
     SERVANT_POOL,
     Servant,
     TargetType as T,
+    equip_ce,
     load_preset,
 )
 from simulator.quests import load_quest
@@ -176,20 +178,26 @@ def print_board(env: FGOSimEnv) -> None:
     print(f"[핸드 카드] {hand_str}")
 
 
-def recommend_turn(env: FGOSimEnv, runner: PolicyRunner, top_k: int = 3) -> list[dict[str, Any]]:
-    """Simulate this turn's full action sequence on a deep copy without mutating `env`."""
+def recommend_turn(
+    env: FGOSimEnv, runner: PolicyRunner, top_k: int = 3, actions: Sequence[int] | None = None,
+) -> list[dict[str, Any]]:
+    """Simulate this turn's full action sequence on a deep copy without mutating `env`.
+
+    `actions` is a turn that was already decided (by the lookahead planner): it is followed instead of the policy's
+    favourites, and "prob" and "alternatives" say what the policy thinks of each step.
+    """
     sim = copy.deepcopy(env)
     plan: list[dict[str, Any]] = []
     start_turn = sim.eng.turn
     guard = 0
 
-    while sim.eng.state == "ongoing" and sim.eng.turn == start_turn and guard < 20:
+    while sim.eng.state == "ongoing" and sim.eng.turn == start_turn and guard < max(20, len(actions or ())):
         guard += 1
         obs = sim._get_obs()
         mask = sim.action_masks()
         probs = runner.action_probs(obs, mask)
-        best_action = int(np.argmax(probs))
-        ranked = [int(a) for a in np.argsort(-probs) if mask[a]][:top_k]
+        best_action = int(np.argmax(probs)) if actions is None else int(actions[len(plan)])
+        others = [int(a) for a in np.argsort(-probs) if mask[a] and a != best_action][: max(top_k - 1, 0)]
 
         entry = {
             "step": len(plan) + 1,
@@ -198,7 +206,7 @@ def recommend_turn(env: FGOSimEnv, runner: PolicyRunner, top_k: int = 3) -> list
             "prob": float(probs[best_action]),
             "alternatives": [
                 {"action": a, "label": describe_action(sim, a), "prob": float(probs[a])}
-                for a in ranked[1:]
+                for a in others
                 if probs[a] >= 0.01
             ],
         }
@@ -221,9 +229,25 @@ def print_plan(plan: list[dict[str, Any]]) -> None:
 
 
 def _party_member(p: dict[str, Any]) -> Servant:
-    """Servant of a party / reserve entry; "append2" and "append5" are append skill levels (0 or absent = locked)."""
+    """Servant of a party / reserve entry.
+
+    "append2" and "append5" are append skill levels (0 or absent = locked), "ce" is a CRAFT_ESSENCES key.
+    """
     s = _find_servant(p.get("servant_id") or p.get("collection_no") or p["name"], np_level=int(p.get("np_level", 1)))
-    return replace(s, append2_level=int(p.get("append2") or 0), append5_level=int(p.get("append5") or 0))
+    s = replace(s, append2_level=int(p.get("append2") or 0), append5_level=int(p.get("append5") or 0))
+    return equip_ce(s, p["ce"]) if p.get("ce") else s
+
+
+def _enemy(e: dict[str, Any]) -> Enemy:
+    return Enemy(
+        name=e["name"],
+        class_name=e["class_name"],
+        max_hp=int(e["max_hp"] if e.get("max_hp") is not None else e["hp"]),
+        atk=int(e.get("atk", 10000)),
+        charge_max=int(e.get("charge_max", 3)),
+        np_aoe=bool(e.get("np_aoe", False)),
+        break_bars=tuple(int(x) for x in e.get("break_bars", ())),
+    )
 
 
 def _set_cooldowns(s: Servant, cooldowns: list[int]) -> None:
@@ -234,30 +258,32 @@ def _set_cooldowns(s: Servant, cooldowns: list[int]) -> None:
         s.append5_uses_left = max(s.append5_uses_left - len(s.append5_used_skills), 0)
 
 
+def _age_ce_buffs(s: Servant, turns: int) -> None:
+    """Run timed CE effects down as if `s` had been in the front line for `turns` turns already."""
+    # Right after a reset the only buffs that are not passive are those of the CE
+    s.buffs = [b for b in s.buffs if b.passive or b.turns > turns]
+    for b in s.buffs:
+        if not b.passive:
+            b.turns -= turns
+
+
 def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
-    """Construct an FGOSimEnv positioned at the exact battle state described in `data`."""
+    """Construct an FGOSimEnv positioned at the exact battle state described in `data`.
+
+    "remaining_waves" lists the enemies of the waves after the current one, in the format of "enemies". Waves that
+    "total_waves" counts but nobody described get a weak placeholder enemy, so a lookahead underestimates them.
+    """
     party_specs = data["party"]
     reserve_specs = data.get("reserve", [])
     all_servants = [_party_member(p) for p in (*party_specs, *reserve_specs)]
 
-    enemies = []
-    for e in data["enemies"]:
-        enemies.append(
-            Enemy(
-                name=e["name"],
-                class_name=e["class_name"],
-                max_hp=int(e.get("max_hp", e["hp"])),
-                atk=int(e.get("atk", 10000)),
-                charge_max=int(e.get("charge_max", 3)),
-                np_aoe=bool(e.get("np_aoe", False)),
-                break_bars=tuple(int(x) for x in e.get("break_bars", ())),
-            )
-        )
-
     wave_idx = max(0, int(data.get("wave", 1)) - 1)
-    total_waves = max(wave_idx + 1, int(data.get("total_waves", wave_idx + 1)))
+    known = [[_enemy(e) for e in wave] for wave in (data["enemies"], *(data.get("remaining_waves") or ()))]
+    total_waves = max(wave_idx + len(known), int(data.get("total_waves") or 0))
     waves = [
-        enemies if w == wave_idx else [Enemy(name="더미", class_name="saber", max_hp=10000, atk=1000)]
+        known[w - wave_idx]
+        if 0 <= w - wave_idx < len(known)
+        else [Enemy(name="더미", class_name="saber", max_hp=10000, atk=1000)]
         for w in range(total_waves)
     ]
 
@@ -274,7 +300,10 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     eng.turn = int(data.get("turn", 1))
     eng.stars = int(data.get("stars", 0))
     eng.target_idx = int(data.get("target_idx", 0))
+    env.wave_initial_hp = max(1.0, sum(e.max_hp + sum(e.break_bars) for e in eng.enemies))  # reset() saw wave 1
 
+    for s in eng.party:
+        _age_ce_buffs(s, eng.turn - 1)
     for i, p in enumerate(party_specs):
         s = eng.party[i]
         if "hp" in p:

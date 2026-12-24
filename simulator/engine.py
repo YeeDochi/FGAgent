@@ -9,8 +9,9 @@ import numpy as np
 
 from . import formulas as F
 from .models import (
-    CARD_BUFF, CARD_TRAIT, DOT_AMP, SHORT_BUFFS, Buff, CardType, Combatant, CommandCard, Effect, EffectType as E, Enemy, MysticCode,
-    NoblePhantasm, Servant, Skill, TargetType as T, append2_np, append5_uses, is_debuff,
+    CARD_BUFF, CARD_TRAIT, DOT_AMP, FIELD_EFFECTS, INSTANT, NEUTRAL, SHORT_BUFFS, Buff, CardType, Combatant, CommandCard, Effect, EffectType as E, Enemy, MysticCode,
+    NoblePhantasm, Servant, Skill, TargetType as T, append2_np, append5_uses, incoming_traits,
+    is_debuff,
 )
 
 HAND_SIZE = 5
@@ -58,7 +59,7 @@ class TurnResult:
 
 def _buff(e: Effect, turns: float, passive: bool = False) -> Buff:
     return Buff(e.effect_type, e.value, turns, e.times, e.card, passive, e.versus, e.versus_all, e.states, e.sub_effects,
-                e.on, e.once)
+                e.on, e.once, e.grants, e.while_field, e.while_has)
 
 
 class BattleEngine:
@@ -67,14 +68,22 @@ class BattleEngine:
 
     def reset(
         self, party: Sequence[Servant], waves: Sequence[Sequence[Enemy]], seed: int | None = None,
-        mystic_code: MysticCode | None = None,
+        mystic_code: MysticCode | None = None, field_traits: Sequence[str] = (),
     ) -> None:
-        """`party` is in formation order: the first 3 fight, the rest wait in reserve."""
+        """`party` is in formation order: the first 3 fight, the rest wait in reserve.
+
+        `field_traits`: what the battlefield is, by Atlas trait name ("fieldSunlight"); see quests.load_quest_field.
+        """
+        if isinstance(field_traits, str):
+            raise ValueError("field_traits must be a list of trait names, not one string")
         if not 1 <= len(party) <= PARTY_SIZE:
             raise ValueError(f"party must have 1 to {PARTY_SIZE} servants")
         if not waves or not all(waves):
             raise ValueError("every battle needs at least one wave, and every wave at least one enemy")
         self.rng = np.random.default_rng(seed)
+        self._base_field = frozenset(field_traits)
+        self.field_traits: set[str] = set(field_traits)  # as it is now, with what buffs add to it and take away
+        self._field_changes = False  # nobody has changed the field so far, so there is nothing to keep track of
         members = [self._battle_copy(s) for s in party]
         self._apply_passives(members)
         self._apply_ce_effects(members)
@@ -89,6 +98,8 @@ class BattleEngine:
         for wave in self.waves:
             self._apply_passives(wave)
         self.wave_idx = 0
+        self._tell_field()
+        self._sync_field()
         self.target_idx = 0
         self.turn = 1
         self.state = "ongoing"  # "ongoing" | "win" | "lose"
@@ -115,21 +126,47 @@ class BattleEngine:
     def _passive_targets(e: Effect, source: Combatant, members: Sequence[Combatant]) -> list[Combatant]:
         return [u for u in members if (e.target is T.ALL_ALLIES or (e.target is T.SELF) == (u is source)) and e.reaches(u)]
 
-    @classmethod
-    def _apply_passives(cls, members: Sequence[Combatant]) -> None:
+    def _apply_passives(self, members: Sequence[Combatant]) -> None:
         for source in members:
             for e in source.passives:
-                for unit in cls._passive_targets(e, source, members):
-                    unit.buffs.append(_buff(e, -1, passive=True))
+                if self._field_fits(e):
+                    for unit in self._passive_targets(e, source, members):
+                        unit.buffs.append(_buff(e, -1, passive=True))
 
-    @classmethod
-    def _apply_ce_effects(cls, members: Sequence[Servant]) -> None:
+    def _apply_ce_effects(self, members: Sequence[Servant]) -> None:
         """Like passives, except that effects with a turn limit are ordinary buffs that run out."""
         for source in members:
             for e in source.ce.effects if source.ce else ():
                 timed = e.turns > 0
-                for unit in cls._passive_targets(e, source, members):
-                    unit.buffs.append(_buff(e, cls._buff_turns(e) if timed else -1, passive=not timed))
+                if self._field_fits(e):
+                    for unit in self._passive_targets(e, source, members):
+                        unit.buffs.append(_buff(e, self._buff_turns(e) if timed else -1, passive=not timed))
+
+    # ---------- field ----------
+
+    def _field_fits(self, e: Effect) -> bool:
+        """Whether the field allows this effect; also notes that the field is about to change."""
+        if e.needs_field and self.field_traits.isdisjoint(e.needs_field):
+            return False
+        self._field_changes = self._field_changes or e.effect_type in FIELD_EFFECTS
+        return True
+
+    def _tell_field(self) -> None:
+        """Units carry their own copy, because buffs that depend on the field are counted unit by unit."""
+        now = frozenset(self.field_traits)
+        for unit in (*self.party, *self.reserve, *(e for wave in self.waves for e in wave)):
+            unit.field_traits = now
+
+    def _sync_field(self) -> None:
+        """Work out the field again after buffs came, went or changed places."""
+        if not self._field_changes:
+            return
+        changes = [b for u in (*self.party, *self.enemies) if u.alive for b in u.buffs if b.effect_type in FIELD_EFFECTS]
+        now = self._base_field.union(*(b.grants for b in changes if b.effect_type is E.FIELD_ADD)).difference(
+            *(b.grants for b in changes if b.effect_type is E.FIELD_REMOVE))
+        if now != self.field_traits:
+            self.field_traits = set(now)
+            self._tell_field()
 
     @staticmethod
     def _buff_turns(e: Effect, own_turn: bool = True) -> float:
@@ -190,7 +227,7 @@ class BattleEngine:
                 "name": u.name, "class_name": u.class_name, "attribute": u.attribute, "traits": sorted(u.traits),
                 "hp": u.hp, "max_hp": u.effective_max_hp, "atk": u.atk,
                 "buffs": [{"type": b.effect_type.value, "value": b.value, "turns": b.turns, "times": b.times,
-                           "card": b.card and b.card.value, "passive": b.passive, "versus": list(b.versus)} for b in u.buffs],
+                           "card": b.card and b.card.value, "passive": b.passive, "versus": list(b.versus or b.grants)} for b in u.buffs],
             }
 
         def ally(s: Servant) -> dict:
@@ -200,7 +237,7 @@ class BattleEngine:
         deck_left = Counter(f"{c.servant_idx}{c.card_type.value}" for c in self._deck)
         return {
             "turn": self.turn, "wave": self.wave_idx, "wave_count": len(self.waves), "state": self.state,
-            "target_idx": self.target_idx,
+            "target_idx": self.target_idx, "field_traits": sorted(self.field_traits),
             "party": [ally(s) for s in self.party],
             "reserve": [ally(s) for s in self.reserve],
             "enemies": [unit(e) | {
@@ -273,6 +310,7 @@ class BattleEngine:
             raise ValueError(f"cannot order change front {front_idx} with back {back_idx}")
         old, new = self.party[front_idx], self.reserve[back_idx]
         self.party[front_idx], self.reserve[back_idx] = new, old
+        self._sync_field()
         self._inherit_cards(front_idx)
         self._unlock_hand()
         self._retype_hand()
@@ -385,6 +423,7 @@ class BattleEngine:
             elif dying := self._triggers(e, E.TRIGGER_ON_DEATH):
                 e.buffs = []  # corpses are looked at again
                 self._fire(e, dying, log)
+        self._sync_field()
         self._retarget()
 
     def _process_breaks(self, log: list[str]) -> None:
@@ -600,7 +639,8 @@ class BattleEngine:
 
     @staticmethod
     def _special_buff(attacker: Combatant, target: Combatant) -> bool:
-        return any(b.versus and b.effect_type is E.POWER_UP and target.matches(b.versus, b.versus_all) for b in attacker.buffs)
+        return any(b.versus and b.effect_type is E.POWER_UP and target.matches(b.versus, b.versus_all)
+                   and attacker.active(b) for b in attacker.buffs)
 
     @staticmethod
     def _special_mult(target: Combatant, traits: tuple[str, ...], mult: float, per_state: float, limit: int) -> float:
@@ -643,6 +683,7 @@ class BattleEngine:
         self._fallen.append((servant, self._triggers(servant, E.TRIGGER_ON_DEATH)))
         servant.np, servant.buffs = 0.0, []
         servant.sync_np()
+        self._sync_field()
         return "defeated"
 
     @staticmethod
@@ -766,6 +807,7 @@ class BattleEngine:
         result.state = self.state
         if self.state == "ongoing":
             self._fill_front(result.log)
+            self._sync_field()
             self._deal_hand()
 
     def _tick_buffs(self, turn_of: Sequence[Combatant], log: list[str]) -> bool:
@@ -781,6 +823,7 @@ class BattleEngine:
                                                          or b.effect_type is E.TRIGGER_DELAYED and b.turns == 0.5):
                         due.append((unit, b))
                 unit.tick_buffs()
+        self._sync_field()
         for unit, b in due:
             if unit.alive:
                 self._fire(unit, [b], log)
@@ -922,6 +965,9 @@ class BattleEngine:
                     log.append(f"    {e.effect_type.value} needs {'at least' if held < e.min_stars else 'at most'} "
                                f"{e.min_stars if held < e.min_stars else e.max_stars} stars")
                     continue
+            if not self._field_fits(e):
+                log.append(f"    {e.effect_type.value} needs field {'/'.join(e.needs_field)}")
+                continue
             if e.effect_type is E.CARD_SHUFFLE:  # about the deck, not a unit
                 if allies is self.party and not self._enemy_phase:
                     self._shuffle_cards()
@@ -948,11 +994,14 @@ class BattleEngine:
                     unit.consume(E.BUFF_REMOVAL_RESIST)
                     log.append(f"    {e.effect_type.value} blocked by {unit.name}")
                     continue
-                if is_debuff(e):
-                    if unit.consume(E.DEBUFF_IMMUNE):
+                if e.effect_type not in INSTANT:
+                    immunity, resist, chance = (E.DEBUFF_IMMUNE, E.DEBUFF_RESIST, E.DEBUFF_CHANCE) if is_debuff(e) else (
+                        E.BUFF_BLOCK, E.BUFF_RESIST, E.BUFF_CHANCE)
+                    incoming = incoming_traits(e.effect_type, e.states)
+                    if unit.consume_immunity(immunity, incoming, actor):
                         log.append(f"    {e.effect_type.value} blocked by {unit.name}")
                         continue
-                    rate += (actor.total(E.DEBUFF_CHANCE) if actor else 0.0) - unit.total(E.DEBUFF_RESIST)
+                    rate += (actor.rate_for(chance, incoming, unit) if actor else 0.0) - unit.rate_for(resist, incoming, actor)
                 if self.rng.random() >= round(rate, 6):
                     log.append(f"    {e.effect_type.value} missed {unit.name}")
                     continue
@@ -976,6 +1025,9 @@ class BattleEngine:
                 elif e.effect_type is E.CHARGE_DOWN:
                     if isinstance(unit, Enemy):  # a negative value fills the gauge
                         unit.charge = min(max(unit.charge - int(e.value), 0), max(unit.charge_max, unit.charge))
+                elif e.stack_limit and e.stack_limit <= sum(
+                        (b.effect_type, b.grants) == (e.effect_type, e.grants) for b in unit.buffs):
+                    continue
                 elif e.effect_type not in (E.INSTANT_DEATH, E.FORCE_DEATH):
                     own_turn = actor is None or (allies is self.enemies) == self._enemy_phase
                     unit.buffs.append(_buff(e, self._buff_turns(e, own_turn)))
@@ -987,7 +1039,8 @@ class BattleEngine:
                     elif e.effect_type is E.NP_CHANGE and isinstance(unit, Servant):
                         unit.sync_np()
                 if self.enable_logging:
-                    versus = f"({'/'.join(e.versus or e.removes)})" if e.versus or e.removes else ""
+                    about = e.versus or e.removes or e.grants
+                    versus = f"({'/'.join(about)})" if about else ""
                     card = f"[{e.card.value}]" if e.card else ""
                     log.append(f"    {e.effect_type.value}{card}{versus} {e.value or ''} -> {unit.name}")
                 if e.effect_type in (E.INSTANT_DEATH, E.FORCE_DEATH):
@@ -995,6 +1048,7 @@ class BattleEngine:
                 # Enemies get their Guts in _clear_corpses
                 if not unit.alive and isinstance(unit, Servant) and self._servant_fall(unit) == "GUTS":
                     log.append(f"    GUTS {unit.hp} -> {unit.name}")
+            self._sync_field()
             self._fall_triggers(log)
         return stars
 
@@ -1003,7 +1057,7 @@ class BattleEngine:
         """The buffs a BUFF_CLEAR / DEBUFF_CLEAR effect takes from the unit; never passives."""
         debuffs = e.effect_type is E.DEBUFF_CLEAR
         found = [b for b in unit.buffs if not b.passive and is_debuff(b) == debuffs
-                 and (not e.removes or not b.traits.isdisjoint(e.removes))]
+                 and (not b.traits.isdisjoint(e.removes) if e.removes else NEUTRAL not in b.states)]
         return found[-e.times:] if e.times else found
 
     @staticmethod

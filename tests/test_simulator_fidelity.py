@@ -16,7 +16,7 @@ from simulator.models import (
     DEBUFFS, Buff, CardType, Effect, EffectType as E, Enemy, NoblePhantasm, Servant, Skill, TargetType as T, append2_np,
     append5_uses,
 )
-from simulator.quests import load_quest, parse_enemy
+from simulator.quests import load_quest, load_quest_field, parse_enemy
 from simulator.servant_pool import SERVANT_POOL, load_preset, load_servants, parse_effects, parse_servant
 
 B, A, Q, EX = CardType.BUSTER, CardType.ARTS, CardType.QUICK, CardType.EXTRA
@@ -751,7 +751,7 @@ def test_real_partial_removals_are_read(name, effect):
     assert effect in all_effects(name)
 
 
-def test_only_servant_mechanics_and_fields_are_left_unread():
+def test_only_servant_mechanics_are_left_unread():
     left, lost = [], {"lossHp", "hastenNpturn"}
     for data in atlas():
         skipped = []
@@ -759,8 +759,8 @@ def test_only_servant_mechanics_and_fields_are_left_unread():
         left += [data["name"]] * skipped.count("subState")
         assert lost.isdisjoint(skipped)
         assert not any(x.split()[-1] in ("downNpdamage", "downCriticaldamage", "downCriticalpoint", "upGainHp", "downGainHp") for x in skipped)
-    assert sorted(set(left)) == ["Aozaki Aoko", "Chloe von Einzbern", "Elisabeth Báthory (Halloween)", "Kingprotea", "Lady Avalon",
-                                 "Mysterious Alter Ego Λ"] and len(left) == 7
+    assert sorted(set(left)) == ["Aozaki Aoko", "Chloe von Einzbern", "Elisabeth Báthory (Halloween)", "Kingprotea", "Lady Avalon"
+                                 ] and len(left) == 6
 
 
 def test_zhuge_liang_preset_curse_matches_the_na_data():
@@ -1033,7 +1033,7 @@ def test_most_na_triggers_are_read():
         unread += [x for x in skipped if x.endswith(("Function", "MainOnly", "ExecuteSelf")) and ">" not in x]
         found += [e for e in (*(e for k in s.skills for e in k.effects), *s.noble_phantasm.pre_effects,
                               *s.noble_phantasm.effects, *s.passives) if e.sub_effects]
-    assert (len(found), len(unread)) == (139, 37)
+    assert (len(found), len(unread)) == (152, 24)
     assert all(e.effect_type.value.startswith("TRIGGER_") for e in found)
 
 
@@ -1314,7 +1314,7 @@ def test_crit_chance_resist_is_read_from_atlas():
     found = [(s.name, e.value, e.turns, e.target) for s in map(parse_servant, atlas())
              for e in [*s.passives, *(e for k in s.skills for e in k.effects), *s.noble_phantasm.effects]
              if e.effect_type is E.CRIT_CHANCE_RESIST]
-    assert len(found) == 17  # Ereshkigal's is only for allies "blessed by Kur"
+    assert len(found) == 18
     assert {("Zenobia", 0.3, 3, T.ALL_ALLIES), ("Morgan", 0.2, -1, T.SELF)} <= set(found)
 
 
@@ -1567,7 +1567,7 @@ def test_star_thresholds_of_van_gogh_miner(stars, tiers):
 
 def test_star_thresholds_of_calamity_jane():
     s = parse_servant(raw("Calamity Jane"))
-    assert [e.min_stars for e in s.skills[2].effects] == [10, 20, 30, 40, 50]
+    assert [e.min_stars for e in s.skills[2].effects] == [0, 10, 20, 30, 40, 50]
     for stars, np, evade in ((49, 0, True), (50, 20, True), (29, 0, False)):
         eng = engine([s, servant("b")])
         give_stars(eng, stars)
@@ -1604,6 +1604,370 @@ def test_star_conditions_are_only_read_from_servant_skills():
     assert e.min_stars == 10
 
 
+# ---------- resistance, immunity and success rates of one kind of state ----------
+
+def cast_on_enemy(effect, foe_buffs=(), own_buffs=(), foe=None, seed=0, **kw):
+    """The enemy after a servant used a skill with this effect on it."""
+    eng = engine([servant(skills=(skill(effect),), **kw)], [foe or enemy()], seed)
+    eng.party[0].buffs += own_buffs
+    eng.enemies[0].buffs += foe_buffs
+    eng.use_skill(0, 0)
+    return eng.enemies[0]
+
+
+CHARM_IT, BURN_IT = (Effect(kind, 1, 3, T.ONE_ENEMY) for kind in (E.CHARM, E.BURN))
+
+
+def test_immunity_to_one_state_only_stops_that_state():
+    immune = Buff(E.DEBUFF_IMMUNE, 0, 3, 1, versus=("buffCharm",))
+    e = cast_on_enemy(CHARM_IT, [replace(immune)])
+    assert not e.stunned and not e.has(E.DEBUFF_IMMUNE)  # its one use is spent
+    e = cast_on_enemy(BURN_IT, [replace(immune)])
+    assert e.has(E.BURN) and e.has(E.DEBUFF_IMMUNE)  # not touched by other debuffs
+
+
+@pytest.mark.parametrize("about, hits", [(("buffCharm",), CHARM_IT), (("buffMentalEffect",), CHARM_IT), (("buffBurn",), BURN_IT),
+                                         (("buffPoison", "buffBurn"), BURN_IT)])
+def test_resistance_and_success_rate_of_one_state(about, hits):
+    other = BURN_IT if hits is CHARM_IT else CHARM_IT
+    kind = hits.effect_type
+    assert not cast_on_enemy(hits, [Buff(E.DEBUFF_RESIST, 1.0, 3, versus=about)]).has(kind)
+    assert cast_on_enemy(other, [Buff(E.DEBUFF_RESIST, 1.0, 3, versus=about)]).has(other.effect_type)
+    weak = replace(hits, probability=0.0)
+    assert cast_on_enemy(weak, own_buffs=[Buff(E.DEBUFF_CHANCE, 1.0, 3, versus=about)]).has(kind)
+    assert not cast_on_enemy(replace(other, probability=0.0), own_buffs=[Buff(E.DEBUFF_CHANCE, 1.0, 3, versus=about)]).has(
+        other.effect_type)
+    # A negative resistance makes that state easier to land, and adds up with the general kind
+    assert cast_on_enemy(weak, [Buff(E.DEBUFF_RESIST, -1.0, 3, versus=about)]).has(kind)
+    assert not cast_on_enemy(hits, [Buff(E.DEBUFF_RESIST, 0.5, 3, versus=about), Buff(E.DEBUFF_RESIST, 0.5, 3)]).has(kind)
+
+
+def test_being_in_a_state_does_not_make_what_a_unit_casts_that_state():
+    """The caster's own traits matter to some resistances, its buffs do not."""
+    e = cast_on_enemy(BURN_IT, [Buff(E.DEBUFF_IMMUNE, 0, 3, versus=("buffCharm",))], [Buff(E.BUFF_RESIST, 0, 3, states=("buffCharm",))])
+    assert e.has(E.BURN)
+
+
+def test_erice_resists_debuffs_of_the_undead():
+    [resist] = [e for e in parse_servant(raw("Utsumi Erice")).passives if e.versus]
+    assert (resist.effect_type, resist.value, resist.versus) == (E.DEBUFF_RESIST, 0.2, ("undead",))
+    foe = enemy(passives=(replace(resist, value=1.0),))
+    assert not cast_on_enemy(BURN_IT, foe=foe, traits=frozenset({"undead"})).has(E.BURN)
+    assert cast_on_enemy(BURN_IT, foe=foe).has(E.BURN)
+    assert not cast_on_enemy(BURN_IT, own_buffs=[Buff(E.TRAIT_ADD, 0, 3, grants=("undead",))], foe=foe).has(E.BURN)
+
+
+def test_success_rate_can_leave_out_some_targets():
+    [bonus] = [e for e in parse_servant(raw("Oberon")).passives if e.versus == ("-classForeigner",)]
+    assert (bonus.effect_type, bonus.value, bonus.target) == (E.DEBUFF_CHANCE, 0.1, T.ALL_ALLIES)
+    weak, always = replace(BURN_IT, probability=0.0), Buff(E.DEBUFF_CHANCE, 1.0, -1, versus=bonus.versus)
+    assert cast_on_enemy(weak, own_buffs=[always]).has(E.BURN)
+    assert not cast_on_enemy(weak, own_buffs=[always], foe=enemy(class_name="foreigner")).has(E.BURN)
+
+
+def test_buff_block_and_buff_resist_stop_the_enemy_from_buffing_itself():
+    ups = skill(Effect(E.ATK_UP, 0.5, 3), Effect(E.DEF_UP, 0.5, 3), Effect(E.CHARGE_DOWN, -1))
+    for buffs, kept in (([], {E.ATK_UP, E.DEF_UP}), ([Buff(E.BUFF_BLOCK, 0, 3, 1)], {E.DEF_UP}), ([Buff(E.BUFF_BLOCK, 0, 3)], set()),
+                        ([Buff(E.BUFF_RESIST, 1.0, 3)], set()),
+                        ([Buff(E.BUFF_RESIST, 1.0, 3, versus=("buffIncreaseDamage",))], {E.DEF_UP})):
+        eng = engine(foes=[enemy(skills=(ups,), skill_chance=1.0, charge_max=5)])
+        eng.enemies[0].buffs = [replace(b) for b in buffs]
+        eng.execute_cards(pick(0, 1, 2))
+        assert {b.effect_type for b in eng.enemies[0].buffs} & {E.ATK_UP, E.DEF_UP} == kept
+        assert eng.enemies[0].charge == 2  # not a buff, so nothing blocks it
+        assert eng.enemies[0].has(E.BUFF_BLOCK) == (buffs == [Buff(E.BUFF_BLOCK, 0, 3)])
+
+
+def test_buff_success_rate_and_debuffs_are_separate():
+    chance = Buff(E.BUFF_CHANCE, 1.0, 3)
+    eng = engine([servant(skills=(skill(Effect(E.ATK_UP, 0.2, 3, probability=0.0)),))])
+    eng.party[0].buffs = [chance]
+    eng.use_skill(0, 0)
+    assert eng.party[0].has(E.ATK_UP)
+    assert not cast_on_enemy(replace(BURN_IT, probability=0.0), own_buffs=[replace(chance)]).has(E.BURN)
+    assert cast_on_enemy(BURN_IT, [Buff(E.BUFF_BLOCK, 0, 3), Buff(E.BUFF_RESIST, 5.0, 3)]).has(E.BURN)
+
+
+def test_buffs_that_are_neither_good_nor_bad_pass_general_immunity():
+    """Atlas gives them neither buffPositiveEffect nor buffNegativeEffect, for example Georgios' dragon trait."""
+    mark = Effect(E.TRAIT_ADD, 0, 3, T.ONE_ENEMY, states=("neutral",), grants=("dragon",))
+    guards = [Buff(E.BUFF_BLOCK, 0, 3), Buff(E.DEBUFF_IMMUNE, 0, 3), Buff(E.BUFF_RESIST, 9, 3)]
+    assert cast_on_enemy(mark, [replace(b) for b in guards]).matches(("dragon",))
+    assert not cast_on_enemy(replace(mark, states=()), [replace(b) for b in guards]).matches(("dragon",))
+    eng = engine([servant(skills=(skill(Effect(E.BUFF_CLEAR, 0, 0, T.ONE_ENEMY)),))])
+    eng.enemies[0].buffs = [Buff(E.TRAIT_ADD, 0, 3, states=("neutral",), grants=("dragon",)), Buff(E.ATK_UP, 1, 3)]
+    eng.use_skill(0, 0)
+    assert [b.effect_type for b in eng.enemies[0].buffs] == [E.TRAIT_ADD]
+
+
+def test_specific_guards_are_read_from_atlas():
+    def guards(name, *kinds):
+        s = parse_servant(raw(name))
+        return [(e.effect_type, e.value, e.versus) for e in [*(e for k in s.skills for e in k.effects), *s.passives, *s.noble_phantasm.effects]
+                if e.effect_type in kinds and (e.versus or e.effect_type.value.startswith("BUFF"))]
+    assert guards("Arash", E.DEBUFF_RESIST) == [(E.DEBUFF_RESIST, 1.6, ("buffPoison",))]
+    assert guards("Roland", E.DEBUFF_RESIST) == [(E.DEBUFF_RESIST, -0.5, ("buffCharm",))]
+    assert guards("Himiko", E.DEBUFF_IMMUNE) == [(E.DEBUFF_IMMUNE, 0, ("buffPoison", "buffCurse"))]
+    assert guards("Marie Antoinette", E.DEBUFF_CHANCE) == [(E.DEBUFF_CHANCE, 0.3, ("buffMentalEffect",))]
+    assert guards("Cleopatra", E.BUFF_CHANCE, E.BUFF_BLOCK) == [(E.BUFF_CHANCE, 0.4, ()), (E.BUFF_BLOCK, 0, ())]
+    assert guards("Tezcatlipoca", E.BUFF_BLOCK) == [(E.BUFF_BLOCK, 0, ("buffInvincible",))]
+    assert guards("Scáthach", E.BUFF_RESIST) == [(E.BUFF_RESIST, -0.2, ())]
+    # His chance grows from 0 with the HP he has lost, which is not modelled
+    skipped = []
+    parse_servant(raw("Gaius Julius Caesar"), skipped)
+    assert "addStateShort upGrantstate" in skipped
+
+
+def test_told_apart_states_of_real_servants():
+    """Fear, confusion and being turned into a pig are told apart by servants that are immune to them."""
+    abigail, circe = parse_servant(raw("Abigail Williams")), parse_servant(raw("Circe"))
+    [fear] = [e for e in abigail.skills[1].effects if e.effect_type is E.TRIGGER_TURN_END]
+    [pig] = [e for e in circe.noble_phantasm.effects if e.effect_type is E.STUN]
+    for effect, immune, other in ((fear, "Sizuki Soujyuro", "Odysseus"), (pig, "Odysseus", "Sizuki Soujyuro")):
+        for name, lands in ((immune, False), (other, True)):
+            guards = tuple(e for e in parse_servant(raw(name)).passives if e.effect_type is E.DEBUFF_IMMUNE)
+            assert cast_on_enemy(replace(effect, target=T.ONE_ENEMY, probability=5.0), foe=enemy(passives=guards)).has(effect.effect_type) == lands
+
+
+# ---------- field ----------
+
+def field_engine(party, *field, foes=None, waves=None, seed=0):
+    eng = BattleEngine()
+    eng.reset(party, waves or [foes or [enemy()]], seed, field_traits=field)
+    return eng
+
+
+def test_field_is_empty_unless_given():
+    eng = engine()
+    assert eng.field_traits == set() and eng.get_state_snapshot()["field_traits"] == []
+    eng = field_engine([servant()], "fieldSunlight", "fieldCity")
+    assert eng.field_traits == {"fieldSunlight", "fieldCity"}
+    assert eng.get_state_snapshot()["field_traits"] == ["fieldCity", "fieldSunlight"]
+    with pytest.raises(ValueError):
+        BattleEngine().reset([servant()], [[enemy()]], field_traits="fieldCity")
+    eng.reset([servant()], [[enemy()]])  # nothing is left from the battle before
+    assert eng.field_traits == set() == eng.party[0].field_traits
+
+
+def test_effects_that_need_a_field_when_used():
+    nero = parse_servant(raw("Nero Claudius"))
+    [arts] = [e for e in nero.skills[0].effects if e.effect_type is E.ARTS_UP]
+    assert arts.needs_field == ("fieldShore", "fieldCity")
+    for field, works in (((), False), (("fieldSunlight",), False), (("fieldShore",), True), (("fieldCity",), True)):
+        eng = field_engine([nero], *field)
+        log = eng.use_skill(0, 0)
+        assert eng.party[0].has(E.ARTS_UP) == works
+        assert ("    ARTS_UP needs field fieldShore/fieldCity" in log) != works
+        assert eng.party[0].has(E.DEBUFF_RESIST)  # the rest of the skill works anyway
+
+
+def test_gawain_makes_his_own_sunlight():
+    eng = field_engine([parse_servant(raw("Gawain"))])
+    eng.use_skill(0, 0)
+    assert not eng.party[0].has(E.FIELD_ADD) and eng.field_traits == set()
+    before = eng.party[0].total(E.BUSTER_UP)
+    eng.party[0].cooldowns[0] = 0
+    eng.use_skill(0, 1)
+    assert eng.field_traits == {"fieldSunlight"}
+    eng.use_skill(0, 0)
+    assert eng.party[0].total(E.BUSTER_UP) == pytest.approx(2 * before + 0.3)
+    eng.execute_cards(pick(0, 1, 2))
+    assert eng.field_traits == set()  # one turn
+
+
+def test_buffs_that_count_only_while_the_field_is_right():
+    earth = parse_servant(raw("Archetype: EARTH"))
+    eng = field_engine([earth, servant("b")])
+    a, castle = eng.party[0], ("milleniumCastle",)
+    assert not a.has(E.BUSTER_UP) and a.total(E.BUSTER_UP) == 0
+    a.np = 100
+    eng.execute_cards([CardChoice("np", 0), *pick(0, 1)])
+    assert eng.field_traits == set(castle) and a.total(E.BUSTER_UP) == pytest.approx(0.3)
+    before = eng.party[1].np
+    eng.use_skill(0, 2)  # 30% NP for the others inside the castle
+    assert eng.party[1].np >= before + 30
+    eng.execute_cards(pick(0, 1, 2))
+    eng.execute_cards(pick(0, 1, 2))
+    assert eng.field_traits == set() and a.total(E.BUSTER_UP) == 0
+
+
+def test_nemo_has_a_trait_of_his_own_at_sea():
+    nemo = parse_servant(raw("Nemo"))
+    for field, cut in (((), 0), (("fieldShore",), 500), (("fieldImaginarySpace",), 500), (("fieldShore", "fieldImaginarySpace"), 500)):
+        n = field_engine([nemo], *field).party[0]
+        assert n.total(E.DAMAGE_CUT) == cut and n.matches(("fieldShoreOrImaginarySpace",)) == bool(cut)
+
+
+def test_field_changes_end_with_the_unit_that_made_them():
+    sun = skill(Effect(E.FIELD_ADD, 0, 5, grants=("fieldSunlight",)))
+    out = skill(Effect(E.FORCE_DEATH))
+    eng = field_engine([servant("a", skills=(sun, out)), servant("b", skills=(sun,)), servant("c"), servant("d")])
+    eng.use_skill(0, 0)
+    eng.use_skill(1, 0)
+    eng.use_skill(0, 1)
+    assert eng.field_traits == {"fieldSunlight"}  # the other one still holds it
+    eng.party[1].hp = 1
+    eng.party[1].buffs.append(Buff(E.CURSE, 100, 3))
+    eng.execute_cards(pick(0, 1, 2))
+    assert not eng.party[1].alive or eng.party[1].name == "d"
+    assert eng.field_traits == set()
+
+
+def test_field_follows_order_change_and_waves():
+    from simulator.mystic_codes import MYSTIC_CODES
+    sun = Buff(E.FIELD_ADD, 0, 5, grants=("fieldSunlight",))
+    eng = BattleEngine()
+    eng.reset([servant("a", skills=(skill(Effect(E.FIELD_ADD, 0, 5, grants=sun.grants)),)), servant("b"), servant("c"),
+               servant("d", passives=(Effect(E.ATK_UP, 0.5, -1, while_field=sun.grants),))],
+              [[enemy(max_hp=1)], [enemy()]], 0, MYSTIC_CODES["combat_uniform"])
+    eng.use_skill(0, 0)
+    assert eng.reserve[0].atk_mod == 0.5
+    eng.execute_cards(pick(0, 1, 2))
+    assert eng.wave_idx == 1 and eng.field_traits == {"fieldSunlight"} == eng.enemies[0].field_traits
+    eng.order_change(0, 0)
+    assert eng.field_traits == set() and eng.party[0].atk_mod == 0
+
+
+def test_field_traits_can_be_taken_away():
+    tez = parse_servant(raw("Tezcatlipoca"))
+    [cut] = [e for e in tez.skills[2].effects if e.effect_type is E.FIELD_REMOVE]
+    assert cut.grants == ("fieldSunlight",)
+    eng = field_engine([tez], "fieldSunlight", "fieldCity")
+    eng.use_skill(0, 2)
+    assert eng.field_traits == {"fieldCity"}
+    for _ in range(3):
+        eng.execute_cards(pick(0, 1, 2))
+    assert eng.field_traits == {"fieldSunlight", "fieldCity"}
+
+
+def test_field_of_a_quest():
+    path = DATA / "quest_shinjuku_moriarty.json"
+    assert load_quest_field(path) == ("fieldCity",)
+    eng = BattleEngine()
+    eng.reset([servant()], load_quest(path), 0, field_traits=load_quest_field(path))
+    assert eng.field_traits == {"fieldCity"}
+
+
+def test_copied_battles_keep_their_own_field():
+    from copy import deepcopy
+    eng = field_engine([parse_servant(raw("Gawain"))])
+    other = deepcopy(eng)
+    other.use_skill(0, 1)
+    assert (eng.field_traits, other.field_traits) == (set(), {"fieldSunlight"})
+    assert eng.party[0].field_traits == set() and other.party[0].field_traits == {"fieldSunlight"}
+
+
+# ---------- traits added and removed in battle ----------
+
+def test_granted_traits_count_everywhere_and_run_out():
+    e = enemy()
+    e.buffs = [Buff(E.TRAIT_ADD, 0, 1, grants=("dragon",))]
+    slayer = servant()
+    slayer.buffs = [Buff(E.POWER_UP, 0.5, 3, versus=("dragon",))]
+    assert e.matches(("dragon",)) and slayer.total(E.POWER_UP, foe=e) == 0.5
+    e.tick_buffs()
+    e.tick_buffs()
+    assert not e.matches(("dragon",)) and slayer.total(E.POWER_UP, foe=e) == 0
+
+
+def test_removed_traits():
+    e = enemy(traits=frozenset({"dragon", "divine"}))
+    e.buffs = [Buff(E.TRAIT_REMOVE, 0, 3, grants=("dragon",))]
+    assert not e.matches(("dragon",)) and e.matches(("divine",))
+    e.buffs.append(Buff(E.TRAIT_ADD, 0, 3, grants=("dragon",)))  # the later one wins
+    assert e.matches(("dragon",)) and e.traits == {"dragon", "divine"}
+
+
+@pytest.mark.parametrize("name", ["Siegfried", "Sigurd"])
+def test_georgios_makes_a_dragon_for_the_dragon_slayers(name):
+    george, slayer = parse_servant(raw("Georgios")), parse_servant(raw(name))
+    [grant] = [e for e in george.noble_phantasm.pre_effects if e.effect_type is E.TRAIT_ADD]
+    assert (grant.grants, grant.turns, grant.target) == (("dragon",), 3, T.ONE_ENEMY)
+    assert slayer.noble_phantasm.special_traits == ("dragon",)
+    damage = {}
+    for first in (True, False):
+        eng = engine([george, slayer], seed=3)
+        for s in eng.party:
+            s.np = 100
+        nps = [CardChoice("np", 0), CardChoice("np", 1)]
+        result = eng.execute_cards([*(nps if first else nps[::-1]), CardChoice("card", 0)])
+        hit = next(a for a in result.attacks if a.actor_idx == 1 and a.is_np)
+        assert hit.special == first
+        damage[first] = hit.damage
+        assert eng.enemies[0].matches(("dragon",))
+    # Defence and attack buffs of the two NPs aside, the special attack is far above the damage roll's +-10%
+    assert damage[True] > 1.2 * damage[False]
+
+
+def test_dragon_trait_gives_exactly_the_special_attack_multiplier():
+    slayer = parse_servant(raw("Sigurd"))
+    plain = np_hit(slayer, seed=1)
+    special = np_hit(slayer, [Buff(E.TRAIT_ADD, 0, 3, grants=("dragon",))], seed=1)
+    assert special.special and not plain.special
+    [flat] = [e.value for e in slayer.passives if e.effect_type is E.DAMAGE_PLUS]  # divinity, added after the multiplier
+    assert (special.damage - flat) / (plain.damage - flat) == pytest.approx(slayer.noble_phantasm.special_mult, rel=1e-4)
+
+
+def test_siegfried_power_up_sees_a_granted_dragon():
+    eng = engine([parse_servant(raw("Siegfried"))])
+    eng.use_skill(0, 2)
+    s, foe = eng.party[0], eng.enemies[0]
+    assert s.total(E.POWER_UP, foe=foe) == 0
+    foe.buffs.append(Buff(E.TRAIT_ADD, 0, 3, grants=("dragon",)))
+    assert s.total(E.POWER_UP, foe=foe) > 0
+
+
+def test_quirinus_turns_both_sides_into_romans():
+    q = parse_servant(raw("Romulus=Quirinus"))
+    eng = engine([q, servant("b")])
+    assert q.noble_phantasm.special_traits == ("roman",)
+    eng.use_skill(0, 0)
+    assert eng.enemies[0].matches(("roman",)) and not eng.party[1].matches(("roman",))
+    eng.party[0].np = 100
+    result = eng.execute_cards([CardChoice("np", 0), *pick(0, 1)])
+    assert result.attacks[0].special and eng.party[1].matches(("roman",))
+
+
+def test_feihu_trades_chaos_for_law_for_the_same_time():
+    eng = engine([parse_servant(raw("Huang Feihu"))])
+    s = eng.party[0]
+    chaotic = s.matches(("alignmentChaotic",))
+    eng.use_skill(0, 0)
+    assert s.matches(("alignmentLawful",)) and not s.matches(("alignmentChaotic",))
+    for _ in range(3):
+        eng.execute_cards(pick(0, 1, 2))
+    assert s.matches(("alignmentChaotic",)) == chaotic
+
+
+def test_effects_for_units_with_a_granted_trait():
+    eng = engine([parse_servant(raw("Ereshkigal")), servant("b")])
+    np_ = eng.party[0].noble_phantasm
+    assert [e.effect_type for e in np_.effects if e.needs == ("blessedByKur",)] == [E.ATK_UP, E.CRIT_CHANCE_RESIST, E.DEATH_IMMUNE]
+    for blessed in (False, True):
+        if blessed:
+            eng.use_skill(0, 2)
+        eng.party[0].np = 100
+        eng.execute_cards([CardChoice("np", 0), *pick(0, 1)])
+        assert eng.party[1].has(E.DEATH_IMMUNE) == blessed
+
+
+def test_tell_hits_harder_against_marked_and_evading_enemies():
+    tell = parse_servant(raw("William Tell"))
+    assert (tell.noble_phantasm.special_mult, tell.noble_phantasm.special_traits) == (2.0, ("buffEvade", "marking"))
+    eng = engine([tell], [enemy(), enemy()])
+    eng.enemies[0].buffs = [Buff(E.EVADE, 0, 3)]
+    eng.use_skill(0, 1)
+    assert [e.matches(("marking",)) for e in eng.enemies] == [True, False]
+
+
+def test_magic_bullets_have_a_limit():
+    eng = engine([parse_servant(next(d for d in atlas() if d["name"] == "Aozaki Aoko" and d["collectionNo"] == 0))])
+    for _ in range(6):
+        eng.party[0].cooldowns[0] = 0
+        eng.use_skill(0, 0)
+    assert sum(b.grants == ("magicBullet",) for b in eng.party[0].buffs) == 20
+
+
 # ---------- coverage and replay ----------
 
 def test_functions_that_do_nothing_are_not_gaps():
@@ -1617,7 +1981,28 @@ def test_audit_accounts_for_every_skipped_effect(capsys):
     from simulator import audit
     audit.main(str(DATA / "atlas_servants_na.json"))  # raises if its categories do not add up to what the parser skips
     servants, read, skipped = (int(n) for n in re.findall(r"\d+", capsys.readouterr().out)[:3])
-    assert servants == 423 and read >= 5359 and skipped <= 455
+    assert servants == 423 and read >= 5588 and skipped <= 223
+
+
+def test_resistances_fields_and_traits_survive_random_battles_and_replays(tmp_path):
+    from simulator.benchmark import play_random
+    from simulator.replay import RecordingEngine, write_html
+    names = ("Gawain", "Nemo", "Archetype: EARTH", "Zhang Jue", "Tezcatlipoca", "Aozaki Aoko", "Romulus=Quirinus", "Cleopatra",
+             "Oberon", "Huang Feihu", "Kama", "Georgios")
+    everyone = [parse_servant(raw(n), np_level=2) for n in names]
+    for seed in range(8):
+        party = [everyone[i] for i in np.random.default_rng(seed).permutation(len(everyone))[:6]]
+        foe = enemy(max_hp=300000, atk=4000, passives=(Effect(E.DEBUFF_RESIST, 0.3, -1, versus=("buffCharm",)),),
+                    skills=(skill(Effect(E.BUFF_BLOCK, 0, 3, T.ALL_ENEMIES, times=1), Effect(E.ATK_UP, 0.1, 3)),))
+        setup = dict(party=party, waves=[[foe] * 2] * 2, seed=seed, field_traits=("fieldShore",) if seed % 2 else ())
+        eng, quiet = RecordingEngine(), BattleEngine(enable_logging=False)
+        for e in (eng, quiet):
+            e.reset(**setup)
+            play_random(e, seed)
+        assert eng.get_state_snapshot() == quiet.get_state_snapshot()
+        assert all(f["field"] == sorted(set(f["field"])) for f in eng.frames)
+        assert json.dumps(eng.get_state_snapshot())
+    write_html(eng.frames, tmp_path / "r.html")
 
 
 def test_new_mechanics_survive_random_battles_and_replays(tmp_path):

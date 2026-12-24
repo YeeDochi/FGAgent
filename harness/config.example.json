@@ -1,8 +1,11 @@
 {
-  "_comment": "Copy to harness_config.json. party: front line (3) then back line (3), in formation order. waves: enemies from left to right on the screen.",
+  "_comment": "Copy to harness_config.json. party: front line (3) then back line (3), in formation order. waves: enemies from left to right on the screen. append2 / append5: append skill levels, 0 = locked. ces: craft essence keys such as kaleidoscope_mlb, black_grail or fragment_of_2030 (simulator/craft_essences.py), \"\" = none.",
   "server": "Kr",
   "party": ["artoria", "zhuge_liang", "cu_chulainn", "altria_caster", "heracles", "mash"],
   "np_levels": [1, 1, 1, 1, 1, 1],
+  "append2": [0, 0, 0, 0, 0, 0],
+  "append5": [0, 0, 0, 0, 0, 0],
+  "ces": ["", "", "", "", "", ""],
   "mystic_code": "combat_uniform",
   "waves": [
     [
@@ -16,7 +19,7 @@
       }
     ]
   ],
-  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 2.0 },
+  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 2.0, "lookahead": false },
   "read_cards_first": true,
   "visual_gauges": true,
   "adb_path": "",

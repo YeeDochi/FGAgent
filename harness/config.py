@@ -41,6 +41,7 @@ class BridgeConfig:
     enabled: bool = True
     url: str = "http://127.0.0.1:8765"
     timeout_s: float = 2.0
+    lookahead: bool = False  # ask for turns planned by simulator lookahead; False leaves it to the server
 
     def __post_init__(self) -> None:
         parsed = urlparse(self.url)
@@ -48,6 +49,7 @@ class BridgeConfig:
             raise ConfigError(f"bridge.url is not an http(s) URL: {self.url}")
         if not self.timeout_s > 0:
             raise ConfigError("bridge.timeout_s must be positive")
+        _flag("bridge.lookahead", self.lookahead)
         self.url = self.url.rstrip("/")
 
 
@@ -160,6 +162,10 @@ class Config:
     server: str = "Kr"
     mystic_code: str = "combat_uniform"
     np_levels: list[int] = field(default_factory=lambda: [1] * 6)
+    # One entry per party member, or empty if there is nothing to say
+    append2: list[int] = field(default_factory=list)  # append skill levels, 0 (locked) to 10
+    append5: list[int] = field(default_factory=list)
+    ces: list[str] = field(default_factory=list)  # keys of simulator.CRAFT_ESSENCES, "" = none or not listed there
     treat_support_like_own: bool = False
     read_cards_first: bool = True
     visual_gauges: bool = True  # read enemy break and charge gauges from the screen
@@ -183,6 +189,17 @@ class Config:
             raise ConfigError(f"server must be one of {', '.join(SERVERS)}")
         if len(self.np_levels) < len(self.party):
             raise ConfigError("np_levels needs one entry per party member")
+        for name in ("append2", "append5", "ces"):
+            values = getattr(self, name)
+            if not isinstance(values, list) or values and len(values) < len(self.party):
+                raise ConfigError(f"{name} needs one entry per party member")
+        for name in ("append2", "append5"):
+            for level in getattr(self, name):
+                _count(name, level)
+                if level > 10:
+                    raise ConfigError(f"{name} levels go from 0 (locked) to 10: {level}")
+        if not all(isinstance(ce, str) for ce in self.ces):
+            raise ConfigError('ces must list craft essence keys, "" for none')
         if not self.waves or any(not 1 <= len(w) <= 3 for w in self.waves):
             raise ConfigError("waves must list 1 to 3 enemies per wave")
         for name, regions in self.ocr.items():

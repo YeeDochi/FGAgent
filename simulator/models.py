@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # craft_essences imports this module
@@ -105,6 +106,15 @@ class EffectType(str, Enum):
     TRIGGER_ON_DEATH = "TRIGGER_ON_DEATH"
     TRIGGER_TURN_END = "TRIGGER_TURN_END"  # end of the holder's own turn
     TRIGGER_DELAYED = "TRIGGER_DELAYED"  # once, when its turns run out
+    # What DEBUFF_IMMUNE, DEBUFF_RESIST and DEBUFF_CHANCE are for debuffs, for every other buff put on a unit
+    BUFF_BLOCK = "BUFF_BLOCK"
+    BUFF_RESIST = "BUFF_RESIST"
+    BUFF_CHANCE = "BUFF_CHANCE"
+    # `grants` lists the traits. For the field they work while the unit that carries the buff stands on it.
+    TRAIT_ADD = "TRAIT_ADD"
+    TRAIT_REMOVE = "TRAIT_REMOVE"
+    FIELD_ADD = "FIELD_ADD"
+    FIELD_REMOVE = "FIELD_REMOVE"
 
 
 class TargetType(str, Enum):
@@ -136,7 +146,17 @@ DEBUFFS = frozenset({
     EffectType.BURN, EffectType.POISON, EffectType.CURSE, EffectType.CHARM,
     EffectType.BURN_AMP, EffectType.POISON_AMP, EffectType.CURSE_AMP,
     EffectType.NP_DMG_DOWN, EffectType.CRIT_DMG_DOWN, EffectType.STAR_DROP_DOWN, EffectType.HEAL_DOWN,
+    EffectType.BUFF_BLOCK,
 })
+
+# Done at once, so nothing that blocks or resists buffs matters to them
+INSTANT = frozenset({
+    EffectType.NP_CHARGE, EffectType.NP_LOSS, EffectType.HEAL, EffectType.HP_LOSS, EffectType.HP_LOSS_LETHAL,
+    EffectType.STAR_GAIN, EffectType.STAR_LOSS, EffectType.COOLDOWN_DOWN, EffectType.CHARGE_DOWN, EffectType.DEBUFF_CLEAR,
+    EffectType.BUFF_CLEAR, EffectType.INSTANT_DEATH, EffectType.FORCE_DEATH, EffectType.ORDER_CHANGE,
+    EffectType.CARD_SHUFFLE,
+})
+FIELD_EFFECTS = frozenset({EffectType.FIELD_ADD, EffectType.FIELD_REMOVE})
 
 # Damage every turn -> the effect that raises it
 DOT_AMP = {
@@ -146,7 +166,8 @@ DOT_AMP = {
 
 # Atlas trait names of buffs. A unit has them for as long as it carries the buff, and partial removal picks buffs by
 # them. BUFF_TRAITS come with the effect type itself; a buff lists any others in `states`.
-DEBUFF_STATE = "buffNegativeEffect"
+DEBUFF_STATE, BUFF_STATE = "buffNegativeEffect", "buffPositiveEffect"
+NEUTRAL = "neutral"  # our own mark in `states`: neither of the two, so general immunity and removal pass over the buff
 BUFF_TRAITS = {EffectType[kind]: frozenset(names.split()) for kind, names in {
     "ATK_UP": "buffIncreaseDamage buffAtkUp", "NP_DMG_UP": "buffIncreaseDamage buffNpDamageUp",
     "CRIT_DMG_UP": "buffIncreaseDamage buffCritDamageUp", "POWER_UP": "buffIncreaseDamage buffPowerModStrUp",
@@ -169,14 +190,18 @@ BUFF_TRAITS = {EffectType[kind]: frozenset(names.split()) for kind, names in {
     "BURN_AMP": "burnEffectivenessUp", "POISON_AMP": "buffIncreasePoisonEffectiveness", "CURSE_AMP": "buffCurseEffectUp",
     "STUN": "buffImmobilize buffStun", "CHARM": "buffImmobilize buffCharm buffMentalEffect",
     "SKILL_SEAL": "skillSeal", "NP_SEAL": "buffNpSeal",
+    "BUFF_BLOCK": "buffNullifyBuff", "BUFF_CHANCE": "buffBuffSuccessRateUp", "FIELD_ADD": "buffChangeField",
 }.items()}
 _OTHER_STUNS = frozenset({"buffBound", "buffSleep", "buffPetrify"})  # stop actions like STUN without being a "buffStun"
 DEBUFF_TRAITS = frozenset().union(*(BUFF_TRAITS.get(t, ()) for t in DEBUFFS), _OTHER_STUNS, {
-    "buffMentalEffect", "buffMaxHpDown", "buffDeathResistDown"})
+    "buffMentalEffect", "buffMaxHpDown", "buffDeathResistDown",
+    # Kinds of charm and stun, and the two that are triggers: "fear" and "confusion"
+    "buffCharmFemale", "buffPigify", "3077", "buffTerrorStunChanceAfterTurn", "buffConfusion"})
 POSITIVE_TRAITS = frozenset().union(*BUFF_TRAITS.values()) - DEBUFF_TRAITS
 # The ones special attacks and other trait conditions can ask for
 TRACKED_STATES = frozenset({
-    DEBUFF_STATE, "buffBound", "buffBurn", "buffPoison", "buffCurse", "buffCharm", "skillSeal", "buffDefUp"})
+    DEBUFF_STATE, "buffBound", "buffBurn", "buffPoison", "buffCurse", "buffCharm", "skillSeal", "buffDefUp",
+    "buffEvade"})
 
 
 def type_traits(effect_type: EffectType, states: Collection[str]) -> frozenset[str]:
@@ -188,6 +213,15 @@ def type_traits(effect_type: EffectType, states: Collection[str]) -> frozenset[s
     return BUFF_TRAITS.get(effect_type, frozenset())
 
 
+@lru_cache(maxsize=None)
+def incoming_traits(effect_type: EffectType, states: tuple[str, ...]) -> frozenset[str]:
+    """Everything immunity, resistance and success rates can ask about a buff that is about to be applied."""
+    found = type_traits(effect_type, states).union(states)
+    if effect_type in DEBUFFS or DEBUFF_STATE in states:
+        return found | {DEBUFF_STATE}
+    return found if NEUTRAL in states else found | {BUFF_STATE}
+
+
 # Atlas "addStateShort" buffs: they end half a turn earlier, i.e. with the caster's own turn.
 SHORT_BUFFS = frozenset({
     EffectType.ATK_UP, EffectType.BUSTER_UP, EffectType.ARTS_UP, EffectType.QUICK_UP, EffectType.NP_DMG_UP,
@@ -195,6 +229,7 @@ SHORT_BUFFS = frozenset({
     EffectType.EXTRA_UP, EffectType.STAR_WEIGHT_UP, EffectType.DAMAGE_PLUS, EffectType.NP_REGEN, EffectType.IGNORE_DEF,
     EffectType.IGNORE_INVULN, EffectType.CRIT_CHANCE_UP, EffectType.HP_REGEN, EffectType.STAR_REGEN,
     EffectType.OVERCHARGE_UP, EffectType.CARD_RES_DOWN, EffectType.CARD_CHANGE, EffectType.NP_CHANGE,
+    EffectType.BUFF_CHANCE,
 })
 
 
@@ -209,7 +244,9 @@ class Effect:
     times: int | None = None
     # Counts for one card type only (critical strength, star weight, card resistance). CARD_CHANGE: the new type.
     card: CardType | None = None
-    versus: tuple[str, ...] = ()  # counts only against an opponent with one of these traits
+    # Counts only against an opponent with one of these traits. *_RESIST, *_CHANCE, DEBUFF_IMMUNE and BUFF_BLOCK: only
+    # for buffs with one of these traits, or whose other side has it; "-x" = does not have x.
+    versus: tuple[str, ...] = ()
     versus_all: bool = False  # ... with all of them
     needs: tuple[str, ...] = ()  # only reaches targets with one of these traits
     forbids: tuple[str, ...] = ()  # ... and with none of these
@@ -221,6 +258,11 @@ class Effect:
     once: bool = False  # trigger or sub-effect: once per attack, however many enemies it hits
     min_stars: int = 0  # skills: only works while the party holds this many critical stars ...
     max_stars: int | None = None  # ... and no more than this many
+    grants: tuple[str, ...] = ()  # TRAIT_* and FIELD_*
+    needs_field: tuple[str, ...] = ()  # only works if the field has one of these traits when it is used
+    while_field: tuple[str, ...] = ()  # buff that only counts while the field has one of these traits
+    while_has: tuple[str, ...] = ()  # ... while the unit that carries it has one of these
+    stack_limit: int = 0  # not added to a unit that carries this many of the same already; 0 = no limit
 
     def reaches(self, unit: Combatant) -> bool:
         return (not self.needs or unit.matches(self.needs)) and not (self.forbids and unit.matches(self.forbids))
@@ -240,6 +282,9 @@ class Buff:
     sub_effects: tuple[Effect, ...] = ()
     on: tuple[str, ...] = ()
     once: bool = False
+    grants: tuple[str, ...] = ()
+    while_field: tuple[str, ...] = ()
+    while_has: tuple[str, ...] = ()
 
     @property
     def traits(self) -> frozenset[str]:
@@ -310,6 +355,7 @@ class Combatant:
     passives: tuple[Effect, ...] = ()
     hp: int = 0  # set by BattleEngine.reset
     buffs: list[Buff] = field(default_factory=list)
+    field_traits: frozenset[str] = frozenset()  # of the battlefield, kept up to date by BattleEngine
 
     @property
     def alive(self) -> bool:
@@ -352,19 +398,35 @@ class Combatant:
         rate = max(1 + self.total(EffectType.HEAL_UP) - self.total(EffectType.HEAL_DOWN), 0)
         self.hp = min(self.hp + int(round(amount * rate, 6)), self.effective_max_hp)
 
-    def matches(self, required: tuple[str, ...], need_all: bool = False) -> bool:
-        """Trait check. Class, attribute and buff states count too ("classSaber", "attributeSky", "buffPoison")."""
+    def identity(self) -> set[str]:
+        """Class, attribute and traits, with the changes that buffs make to them right now."""
         own = {"class" + self.class_name[0].upper() + self.class_name[1:], *self.traits}
         if self.attribute:
             own.add("attribute" + self.attribute.capitalize())
+        for b in self.buffs:
+            if b.grants and (not b.while_field or not self.field_traits.isdisjoint(b.while_field)):
+                if b.effect_type is EffectType.TRAIT_ADD:
+                    own.update(b.grants)
+                elif b.effect_type is EffectType.TRAIT_REMOVE:
+                    own.difference_update(b.grants)
+        return own
+
+    def matches(self, required: tuple[str, ...], need_all: bool = False) -> bool:
+        """Trait check. Class, attribute and buff states count too ("classSaber", "attributeSky", "buffPoison")."""
+        own = self.identity()
         if self.buffs and not TRACKED_STATES.isdisjoint(required):
             own |= self.states
         return own.issuperset(required) if need_all else not own.isdisjoint(required)
 
+    def active(self, b: Buff) -> bool:
+        """Whether a buff of this unit counts here and now."""
+        return (not b.while_field or not self.field_traits.isdisjoint(b.while_field)) and (
+            not b.while_has or self.matches(b.while_has))
+
     def has(self, effect_type: EffectType) -> bool:
         # Plain loops here and in total(): these two are the hottest calls of the simulator.
         for b in self.buffs:
-            if b.effect_type is effect_type:
+            if b.effect_type is effect_type and self.active(b):
                 return True
         return False
 
@@ -373,9 +435,31 @@ class Combatant:
         value = 0
         for b in self.buffs:
             if b.effect_type is effect_type and (b.card is None or b.card is card) and (
-                    not b.versus or foe is not None and foe.matches(b.versus, b.versus_all)):
+                    not b.versus or foe is not None and foe.matches(b.versus, b.versus_all)) and self.active(b):
                 value += b.value
         return value
+
+    @staticmethod
+    def _concerns(b: Buff, incoming: frozenset[str], other: Combatant | None) -> bool:
+        """Whether an immunity, resistance or success rate is about a buff with the traits `incoming`."""
+        if not b.versus:
+            return NEUTRAL not in incoming
+        known = incoming.union(other.identity()) if other else incoming
+        return (all if b.versus_all else any)(n[1:] not in known if n[0] == "-" else n in known for n in b.versus)
+
+    def rate_for(self, effect_type: EffectType, incoming: frozenset[str], other: Combatant | None) -> float:
+        """total() of a resistance or success rate for one buff that is about to be applied. `other`: the unit on the
+        other side, i.e. who gives it (resistance) or gets it (success rate)."""
+        value = 0
+        for b in self.buffs:
+            if b.effect_type is effect_type and self._concerns(b, incoming, other) and self.active(b):
+                value += b.value
+        return value
+
+    def consume_immunity(self, effect_type: EffectType, incoming: frozenset[str], giver: Combatant | None) -> bool:
+        """Use one charge of an immunity to a buff that is about to be applied; False if it gets through."""
+        return self._use([b for b in self.buffs if b.effect_type is effect_type
+                          and self._concerns(b, incoming, giver) and self.active(b)]) is not None
 
     def card_mod(self, card_type: CardType, target: Combatant) -> float:
         """Own card buffs minus the target's resistance to that card."""
@@ -386,13 +470,15 @@ class Combatant:
         """An attack uses up one charge of every use-limited buff that took part in it."""
         for b in self.buffs:
             if b.times is not None and b.effect_type in effect_types and b.card in (None, card) and (
-                    not b.versus or any(f.matches(b.versus, b.versus_all) for f in foes)):
+                    not b.versus or any(f.matches(b.versus, b.versus_all) for f in foes)) and self.active(b):
                 b.times -= 1
         self.buffs = [b for b in self.buffs if b.times != 0]
 
     def consume(self, *effect_types: EffectType) -> Buff | None:
         """Use one charge of a matching buff (unlimited ones first); None if there is none."""
-        found = [b for b in self.buffs if b.effect_type in effect_types]
+        return self._use([b for b in self.buffs if b.effect_type in effect_types and self.active(b)])
+
+    def _use(self, found: list[Buff]) -> Buff | None:
         if not found:
             return None
         buff = min(found, key=lambda b: b.times is not None)

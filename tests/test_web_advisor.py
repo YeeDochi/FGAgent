@@ -10,9 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from advisor import SAMPLE_STATE, PolicyRunner
-from bridge_server import BridgeContext, decide
+from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict
+from bridge_server import DEFAULT_LOOKAHEAD_CANDIDATES, BridgeContext, decide
 from harness.config import parse_config
+from lookahead import plan_turn_with_lookahead
 from scripts.replay_traces import compare_models_on_traces, print_report
 import web_advisor
 from web_advisor import create_server, describe_actions, flatten_actions
@@ -67,6 +68,7 @@ def test_index_page(base_url):
         page = r.read().decode("utf-8")
     assert "실시간 전황 추천" in page and "실전 로그 뷰어" in page and "Battle advisor" in page
     assert "덱 편성 (Deck Builder)" in page and "최적 6인 덱 탐색" in page and "harness_config.json 복사" in page
+    assert "수읽기 모드 (Lookahead)" in page and "어펜드 5" in page and "개념예장" in page and "Lookahead mode" in page
     assert "http://" not in page and "https://" not in page  # works offline, loads nothing external
 
 
@@ -103,6 +105,39 @@ def test_recommend_matches_bridge_decision(base_url, runner):
     for s in steps:
         assert all(0 < alt["confidence"] <= s["confidence"] for alt in s["alternatives"])
         assert s["raw_action"] not in [alt["raw_action"] for alt in s["alternatives"]]
+
+
+def test_recommend_with_lookahead(base_url, runner):
+    def wave(hp):
+        return [{"name": f"e{i}", "class_name": "saber", "hp": hp, "max_hp": hp} for i in range(3)]
+
+    state = {
+        "turn": 1, "wave": 1, "total_waves": 3, "mystic_code": "combat_uniform",
+        "party": [{"name": "arcueid", "append2": 10, "append5": 1, "ce": "golden_sumo"}, {"name": "koyan"}, {"name": "koyan"}],
+        "reserve": [{"name": "waver", "ce": None}],
+        "enemies": wave(15_000), "remaining_waves": [wave(20_000), wave(25_000)],
+        "hand": [{"servant_idx": i % 3, "card": c, "stars": 0} for i, c in enumerate("BAQBA")],
+    }
+    url = base_url + "/api/recommend"
+    plain = call(url, state)[1]
+    code, body = call(url, dict(state, lookahead=True))
+    assert code == 200 and body["lookahead_used"] and not plain["lookahead_used"]
+    assert body["warnings"] == []
+
+    raw = [s["raw_action"] for s in body["steps"]]
+    planned = plan_turn_with_lookahead(build_env_from_state_dict(state), runner, num_candidates=DEFAULT_LOOKAHEAD_CANDIDATES)
+    assert raw == planned == [a["raw_action"] for a in flatten_actions(body["decision"])]
+    assert len(raw) < len(plain["steps"])  # skills are saved for the later waves
+    assert [s["confidence"] for s in body["steps"]] == [a["confidence"] for a in flatten_actions(body["decision"])]
+    for s in body["steps"]:
+        assert s["raw_action"] not in [alt["raw_action"] for alt in s["alternatives"]] and len(s["alternatives"]) <= 3
+
+    cards = call(url, dict(state, lookahead=True, cards_only=True))[1]
+    assert len(cards["steps"]) == 3 and all(s["type"] in ("card", "np") for s in cards["steps"])
+    unknown = dict(state, party=[{"name": "arcueid", "ce": "excalibur"}, *state["party"][1:]])
+    assert any("excalibur" in w for w in call(url, unknown)[1]["warnings"])
+    assert call(url, dict(state, lookahead="yes"))[0] == 422
+    assert call(url, dict(state, remaining_waves=[[]]))[0] == 422
 
 
 def test_recommend_cards_only_and_defeated_units(base_url, runner):
@@ -143,7 +178,8 @@ def test_steps_follow_order_change():
 
 def _roster(*extra):
     names = ("arcueid", "koyan", "waver", "castoria", "arash", "mash", "316", *extra)
-    return {"servants": [{"name": n, "np_level": 2, "skill_levels": [10, 8, 6], "level_scale": 0.9} for n in names],
+    return {"servants": [{"name": n, "np_level": 2, "skill_levels": [10, 8, 6], "level_scale": 0.9,
+                          "append2_level": 10, "append5_level": 6} for n in names],
             "ce_pool": ["kaleidoscope_mlb", "golden_sumo", "black_grail_mlb"]}
 
 
@@ -153,7 +189,7 @@ WAVES = [[{"class_name": "lancer", "max_hp": 15_000}] * 3,
 
 def test_deck_search_custom_waves(base_url, tmp_path, monkeypatch):
     harness_config = tmp_path / "harness_config.json"
-    harness_config.write_text(json.dumps({"party": ["mash"], "adb_serial": "phone"}), encoding="utf-8")
+    harness_config.write_text(json.dumps({"party": ["mash"], "adb_serial": "phone", "append2": [3], "ces": ["prisma_cosmos"]}), encoding="utf-8")
     monkeypatch.setattr(web_advisor, "HARNESS_CONFIG_PATH", harness_config)
     request = {"roster": _roster("37"), "waves": WAVES, "budget": 6}  # 37 is a second copy of waver
     code, body = call(base_url + "/api/deck-search", request)
@@ -174,6 +210,9 @@ def test_deck_search_custom_waves(base_url, tmp_path, monkeypatch):
         assert len(ces) == len(set(ces)) and set(ces) <= set(request["roster"]["ce_pool"])
         config = parse_config(d["harness_config"])
         assert config.party == [m["key"] for m in members] and config.adb_serial == "phone"
+        assert all((m["append2_level"], m["append5_level"]) == (10, 6) for m in members)
+        assert (config.append2, config.append5) == ([10] * 6, [6] * 6)  # not those of the old party
+        assert config.ces == [m["ce"] or "" for m in members]
         assert [[e.max_hp for e in w] for w in config.waves] == [[15_000] * 3, [60_000]]
     assert json.loads(harness_config.read_text(encoding="utf-8"))["party"] == ["mash"]  # only read, never written
 
@@ -185,6 +224,8 @@ def test_deck_search_random_roster_and_quest(base_url, tmp_path, monkeypatch):
     monkeypatch.setattr(web_advisor, "HARNESS_CONFIG_PATH", tmp_path / "missing.json")
     meta = call(base_url + "/api/meta")[1]
     assert "shinjuku_moriarty" in [q["key"] for q in meta["quests"]] and len(meta["craft_essences"]) > 5
+    assert {"key": "kaleidoscope", "name": "Kaleidoscope", "hp": 0, "starting_np": 80} in meta["craft_essences"]
+    assert len(meta["append2_np"]) == 11 and (meta["append2_np"][0], meta["append2_np"][10]) == (0, 20)
     code, roster = call(base_url + "/api/random-roster?size=12&seed=3")
     assert code == 200 and len(roster["servants"]) == 12
     assert call(base_url + "/api/random-roster?size=0")[0] == 400

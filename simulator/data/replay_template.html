@@ -127,7 +127,10 @@ const TRAIT = { genderMale:"남성", genderFemale:"여성", dragon:"용", divine
   alignmentLawful:"질서", alignmentChaotic:"혼돈", alignmentNeutral:"중립", alignmentGood:"선", alignmentEvil:"악", alignmentBalanced:"중용", weakToEnumaElish:"에누마 엘리시 특공 대상",
   buffNegativeEffect:"약체 상태", buffBurn:"화상 상태", buffPoison:"독 상태", buffCurse:"저주 상태", buffCharm:"매료 상태", buffBound:"구속 상태", buffDefUp:"방어력 증가 상태", skillSeal:"스킬 봉인 상태",
   buffIncreaseDamage:"공격 강화", buffIncreaseDefence:"방어 강화", buffEvade:"회피", buffInvincible:"무적", buffEvadeAndInvincible:"회피·무적", buffGuts:"거츠", buffSureHit:"필중", buffAtkUp:"공격력 증가", buffStun:"스턴",
-  buffImmobilize:"행동 불가", buffMentalEffect:"정신 이상", buffDecreaseDamage:"공격 약화", buffDecreaseDefence:"방어 약화", burnEffectivenessUp:"화상 피해 증가" };
+  buffImmobilize:"행동 불가", buffMentalEffect:"정신 이상", buffDecreaseDamage:"공격 약화", buffDecreaseDefence:"방어 약화", burnEffectivenessUp:"화상 피해 증가",
+  buffCharmFemale:"여성의 매료", buffConfusion:"혼란", buffTerrorStunChanceAfterTurn:"공포", buffPigify:"돼지화", 3077:"돼지화", marking:"표식", blessedByKur:"명계의 가호", shutenOnField:"슈텐도지와 함께", ryozanpaku:"양산박", magicBullet:"마탄",
+  protectedByBBDubai:"BB 두바이의 보호", notProtectedByBBDubai:"BB 두바이의 보호 없음",
+  fieldSunlight:"햇빛", fieldShore:"물가", fieldForest:"숲", fieldBurning:"불타는 필드", fieldCity:"도시", fieldDarkness:"어둠", fieldAir:"공중", fieldImaginarySpace:"허수공간", fieldHeaven:"천계", fieldHell:"지옥", milleniumCastle:"천년성", fieldShoreOrImaginarySpace:"물가 또는 허수공간" };
 const CARD = { B:"버스터", A:"아츠", Q:"퀵", EX:"엑스트라" };
 // label, how to show the value ("%": fraction, "p": percent points, "n": plain number, "": none)
 const EFFECT = { ATK_UP:["공격력 증가","%"], DEF_UP:["방어력 증가","%"], BUSTER_UP:["버스터 강화","%"], ARTS_UP:["아츠 강화","%"], QUICK_UP:["퀵 강화","%"], EXTRA_UP:["엑스트라 강화","%"],
@@ -136,12 +139,13 @@ const EFFECT = { ATK_UP:["공격력 증가","%"], DEF_UP:["방어력 증가","%"
   EVADE:["회피",""], INVULN:["무적",""], SPECIAL_INVULN:["대숙정방어",""], SURE_HIT:["필중",""], IGNORE_INVULN:["무적 관통",""], IGNORE_DEF:["방어 무시",""], TAUNT:["타겟 집중",""], GUTS:["거츠","n"],
   NP_CHARGE:["NP 충전","p"], NP_REGEN:["매턴 NP 획득","p"], NP_LOSS:["NP 감소","p"], HEAL:["HP 회복","n"], HP_REGEN:["매턴 HP 회복","n"], HP_LOSS:["HP 소모","n"], HP_LOSS_LETHAL:["HP 소모(쓰러질 수 있음)","n"], HEAL_UP:["HP 회복량 증가","%"], HEAL_DOWN:["HP 회복량 감소","%"], STAR_GAIN:["스타 획득","n"], STAR_REGEN:["매턴 스타 획득","n"], STAR_LOSS:["스타 소모","n"],
   ATK_DOWN:["공격력 감소","%"], DEF_DOWN:["방어력 감소","%"], NP_DMG_DOWN:["보구 위력 감소","%"], CRIT_DMG_DOWN:["크리티컬 위력 감소","%"], STAR_DROP_DOWN:["스타 발생률 감소","%"], CRIT_CHANCE_UP:["크리티컬 확률 증가","%"], CRIT_CHANCE_DOWN:["크리티컬 확률 감소","%"], CRIT_CHANCE_RESIST:["피격 크리티컬 확률 감소","%"], HP_DRAIN:["매턴 HP 감소","n"], BURN:["화상","n"], POISON:["독","n"], CURSE:["저주","n"], BURN_AMP:["화상 피해 증가","%"], POISON_AMP:["독 피해 증가","%"], CURSE_AMP:["저주 피해 증가","%"], STUN:["스턴",""], CHARM:["매료",""], SKILL_SEAL:["스킬 봉인",""], NP_SEAL:["보구 봉인",""], CHARGE_DOWN:["차지 감소","n"],
-  DEBUFF_RESIST:["약체 내성","%"], DEBUFF_CHANCE:["약체 부여율","%"], DEBUFF_IMMUNE:["약체 무효",""], DEBUFF_CLEAR:["약체 해제",""], BUFF_CLEAR:["강화 해제",""], BUFF_REMOVAL_RESIST:["강화 해제 내성","%"],
+  DEBUFF_RESIST:["약체 내성 증가","%"], DEBUFF_CHANCE:["약체 부여율 증가","%"], DEBUFF_IMMUNE:["약체 무효",""], DEBUFF_CLEAR:["약체 해제",""], BUFF_CLEAR:["강화 해제",""], BUFF_REMOVAL_RESIST:["강화 해제 내성","%"],
+  BUFF_BLOCK:["강화 무효",""], BUFF_RESIST:["강화 내성 증가","%"], BUFF_CHANCE:["강화 성공률 증가","%"], TRAIT_ADD:["특성 부여",""], TRAIT_REMOVE:["특성 제거",""], FIELD_ADD:["필드 부여",""], FIELD_REMOVE:["필드 제거",""],
   OVERCHARGE_UP:["오버차지 단계 상승","n"], CARD_RES_UP:["내성 증가","%"], CARD_RES_DOWN:["내성 감소","%"], COOLDOWN_DOWN:["스킬 쿨타임 감소","n"], MAX_HP_UP:["최대 HP 증가","n"], INSTANT_DEATH:["즉사",""], FORCE_DEATH:["자신을 희생해 쓰러짐",""],
   CARD_CHANGE:["카드로 변경",""], NP_CHANGE:["보구 변경",""], CARD_SHUFFLE:["커맨드 카드 다시 배분",""], CARD_LOCK:["커맨드 카드 고정",""], NO_CARDS:["커맨드 카드 배분 제외",""],
   TRIGGER_BEFORE_ATTACK:["공격 전 발동","%"], TRIGGER_ON_ATTACK:["공격 후 발동","%"], TRIGGER_ON_HIT:["피격 시 발동","%"], TRIGGER_ON_GUTS:["거츠 시 발동","%"], TRIGGER_ON_DEATH:["쓰러질 때 발동","%"], TRIGGER_TURN_END:["턴 종료 시 발동","%"], TRIGGER_DELAYED:["지연 발동","%"],
   DEATH_RESIST:["즉사 내성 증가","%"], DEATH_CHANCE:["즉사 성공률 증가","%"], DEATH_IMMUNE:["즉사 무효",""] };
-const BAD = /DOWN|STUN|SEAL|DRAIN|BURN|POISON|CURSE|CHARM/;
+const BAD = /^BUFF_BLOCK|DOWN|STUN|SEAL|DRAIN|BURN|POISON|CURSE|CHARM/;
 const NOTE = { EVADE:"회피", INVULN:"무적", SPECIAL_INVULN:"대숙정방어", GUTS:"거츠 발동", defeated:"쓰러짐" };
 const trait = t => TRAIT[t] ?? (t.startsWith("attribute") ? ATTR[t.slice(9).toLowerCase()] + " 속성" : t.startsWith("class") ? CLS[t[5].toLowerCase() + t.slice(6)] : null) ?? t;
 const effect = (type, v, versus = [], card) => { let [label, unit] = EFFECT[type] ?? [type, "n"]; v = +v;
@@ -182,6 +186,7 @@ function tell(f, i) {
     else if (m = line.match(/^\[Party\] (.+) enters for (.+)$/)) { s.mark ||= "교대"; say(`${ko(m[2])} 대신 ${ko(m[1])} 등장`); }
     else if (m = line.match(/^\s+(\w+) (missed|blocked by) (.+)$/)) s.notes.push(`${ko(m[3])}: ${effect(m[1], 0)} ${m[2] === "missed" ? "실패" : "무효"}`);
     else if (m = line.match(/^\s+(\w+) needs at (least|most) (\d+) stars$/)) s.notes.push(`${effect(m[1], 0)} 조건 미달(스타 ${m[3]}개 ${m[2] === "least" ? "이상" : "이하"})`);
+    else if (m = line.match(/^\s+(\w+) needs field (\S+)$/)) s.notes.push(`${effect(m[1], 0)} 조건 미달(필드: ${m[2].split("/").map(trait).join(" 또는 ")})`);
     else if (m = line.match(/^\s+(CARD_SHUFFLE)$/)) s.notes.push(effect(m[1], 0));
     else if (m = line.match(/^\s+(STAR_GAIN|STAR_LOSS) [+-]([\d.]+)$/)) s.notes.push(effect(m[1], m[2]));
     else if (m = line.match(/^\s+(\w+)(?:\[(\w+)\])?(?:\(([^)]*)\))? ([-\d.]*) ?-> (.+)$/)) { const k = effect(m[1], m[4], m[3]?.split("/"), m[2]); if (!given.has(k)) given.set(k, []); given.get(k).push(ko(m[5])); }
@@ -290,7 +295,7 @@ function show(i) {
     if (box.scrollHeight > box.clientHeight && (a.top < b.top + 60 || a.bottom > b.bottom - 60)) box.scrollTop += a.top - b.top - b.height / 3;
     if (box.scrollWidth > box.clientWidth) box.scrollLeft += a.left - b.left - b.width / 2;
   }
-  $("where").textContent = `${f.turn}턴, ${at + 1}/${FRAMES.length}`;
+  $("where").textContent = `${f.turn}턴, ${at + 1}/${FRAMES.length}` + (f.field?.length ? `, 필드: ${f.field.map(trait).join("·")}` : "");
   $("seek").value = at;
   if (at === last) stop();
 }

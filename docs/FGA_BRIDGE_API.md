@@ -49,6 +49,7 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
   "target_idx": 0,
   "mystic_code": "combat_uniform",
   "master_cooldowns": [0, 0, 0],
+  "lookahead": true,
   "party": [
     {
       "slot": 0,
@@ -58,7 +59,10 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
       "max_hp": 15150,
       "np": 85.0,
       "np_level": 1,
-      "cooldowns": [0, 2, 0]
+      "cooldowns": [0, 2, 0],
+      "append2": 10,
+      "append5": 1,
+      "ce": "black_grail"
     },
     {
       "slot": 1,
@@ -108,6 +112,7 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
       "break_bars": [173988]
     }
   ],
+  "remaining_waves": [],
   "hand": [
     { "index": 0, "servant_idx": 0, "card": "B", "crit_pct": 40 },
     { "index": 1, "servant_idx": 2, "card": "Q", "crit_pct": 30 },
@@ -124,8 +129,11 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
 | `mode` | `"turn_plan"` \| `"next_action"` | 선택 (기본 `"turn_plan"`) | `"turn_plan"`: 이번 턴 스킬~카드 3장 전체 시퀀스 반환. `"next_action"`: 단일 행동 1개만 반환 (오더체인지 직후 화면을 다시 읽고 싶을 때 유용) |
 | `party[].name` | `string` | 필수 | 프리셋 키(`"artoria"` 등) 또는 Atlas Academy 영문명(`"Altria Pendragon"`). 정적 스탯·스킬 효과는 FGAgent가 자동 조회 |
 | `party[].cooldowns` | `int[3]` | 선택 | `0` = 사용 가능, `>0` = 남은 쿨타임. FGA에서 스킬 아이콘 활성 여부만 읽을 때는 `[0, 1, 0]`처럼 0/1로 넘겨도 동작 |
-| `party[].append2`, `party[].append5` | `int` | 선택 (기본 `0`) | 어펜드 스킬 레벨 `0`(미해금) ~ `10`. `append2` = 마력장전(`np`를 생략했을 때의 시작 NP), `append5` = 스킬 재장전. `reserve[]`에도 사용 가능 |
-| `party[].np` | `float` | 선택 (기본 `0`) | `0.0 ~ 300.0` (100 이상이면 보구 활성화) |
+| `party[].append2`, `party[].append5` | `int` | 선택 (기본 `0`) | 어펜드 스킬 레벨 `0`(미해금) ~ `10`. `append2` = 마력장전(`np`를 생략했을 때의 시작 NP), `append5` = 스킬 재장전(이미 쿨타임이 도는 스킬은 재장전 횟수를 쓴 것으로 간주). 범위를 벗어나면 `warnings`에 표시하고 `0 ~ 10`으로 맞춤. `reserve[]`에도 사용 가능 |
+| `party[].ce` | `string` \| `null` | 선택 (기본 없음) | 장착한 개념예장 키([§1.1](#11-개념예장-키-ce)). ATK/HP, 시작 NP, 지속 효과(흑성배의 보구 위력·HP 감소, 2030의 스타 등)를 반영. 모르는 키는 `warnings`에 표시하고 예장 없이 계산. `reserve[]`에도 사용 가능 |
+| `party[].np` | `float` | 선택 (기본: 시작 NP) | `0.0 ~ 300.0` (100 이상이면 보구 활성화). **값을 보내면 항상 그 값이 우선**합니다. 못 읽었으면 `0`을 보내지 말고 생략하세요. 생략하면 `append2`와 `ce`의 시작 NP(둘 다 없으면 `0`)로 계산 |
+| `lookahead` | `bool` | 선택 (기본: 서버의 `--lookahead` 설정) | `true`: 시뮬레이터로 여러 수를 미리 두어 보고 이번 턴을 결정([§1.2](#12-lookahead-수읽기-모드)). `false`: 서버 기본값이 켜져 있어도 끔. `true`/`false` 이외의 값은 `422` |
+| `remaining_waves` | `object[][]` | 선택 (기본 없음) | **현재 웨이브 다음**에 나올 웨이브들의 적 목록(순서대로). 마지막 웨이브면 `[]`. 형식은 [§1.2](#12-lookahead-수읽기-모드) |
 | `enemies[].class_name` | `string` | 필수 | `"saber"`, `"archer"`, `"lancer"`, `"rider"`, `"caster"`, `"assassin"`, `"berserker"`, `"ruler"`, `"avenger"`, `"shielder"`, `"alterEgo"`, `"moonCancer"`, `"foreigner"`, `"pretender"` |
 | `enemies[].hp`, `name` | `int`, `string` | 선택 | 화면에서 못 읽으면 생략 가능. `hp`는 `max_hp`(없으면 100,000)로 가정하고 `warnings`에 표시 |
 | `enemies[].break_bars` | `int[]` | 선택 | 남은 브레이크 게이지 HP 목록 (정확한 수치를 모르면 `[100000]`처럼 개수만 맞춰도 됨) |
@@ -176,6 +184,7 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
   "warnings": []
 }
 ```
+Lookahead로 결정한 응답에는 `"lookahead_used": true`가 추가됩니다. 이때도 `confidence`는 정책 모델 단독의 확률이므로 낮을 수 있습니다.
 
 #### Action Type ↔ FGA 매핑표
 | `action.type` | 필드 | FGA 실행 동작 |
@@ -185,6 +194,50 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
 | `order_change` | `front_idx` (`0..2`), `back_idx` (`0..2`) | `Battle.orderChange(front, back)` — **주의:** 오더체인지 후 카드가 바뀌므로 FGA가 안전하게 동작하려면 오더체인지 직후 `/v1/decide`를 한 번 더 호출하는 것을 권장 |
 | `set_target` | `enemy_idx` (`0..2`) | `Battle.chooseTarget(enemy)` |
 | `card_chain` | `cards[3]` (`kind: "card"` with `hand_idx: 0..4`, or `kind: "np"` with `servant_idx: 0..2`) | 공격 버튼 탭 → `cards` 순서대로 3장 탭 |
+
+### 1.1 개념예장 키 (`ce`)
+| 키 | 예장 |
+|---|---|
+| `kaleidoscope` | Kaleidoscope |
+| `kaleidoscope_mlb` | Kaleidoscope (MLB) |
+| `black_grail` | The Black Grail |
+| `black_grail_mlb` | The Black Grail (MLB) |
+| `imaginary_element` | Imaginary Element |
+| `imaginary_element_mlb` | Imaginary Element (MLB) |
+| `fragment_of_2030` | A Fragment of 2030 |
+| `fragment_of_2030_mlb` | A Fragment of 2030 (MLB) |
+| `golden_sumo` | Golden Sumo |
+| `aerial_drive` | Aerial Drive |
+| `prisma_cosmos` | Prisma Cosmos |
+| `prisma_cosmos_mlb` | Prisma Cosmos (MLB) |
+| `poster_girl` | Poster Girl |
+| `volumen_hydrargyrum` | Volumen Hydrargyrum |
+
+`_mlb`는 한계돌파 버전입니다. `golden_sumo`, `aerial_drive`는 한계돌파, `poster_girl`, `volumen_hydrargyrum`은 명함 수치입니다. 턴 제한 효과는 `turn`만큼 지난 것으로 계산합니다(전열은 1턴부터 있었다고 가정).
+
+### 1.2 Lookahead (수읽기 모드)
+`"lookahead": true`이면 정책의 즉답 대신, 시뮬레이터에서 여러 후보 턴을 다음 웨이브까지 진행해 보고 가장 좋은 턴을 고릅니다. 1웨이브에 스킬과 보구를 모두 쓰지 않고 3턴 클리어에 필요한 자원을 남기는 것이 목적입니다. `mode`와 `cards_only`는 그대로 동작하고, 계산 시간은 보통 수십~수백 ms입니다.
+
+뒤 웨이브의 적을 모르면 HP 10,000짜리 적 1명으로 가정해 과소평가하므로, 아는 경우 `remaining_waves`를 반드시 함께 보내세요.
+
+```json
+{
+  "wave": 1,
+  "total_waves": 3,
+  "lookahead": true,
+  "enemies": [{ "name": "Knight", "class_name": "saber", "hp": 15000 }],
+  "remaining_waves": [
+    [{ "name": "Lancer", "class_name": "lancer", "max_hp": 60000 }],
+    [{ "name": "Boss", "class_name": "archer", "max_hp": 120000, "charge_max": 3, "break_bars": [80000], "np_aoe": true }]
+  ]
+}
+```
+
+- 적 필드는 `enemies[]`와 같습니다: `name`, `class_name`, `max_hp`, `atk`, `charge_max`, `break_bars`, `np_aoe`. 아직 등장하지 않았으므로 HP는 `max_hp`로 가득 찬 상태로 시작합니다(`max_hp`가 없으면 `hp`를 대신 사용, 둘 다 없으면 100,000으로 가정하고 `warnings`에 표시).
+- 전체 웨이브 수는 `total_waves`와 `wave + remaining_waves 길이` 중 큰 값입니다. 모자란 웨이브는 위의 약한 적으로 채웁니다.
+- **한계:** 요청에는 이미 걸려 있는 버프/디버프를 담는 필드가 없습니다. 2턴째부터는 앞 턴에 건 버프를 모르는 채로 계산하므로 화력을 과소평가해 스킬을 더 쓸 수 있고, 여유가 적은 편성에서는 3턴 클리어를 놓칠 수 있습니다.
+- 빈 웨이브(`[[]]`)나 목록이 아닌 값은 `422`입니다.
+- `harness`는 설정의 `waves`에서 이 값을 자동으로 채웁니다. `append2`, `append5`, `ces`, `bridge.lookahead`도 `harness_config.json`에서 설정합니다.
 
 ---
 

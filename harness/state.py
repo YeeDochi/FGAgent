@@ -85,6 +85,7 @@ class BattleState:
         self.master_cd = [0] * 3
         self.hp: dict[int, int] = {}
         self.np: dict[int, float] = {}
+        self.played: set[int] = set()  # members who were in the front line when a turn ended
         self.np_ready: list[bool] | None = None
         self.stars: int | None = None
         self.enemy_hp: list[int | None] = [None] * 3
@@ -106,6 +107,8 @@ class BattleState:
 
     # -- turn / wave ---------------------------------------------------------------------------
     def begin_turn(self, frame: Frame, loc: Locations) -> None:
+        if self.turn:
+            self.played.update(m for m in self.field if m is not None)
         self.turn += 1
         self.wave_turn += 1
         self.np_ready = None
@@ -336,13 +339,22 @@ class BattleState:
 
     # -- request -------------------------------------------------------------------------------
     def _member(self, member: int, slot: int) -> dict:
+        cfg = self.cfg
         out = {
             "slot": slot,
-            "name": self.cfg.party[member],
-            "np_level": self.cfg.np_levels[member],
+            "name": cfg.party[member],
+            "np_level": cfg.np_levels[member],
             "np": self.np.get(member, 0.0),
             "cooldowns": list(self.cooldowns[member]),
         }
+        if cfg.append2:
+            out["append2"] = cfg.append2[member]
+        if cfg.append5:
+            out["append5"] = cfg.append5[member]
+        if cfg.ces and cfg.ces[member]:
+            out["ce"] = cfg.ces[member]
+        if (out.get("append2") or out.get("ce")) and member not in self.np and member not in self.played:
+            del out["np"]  # still the starting NP, which the server works out from Append 2 and the CE
         if member in self.hp:
             out["hp"] = self.hp[member]
         return out
@@ -353,7 +365,7 @@ class BattleState:
             if member is not None:
                 entry = {**self._member(member, slot), "alive": True}
                 if self.np_ready and self.np_ready[slot]:
-                    entry["np"] = max(entry["np"], 100.0)
+                    entry["np"] = max(entry.get("np", 0.0), 100.0)
                 party.append(entry)
             elif self.last_seen[slot] is not None:  # keep the slot so that indices still line up
                 party.append({**self._member(self.last_seen[slot], slot), "alive": False, "hp": 0, "np": 0.0})
@@ -392,7 +404,23 @@ class BattleState:
             "party": party,
             "reserve": [self._member(m, i) for i, m in enumerate(self.queue)],
             "enemies": enemies,
+            "remaining_waves": [
+                [
+                    {
+                        "name": e.name,
+                        "class_name": e.class_name,
+                        "max_hp": e.max_hp,
+                        "charge_max": e.charge_max,
+                        "break_bars": list(e.break_bars),
+                        "np_aoe": e.np_aoe,
+                    }
+                    for e in wave
+                ]
+                for wave in self.cfg.waves[max(self.wave, 0) + 1 :]
+            ],
         }
+        if self.cfg.bridge.lookahead:
+            req["lookahead"] = True
         if hand is not None and hand.complete:
             req["hand"] = [
                 {"index": c.index, "servant_idx": c.slot, "card": c.card, "crit_pct": c.crit_pct or 0}

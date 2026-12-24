@@ -141,7 +141,9 @@ def main(path: str, categories: Sequence[int] = ()) -> None:
         total += sum(" > " not in label for label in skipped)
         for where, f in skipped_functions(data):
             found[categorize(f)].append((f"{data['name']} ({data['collectionNo']})", where, f))
-        cosmetic += sum(f["funcType"] in sp._COSMETIC_FUNCTIONS or any(b["type"] in sp._COSMETIC_BUFFS for b in f["buffs"])
+        cosmetic += sum(f["funcType"] in sp._COSMETIC_FUNCTIONS or any(
+            b["type"] in sp._COSMETIC_BUFFS or b["type"] == "addIndividuality" and not b["vals"]
+            and f["svals"][-1]["Value"] in sp._NO_TRAIT for b in f["buffs"])
                         for _, functions, _ in _sources(data) for f in functions
                         if f["funcTargetTeam"] != "enemy")
     if total != (listed := sum(map(len, found.values()))):

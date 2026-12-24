@@ -6,5 +6,5 @@ from .models import (
     Buff, CardType, CommandCard, Effect, EffectType, Enemy, MysticCode, NoblePhantasm, Servant, Skill, TargetType,
 )
 from .mystic_codes import MYSTIC_CODES
-from .quests import load_quest
+from .quests import load_quest, load_quest_field
 from .servant_pool import SERVANT_POOL, load_preset, load_servants

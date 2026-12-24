@@ -83,6 +83,18 @@ dragon = Enemy(name="용", class_name="lancer", attribute="earth", traits=frozen
 
 속성은 `sky`(천), `earth`(지), `human`(인), `star`(성), `beast`(수)입니다. 특성 이름은 `data/traits.json`에 있습니다(`divine` 신성, `undead` 사령 등). 서번트와 실제 퀘스트의 적은 자동으로 들어갑니다. "남성 아군만" 같은 스킬도 이 특성을 보고 대상을 고릅니다.
 
+**필드:** 전장의 특성을 `field_traits`로 넣으면 "햇빛이 있는 필드에서만" 같은 효과가 작동합니다. 넣지 않으면 꺼진 채로 시작하고, 필드를 바꾸는 스킬과 보구는 그대로 작동합니다. 지금 상태는 `eng.field_traits`에 있습니다.
+
+```python
+from simulator import BattleEngine, Enemy, SERVANT_POOL
+
+eng = BattleEngine()
+eng.reset([SERVANT_POOL["artoria"]], [[Enemy(name="적", class_name="lancer", max_hp=30000, atk=2000)]], seed=0,
+          field_traits=("fieldSunlight", "fieldCity"))
+```
+
+이름: `fieldSunlight`(햇빛), `fieldShore`(물가), `fieldForest`(숲), `fieldBurning`(불타는 필드), `fieldCity`(도시), `fieldDarkness`(어둠), `fieldAir`(공중), `fieldImaginarySpace`(허수공간), `milleniumCastle`(천년성).
+
 **즉사:** 직접 만든 적은 즉사하지 않습니다. 즉사가 통하게 하려면 `death_rate`를 넣으세요(1.0이면 즉사율 100%, 실제 게임의 잡몹은 대체로 0.8~1.0).
 
 준비된 서번트: `artoria`, `emiya`, `cu_chulainn`, `zhuge_liang`, `altria_caster`, `heracles`, `mash`, `ushiwakamaru`, `jeanne_alter`.
@@ -112,7 +124,7 @@ write_html(eng.frames, "my_battle.html")  # 실행한 폴더에 생김
 [Atlas Academy](https://api.atlasacademy.io)에서 받은 JSON 파일을 씁니다.
 
 - **서번트 전체:** `nice_servant.json`을 받아 `load_servants("파일 경로")`를 부르면 목록이 나옵니다. 보구 레벨은 `np_level=5`처럼 지정합니다(기본 1).
-- **퀘스트:** `https://api.atlasacademy.io/nice/JP/quest/{퀘스트 ID}/{단계}`를 저장해 `load_quest("파일 경로")`를 부르면 `reset`에 넣을 웨이브가 나옵니다.
+- **퀘스트:** `https://api.atlasacademy.io/nice/JP/quest/{퀘스트 ID}/{단계}`를 저장해 `load_quest("파일 경로")`를 부르면 `reset`에 넣을 웨이브가 나옵니다. 필드 특성은 `load_quest_field("파일 경로")`로 읽어 `reset(..., field_traits=...)`에 넣습니다.
 
 지원하지 않는 효과는 조용히 빠집니다. 무엇이 빠졌는지는 `load_quest(경로, skipped=목록)`이나 `parse_servant(데이터, skipped=목록)`으로 확인하세요. 새 서번트 이름은 `data/ko.json`에 추가하지 않으면 화면에 영어로 나옵니다.
 
@@ -147,7 +159,7 @@ print(state["party"][0]["hp"], len(actions["cards"]), skill.shape)
 
 실제 게임 화면의 숫자와 대조한 적은 없습니다. 공식은 공개 자료(Chaldea 소스, Atlas Academy)를 따랐습니다.
 
-- 없는 것: 조건이 붙은 효과, 상태이상별 내성, 적의 AI 스크립트 등. **[빠진 것 전체 목록](docs/KNOWN_GAPS.md)**에 영향을 받는 서번트 수와 함께 정리했습니다
+- 없는 것: HP나 앞 효과의 성공을 보는 효과, 선택지가 있는 스킬, 적의 AI 스크립트 등. **[빠진 것 전체 목록](docs/KNOWN_GAPS.md)**에 영향을 받는 서번트 수와 함께 정리했습니다
 - 추정한 것: 적의 행동 순서와 카드 종류, 적이 스킬을 쓰는 확률
 - 서번트는 기본이 스킬 10레벨, 최대 레벨, 포우 없음입니다. `load_preset("artoria", skill_levels=(1, 6, 10), fou_atk=1000, fou_hp=1000, level_scale=0.8)`처럼 바꿀 수 있습니다
 

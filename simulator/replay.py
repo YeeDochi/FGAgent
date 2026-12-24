@@ -14,11 +14,11 @@ class RecordingEngine(BattleEngine):
     def __init__(self) -> None:
         super().__init__(enable_logging=True)  # frames are built from the log
 
-    def reset(self, party, waves, seed=None, mystic_code=None) -> None:
+    def reset(self, party, waves, seed=None, mystic_code=None, field_traits=()) -> None:
         self.frames: list[dict] = []
         self._picks: list[dict] = []
         self._result = None  # set while cards and enemies act
-        super().reset(party, waves, seed, mystic_code)
+        super().reset(party, waves, seed, mystic_code, field_traits)
         self._snap([])
 
     def use_skill(self, servant_idx, skill_idx, ally_target_idx=None, np_choice=None):
@@ -88,11 +88,11 @@ class RecordingEngine(BattleEngine):
         def unit(u) -> dict:
             return {"name": u.name, "cls": u.class_name, "attribute": u.attribute, "hp": u.hp, "max_hp": u.effective_max_hp,
                     "buffs": [{"type": b.effect_type.value, "value": b.value, "turns": b.turns, "times": b.times,
-                               "card": b.card and b.card.value, "versus": list(b.versus)}
+                               "card": b.card and b.card.value, "versus": list(b.versus or b.grants)}
                               for b in u.buffs if not b.passive]}
         self.frames.append({
             "turn": self.turn, "wave": self.wave_idx + 1, "waves": len(self.waves), "state": self.state,
-            "target": self.target_idx, "lines": list(lines),
+            "target": self.target_idx, "field": sorted(self.field_traits), "lines": list(lines),
             "party": [unit(s) | {"np": s.np, "np_level": s.np_level, "np_name": s.noble_phantasm.name, "np_card": s.noble_phantasm.card_type.value,
                                  "skills": [{"name": k.name, "cd": cd} for k, cd in zip(s.skills, s.cooldowns)]}
                       for s in self.party],

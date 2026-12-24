@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
-from advisor import PolicyRunner, resolve_default_model
+from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
 from bridge_server import decide, make_handler
 from harness import device
 from harness.__main__ import main
@@ -309,13 +309,18 @@ def test_skill_target_recentres_with_fewer_servants():
 
 # -- config / protocol -------------------------------------------------------------------------
 def test_example_config_is_valid():
-    assert load_config("harness/config.example.json").party[0] == "artoria"
+    cfg = load_config("harness/config.example.json")
+    assert cfg.party[0] == "artoria" and cfg.bridge.lookahead is False
+    old = make_config()  # a config from before these settings existed
+    assert (old.append2, old.append5, old.ces, old.bridge.lookahead) == ([], [], [], False)
 
 
 @pytest.mark.parametrize(
     "bad",
     [{"typo": 1}, {"party": []}, {"server": "XX"}, {"bridge": {"url": "file:///etc/passwd"}},
-     {"ocr": {"party_hp": [[1, 2, 3, 4]]}}, {"waves": [[{"name": "x"}]]}, {"ocr": {"stars": [[1, 2]]}}],
+     {"ocr": {"party_hp": [[1, 2, 3, 4]]}}, {"waves": [[{"name": "x"}]]}, {"ocr": {"stars": [[1, 2]]}},
+     {"append2": [10]}, {"append5": [11] * 6}, {"append2": [True] * 6}, {"append5": 10}, {"ces": ["kaleidoscope"]},
+     {"ces": [None] * 6}, {"bridge": {"lookahead": 1}}],
 )
 def test_bad_config_is_rejected(bad):
     with pytest.raises(ConfigError):
@@ -738,6 +743,64 @@ def test_request_follows_the_screen_and_falls_back_to_estimates():
     draw_enemy(img, 0, breaks=1, charge=2)
     off.read_battle(Frame(img, "Kr"), loc)
     assert off.request()["enemies"][0]["break_bars"] == [177905, 128550]
+
+
+def test_request_describes_builds_and_upcoming_waves():
+    waves = [[{**ENEMY, "name": f"w{w}", "np_aoe": w == 2}] for w in range(3)]
+    frame = FakeGame().screenshot()
+    runner = PolicyRunner(resolve_default_model(None))
+
+    def battle(**over):
+        loop = make_loop(FakeGame(), StubClient(), waves=waves, **over)
+        loop.state.begin_turn(loop.ex.frame(), loop.ex.loc)
+        return loop.state, loop.ex.loc
+
+    # Nothing configured: only the waves are new
+    s, _ = battle()
+    req = s.request()
+    assert "lookahead" not in req and not {"append2", "append5", "ce"} & (req["party"][0].keys() | req["reserve"][0].keys())
+    assert [u["np"] for u in req["party"] + req["reserve"]] == [0.0] * 6
+
+    s, loc = battle(append2=[10, 0, 1, 0, 0, 0], append5=[1, 2, 3, 4, 5, 6], bridge={"lookahead": True},
+                    ces=["black_grail", "", "", "kaleidoscope_mlb", "", "fragment_of_2030"])
+    req = s.request()
+    assert req["lookahead"] is True and (req["wave"], req["total_waves"]) == (1, 3)
+    units = req["party"] + req["reserve"]
+    assert [u["append2"] for u in units] == [10, 0, 1, 0, 0, 0] and [u["append5"] for u in units] == [1, 2, 3, 4, 5, 6]
+    assert [u.get("ce") for u in units] == ["black_grail", None, None, "kaleidoscope_mlb", None, "fragment_of_2030"]
+    assert [[e["name"] for e in wave] for wave in req["remaining_waves"]] == [["w1"], ["w2"]]
+    assert req["remaining_waves"][1] == [{"name": "w2", "class_name": "archer", "max_hp": 218960, "charge_max": 3,
+                                          "break_bars": [177905], "np_aoe": True}]
+
+    # A gauge nobody has read is left out while it must still hold the starting NP
+    assert ["np" in u for u in units] == [False, True, False, False, True, False]
+    eng = build_env_from_state_dict(req).eng
+    assert [u.np for u in eng.party + eng.reserve] == [20, 0, 10, 100, 0, 0]
+    out = decide(req, runner)
+    assert out["lookahead_used"] and not [w for w in out["warnings"] if "hand" not in w]
+    s.np[0] = 35.0
+    assert s.request()["party"][0]["np"] == 35.0
+    s.np.clear()
+    s.np_ready = [True, False, False]
+    assert s.request()["party"][0]["np"] == 100.0
+    s.np_ready = None
+
+    # The builds stay with their servants when the formation changes
+    s.order_changed(0, 0)
+    req = s.request()
+    assert (req["party"][0]["ce"], req["party"][0]["append5"]) == ("kaleidoscope_mlb", 4)
+    assert (req["reserve"][0]["ce"], req["reserve"][0]["append5"]) == ("black_grail", 1)
+
+    # Next wave: those who fought may have used their NP, so an unread gauge counts as empty again
+    s._stage = 255 - s._stage
+    s.begin_turn(Frame(frame, "Kr"), loc)
+    req = s.request()
+    assert s.wave == 1 and [w[0]["name"] for w in req["remaining_waves"]] == ["w2"]
+    assert req["party"][0]["np"] == 0.0 and "np" not in req["reserve"][0]
+    s.wave = 2
+    assert s.request()["remaining_waves"] == []
+    s.wave = 3  # more waves than configured
+    assert s.request()["remaining_waves"] == []
 
 
 # -- choice skills -----------------------------------------------------------------------------

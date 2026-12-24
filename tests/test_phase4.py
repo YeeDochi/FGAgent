@@ -6,9 +6,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, recommend_turn
+from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, recommend_turn, resolve_default_model
 from bridge_server import _normalize_request, decide
 from env.fgo_sim_env import FGOSimEnv, OBS_DIM
+from lookahead import plan_turn_with_lookahead
+from servant_lookup import find_servant
+from simulator import CRAFT_ESSENCES, EffectType as E
 from simulator.quests import load_quest
 
 
@@ -228,3 +231,126 @@ def test_state_dict_append_skills():
     assert data["party"][0]["append2"] == 10 and any("append2 99" in w for w in warnings)
     s = build_env_from_state_dict(data).eng.party[0]
     assert (s.append2_level, s.append5_level) == (10, 0)
+
+
+# ---------- upcoming waves, craft essences and lookahead ----------
+
+
+def _wave(hp, n=3, **kw):
+    return [{"name": f"e{i}", "class_name": "saber", "max_hp": hp, **kw} for i in range(n)]
+
+
+LOOP_STATE = {
+    "turn": 1, "wave": 1, "total_waves": 3, "mystic_code": "combat_uniform", "battle_id": "waves",
+    "party": [{"name": "arcueid", "append5": 1, "ce": "kaleidoscope"}, {"name": "koyan"}, {"name": "koyan"}],
+    "reserve": [{"name": "waver", "ce": "fragment_of_2030_mlb"}],
+    "enemies": [dict(e, hp=15_000) for e in _wave(15_000)],
+    "remaining_waves": [_wave(40_000), _wave(60_000)],
+    "hand": [{"servant_idx": i % 3, "card": c, "stars": 0} for i, c in enumerate("BAQBA")],
+}
+
+
+def test_state_dict_remaining_waves():
+    eng = build_env_from_state_dict(LOOP_STATE).eng
+    assert [[e.max_hp for e in w] for w in eng.waves] == [[15_000] * 3, [40_000] * 3, [60_000] * 3]
+    assert [e.hp for e in eng.waves[2]] == [60_000] * 3
+
+    boss = {"name": "Boss", "class_name": "archer", "max_hp": 90_000, "atk": 7000, "charge_max": 5,
+            "break_bars": [50_000], "np_aoe": True}
+    env = build_env_from_state_dict(dict(LOOP_STATE, wave=2, total_waves=2, remaining_waves=[[boss]]))
+    assert env.eng.wave_idx == 1 and len(env.eng.waves) == 3  # total_waves was too small for what is known
+    assert env.wave_initial_hp == 45_000  # of the current wave, not of the placeholder in front of it
+    e = env.eng.waves[2][0]
+    assert (e.name, e.class_name, e.max_hp, e.atk, e.charge_max, e.break_bars, e.np_aoe) == (
+        "Boss", "archer", 90_000, 7000, 5, (50_000,), True)
+
+    # Without them (or with too few) the unknown waves keep the placeholder
+    for known in (None, [], [_wave(40_000)]):
+        waves = build_env_from_state_dict(dict(LOOP_STATE, remaining_waves=known)).eng.waves
+        assert len(waves) == 3 and [e.max_hp for e in waves[2]] == [10_000]
+
+
+def test_state_dict_craft_essences():
+    def member(turn=1, **kw):
+        return build_env_from_state_dict(dict(LOOP_STATE, turn=turn, party=[{"name": "arcueid", **kw}])).eng.party[0]
+
+    bare = member()
+    s = member(ce="kaleidoscope")
+    assert (s.np, s.atk, s.ce.name) == (80, bare.atk + 2000, "Kaleidoscope") and bare.ce is None and bare.np == 0
+    assert member(ce="golden_sumo", append2=10).np == 70
+    assert member(ce="kaleidoscope", np=0).np == 0  # a gauge that was read wins
+    assert member(ce="black_grail").total(E.NP_DMG_UP) - bare.total(E.NP_DMG_UP) == pytest.approx(0.6)
+
+    reserve = build_env_from_state_dict(LOOP_STATE).eng.reserve[0]
+    assert reserve.ce.name == "A Fragment of 2030 (MLB)" and reserve.total(E.STAR_REGEN) == 10
+
+    # 3-turn effects are over on turn 4
+    atk_up = [member(turn, ce="poster_girl").total(E.ATK_UP) - bare.total(E.ATK_UP) for turn in (1, 3, 4)]
+    assert atk_up == pytest.approx([0.6, 0.6, 0])
+    with pytest.raises(ValueError, match="craft essence"):
+        member(ce="excalibur")
+
+
+def test_normalize_remaining_waves_and_ce():
+    party = [{"name": "arcueid", "ce": "excalibur"}, {"name": "koyan", "ce": None}, {"name": "koyan", "ce": ["x"]}]
+    upcoming = [[{"class_name": "knight", "hp": 5000}, {"class_name": "saber"}]]
+    request = dict(LOOP_STATE, party=party, remaining_waves=upcoming)
+    data, warnings = _normalize_request(request)
+    assert [p["ce"] for p in data["party"]] == [None] * 3
+    assert data["remaining_waves"] == [[{"class_name": "shielder", "hp": 5000, "max_hp": 5000, "name": "Enemy0"},
+                                        {"class_name": "saber", "max_hp": 100_000, "name": "Enemy1"}]]
+    for text in ("party[0].ce 'excalibur'", "party[2].ce", "remaining_waves[0][0].class_name", "remaining_waves[0][1].max_hp"):
+        assert sum(text in w for w in warnings) == 1
+    assert len(warnings) == 4 and upcoming[0][0]["class_name"] == "knight"  # the request itself is untouched
+    build_env_from_state_dict(data)
+
+    for bad in ({"a": 1}, [[]], [{"class_name": "saber"}], [["saber"]], "x"):
+        with pytest.raises(ValueError, match="remaining_waves"):
+            _normalize_request(dict(LOOP_STATE, remaining_waves=bad))
+
+
+def _request(env, waves):
+    """What the harness would send: everything on the screen, but not the active buffs."""
+    names = {find_servant(n).name: n for n in ("arcueid", "koyan", "waver")}
+    ces = {ce.name: key for key, ce in CRAFT_ESSENCES.items()}
+    eng = env.eng
+
+    def unit(s):
+        return {"name": names[s.name], "hp": s.hp, "np": s.np, "alive": s.alive, "cooldowns": list(s.cooldowns),
+                "append5": s.append5_level, "ce": ces[s.ce.name] if s.ce else None}
+
+    return {
+        "battle_id": "waves", "lookahead": True, "turn": eng.turn, "wave": eng.wave_idx + 1, "total_waves": 3,
+        "stars": eng.stars, "target_idx": eng.target_idx, "mystic_code": "combat_uniform",
+        "master_cooldowns": list(eng.master_cooldowns),
+        "party": [unit(s) for s in eng.party], "reserve": [unit(s) for s in eng.reserve],
+        "enemies": [{"name": e.name, "class_name": e.class_name, "hp": e.hp, "max_hp": e.max_hp} for e in eng.enemies],
+        "remaining_waves": waves[eng.wave_idx:],
+        "hand": [{"servant_idx": c.servant_idx, "card": c.card_type.value, "stars": c.stars} for c in eng.hand],
+    }
+
+
+@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("hps, requests", [
+    ((20_000, 25_000), 3),  # a new request every turn, like the harness
+    ((40_000, 60_000), 1),  # needs the buffs of earlier turns, which requests do not carry: later turns use the real battle
+])
+def test_lookahead_three_turn_clear_with_known_waves(hps, requests, seed):
+    try:
+        runner = PolicyRunner(resolve_default_model(None))
+    except FileNotFoundError:
+        pytest.skip("no exported model")
+
+    waves = [_wave(hp) for hp in hps]
+    env = build_env_from_state_dict(dict(LOOP_STATE, remaining_waves=waves, seed=seed))
+    for wave in range(3):
+        assert (env.eng.state, env.eng.turn, env.eng.wave_idx) == ("ongoing", wave + 1, wave)
+        if wave < requests:
+            response = decide(_request(env, waves), runner)
+            assert response["lookahead_used"] and response["warnings"] == []
+            plan = [a["raw_action"] for step in response["actions"] for a in step.get("cards", [step])]
+        else:
+            plan = plan_turn_with_lookahead(env, runner)
+        for action in plan:
+            env.step(action)
+    assert env.eng.state == "win" and env.eng.turn - 1 == 3

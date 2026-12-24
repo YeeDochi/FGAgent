@@ -26,7 +26,7 @@ from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_mod
 from env.fgo_sim_env import FGOSimEnv
 from lookahead import MAX_HORIZON, plan_turn_with_lookahead
 from servant_lookup import SERVANT_INDEX
-from simulator import TargetType as T
+from simulator import CRAFT_ESSENCES, TargetType as T
 
 SCHEMA_VERSION = "1.0"
 DEFAULT_ENEMY_HP = 100_000
@@ -66,6 +66,10 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
                     p[key] = int(np.clip(level, 0, 10))
                     if p[key] != level:
                         warnings.append(f"{section}[{idx}].{key} {level} out of range; clamped to {p[key]}")
+            ce = p.get("ce")
+            if ce and (not isinstance(ce, str) or ce not in CRAFT_ESSENCES):
+                p["ce"] = None
+                warnings.append(f"{section}[{idx}].ce {ce!r} unknown; playing without a craft essence")
 
     # Normalize enemies (unknown class -> shielder neutral)
     living_enemies = []
@@ -86,6 +90,25 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
             if "hp" in e and int(e["hp"]) <= 0:
                 e["hp"] = 1
             living_enemies.append(idx)
+
+    # Upcoming waves arrive at full HP, so only max_hp matters (hp is accepted in its place)
+    upcoming = data.get("remaining_waves") or []
+    if not isinstance(upcoming, list) or not all(
+        isinstance(wave, list) and wave and all(isinstance(e, dict) for e in wave) for wave in upcoming
+    ):
+        raise ValueError("remaining_waves must be a list of waves, each a list of at least 1 enemy")
+    for w, wave in enumerate(upcoming):
+        for idx, e in enumerate(wave):
+            where = f"remaining_waves[{w}][{idx}]"
+            cls = str(e.get("class_name") or "").strip()
+            if cls not in CLASS_ATK_MOD:
+                e["class_name"] = "shielder"
+                warnings.append(f"{where}.class_name '{cls}' unsupported; fallback to 'shielder'")
+            e["name"] = str(e.get("name") or f"Enemy{idx}")
+            hp = e.get("max_hp") or e.get("hp")
+            e["max_hp"] = max(int(hp or DEFAULT_ENEMY_HP), 1)
+            if not hp:
+                warnings.append(f"{where}.max_hp omitted; assuming {e['max_hp']}")
 
     # Ensure target_idx points to a living enemy
     tgt = int(data.get("target_idx", 0))
