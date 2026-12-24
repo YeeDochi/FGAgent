@@ -134,9 +134,9 @@ def _recent_commits(limit: int = 10) -> list[dict[str, str]]:
 def _latest_overlay_path(watch_dir: Path) -> Path | None:
     if not watch_dir.exists():
         return None
-    candidates = list(watch_dir.glob("*_overlay.png")) + list(watch_dir.glob("turn_*_battle.png"))
+    candidates = list(watch_dir.rglob("*_overlay.png")) + list(watch_dir.rglob("nav_*.png")) + list(watch_dir.rglob("turn_*_battle.png"))
     if not candidates:
-        candidates = list(watch_dir.glob("*.png"))
+        candidates = list(watch_dir.rglob("*.png"))
     if not candidates:
         return None
     return max(candidates, key=lambda p: p.stat().st_mtime)

@@ -112,19 +112,26 @@ def make_handler(watch_dir: Path):
                 self.wfile.write(raw)
                 return
             if path == "/api/latest":
-                imgs = sorted(watch_dir.glob("*_overlay.png"), key=lambda p: p.stat().st_mtime) if watch_dir.exists() else []
-                jsons = sorted(watch_dir.glob("turn_*.json"), key=lambda p: p.stat().st_mtime) if watch_dir.exists() else []
+                imgs = []
+                if watch_dir.exists():
+                    imgs = sorted(
+                        list(watch_dir.rglob("*_overlay.png")) + list(watch_dir.rglob("nav_*.png")),
+                        key=lambda p: p.stat().st_mtime,
+                    )
+                jsons = sorted(watch_dir.rglob("turn_*.json"), key=lambda p: p.stat().st_mtime) if watch_dir.exists() else []
                 body = {"image": None, "image_mtime": 0, "image_key": "", "json_key": "", "turn_data": None}
                 if imgs:
                     p = imgs[-1]
+                    rel = p.relative_to(watch_dir).as_posix()
                     mt = int(p.stat().st_mtime * 1000)
-                    body["image"] = p.name
+                    body["image"] = rel
                     body["image_mtime"] = mt
-                    body["image_key"] = f"{p.name}:{mt}"
+                    body["image_key"] = f"{rel}:{mt}"
                 if jsons:
                     jp = jsons[-1]
+                    jrel = jp.relative_to(watch_dir).as_posix()
                     mt = int(jp.stat().st_mtime * 1000)
-                    body["json_key"] = f"{jp.name}:{mt}"
+                    body["json_key"] = f"{jrel}:{mt}"
                     try:
                         body["turn_data"] = json.loads(jp.read_text(encoding="utf-8"))
                     except Exception:
@@ -137,9 +144,11 @@ def make_handler(watch_dir: Path):
                 self.wfile.write(raw)
                 return
             if path.startswith("/img/"):
-                name = Path(path[5:]).name
-                fp = watch_dir / name
-                if fp.exists() and fp.is_file():
+                from urllib.parse import unquote
+                rel = unquote(path[5:]).lstrip("/")
+                base = watch_dir.resolve()
+                fp = (base / rel).resolve()
+                if fp.is_relative_to(base) and fp.exists() and fp.is_file():
                     raw = fp.read_bytes()
                     self.send_response(200)
                     self.send_header("Content-Type", "image/png")
