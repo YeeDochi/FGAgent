@@ -1,16 +1,34 @@
-"""Evaluate Random vs MaskablePPO on a real Atlas Academy FGO story quest JSON."""
+"""Evaluate Random vs MaskablePPO on a real FGO story quest.
+
+    python quest_eval.py --quest data/quest_shinjuku_moriarty.json   # an Atlas Academy quest phase JSON
+    python quest_eval.py --quest lb6_cernunnos                       # a boss of simulator/story_quests.py
+    python quest_eval.py --quest all_story                           # all of those bosses, one table
+"""
 from __future__ import annotations
 
 import argparse
 import os
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 import numpy as np
 
 from env.fgo_sim_env import FGOSimEnv, get_servant_pool
 from simulator import SERVANT_POOL, Servant, load_preset
-from simulator.quests import load_quest
+from simulator.quests import STORY_QUESTS, load_quest, load_quest_rules
 from simulator.replay import write_html
+
+ALL_STORY = "all_story"
+Policy = Callable[[np.ndarray, np.ndarray], int]
+
+
+def resolve_quests(quest: str) -> list[str]:
+    """What --quest stands for: story quest keys or the path of a quest JSON, all of which load_quest takes."""
+    if quest == ALL_STORY:
+        return list(STORY_QUESTS)
+    if quest not in STORY_QUESTS and not Path(quest).is_file():
+        raise FileNotFoundError(f"Quest file not found: {quest}. Story quests: {', '.join(STORY_QUESTS)}, or {ALL_STORY}")
+    return [quest]
 
 
 def parse_party(party_arg: str, np_level: int = 1) -> tuple[list[Servant] | None, str]:
@@ -26,7 +44,7 @@ def parse_party(party_arg: str, np_level: int = 1) -> tuple[list[Servant] | None
     return [load_preset(k, np_level=np_level) for k in keys], "preset"
 
 
-def print_quest_summary(quest_path: Path, waves) -> None:
+def print_quest_summary(quest_path: str | Path, waves) -> None:
     print(f"\n[Quest] {quest_path} ({len(waves)} wave(s))")
     for w_i, wave in enumerate(waves, start=1):
         parts = []
@@ -44,6 +62,8 @@ def run_eval(
     episodes: int,
     seed_start: int,
     mystic_code: str,
+    field_traits: Collection[str] = (),
+    disable_order_change: bool = False,
 ) -> dict:
     env = FGOSimEnv(
         enable_logging=False,
@@ -51,6 +71,8 @@ def run_eval(
         custom_waves=waves,
         pool_mode=pool_mode,
         mystic_code_key=mystic_code,
+        custom_field_traits=field_traits,
+        disable_order_change=disable_order_change,
     )
     wins, turns, rewards, survivors, best_win_seed, best_win_turn = 0, [], [], [], None, 10**9
     for i in range(episodes):
@@ -92,6 +114,8 @@ def record_battle(
     seed: int,
     mystic_code: str,
     replay_out: str,
+    field_traits: Collection[str] = (),
+    disable_order_change: bool = False,
 ) -> tuple[bool, int, str]:
     env = FGOSimEnv(
         enable_logging=True,
@@ -100,6 +124,8 @@ def record_battle(
         custom_waves=waves,
         pool_mode=pool_mode,
         mystic_code_key=mystic_code,
+        custom_field_traits=field_traits,
+        disable_order_change=disable_order_change,
     )
     obs, info = env.reset(seed=seed)
     done = False
@@ -113,13 +139,69 @@ def record_battle(
     return bool(info["win"]), int(info["turn"]), env.render()
 
 
+def load_policy(model_path: str) -> Policy:
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(f"Model not found: {model_path}")
+
+    from sb3_contrib import MaskablePPO
+
+    model = MaskablePPO.load(
+        model_path,
+        custom_objects={"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.2},
+    )
+
+    def ppo_policy(obs: np.ndarray, mask: np.ndarray) -> int:
+        action, _ = model.predict(obs, action_masks=mask, deterministic=True)
+        return int(action)
+
+    return ppo_policy
+
+
+def compare_policies(
+    quest: str, ppo_policy: Policy, custom_party: list[Servant] | None, pool_mode: str, args: argparse.Namespace,
+) -> tuple[dict, dict]:
+    """(random agent, PPO) on the same seeds of one quest."""
+    rng = np.random.default_rng(args.seed_start)  # its own, so a quest gives the same numbers alone and in all_story
+
+    def random_policy(_obs: np.ndarray, mask: np.ndarray) -> int:
+        return int(rng.choice(np.flatnonzero(mask)))
+
+    waves, rules = load_quest(quest), load_quest_rules(quest)
+    rand_res, ppo_res = (
+        run_eval(policy, waves, custom_party, pool_mode, args.episodes, args.seed_start, args.mystic_code, **rules)
+        for policy in (random_policy, ppo_policy)
+    )
+    return rand_res, ppo_res
+
+
+def print_story_table(results: dict[str, tuple[dict, dict]], episodes: int) -> None:
+    """One line per boss, and the average win rates."""
+    def turns(value: float, spec: str, res: dict) -> str:
+        return f"{value:{spec}}T" if res["wins"] else "-"
+
+    print("\n" + "=" * 86)
+    print(f" 메인 스토리 보스 벤치마크 (보스당 {episodes}판, 동일 시드)")
+    print("=" * 86)
+    print(f"{'quest':<22} | {'random win':>10} | {'PPO win':>8} | {'random avg':>10} | {'PPO avg':>8} | {'PPO min':>7} | {'PPO rew':>7}")
+    print("-" * 86)
+    for key, (rand, ppo) in results.items():
+        print(
+            f"{key:<22} | {rand['win_rate']:>9.1f}% | {ppo['win_rate']:>7.1f}% | {turns(rand['avg_turn'], '.2f', rand):>10} | "
+            f"{turns(ppo['avg_turn'], '.2f', ppo):>8} | {turns(ppo['min_turn'], 'd', ppo):>7} | {ppo['avg_reward']:>7.2f}"
+        )
+    print("-" * 86)
+    rand_avg, ppo_avg = (np.mean([res[i]["win_rate"] for res in results.values()]) for i in (0, 1))
+    print(f"{'average':<22} | {rand_avg:>9.1f}% | {ppo_avg:>7.1f}% |")
+    print("=" * 86)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Challenge a real Atlas Academy FGO quest with MaskablePPO")
     parser.add_argument(
         "--quest",
         type=str,
         default="data/quest_shinjuku_moriarty.json",
-        help="Path to Atlas Academy quest phase JSON",
+        help=f"Atlas Academy quest phase JSON, story quest key ({', '.join(STORY_QUESTS)}) or {ALL_STORY}",
     )
     parser.add_argument(
         "--party",
@@ -132,50 +214,28 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", type=str, default="models/fgo_sim_ppo_best.zip", help="Trained MaskablePPO model")
     parser.add_argument("--episodes", type=int, default=30, help="Number of evaluation seeds")
     parser.add_argument("--seed-start", type=int, default=2000, help="Starting seed")
-    parser.add_argument("--replay-out", type=str, default="quest_replay.html", help="HTML replay output path")
+    parser.add_argument("--replay-out", type=str, default="quest_replay.html", help=f"HTML replay output path; unused with {ALL_STORY}")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    quest_path = Path(args.quest)
-    if not quest_path.exists():
-        raise FileNotFoundError(f"Quest file not found: {quest_path}")
-
-    waves = load_quest(quest_path)
+    quests = resolve_quests(args.quest)
     custom_party, pool_mode = parse_party(args.party, np_level=args.np_level)
-    print_quest_summary(quest_path, waves)
+    for quest in quests:
+        print_quest_summary(quest, load_quest(quest))
     if custom_party is not None:
         print("  Party  : " + ", ".join(f"{s.name}({s.class_name}, NP{s.np_level})" for s in custom_party))
     else:
         print(f"  Party  : random 6 from pool `{pool_mode}` ({len(get_servant_pool(pool_mode))} servants)")
 
-    rng = np.random.default_rng(args.seed_start)
-
-    def random_policy(_obs: np.ndarray, mask: np.ndarray) -> int:
-        return int(rng.choice(np.flatnonzero(mask)))
-
-    rand_res = run_eval(
-        random_policy, waves, custom_party, pool_mode, args.episodes, args.seed_start, args.mystic_code
-    )
-
-    if not os.path.exists(args.model):
-        raise FileNotFoundError(f"Model not found: {args.model}")
-
-    from sb3_contrib import MaskablePPO
-
-    model = MaskablePPO.load(
-        args.model,
-        custom_objects={"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.2},
-    )
-
-    def ppo_policy(obs: np.ndarray, mask: np.ndarray) -> int:
-        action, _ = model.predict(obs, action_masks=mask, deterministic=True)
-        return int(action)
-
-    ppo_res = run_eval(
-        ppo_policy, waves, custom_party, pool_mode, args.episodes, args.seed_start, args.mystic_code
-    )
+    ppo_policy = load_policy(args.model)
+    results = {quest: compare_policies(quest, ppo_policy, custom_party, pool_mode, args) for quest in quests}
+    if args.quest == ALL_STORY:
+        print_story_table(results, args.episodes)
+        return
+    [quest] = quests
+    rand_res, ppo_res = results[quest]
 
     print("\n" + "=" * 72)
     print(f" 스토리 퀘스트 도전 결과 ({args.episodes}판 동일 시드 비교)")
@@ -203,7 +263,8 @@ def main() -> None:
 
     replay_seed = ppo_res["best_win_seed"] if ppo_res["best_win_seed"] is not None else args.seed_start
     win, turns, _ = record_battle(
-        ppo_policy, waves, custom_party, pool_mode, replay_seed, args.mystic_code, args.replay_out
+        ppo_policy, load_quest(quest), custom_party, pool_mode, replay_seed, args.mystic_code, args.replay_out,
+        **load_quest_rules(quest),
     )
     print(
         f"\n[Replay] 시드 {replay_seed} ({'승리' if win else '패배'}, {turns}T) 리플레이 저장 완료: {args.replay_out}"

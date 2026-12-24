@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from .formulas import CLASS_ATK_MOD
 from .models import CardType, Enemy, Skill
@@ -71,6 +72,12 @@ def load_quest_field(path: str | Path) -> tuple[str, ...]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     names = _names(data.get("phaseIndividuality") or data.get("individuality") or [])  # a phase can have its own
     return tuple(n for n in names if n in FIELD_TRAITS)
+
+
+def load_quest_rules(path: str | Path) -> dict[str, Any]:
+    """What holds for the whole battle: `field_traits`, and `disable_order_change` where a story quest takes it away."""
+    spec = STORY_QUESTS.get(str(path))
+    return {"field_traits": load_quest_field(path), "disable_order_change": spec is not None and spec.disable_order_change}
 
 
 def load_quest(path: str | Path, skipped: list[str] | None = None) -> list[list[Enemy]]:

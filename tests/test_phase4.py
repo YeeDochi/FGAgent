@@ -733,6 +733,34 @@ def test_fast_clear_bonus(speed_clear_mode, bonus):
     assert [r - rewards[2] for r in rewards] == pytest.approx(bonus)
 
 
+@pytest.mark.parametrize("bars", [(), (100,), (100, 100)])
+def test_perfect_clear_bonus_counts_break_bars(bars):
+    """The boss of the last wave needs a turn per bar: the bonus has to be within reach, but no later than that."""
+    won = {}
+    for idle in range(3):
+        env = FGOSimEnv(custom_party=[SERVANT_POOL[k] for k in ("artoria", "mash", "emiya")], speed_clear_mode=True,
+                        custom_waves=[[Enemy(name="foe", class_name="shielder", max_hp=100, atk=0, break_bars=bars)]])
+        env.reset(seed=0)
+        env.eng.turn += idle  # as if that many turns had been wasted
+        while env.eng.state == "ongoing":
+            for action in (48, 49, 50):
+                _, reward, *_ = env.step(action)
+        assert env.eng.turn - 1 == 1 + len(bars) + idle  # a bar per turn is the best there is
+        won[idle] = reward
+    assert won[0] - won[1] == pytest.approx(7 + 0.45, abs=0.7) and won[1] - won[2] == pytest.approx(7 + 0.45, abs=0.7)
+
+
+def test_custom_field_and_order_change_ban():
+    waves = load_quest("data/quest_shinjuku_moriarty.json")
+    env = FGOSimEnv(custom_waves=waves, custom_field_traits=(SUN,), disable_order_change=True, field_prob=1.0)
+    obs, info = env.reset(seed=0)
+    assert env.eng.field_traits == {SUN} and not info["action_mask"][36:45].any() and obs[9] == 0
+    plan = _PlanEnv.fork(env, (0,))  # the lookahead planner keeps to it
+    assert not plan.action_masks()[36:45].any() and plan.observe()[9] == 0
+    obs, info = FGOSimEnv(custom_waves=waves).reset(seed=0)
+    assert info["action_mask"][36:45].any() and obs[9] == 1
+
+
 def test_training_ces_include_the_farming_ones():
     assert {"holy_night_supper", "cranking", "traces_of_christmases_past", "ocean_flyer", "first_sunrise",
             "devilish_bodhisattva", "fondant_au_chocolat"} <= set(TRAINING_CE_KEYS) <= set(CRAFT_ESSENCES)

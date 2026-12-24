@@ -75,6 +75,8 @@ start ppo_replay_unseen.html
 # 실제 Atlas Academy 스토리 보스전(신주쿠 모리어티 3게이지 + 에니그마 2게이지) 도전 & 리플레이 생성
 .\.venv\Scripts\python.exe quest_eval.py --quest data/quest_shinjuku_moriarty.json --episodes 30 --replay-out quest_replay.html
 start quest_replay.html
+.\.venv\Scripts\python.exe quest_eval.py --quest lb6_cernunnos   # 메인 스토리 보스 하나 (simulator/story_quests.py)
+.\.venv\Scripts\python.exe quest_eval.py --quest all_story       # 스토리 보스 전체 승률/평균 턴 표
 
 # 학습된 MaskablePPO 정책을 1MB 미만 ONNX로 변환 및 추론 정합성·지연시간 검증
 .\.venv\Scripts\python.exe export_onnx.py

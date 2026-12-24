@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,7 @@ from env.fgo_sim_env import NUM_ENEMY_SLOTS, FGOSimEnv
 from quest_eval import print_quest_summary
 from simulator import CRAFT_ESSENCES, Enemy, Servant, load_quest
 from simulator.formulas import CLASS_ATK_MOD
+from simulator.quests import load_quest_rules
 from web_advisor import read_trace
 
 DEFAULT_ENEMY_ATK = 10_000  # not on the screen, so traces rarely have it; the advisor assumes the same
@@ -113,9 +114,13 @@ class BattleResult:
     progress: float  # share of the quest's enemy HP removed, 0..1
 
 
-def play_quest(party: Sequence[Servant], waves: list[list[Enemy]], runner: PolicyRunner, seed: int = 0) -> BattleResult:
+def play_quest(
+    party: Sequence[Servant], waves: list[list[Enemy]], runner: PolicyRunner, seed: int = 0,
+    field_traits: Collection[str] = (), disable_order_change: bool = False,
+) -> BattleResult:
     """One battle played by the battle model."""
-    env = FGOSimEnv(custom_party=list(party), custom_waves=waves, mystic_code_key=db.MYSTIC_CODE)
+    env = FGOSimEnv(custom_party=list(party), custom_waves=waves, mystic_code_key=db.MYSTIC_CODE,
+                    custom_field_traits=field_traits, disable_order_change=disable_order_change)
     obs, info = env.reset(seed=seed)
     done = False
     while not done:
@@ -151,12 +156,13 @@ def balanced_scout_deck(roster: Sequence[db.RosterEntry], ce_pool: Sequence[str]
 
 def run_scout_and_redeck(
     true_waves: list[list[Enemy]], roster: Sequence[db.RosterEntry], ce_pool: Sequence[str], runner: PolicyRunner, *,
-    scout_party: Sequence[Servant] | None = None, deck_budget: int = 30, seed: int = 0,
+    scout_party: Sequence[Servant] | None = None, deck_budget: int = 30, seed: int = 0, **rules: Any,
 ) -> dict[str, Any]:
     """Play `true_waves` with a scout team; if it loses, build a deck against the waves it saw and try once more.
 
     `scout_party` comes with its CEs equipped; the default is balanced_scout_deck. A wave counts as seen, with all
-    break bars, as soon as the scouts enter it. The report has
+    break bars, as soon as the scouts enter it. `rules` of the quest, from quests.load_quest_rules, hold for every battle,
+    also while searching. The report has
 
     - status: "won_on_scout", "won_on_retry" or "lost_on_retry"
     - scout_result, retry_result: BattleResult; retry_result is None if there was no retry
@@ -166,7 +172,7 @@ def run_scout_and_redeck(
     db._check_inputs(roster, ce_pool)  # not only after the scout run
     if scout_party is None:
         scout_party = balanced_scout_deck(roster, ce_pool).equipped()
-    scout = play_quest(scout_party, true_waves, runner, seed)
+    scout = play_quest(scout_party, true_waves, runner, seed, **rules)
     observed = true_waves[:scout.waves_seen]
     report: dict[str, Any] = {
         "status": "won_on_scout", "scout_result": scout, "observed_waves": observed, "observed_waves_count": len(observed),
@@ -174,8 +180,8 @@ def run_scout_and_redeck(
     }
     if scout.win:
         return report
-    best = db.search_best_deck(roster, ce_pool, observed, runner, budget=deck_budget, seed=seed)[0]
-    retry = play_quest(best.candidate.equipped(), true_waves, runner, seed + RETRY_SEED_OFFSET)
+    best = db.search_best_deck(roster, ce_pool, observed, runner, budget=deck_budget, seed=seed, **rules)[0]
+    retry = play_quest(best.candidate.equipped(), true_waves, runner, seed + RETRY_SEED_OFFSET, **rules)
     return report | {"status": "won_on_retry" if retry.win else "lost_on_retry", "recommended_deck": best,
                      "retry_result": retry}
 
@@ -193,7 +199,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Scout an unknown FGO quest, build a counter deck and retry")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--trace", metavar="JSONL", help="Battle recorded by bridge_server.py --record-dir: build a deck against it")
-    source.add_argument("--quest", metavar="JSON", help="Atlas Academy quest phase: simulate scouting, re-decking and the retry")
+    source.add_argument("--quest", metavar="JSON", help="Atlas Academy quest phase or story quest key: simulate scouting, re-decking and the retry")
     parser.add_argument("--roster", default=None, metavar="JSON",
                         help="Your own servants and CEs, see deck_builder.py --dump-roster-template (default: a random box)")
     parser.add_argument("--roster-size", type=int, default=18, help="Servants in the random box; unused with --roster")
@@ -210,6 +216,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     path = Path(args.trace or args.quest)
     try:
         waves = extract_waves_from_trace(path) if args.trace else load_quest(path)
+        rules = {} if args.trace else load_quest_rules(path)  # a trace does not tell what the battlefield is
     except (OSError, ValueError) as exc:
         sys.exit(f"[오류] 적 정보를 읽을 수 없습니다: {path}: {exc}")
     if args.roster:
@@ -234,7 +241,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             db._print_result(rank, result)
         return
 
-    report = run_scout_and_redeck(waves, roster, ce_pool, runner, deck_budget=args.budget, seed=args.seed)
+    report = run_scout_and_redeck(waves, roster, ce_pool, runner, deck_budget=args.budget, seed=args.seed, **rules)
     _print_battle("정찰", report["scout_result"], len(waves))
     if report["retry_result"]:
         print(f"\n[재편성] 관측한 {report['observed_waves_count']}웨이브 기준 추천 덱")

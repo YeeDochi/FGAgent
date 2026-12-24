@@ -35,6 +35,7 @@ def make_env(
     farming_prob: float = 0.0,
     meta_prob: float = 0.0,
     field_prob: float = 0.0,
+    story_boss_prob: float = 0.0,
 ):
     def _init() -> gym.Env:
         env = (
@@ -49,6 +50,7 @@ def make_env(
                 farming_prob=farming_prob,
                 meta_prob=meta_prob,
                 field_prob=field_prob,
+                story_boss_prob=story_boss_prob,
             )
             if env_mode == "sim"
             else FGOCombatEnv(enable_logging=False)
@@ -292,6 +294,8 @@ def parse_args() -> argparse.Namespace:
                         help="Probability of a farming party: 1-DPS Buster/Arts/Quick system, 2-DPS multi-core or 3-DPS relay")
     parser.add_argument("--field-prob", type=float, default=0.0,
                         help="Probability of a battlefield with 1-2 field traits (sunlight, shore, city, forest, burning)")
+    parser.add_argument("--story-boss-prob", type=float, default=0.0,
+                        help="Probability of a main story boss quest, with its real battlefield and Order Change ban")
     parser.add_argument("--speed-clear", action="store_true", help="Enable minimum-turn (N-wave N-turn) speed-clear rewards")
     parser.add_argument("--device", type=str, default="auto", help="Torch device (auto/cuda/cpu)")
     return parser.parse_args()
@@ -317,7 +321,7 @@ def main() -> None:
         f"{'Resuming' if args.resume else 'Starting'} MaskablePPO training | env={args.env} | pool={args.pool} | "
         f"timesteps={args.timesteps:,} | n_envs={args.n_envs} | break_prob={args.break_bar_prob} | ce_prob={args.ce_prob} | "
         f"append_prob={args.append_prob} | farming_prob={args.farming_prob} | meta_prob={args.meta_prob} | "
-        f"field_prob={args.field_prob} | speed_clear={args.speed_clear} | device={args.device} | seed={args.seed}"
+        f"field_prob={args.field_prob} | story_boss_prob={args.story_boss_prob} | speed_clear={args.speed_clear} | device={args.device} | seed={args.seed}"
         + (f" | resume={args.resume}" if args.resume else "")
     )
 
@@ -335,6 +339,7 @@ def main() -> None:
                 args.farming_prob,
                 args.meta_prob,
                 args.field_prob,
+                args.story_boss_prob,
             )
             for i in range(args.n_envs)
         ]

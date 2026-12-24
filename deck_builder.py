@@ -5,6 +5,7 @@ clears the quest with it, not how good the deck is on paper. Party cost and supp
 
     python deck_builder.py --dump-roster-template my_roster.json      # then list your own servants and CEs in it
     python deck_builder.py --roster my_roster.json --quest data/quest_shinjuku_moriarty.json
+    python deck_builder.py --roster my_roster.json --quest camelot_gawain   # a boss of simulator/story_quests.py
     python deck_builder.py --roster-size 15 --budget 25               # a random box instead
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ import math
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
 from pathlib import Path
@@ -32,6 +33,7 @@ from simulator import (
 )
 from simulator import formulas as F
 from simulator.models import CARD_BUFF
+from simulator.quests import load_quest_rules
 from simulator.servant_pool import _PRESETS, parse_servant
 
 DATA_PATH = Path(__file__).with_name("data") / "atlas_servants_na.json"
@@ -234,15 +236,18 @@ def battle_score(win: bool, turns: int, survivors: int, n_waves: int, progress: 
 
 def evaluate_deck(
     candidate: DeckCandidate, waves: list[list[Enemy]], runner: PolicyRunner, episodes: int = 3, seed: int = 0,
-    use_lookahead: bool = False,
+    use_lookahead: bool = False, field_traits: Collection[str] = (), disable_order_change: bool = False,
 ) -> DeckEval:
     """Play `episodes` battles with seeds seed, seed + 1, ... Decks compared with each other should share them.
+
+    `field_traits` and `disable_order_change` come from quests.load_quest_rules.
 
     The policy picks every action by itself, or `use_lookahead` plans whole turns, which is stronger but slower.
     """
     if episodes < 1:
         raise ValueError("episodes must be at least 1")
-    env = FGOSimEnv(custom_party=candidate.equipped(), custom_waves=waves, mystic_code_key=MYSTIC_CODE)
+    env = FGOSimEnv(custom_party=candidate.equipped(), custom_waves=waves, mystic_code_key=MYSTIC_CODE,
+                    custom_field_traits=field_traits, disable_order_change=disable_order_change)
     total_hp = _total_hp(waves)
     scores, turns, survivors, progress = [], [], [], []
     for i in range(episodes):
@@ -444,13 +449,13 @@ def random_deck(roster: Sequence[RosterEntry], ce_pool: Sequence[str], rng: np.r
 
 def search_best_deck(
     roster: Sequence[RosterEntry], ce_pool: Sequence[str], waves: list[list[Enemy]], runner: PolicyRunner,
-    budget: int = 40, eval_episodes: int = 3, seed: int = 0, final_episodes: int = 6,
+    budget: int = 40, eval_episodes: int = 3, seed: int = 0, final_episodes: int = 6, **rules: Any,
 ) -> list[DeckEval]:
     """The best decks found (at most three), best first.
 
     `ce_pool` is the inventory: every entry is one copy. `budget` counts the decks tried, each over `eval_episodes`
     battles that are the same for all of them. The three best then play `final_episodes` new battles, and the
-    returned numbers come from those alone.
+    returned numbers come from those alone. `rules` of the quest, from quests.load_quest_rules, go to evaluate_deck.
     """
     _check_inputs(roster, ce_pool)
     if budget < 1:
@@ -464,7 +469,7 @@ def search_best_deck(
     found: dict[Genome, DeckEval] = {}
 
     def try_deck(genome: Genome) -> None:
-        found[genome] = evaluate_deck(_to_candidate(genome, roster), waves, runner, eval_episodes, seed)
+        found[genome] = evaluate_deck(_to_candidate(genome, roster), waves, runner, eval_episodes, seed, **rules)
 
     def ranking() -> list[Genome]:
         return sorted(found, key=lambda g: -found[g].score)
@@ -484,7 +489,7 @@ def search_best_deck(
         else:
             break  # a tiny roster has nothing new to offer
 
-    finals = [evaluate_deck(found[g].candidate, waves, runner, final_episodes, seed + FINAL_SEED_OFFSET)
+    finals = [evaluate_deck(found[g].candidate, waves, runner, final_episodes, seed + FINAL_SEED_OFFSET, **rules)
               for g in ranking()[:FINALISTS]]
     return sorted(finals, key=lambda e: -e.score)
 
@@ -675,7 +680,7 @@ def _print_result(rank: int, result: DeckEval) -> None:
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="FGO automatic deck builder")
-    parser.add_argument("--quest", default="data/quest_shinjuku_moriarty.json", help="Atlas Academy quest phase JSON")
+    parser.add_argument("--quest", default="data/quest_shinjuku_moriarty.json", help="Atlas Academy quest phase JSON, or a story quest key such as camelot_gawain")
     parser.add_argument("--roster", default=None, metavar="JSON", help="Your own servants and CEs (default: a random box)")
     parser.add_argument("--dump-roster-template", default=None, metavar="JSON",
                         help="Write an example file for --roster and exit")
@@ -708,7 +713,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     out = Path(args.out) if args.out else None
     base = json.loads(out.read_text(encoding="utf-8-sig")) if out and out.exists() else None  # fail before the search
-    waves = load_quest(args.quest)
+    waves, rules = load_quest(args.quest), load_quest_rules(args.quest)
     if args.roster:
         try:
             roster, ce_pool = load_roster(args.roster)
@@ -725,7 +730,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     print(f"[탐색] 보유 서번트 {len(roster)}기, 예장 {len(ce_pool)}장, 후보 {args.budget}덱, 모델 {model}")
     start = time.perf_counter()
     results = search_best_deck(roster, ce_pool, waves, runner, budget=args.budget, eval_episodes=args.eval_episodes,
-                               seed=args.seed, final_episodes=args.final_episodes)
+                               seed=args.seed, final_episodes=args.final_episodes, **rules)
     print(f"[완료] {time.perf_counter() - start:.1f}초")
     for rank, result in enumerate(results, start=1):
         _print_result(rank, result)

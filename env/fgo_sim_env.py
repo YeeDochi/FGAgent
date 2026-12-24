@@ -28,6 +28,7 @@ from simulator import (
 from simulator import formulas as F
 from simulator.engine import TurnResult
 from simulator.replay import RecordingEngine
+from simulator.story_quests import StoryQuestSpec, sample_story_quest
 
 
 _ATLAS_CACHE: dict[str, list[Servant]] = {}
@@ -308,6 +309,7 @@ class FGOSimEnv(gym.Env):
       - Mystic Codes (Chaldea Combat Uniform with Order Change, Chaldea default)
       - Manual enemy targeting, critical stars, class/attribute affinity, Overcharge
       - Farming party archetypes (`meta_prob`): 1-DPS systems, 2-DPS multi-core and 3-DPS relays (PARTY_ARCHETYPES)
+      - Main story bosses (`story_boss_prob`) with their own battlefield, and without Order Change where the quest forbids it
       - Recording mode (`record_replay=True`) to export interactive HTML replays
     """
 
@@ -333,7 +335,12 @@ class FGOSimEnv(gym.Env):
         farming_prob: float = 0.0,
         meta_prob: float = 0.0,
         field_prob: float = 0.0,
+        story_boss_prob: float = 0.0,
+        custom_field_traits: Collection[str] | None = None,
+        disable_order_change: bool = False,
     ) -> None:
+        """`custom_field_traits` (instead of a random field) and `disable_order_change` go with `custom_waves`: see
+        quests.load_quest_rules. Quests of `story_boss_prob` bring their own; it does nothing with `custom_waves`."""
         super().__init__()
         self.max_turns = max_turns
         self.enable_logging = enable_logging
@@ -353,6 +360,11 @@ class FGOSimEnv(gym.Env):
         self.farming_prob = float(np.clip(farming_prob, 0.0, 1.0))
         self.meta_prob = float(np.clip(meta_prob, 0.0, 1.0))
         self.field_prob = float(np.clip(field_prob, 0.0, 1.0))
+        self.story_boss_prob = float(np.clip(story_boss_prob, 0.0, 1.0))
+        self.custom_field_traits = custom_field_traits
+        self.disable_order_change = disable_order_change
+        self.story_quest_key: str | None = None  # the story quest of this battle, if it is one of `story_boss_prob`
+        self.story_disable_order_change: bool = disable_order_change  # in this battle
         self.turns_in_wave: int = 0
 
         self.servant_pool: list[Servant] = get_servant_pool(pool_mode)
@@ -594,6 +606,11 @@ class FGOSimEnv(gym.Env):
         picked = self.np_random.choice(len(TRAINING_FIELD_TRAITS), size=int(self.np_random.integers(1, 3)), replace=False)
         return tuple(TRAINING_FIELD_TRAITS[int(i)] for i in picked)
 
+    def _sample_story_quest(self) -> StoryQuestSpec | None:
+        if self.custom_waves is not None or self.story_boss_prob <= 0.0 or self.np_random.random() >= self.story_boss_prob:
+            return None
+        return sample_story_quest(self.np_random)
+
     def reset(
         self,
         *,
@@ -603,12 +620,23 @@ class FGOSimEnv(gym.Env):
         super().reset(seed=seed)
 
         party = self._sample_party()
-        waves = self.custom_waves if self.custom_waves is not None else self._generate_waves()
+        story = self._sample_story_quest()
+        self.story_quest_key = story.key if story else None
+        self.story_disable_order_change = self.disable_order_change or bool(story and story.disable_order_change)
+        if story:
+            waves = story.build_waves()
+        else:
+            waves = self.custom_waves if self.custom_waves is not None else self._generate_waves()
         mc: MysticCode | None = MYSTIC_CODES.get(self.mystic_code_key)
         eng_seed = int(self.np_random.integers(0, 2**31 - 1))
 
-        # Rolled last, so that a seed gives the same party and waves with and without a field
-        self.eng.reset(party, waves, seed=eng_seed, mystic_code=mc, field_traits=self._sample_field())
+        if story:
+            field = story.field_traits  # the real battlefield of the boss, never a random one
+        elif self.custom_field_traits is not None:
+            field = self.custom_field_traits
+        else:
+            field = self._sample_field()  # rolled last, so that a seed gives the same party and waves with and without it
+        self.eng.reset(party, waves, seed=eng_seed, mystic_code=mc, field_traits=field)
         self.party_names = [s.name for s in party]
         self.selected_cards = []
         self.target_switched_this_turn = False
@@ -651,9 +679,10 @@ class FGOSimEnv(gym.Env):
                         mask[27 + sk_idx * 3 + a_slot] = True
 
             # Order changes (36..44)
-            for f_idx, b_idx in valid["order_changes"]:
-                if f_idx < FRONT_SIZE and b_idx < RESERVE_SIZE:
-                    mask[36 + f_idx * 3 + b_idx] = True
+            if not self.story_disable_order_change:
+                for f_idx, b_idx in valid["order_changes"]:
+                    if f_idx < FRONT_SIZE and b_idx < RESERVE_SIZE:
+                        mask[36 + f_idx * 3 + b_idx] = True
 
             # Target switches (45..47)
             if not self.target_switched_this_turn:
@@ -790,10 +819,11 @@ class FGOSimEnv(gym.Env):
             if self.eng.state == "win":
                 speed_bonus = max(0.0, (self.max_turns - res.turn) * (0.45 if self.speed_clear_mode else 0.25))
                 if self.speed_clear_mode:
-                    total_w = len(self.eng.waves)
-                    if res.turn <= total_w:
-                        speed_bonus += 14.0  # Perfect 1-turn-per-wave clear (e.g. 3W 3T, 2W 2T)
-                    elif res.turn == total_w + 1:
+                    # A turn per wave, and one more for each break bar: damage does not carry over to the next bar
+                    min_possible_turns = len(self.eng.waves) + sum(len(e.break_bars) for w in self.eng.waves for e in w)
+                    if res.turn <= min_possible_turns:
+                        speed_bonus += 14.0  # Perfect clear (e.g. 3W 3T, 2W 2T, a boss with 2 break bars in 3T)
+                    elif res.turn == min_possible_turns + 1:
                         speed_bonus += 7.0
                 reward += 18.0 + speed_bonus
                 self.terminated = True
@@ -837,7 +867,7 @@ class FGOSimEnv(gym.Env):
             ct = eng.hand[c0.index].card_type if c0.kind == "card" else eng.party[c0.index].noble_phantasm.card_type
             if ct in CARD_TO_IDX:
                 obs[idx + 6 + CARD_TO_IDX[ct]] = 1.0
-        obs[idx + 9] = 1.0 if len(eng.get_valid_order_changes()) > 0 else 0.0
+        obs[idx + 9] = 1.0 if not self.story_disable_order_change and eng.get_valid_order_changes() else 0.0
         idx += 10
 
         # 2. Frontline Servants (3 x 62 = 186 dims)
@@ -957,6 +987,7 @@ class FGOSimEnv(gym.Env):
             "win": self.eng.state == "win",
             "allies_alive": allies_alive,
             "party": self.party_names,
+            "story_quest_key": self.story_quest_key,
             "action_mask": self.action_masks(),
         }
 
