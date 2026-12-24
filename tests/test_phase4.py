@@ -62,3 +62,63 @@ def test_onnx_policy_advisor_and_fga_bridge_modes():
     # cards_only mode skips skills and returns only card_chain
     resp_cards = decide(dict(SAMPLE_STATE, cards_only=True), runner)
     assert len(resp_cards["actions"]) == 1 and resp_cards["actions"][0]["type"] == "card_chain"
+
+
+def test_bridge_server_http_loopback_and_noisy_ocr_fallback():
+    import json
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from bridge_server import make_handler
+
+    onnx_path = Path("models/fgo_sim_ppo_best.onnx")
+    if not onnx_path.exists():
+        pytest.skip("ONNX model not exported yet")
+
+    runner = PolicyRunner(onnx_path)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner))
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # 1. GET /v1/health
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/health", timeout=3) as r:
+            health = json.loads(r.read().decode("utf-8"))
+        assert health["status"] == "ok" and health["schema_version"] == "1.0" and health["obs_dim"] == 338
+
+        # 2. POST /v1/decide with noisy FGA OCR payload (missing hand, unknown enemy class, dead target)
+        noisy = {
+            "schema_version": "1.0",
+            "battle_id": "ocr-noise-test",
+            "mode": "turn_plan",
+            "turn": 2,
+            "wave": 1,
+            "total_waves": 3,
+            "target_idx": 0,
+            "party": [
+                {"slot": 0, "name": "artoria", "hp": 12000, "np": 100.0, "cooldowns": [0, 0, 0]},
+                {"slot": 1, "name": "unknown", "hp": 9000, "np": 20.0, "cooldowns": [1, 1, 1]},
+                {"slot": 2, "name": "cu_chulainn", "hp": 8000, "np": 0.0, "cooldowns": [0, 0, 0]},
+            ],
+            "enemies": [
+                {"slot": 0, "name": "DeadMob", "class_name": "saber", "alive": False, "hp": 0, "max_hp": 10000},
+                {"slot": 1, "name": "UnknownBoss", "class_name": "unknown", "alive": True, "hp": 50000, "max_hp": 50000},
+            ],
+        }
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/decide",
+            data=json.dumps(noisy).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=3) as r:
+            resp = json.loads(r.read().decode("utf-8"))
+        assert resp["battle_id"] == "ocr-noise-test"
+        assert resp["actions"][-1]["type"] == "card_chain"
+        assert len(resp["actions"][-1]["cards"]) == 3
+        assert len(resp["warnings"]) >= 3  # unknown servant, unknown class, retarget, missing hand
+    finally:
+        server.shutdown()
+        server.server_close()
+

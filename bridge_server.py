@@ -27,16 +27,72 @@ SCHEMA_VERSION = "1.0"
 
 
 def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """Normalize FGA-friendly fields (e.g. crit_pct -> stars, missing hand) into advisor state dict."""
+    """Normalize FGA-friendly / noisy OCR fields into a valid advisor state dict."""
+    from simulator.formulas import CLASS_ATK_MOD
+
     warnings: list[str] = []
     data = copy.deepcopy(payload)
 
-    if "hand" in data and isinstance(data["hand"], list):
-        for c in data["hand"]:
+    if not data.get("party"):
+        raise ValueError("party must contain at least 1 servant")
+    if not data.get("enemies"):
+        raise ValueError("enemies must contain at least 1 enemy")
+
+    # Normalize party & reserve names/HP/NP
+    for section in ("party", "reserve"):
+        for idx, p in enumerate(data.get(section, [])):
+            name = str(p.get("name") or "").strip()
+            if not name or name.lower() == "unknown":
+                p["name"] = "mash"
+                warnings.append(f"{section}[{idx}].name unknown; fallback to 'mash'")
+            if p.get("alive") is False:
+                p["hp"] = 0
+            elif "hp" in p and int(p["hp"]) <= 0:
+                p["hp"] = 1
+            if "np" in p:
+                p["np"] = float(np.clip(float(p["np"]), 0.0, 300.0))
+
+    # Normalize enemies (unknown class -> shielder neutral)
+    living_enemies = []
+    for idx, e in enumerate(data["enemies"]):
+        cls = str(e.get("class_name") or "").strip()
+        if cls not in CLASS_ATK_MOD:
+            e["class_name"] = "shielder"
+            warnings.append(f"enemies[{idx}].class_name '{cls}' unsupported; fallback to 'shielder'")
+        if e.get("alive") is False:
+            e["hp"] = 0
+        else:
+            if "hp" in e and int(e["hp"]) <= 0:
+                e["hp"] = 1
+            living_enemies.append(idx)
+
+    # Ensure target_idx points to a living enemy
+    tgt = int(data.get("target_idx", 0))
+    if living_enemies and tgt not in living_enemies:
+        data["target_idx"] = living_enemies[0]
+        warnings.append(f"target_idx {tgt} not living; retargeted to {living_enemies[0]}")
+
+    # Clamp stars
+    if "stars" in data:
+        data["stars"] = int(np.clip(int(data["stars"]), 0, 50))
+
+    # Normalize hand cards (crit_pct -> stars, unknown servant_idx / card fallback)
+    living_front = [i for i, p in enumerate(data["party"]) if p.get("alive") is not False] or [0]
+    if "hand" in data and isinstance(data["hand"], list) and len(data["hand"]) == 5:
+        for idx, c in enumerate(data["hand"]):
             if "stars" not in c and "crit_pct" in c:
-                c["stars"] = int(round(float(c["crit_pct"]) / 10.0))
+                c["stars"] = int(np.clip(round(float(c["crit_pct"]) / 10.0), 0, 10))
+            s_idx = int(c.get("servant_idx", -1))
+            if s_idx < 0 or s_idx >= len(data["party"]):
+                c["servant_idx"] = living_front[0]
+                warnings.append(f"hand[{idx}].servant_idx {s_idx} invalid; fallback to {living_front[0]}")
+            card_str = str(c.get("card") or "").upper()
+            if card_str not in ("B", "A", "Q"):
+                c["card"] = "B"
+                warnings.append(f"hand[{idx}].card '{card_str}' unknown; fallback to 'B'")
     else:
-        warnings.append("hand omitted; using default dealt hand")
+        data.pop("hand", None)
+        warnings.append("hand omitted or incomplete; using default dealt hand")
 
     return data, warnings
 
