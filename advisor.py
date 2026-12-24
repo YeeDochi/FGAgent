@@ -37,7 +37,7 @@ from simulator import (
     load_preset,
 )
 from simulator.models import FIELD_EFFECTS, INSTANT, Buff, Combatant
-from simulator.quests import load_quest
+from simulator.quests import load_quest, load_quest_rules
 
 CARD_MAP = {"B": CardType.BUSTER, "A": CardType.ARTS, "Q": CardType.QUICK}
 
@@ -535,7 +535,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="FGO Battle Advisor CLI (ONNX / MaskablePPO)")
     parser.add_argument("--model", type=str, default=None, help="Path to .onnx (default) or .zip model")
     parser.add_argument("--state", type=str, default=None, help="Path to battle state JSON file")
-    parser.add_argument("--quest", type=str, default=None, help="Start interactive advisor on an Atlas quest JSON")
+    parser.add_argument("--quest", type=str, default=None, help="Start interactive advisor on an Atlas quest JSON or a story quest key")
     parser.add_argument("--dump-template", type=str, default=None, help="Write a sample state JSON template and exit")
     parser.add_argument("--interactive", action="store_true", help="Run interactive turn-by-turn co-pilot")
     parser.add_argument("--top-k", type=int, default=3, help="Number of top alternatives to display per decision")
@@ -557,9 +557,10 @@ def main() -> None:
         data = json.loads(Path(args.state).read_text(encoding="utf-8"))
         env = build_env_from_state_dict(data)
     elif args.quest:
-        waves = load_quest(args.quest)
+        waves, rules = load_quest(args.quest), load_quest_rules(args.quest)
         party = [load_preset(k) for k in ("cu_chulainn", "zhuge_liang", "altria_caster", "artoria", "heracles", "mash")]
-        env = FGOSimEnv(enable_logging=True, custom_party=party, custom_waves=waves)
+        env = FGOSimEnv(enable_logging=True, custom_party=party, custom_waves=waves,
+                        custom_field_traits=rules["field_traits"], disable_order_change=rules["disable_order_change"])
         env.reset(seed=2010)
     else:
         env = build_env_from_state_dict(SAMPLE_STATE)

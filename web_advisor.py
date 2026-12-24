@@ -40,6 +40,7 @@ from servant_lookup import ALIASES, SERVANT_INDEX, find_servant
 from simulator import CRAFT_ESSENCES, MYSTIC_CODES, Enemy, TargetType as T, load_quest
 from simulator.formulas import CLASS_ATK_MOD
 from simulator.models import append2_np
+from simulator.quests import load_quest_rules
 
 MAX_BODY_BYTES = 1_000_000
 FRONT_SIZE = 3
@@ -353,10 +354,11 @@ def deck_search(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]
     quest = payload.get("quest")
     if (quest is None) == (payload.get("waves") is None):
         raise ValueError('give either "quest" or "waves"')
+    rules: dict[str, Any] = {}
     if quest is None:
         waves = parse_waves(payload["waves"])
     elif isinstance(quest, str) and quest in QUESTS:
-        waves = load_quest(QUESTS[quest])
+        waves, rules = load_quest(QUESTS[quest]), load_quest_rules(QUESTS[quest])
     else:
         raise ValueError(f"unknown quest {quest!r}, choose from {', '.join(QUESTS)}")
     budget = _whole(payload, "budget", 1, MAX_DECK_BUDGET, DECK_BUDGET)
@@ -370,7 +372,7 @@ def deck_search(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]
 
     start = time.perf_counter()
     results = search_best_deck(roster, ce_pool, waves, runner, budget=budget, eval_episodes=DECK_EVAL_EPISODES,
-                               seed=seed, final_episodes=DECK_FINAL_EPISODES)
+                               seed=seed, final_episodes=DECK_FINAL_EPISODES, **rules)
     base = _harness_base()
     return {
         "decks": [_deck_view(rank, r, waves, base) for rank, r in enumerate(results, 1)],
