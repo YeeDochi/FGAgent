@@ -9,6 +9,7 @@ from gymnasium import spaces
 
 from simulator import (
     BattleEngine,
+    CRAFT_ESSENCES,
     CardChoice,
     CardType,
     Effect,
@@ -19,36 +20,58 @@ from simulator import (
     SERVANT_POOL,
     Servant,
     TargetType as T,
+    equip_ce,
     load_servants,
 )
 from simulator import formulas as F
 from simulator.replay import RecordingEngine
 
 
-_ATLAS_CACHE: list[Servant] | None = None
+_ATLAS_CACHE: dict[str, list[Servant]] = {}
 ATLAS_DEFAULT_PATH = Path("data/atlas_servants_60.json")
+ATLAS_NA_PATH = Path("data/atlas_servants_na.json")
 ATLAS_TRAIN_SPLIT = 45
+ATLAS_NA_TRAIN_SPLIT = 360
+
+TRAINING_CE_KEYS: tuple[str, ...] = (
+    "kaleidoscope_mlb",
+    "kaleidoscope",
+    "golden_sumo",
+    "aerial_drive",
+    "black_grail_mlb",
+    "imaginary_element_mlb",
+    "fragment_of_2030_mlb",
+    "prisma_cosmos_mlb",
+)
 
 
 def get_servant_pool(pool_mode: str = "atlas_train", atlas_path: str | Path = ATLAS_DEFAULT_PATH) -> list[Servant]:
     """Return a list of Servant templates for the requested pool mode."""
-    global _ATLAS_CACHE
     if pool_mode == "preset":
         return list(SERVANT_POOL.values())
 
-    path = Path(atlas_path)
+    is_na = pool_mode.startswith("atlas_na_")
+    path = ATLAS_NA_PATH if is_na else Path(atlas_path)
     if not path.exists():
         return list(SERVANT_POOL.values())
 
-    if _ATLAS_CACHE is None:
-        _ATLAS_CACHE = load_servants(path)
+    cache_key = str(path.resolve())
+    if cache_key not in _ATLAS_CACHE:
+        _ATLAS_CACHE[cache_key] = load_servants(path)
+    pool = _ATLAS_CACHE[cache_key]
 
     if pool_mode == "atlas_train":
-        return _ATLAS_CACHE[:ATLAS_TRAIN_SPLIT]
+        return pool[:ATLAS_TRAIN_SPLIT]
     if pool_mode == "atlas_unseen":
-        return _ATLAS_CACHE[ATLAS_TRAIN_SPLIT:]
+        return pool[ATLAS_TRAIN_SPLIT:]
     if pool_mode == "atlas_all":
-        return list(_ATLAS_CACHE)
+        return list(pool)
+    if pool_mode == "atlas_na_train":
+        return pool[:ATLAS_NA_TRAIN_SPLIT]
+    if pool_mode == "atlas_na_unseen":
+        return pool[ATLAS_NA_TRAIN_SPLIT:]
+    if pool_mode == "atlas_na_all":
+        return list(pool)
     raise ValueError(f"Unknown pool_mode: {pool_mode}")
 
 
@@ -169,6 +192,8 @@ class FGOSimEnv(gym.Env):
         party_size: int = 6,
         break_bar_prob: float = 0.0,
         include_break_obs: bool = False,
+        ce_prob: float = 0.0,
+        speed_clear_mode: bool = False,
     ) -> None:
         super().__init__()
         self.max_turns = max_turns
@@ -183,6 +208,9 @@ class FGOSimEnv(gym.Env):
         self.party_size = int(np.clip(party_size, 3, 6))
         self.break_bar_prob = float(np.clip(break_bar_prob, 0.0, 1.0))
         self.include_break_obs = include_break_obs
+        self.ce_prob = float(np.clip(ce_prob, 0.0, 1.0))
+        self.speed_clear_mode = speed_clear_mode
+        self.turns_in_wave: int = 0
 
         self.servant_pool: list[Servant] = get_servant_pool(pool_mode)
         self.obs_dim = OBS_DIM + (NUM_ENEMY_SLOTS if include_break_obs else 0)
@@ -206,12 +234,23 @@ class FGOSimEnv(gym.Env):
 
     def _sample_party(self) -> list[Servant]:
         if self.custom_party is not None:
-            return list(self.custom_party)
-        if self.fixed_party_keys is not None:
-            return [SERVANT_POOL[k] for k in self.fixed_party_keys]
-        k = min(self.party_size, len(self.servant_pool))
-        idxs = self.np_random.choice(len(self.servant_pool), size=k, replace=False)
-        return [self.servant_pool[int(i)] for i in idxs]
+            party = list(self.custom_party)
+        elif self.fixed_party_keys is not None:
+            party = [SERVANT_POOL[k] for k in self.fixed_party_keys]
+        else:
+            k = min(self.party_size, len(self.servant_pool))
+            idxs = self.np_random.choice(len(self.servant_pool), size=k, replace=False)
+            party = [self.servant_pool[int(i)] for i in idxs]
+
+        if self.ce_prob > 0.0:
+            equipped: list[Servant] = []
+            for s in party:
+                if s.ce is None and self.np_random.random() < self.ce_prob:
+                    ce_key = TRAINING_CE_KEYS[int(self.np_random.integers(len(TRAINING_CE_KEYS)))]
+                    s = equip_ce(s, CRAFT_ESSENCES[ce_key])
+                equipped.append(s)
+            return equipped
+        return party
 
     def _make_enemy(self, kind: str, idx: int, cls: str) -> Enemy:
         attr = ENEMY_ATTRS[int(self.np_random.integers(len(ENEMY_ATTRS)))]
@@ -311,6 +350,7 @@ class FGOSimEnv(gym.Env):
         self.party_names = [s.name for s in party]
         self.selected_cards = []
         self.target_switched_this_turn = False
+        self.turns_in_wave = 0
         self.wave_initial_hp = max(1.0, sum(e.max_hp + sum(e.break_bars) for e in self.eng.enemies))
         self.battle_log = []
         self.terminated = False
@@ -389,6 +429,14 @@ class FGOSimEnv(gym.Env):
             a_slot = rem % 3
             skill = self.eng.party[s_idx].skills[sk_idx]
             needs_ally = any(ef.target in (T.ONE_ALLY, T.NOT_ONE_ALLY) for ef in skill.effects)
+            if self.speed_clear_mode:
+                tgt_unit = self.eng.party[a_slot] if needs_ally else self.eng.party[s_idx]
+                has_np_charge = any(ef.effect_type is E.NP_CHARGE for ef in skill.effects)
+                has_cd_down = any(ef.effect_type is E.COOLDOWN_DOWN for ef in skill.effects)
+                if has_np_charge and needs_ally and tgt_unit.np >= tgt_unit.max_np:
+                    reward -= 0.2
+                if has_cd_down and all(cd == 0 for cd in tgt_unit.cooldowns):
+                    reward -= 0.2
             self.eng.use_skill(s_idx, sk_idx, a_slot if needs_ally else None)
         elif action < 36:
             rem = action - 27
@@ -420,6 +468,7 @@ class FGOSimEnv(gym.Env):
             res = self.eng.execute_cards(self.selected_cards)
             self.selected_cards = []
             self.target_switched_this_turn = False
+            self.turns_in_wave += 1
 
             if self.enable_logging and res.log:
                 self.battle_log.append(f"\n[Turn {res.turn} | Wave {res.wave + 1}/{len(self.eng.waves)}]")
@@ -430,6 +479,9 @@ class FGOSimEnv(gym.Env):
             if res.wave_cleared:
                 kills = enemies_before
                 reward += 1.0 * kills + 3.0
+                if self.speed_clear_mode and self.turns_in_wave == 1:
+                    reward += 2.5  # 1-turn wave clear bonus
+                self.turns_in_wave = 0
                 if self.eng.state == "ongoing":
                     self.wave_initial_hp = max(1.0, sum(e.max_hp + sum(e.break_bars) for e in self.eng.enemies))
             else:
@@ -445,7 +497,13 @@ class FGOSimEnv(gym.Env):
                 reward -= 1.5 * deaths
 
             if self.eng.state == "win":
-                speed_bonus = max(0.0, (self.max_turns - res.turn) * 0.25)
+                speed_bonus = max(0.0, (self.max_turns - res.turn) * (0.45 if self.speed_clear_mode else 0.25))
+                if self.speed_clear_mode:
+                    total_w = len(self.eng.waves)
+                    if res.turn <= total_w:
+                        speed_bonus += 14.0  # Perfect 1-turn-per-wave clear (e.g. 3W 3T, 2W 2T)
+                    elif res.turn == total_w + 1:
+                        speed_bonus += 7.0
                 reward += 18.0 + speed_bonus
                 self.terminated = True
                 terminated = True
@@ -454,7 +512,7 @@ class FGOSimEnv(gym.Env):
                 self.terminated = True
                 terminated = True
             else:
-                reward -= 0.3
+                reward -= 0.65 if self.speed_clear_mode else 0.3
                 if self.eng.turn > self.max_turns:
                     reward -= 10.0
                     self.truncated = True

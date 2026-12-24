@@ -205,3 +205,191 @@ class Locations:
     @property
     def withdraw(self) -> Region:
         return self._rc(-880, 540, 1800, 333)
+
+    # -- quest list, AP, party -----------------------------------------------------------------
+    @property
+    def menu(self) -> Region:
+        w = 600 if self.wide else 460
+        return self._rr(-w, 1200, w, 240)
+
+    @property
+    def top_quest(self) -> Point:
+        return self._pr(-460 if self.wide else -270, 440)
+
+    @property
+    def inventory_full(self) -> Region:
+        return self._rc(-280, 860, 560, 190)
+
+    @property
+    def stamina(self) -> Region:
+        """Holds the Saint Quartz icon while the AP list is scrolled to the top."""
+        return self._rc(-680, 200, 300, 300)
+
+    @property
+    def stamina_list(self) -> Region:
+        return self._rc(-680, 200, 300, 950)
+
+    def stamina_scroll(self, bottom: bool) -> Point:
+        return self._pc(750, 1040 if bottom else 300)
+
+    def apple(self, kind: str) -> Point:
+        """Item icon, with the list scrolled to the top (gold, silver) or to the bottom (cobalt, bronze)."""
+        return self._pc(-534, {"gold": 650, "silver": 945, "cobalt": 704, "bronze": 1000}[kind])
+
+    @property
+    def stamina_ok(self) -> Point:
+        return self._pc(370, 1120)
+
+    @property
+    def party_dots(self) -> Region:
+        return self._rc(-370, 62, 740, 72)
+
+    @property
+    def start_quest(self) -> Point:
+        b = self.geo.bottom
+        return self._pr(-350, b - 160) if self.wide else self._pr(-160, b - 90)
+
+    @property
+    def start_quest_search(self) -> Region:
+        return self._rr(-900, 1140, 900, 300)
+
+    # -- support screen ------------------------------------------------------------------------
+    @property
+    def _header_x(self) -> float:
+        return 171 if self.wide else 0
+
+    @property
+    def _support_x(self) -> float:
+        """Left edge of the support rows, which are centred between the wide-screen margins."""
+        return 305 + round((self.geo.right - 575 - 2321) / 2) if self.wide else 94
+
+    @property
+    def support_screen(self) -> Region:
+        return Region(self._header_x, 0, 200, 400)
+
+    @property
+    def support_extra(self) -> Region:
+        """The Extra class tab; it is covered or dimmed while a dialog is open."""
+        return Region(1200 + self._header_x, 200, 130, 130)
+
+    def support_class(self, name: str) -> Point:
+        x = {"all": 184, "saber": 320, "archer": 454, "lancer": 588, "rider": 724, "caster": 858, "assassin": 994,
+             "berserker": 1130, "extra": 1264, "mix": 1402}[name]
+        return Point(x + self._header_x, 256)
+
+    @property
+    def first_support(self) -> Point:
+        return self._pc(0, 500)
+
+    @property
+    def support_list(self) -> Region:
+        """The rows without their right end, where the "Confirm Support Setup" buttons are."""
+        return Region(self._support_x - 24, 332, 2030, 1091)
+
+    @property
+    def support_setup_button(self) -> Region:
+        return Region(self._support_x + 2006, 0, 370, 1440)
+
+    @property
+    def support_guest(self) -> Region:
+        return Region(self._support_x + 2140, 332, 120, 1091)
+
+    @property
+    def support_not_found(self) -> Region:
+        return self._rc(-180, 810, 360, 166)
+
+    @property
+    def support_swipe(self) -> tuple[Point, Point]:
+        """Moves the list by about one and a third rows, so no row is skipped."""
+        return Point(self._support_x - 59, 1190), Point(self._support_x - 89, 660)
+
+    @property
+    def support_refresh_icon(self) -> Region:
+        return Region(1770 + self._header_x, 195, 175, 165)
+
+    @property
+    def support_refresh(self) -> Point:
+        return Point(1865 + self._header_x, 260)
+
+    @property
+    def support_refresh_yes(self) -> Point:
+        return self._pc(200, 1110)
+
+    # -- after the battle ----------------------------------------------------------------------
+    @property
+    def result_next(self) -> Point:
+        return self._pc(320, 1350)
+
+    @property
+    def middle(self) -> Point:
+        return self._pc(0, 720)
+
+    @property
+    def master_level_up(self) -> Region:
+        return self._rc(710, 160, 250, 270)
+
+    @property
+    def quest_reward(self) -> Region:
+        return self._rc(350, 140, 370, 250)
+
+    @property
+    def drops_next(self) -> Region:
+        return self._rc(800, 1220, 280, 130)
+
+    @property
+    def rank_up(self) -> Region:
+        return self._rc(270, 730, 220, 340)
+
+    @property
+    def ce_reward(self) -> Region:
+        return self._rc(-230, 1216, 33, 28)
+
+    @property
+    def ce_details(self) -> Region:
+        return Region(193 if self.wide else 0, 512, 135, 115)
+
+    @property
+    def ce_details_close(self) -> Point:
+        return Point(265 if self.wide else 80, 60)
+
+    @property
+    def friend_request(self) -> Region:
+        return self._rc(600, 150, 100, 94)
+
+    @property
+    def friend_request_reject(self) -> Point:
+        return self._pc(-680, 1200)
+
+    @property
+    def repeat(self) -> Region:
+        return self._rc(120, 1000, 800, 300)
+
+    def repeat_close(self, repeat: Point) -> Point:
+        """The Close button is on the same line as the Repeat button."""
+        return self._pc(-394, repeat.y)
+
+    @property
+    def interlude_close(self) -> Region:
+        return self._rc(-515, 1080, 230, 90)
+
+    # -- story ---------------------------------------------------------------------------------
+    @property
+    def story_skip_search(self) -> Region:
+        return self._rc(960, 20, 300, 120)
+
+    @property
+    def story_skip(self) -> Point:
+        return self._pc(1080, 80)
+
+    @property
+    def story_skip_yes(self) -> Point:
+        return self._pc(320, 1100)
+
+    @property
+    def dialogue(self) -> Point:
+        return self._pc(0, 1200)
+
+    @property
+    def dialogue_choices(self) -> tuple[Point, ...]:
+        """Heights where answer buttons may be; not in FGA. A miss only advances the text."""
+        return tuple(self._pc(0, y) for y in (440, 540, 650))

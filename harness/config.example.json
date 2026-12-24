@@ -22,5 +22,8 @@
   "adb_path": "",
   "adb_serial": "",
   "choice_skills": {},
+  "support": { "class_tab": "all", "mode": "first", "template_path": "", "max_scrolls": 4, "max_refreshes": 3 },
+  "farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true },
+  "story": { "skip_cutscenes": true, "max_steps": 200, "auto_pick_support": true },
   "ocr": {}
 }

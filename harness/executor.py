@@ -50,6 +50,9 @@ class Executor:
     def tap(self, p: Point) -> None:
         self.device.tap(*self.loc.geo.to_screen(p))
 
+    def swipe(self, start: Point, end: Point, duration_ms: int = 300) -> None:
+        self.device.swipe(*self.loc.geo.to_screen(start), *self.loc.geo.to_screen(end), duration_ms)
+
     def is_idle(self, frame: Frame) -> bool:
         return frame.has("battle", self.loc.screen_check)
 
@@ -84,15 +87,18 @@ class Executor:
         for pick in chain.cards:
             if pick.kind == "np":
                 self.tap(self.loc.np(pick.index))
+                self.sleep(0.25)
                 self.tap(self.loc.close_np_warning)  # closes a "cannot use NP" notice
             else:
                 self.tap(self.loc.card(pick.index))
+            self.sleep(0.35)
         # If the game refused an NP, fewer than 3 cards are selected. Offer the rest as FGA does;
         # these taps do nothing once 3 cards are in.
         used = {p.index for p in chain.cards if p.kind == "card"}
         spare = [i for i in range(5) if i not in used]
         for i in spare[: sum(p.kind == "np" for p in chain.cards)]:
             self.tap(self.loc.card(i))
+            self.sleep(0.35)
 
     # -- servant details -----------------------------------------------------------------------
     def capture_face(self, slot: int):

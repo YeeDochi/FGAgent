@@ -18,8 +18,9 @@ simulator/replay.html
 models_test/
 logs_test/
 harness_config.json
-debug_frames/
-debug_run/
+debug_frames*/
+debug_run*/
+debug_farm*/
 traces_live/
 
 # OS / IDE

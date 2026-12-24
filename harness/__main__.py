@@ -1,10 +1,11 @@
-"""CLI: python -m harness {check,plan,run,capture,inspect,teach}"""
+"""CLI: python -m harness {check,plan,run,farm,story,tap,swipe,back,screen,capture,inspect,teach}"""
 from __future__ import annotations
 
 import argparse
 import json
 import logging
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -14,11 +15,14 @@ from .choices import resolve_choices
 from .config import OCR_FIELDS, Config, ConfigError, load_config
 from .device import Device, DeviceError, ImageDevice, find_adb, list_devices, open_device
 from .executor import Executor, ScreenLost
-from .geometry import Point, Region
+from .geometry import NORM, Point, Region, norm_to_screen
 from .loop import BattleLoop
+from .navigator import NavResult, Navigator
 from .recorder import FrameRecorder
 from .state import BattleState, skill_cooldowns
-from .vision import Box, DigitReader, Frame, draw_boxes, locations_for, read_enemy_gauge
+from .vision import (
+    Box, DigitReader, Frame, draw_boxes, locations_for, party_dot, read_enemy_gauge, screen_name,
+)
 
 
 def _device(cfg: Config, args, still: bool = True) -> Device:
@@ -156,6 +160,117 @@ def cmd_run(cfg: Config, args) -> int:
     return 0 if outcome == "won" else 1
 
 
+# -- outside battle ----------------------------------------------------------------------------
+OUTCOMES = {
+    "done": "정한 횟수를 모두 마쳤습니다.",
+    "out_of_ap": "AP가 부족합니다. 사과는 farm.refill_apple과 farm.max_refills를 둘 다 설정해야 사용합니다.",
+    "defeated": "전투에서 패배했습니다. 성정석과 영주는 쓰지 않으므로 화면에서 직접 선택하세요.",
+    "max_turns": "max_turns에 도달했습니다. 전투가 아직 끝나지 않았습니다.",
+    "max_steps": "story.max_steps에 도달했습니다. 다시 실행하면 이어서 진행합니다.",
+    "inventory_full": "소지품이 가득 찼습니다. 정리한 뒤 다시 실행하세요.",
+    "support": "서포트를 직접 고른 뒤 다시 실행하세요(story.auto_pick_support가 꺼져 있음).",
+    "support_not_found": "조건에 맞는 서포트를 찾지 못했습니다.",
+    "friend_request": "친구 신청 화면입니다. 직접 선택하세요(farm.decline_friend_request가 꺼져 있음).",
+    "refill_failed": "AP 회복 화면이 예상과 달라 아무것도 쓰지 않고 멈췄습니다. 사과가 남아 있는지 확인하세요.",
+    "quest_list": "연속 출격 없이 퀘스트 목록으로 돌아왔습니다. 목록에서 시작하면 맨 위 퀘스트를 반복합니다.",
+    "no_story_quest": "맨 위 퀘스트가 스토리가 아닌 반복 퀘스트입니다. 다음 스토리 퀘스트를 직접 열어 주세요.",
+}
+
+
+def _seen(img, server: str) -> str:
+    """Name of the screen, for people and agents that decide what to tap next."""
+    if img.shape[1] <= img.shape[0]:
+        return "portrait"
+    frame = Frame(img, server)
+    loc = locations_for(frame)
+    return screen_name(frame, loc) or ("party" if party_dot(frame, loc) is not None else "unknown")
+
+
+def _navigate(cfg: Config, args, mode: str) -> NavResult | None:
+    if not args.execute:
+        print(f"Screen: {_seen(_device(cfg, args).screenshot(), cfg.server)}")
+        print("Dry run: nothing was tapped. Add --execute to start.")
+        return None
+    executor = Executor(_device(cfg, args, still=False), cfg)
+    result = Navigator(cfg, executor, mode, save_frames=args.save_frames).run()
+    print(f"Stopped: {result.outcome} (battles: {result.runs}, apples: {result.refills}, "
+          f"fallback turns: {result.fallback_turns})")
+    print(OUTCOMES.get(result.outcome, ""))
+    return result
+
+
+def cmd_farm(cfg: Config, args) -> int:
+    if args.runs is not None:
+        cfg.farm = replace(cfg.farm, runs=args.runs)
+    result = _navigate(cfg, args, "farm")
+    # Without a limit, running out of AP is the normal way to end.
+    return 0 if result is None or result.outcome == "done" or (
+        cfg.farm.runs == 0 and result.outcome == "out_of_ap") else 1
+
+
+def cmd_story(cfg: Config, args) -> int:
+    if args.no_skip:
+        cfg.story = replace(cfg.story, skip_cutscenes=False)
+    result = _navigate(cfg, args, "story")
+    return 0 if result is None or result.outcome in ("max_steps", "out_of_ap") else 1
+
+
+# -- freeform control --------------------------------------------------------------------------
+def _pixels(device: Device, values: list[float], norm: bool) -> list[int]:
+    """Turn x, y, x, y, ... into device pixels, checking that every point is on the screen."""
+    h, w = device.screenshot().shape[:2]
+    out: list[int] = []
+    for x, y in zip(values[::2], values[1::2]):
+        if norm:
+            out += norm_to_screen(x, y, w, h)
+        elif 0 <= x < w and 0 <= y < h:
+            out += (int(x), int(y))
+        else:
+            raise ValueError(f"({x:g}, {y:g}) is outside the {w}x{h} screen")
+    return out
+
+
+def cmd_tap(cfg: Config, args) -> int:
+    device = _device(cfg, args)
+    x, y = _pixels(device, [args.x, args.y], args.norm)
+    device.tap(x, y)
+    print(f"Tapped ({x}, {y})")
+    return 0
+
+
+def cmd_swipe(cfg: Config, args) -> int:
+    device = _device(cfg, args)
+    x1, y1, x2, y2 = _pixels(device, [args.x1, args.y1, args.x2, args.y2], args.norm)
+    device.swipe(x1, y1, x2, y2, args.ms)
+    print(f"Swiped ({x1}, {y1}) -> ({x2}, {y2}) in {args.ms} ms")
+    return 0
+
+
+def cmd_back(cfg: Config, args) -> int:
+    _device(cfg, args).back()
+    print("Pressed Back")
+    return 0
+
+
+def cmd_screen(cfg: Config, args) -> int:
+    """Save the screen with a 0..1000 grid, whose labels can be passed to `tap --norm`."""
+    raw = _device(cfg, args).screenshot()
+    h, w = raw.shape[:2]
+    print(f"Size: {w}x{h}, screen: {_seen(raw, cfg.server)}")
+    img = raw.copy()
+    if not args.no_grid:
+        for v in range(0, NORM + 1, 100):
+            x, y = norm_to_screen(v, v, w, h)
+            cv2.line(img, (x, 0), (x, h - 1), (90, 90, 90), 1)
+            cv2.line(img, (0, y), (w - 1, y), (90, 90, 90), 1)
+            # The last labels would be cut off at the edge.
+            for org in ((min(x + 3, w - 40), 14), (3, min(y + 14, h - 4))):
+                cv2.putText(img, str(v), org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+                cv2.putText(img, str(v), org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
+    _save(args.output, img)
+    return 0
+
+
 def cmd_capture(cfg: Config, args) -> int:
     _save(args.output, _device(cfg, args).screenshot())
     return 0
@@ -237,6 +352,36 @@ def main(argv: list[str] | None = None) -> int:
         if name == "run":
             p.add_argument("--execute", action="store_true", help="Actually tap the device")
         p.set_defaults(func=func)
+    for name, func, text in (("farm", cmd_farm, "Repeat a quest: support, battle, results, repeat"),
+                             ("story", cmd_story, "Play through story quests and scenes")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--execute", action="store_true", help="Actually tap the device")
+        p.add_argument("--screenshot", **shot)
+        p.add_argument("--auto-connect", **auto)
+        p.add_argument("--save-frames", metavar="DIR", help="Save every screen, and one folder per battle")
+        if name == "farm":
+            p.add_argument("--runs", type=int, help="Number of battles, 0 = no limit (default: farm.runs)")
+        else:
+            p.add_argument("--no-skip", action="store_true", help="Tap through the dialogue instead of skipping it")
+        p.set_defaults(func=func)
+    for name, func, text, points in (("tap", cmd_tap, "Tap a point", ("x", "y")),
+                                     ("swipe", cmd_swipe, "Swipe between two points", ("x1", "y1", "x2", "y2")),
+                                     ("back", cmd_back, "Press the Android Back button", ())):
+        p = sub.add_parser(name, help=text)
+        for point in points:
+            p.add_argument(point, type=float)
+        if points:
+            p.add_argument("--norm", action="store_true", help=f"Coordinates are 0..{NORM} of the screen, not pixels")
+        if name == "swipe":
+            p.add_argument("--ms", type=int, default=300, help="Duration")
+        p.add_argument("--auto-connect", **auto)
+        p.set_defaults(func=func)
+    p = sub.add_parser("screen", help=f"Save the screen with a 0..{NORM} grid and name the screen")
+    p.add_argument("output")
+    p.add_argument("--no-grid", action="store_true")
+    p.add_argument("--screenshot", **shot)
+    p.add_argument("--auto-connect", **auto)
+    p.set_defaults(func=cmd_screen)
     p = sub.add_parser("capture", help="Save a device screenshot")
     p.add_argument("output")
     p.set_defaults(func=cmd_capture)

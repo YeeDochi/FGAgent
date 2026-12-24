@@ -1,6 +1,7 @@
-# FGAgent 전투 하네스
+# FGAgent 하네스
 
-PC에서 ADB로 FGO 화면을 읽고 `/v1/decide`에 판단을 맡긴 뒤 탭하는 하네스입니다. 좌표, 템플릿, 시전 순서는
+PC에서 ADB로 FGO 화면을 읽고 `/v1/decide`에 판단을 맡긴 뒤 탭하는 하네스입니다. 전투뿐 아니라 반복 파밍(`farm`), 스토리 진행(`story`),
+자유 조작(`tap`, `swipe`, `back`, `screen`)도 지원합니다. 좌표, 템플릿, 시전 순서는
 [Fate-Grand-Automata](https://github.com/Fate-Grand-Automata/FGA)(MIT, `assets/LICENSE-FGA.txt`)에서 가져왔습니다.
 PC가 서버를 직접 호출하므로 `adb reverse`는 필요 없습니다.
 
@@ -16,7 +17,95 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 
 - 전투 **1턴 시작 화면**에서 실행하세요. 스킬 아이콘의 "사용 가능" 모습을 이때 기억합니다.
 - `run`은 `--execute`가 없으면 `plan`과 같습니다. 중단은 `Ctrl+C`입니다.
-- 전투 한 번만 진행합니다. 서포트 선택, AP 회복, 재출격은 하지 않습니다. 패배 화면에서는 아무것도 누르지 않고 멈춥니다.
+- `run`은 전투 한 번만 진행합니다. 서포트 선택과 재출격까지 하려면 아래 `farm`을 쓰세요.
+- 패배 화면에서는 아무것도 누르지 않고 멈춥니다.
+
+## 반복 파밍: `farm`
+
+```powershell
+.\.venv\Scripts\python.exe -m harness farm                        # 현재 화면 이름만 출력, 탭 안 함
+.\.venv\Scripts\python.exe -m harness farm --runs 5 --execute     # 5회 반복
+.\.venv\Scripts\python.exe -m harness farm --runs 0 --execute --save-frames farm1   # AP가 떨어질 때까지, 화면 저장
+```
+
+서포트 선택 → 퀘스트 개시 → 전투 → 결과 → 친구 신청 거절 → 연속 출격을 반복합니다. **퀘스트 목록**이나 **서포트 선택 화면**에서
+시작하세요. 목록에서 시작하면 맨 위 퀘스트를 고릅니다. 편성은 게임에 저장된 파티를 그대로 쓰므로 설정의 `party`, `waves`와 맞춰 두세요.
+
+```json
+"support": { "class_tab": "caster", "mode": "template", "template_path": "castoria.png", "max_scrolls": 4, "max_refreshes": 3 },
+"farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true }
+```
+
+| 설정 | 뜻 |
+|---|---|
+| `support.class_tab` | `all`, `saber`, `archer`, `lancer`, `rider`, `caster`, `assassin`, `berserker`, `extra`, `mix` |
+| `support.mode` | `first`: 첫 번째 서포트. `template`: `template_path` 그림과 같은 서포트를 스크롤과 목록 갱신으로 찾음 |
+| `support.template_path` | **같은 기기**에서 `harness capture`로 찍은 화면에서 서번트 얼굴이나 예장을 잘라 낸 그림. 설정 파일 기준 경로 |
+| `farm.runs` | 전투 횟수. 0은 무제한. `--runs`가 우선 |
+| `farm.refill_apple` | `none`, `bronze`, `silver`, `gold`, `cobalt`(AP 40을 회복하는 파란 사과). **`max_refills`도 1 이상이어야** 사용함 |
+| `farm.max_refills` | 한 번 실행하는 동안 사과를 쓰는 최대 횟수 |
+| `farm.decline_friend_request` | `false`면 친구 신청 화면에서 멈춤 |
+
+성정석과 영주는 어떤 설정으로도 쓰지 않습니다. 사과도 그림 색을 확인한 뒤에만 누르고, 예상과 다르면 멈춥니다.
+
+## 스토리 진행: `story`
+
+```powershell
+.\.venv\Scripts\python.exe -m harness story --execute             # 컷신은 SKIP
+.\.venv\Scripts\python.exe -m harness story --execute --no-skip   # 대사를 한 줄씩 넘김
+```
+
+퀘스트 목록의 맨 위 퀘스트에 들어가 컷신, 서포트, 전투, 결과를 차례로 처리하고 다음 퀘스트로 넘어갑니다. 전투 중간에 나오는 컷신도 처리합니다.
+
+- 설정: `"story": { "skip_cutscenes": true, "max_steps": 200, "auto_pick_support": true }`. `max_steps`는 처리할 화면 수입니다.
+- `template` 서포트가 없으면 첫 번째 서포트(대개 스토리 게스트)를 고릅니다.
+- 반복 퀘스트가 두 번 연속 나오면 맨 위가 스토리 퀘스트가 아니라고 보고 멈춥니다. AP 설정은 `farm`과 같이 씁니다.
+- 적 구성은 설정의 `waves`를 그대로 서버에 보내므로 스토리 전투에서는 판단이 덜 정확합니다.
+- 지도에서 다음 지점을 고르는 화면처럼 모르는 화면에서는 임의로 누르지 않습니다. `screen_timeout_s` 뒤에 멈추거나 아래 훅에 맡깁니다.
+
+## 멈추는 경우
+
+패배(`defeated`), AP 부족(`out_of_ap`), 소지품 가득 참, 서포트 없음, 모르는 화면, 같은 화면에서 진행되지 않을 때 멈추고 이유를 출력합니다.
+접속 오류 화면에서는 재시도를 누릅니다. `--save-frames DIR`은 새 화면마다 `nav_XXX_이름.png`를, 전투마다 `battle_XX/`를 저장합니다.
+
+## 자유 조작: `screen`, `tap`, `swipe`, `back`
+
+VLM/LLM 에이전트나 사람이 처음 보는 화면을 직접 조작할 때 씁니다. **`--execute` 없이 바로 실행됩니다.**
+
+```powershell
+.\.venv\Scripts\python.exe -m harness screen now.png                      # 0~1000 격자를 그려 저장, 화면 이름 출력
+.\.venv\Scripts\python.exe -m harness tap 960 540                         # 픽셀 좌표
+.\.venv\Scripts\python.exe -m harness tap 500 500 --norm                  # 화면 전체를 0~1000으로 본 좌표
+.\.venv\Scripts\python.exe -m harness swipe 500 800 500 200 --norm --ms 600
+.\.venv\Scripts\python.exe -m harness back                                # Android 뒤로 가기
+```
+
+`screen`의 격자 숫자는 `--norm` 좌표와 같습니다(`--no-grid`로 끔). `inspect`의 격자는 설정용 스크립트 좌표라서 다릅니다.
+화면 밖 좌표는 거부합니다.
+
+### 모르는 화면을 에이전트에 맡기기
+
+`navigator.py`를 고치지 않고 `UnknownScreenHandler`를 넘기면 됩니다. 화면을 처리했으면 `True`, 아니면 `False`를 돌려줍니다.
+
+```python
+from harness.config import load_config
+from harness.device import open_device
+from harness.executor import Executor
+from harness.geometry import norm_to_screen
+from harness.navigator import Navigator
+
+def ask_vlm(frame, device) -> bool:          # frame.bgr: 기기 픽셀 그대로의 화면
+    h, w = frame.bgr.shape[:2]
+    x, y = my_model(frame.bgr)               # 0~1000 좌표를 돌려주는 모델
+    device.tap(*norm_to_screen(x, y, w, h))  # swipe, back도 가능
+    return True
+
+cfg = load_config("harness_config.json")
+print(Navigator(cfg, Executor(open_device(), cfg), "story", on_unknown=ask_vlm).run())
+```
+
+모르는 화면이 5초(전투 중에는 30초) 이어지면 부르고, 계속 모르는 화면이면 다시 부릅니다. 이 훅에는 성정석 사용을 막는 장치가 없으니
+모델 쪽에서 막아야 합니다. 패배, AP 부족, 접속 오류 화면은 훅에 넘기지 않습니다.
 
 ## 기기 연결
 
@@ -26,7 +115,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
   `adb_path`에 실행 파일이나 폴더를 적으세요.
 - **기기**: 연결된 기기가 없으면 에뮬레이터 포트(MuMu 16384·7555, LDPlayer/BlueStacks 5555, Nox 62001 등)에 자동으로
   연결합니다. 같은 에뮬레이터가 여러 포트로 잡혀도 한 대로 셉니다.
-- **`--auto-connect`** (`check`, `plan`, `run`): 이미 연결된 기기가 있어도 에뮬레이터를 찾아 우선 사용합니다.
+- **`--auto-connect`** (`check`, `plan`, `run`, `farm`, `story`와 자유 조작): 이미 연결된 기기가 있어도 에뮬레이터를 찾아 우선 사용합니다.
 - 기기가 여러 대이거나 포트가 특이하면 `adb_serial`에 `"127.0.0.1:16384"`처럼 적으세요.
 
 ## 문제 확인용 기록
@@ -118,6 +207,9 @@ FGA에는 HP/NP 인식이 없어 위치와 글꼴을 직접 알려줘야 합니�
 
 - MuMu(1920x1080, 한국 서버)의 전투 화면 인식은 확인했지만, `run --execute`로 전투를 끝까지 진행해 보지는 않았습니다.
   먼저 `plan --save-frames`로 인식 결과를 확인하세요.
+- `farm`, `story`는 가짜 게임 화면으로 끝까지 시험했고 **실제 기기에서는 아직 돌려 보지 않았습니다.** 퀘스트 목록, 서포트, 결과,
+  AP 회복, 연속 출격 화면의 인식은 FGA의 실제 스크린샷으로 확인했습니다. 스토리 SKIP, 파티 편성, 친구 신청, 사과 사용 확인 창은
+  실제 자료가 없습니다. 처음에는 `--runs 1 --save-frames`로 지켜보세요.
 - 적 게이지와 선택 창은 FGA의 실제 스크린샷으로 맞췄습니다. 다만 브레이크가 2개 이상 남은 화면과 차지가 가득 찬 화면은
   실제 자료가 없어 합성 화면으로만 시험했습니다.
 - 웨이브당 적 3명까지, 마술예장은 서버가 아는 `chaldea`, `combat_uniform`만 지원합니다.

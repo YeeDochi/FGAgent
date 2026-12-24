@@ -59,3 +59,13 @@ class Geometry:
         x = round(p.x * self.scale) + self.offset_x
         y = round(p.y * self.scale) + self.offset_y
         return min(max(x, 0), self.screen_w - 1), min(max(y, 0), self.screen_h - 1)
+
+
+NORM = 1000
+
+
+def norm_to_screen(x: float, y: float, width: int, height: int) -> tuple[int, int]:
+    """Map 0..1000 coordinates of the whole screen (as vision models report them) to device pixels."""
+    if not (0 <= x <= NORM and 0 <= y <= NORM):
+        raise ValueError(f"Normalised coordinates must be between 0 and {NORM}, got ({x:g}, {y:g})")
+    return min(round(x * width / NORM), width - 1), min(round(y * height / NORM), height - 1)

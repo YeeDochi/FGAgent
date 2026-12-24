@@ -29,6 +29,8 @@ def make_env(
     pool_mode: str = "atlas_train",
     break_bar_prob: float = 0.0,
     include_break_obs: bool = False,
+    ce_prob: float = 0.0,
+    speed_clear_mode: bool = False,
 ):
     def _init() -> gym.Env:
         env = (
@@ -37,6 +39,8 @@ def make_env(
                 pool_mode=pool_mode,
                 break_bar_prob=break_bar_prob,
                 include_break_obs=include_break_obs,
+                ce_prob=ce_prob,
+                speed_clear_mode=speed_clear_mode,
             )
             if env_mode == "sim"
             else FGOCombatEnv(enable_logging=False)
@@ -209,9 +213,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--env", choices=("sim", "mvp"), default="sim", help="sim=real simulator, mvp=lightweight")
     parser.add_argument(
         "--pool",
-        choices=("atlas_train", "atlas_all", "preset"),
+        choices=("atlas_train", "atlas_all", "atlas_na_train", "atlas_na_all", "preset"),
         default="atlas_train",
-        help="Servant pool for sim mode (atlas_train=45 servants, preset=9 servants)",
+        help="Servant pool for sim mode (atlas_na_train=360 NA servants, atlas_train=45 servants)",
     )
     parser.add_argument("--timesteps", type=int, default=400_000, help="Total training timesteps")
     parser.add_argument("--n-envs", type=int, default=8, help="Number of parallel environments")
@@ -223,6 +227,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--log-dir", type=str, default="logs", help="Directory for CSV/plot logs")
     parser.add_argument("--break-bar-prob", type=float, default=0.0, help="Probability of break bar on final boss")
     parser.add_argument("--include-break-obs", action="store_true", help="Include break-bar count in observation (341d)")
+    parser.add_argument("--ce-prob", type=float, default=0.0, help="Probability of equipping a random Craft Essence")
+    parser.add_argument("--speed-clear", action="store_true", help="Enable minimum-turn (N-wave N-turn) speed-clear rewards")
     parser.add_argument("--device", type=str, default="auto", help="Torch device (auto/cuda/cpu)")
     return parser.parse_args()
 
@@ -236,12 +242,21 @@ def main() -> None:
 
     print(
         f"Starting MaskablePPO training | env={args.env} | pool={args.pool} | timesteps={args.timesteps:,} | "
-        f"n_envs={args.n_envs} | break_prob={args.break_bar_prob} | device={args.device} | seed={args.seed}"
+        f"n_envs={args.n_envs} | break_prob={args.break_bar_prob} | ce_prob={args.ce_prob} | "
+        f"speed_clear={args.speed_clear} | device={args.device} | seed={args.seed}"
     )
 
     vec_env = DummyVecEnv(
         [
-            make_env(args.seed + i, args.env, args.pool, args.break_bar_prob, args.include_break_obs)
+            make_env(
+                args.seed + i,
+                args.env,
+                args.pool,
+                args.break_bar_prob,
+                args.include_break_obs,
+                args.ce_prob,
+                args.speed_clear,
+            )
             for i in range(args.n_envs)
         ]
     )

@@ -230,6 +230,70 @@ def read_enemy_gauge(frame: Frame, loc: Locations, slot: int) -> EnemyGauge:
     )
 
 
+# -- screens outside battle --------------------------------------------------------------------
+def screen_name(frame: Frame, loc: Locations) -> str | None:
+    """Which known screen this is, or None. Popups come before the screens that stay visible behind them."""
+    screens = (
+        ("battle", "battle", loc.screen_check, MIN_SIMILARITY),
+        ("defeated", "withdraw", loc.withdraw, MIN_SIMILARITY),
+        ("retry", "retry", loc.retry, MIN_SIMILARITY),
+        ("stamina", "stamina", loc.stamina, MIN_SIMILARITY),
+        ("inventory_full", "inven_full", loc.inventory_full, MIN_SIMILARITY),
+        ("repeat", "repeat", loc.repeat, MIN_SIMILARITY),
+        ("friend_request", "support_extra", loc.friend_request, MIN_SIMILARITY),
+        ("results", "result", loc.result, MIN_SIMILARITY),
+        ("results", "master_exp", loc.master_exp, MIN_SIMILARITY),
+        ("results", "bond", loc.bond, MIN_SIMILARITY),
+        ("results", "master_lvl_up", loc.master_level_up, MIN_SIMILARITY),
+        ("results", "questreward", loc.quest_reward, MIN_SIMILARITY),
+        ("drops", "mat_rewards", loc.drops_next, MIN_SIMILARITY),
+        ("rank_up", "rank_up", loc.rank_up, MIN_SIMILARITY),
+        ("support", "support_screen", loc.support_screen, 0.85),  # other screens reach 0.80
+        ("interlude", "close", loc.interlude_close, MIN_SIMILARITY),
+        ("menu", "menu", loc.menu, MIN_SIMILARITY),
+        ("party", "start_quest", loc.start_quest_search, MIN_SIMILARITY),
+        ("story", "storyskip", loc.story_skip_search, 0.70),
+    )
+    return next((name for name, template, region, least in screens if frame.has(template, region, least)), None)
+
+
+def party_dot(frame: Frame, loc: Locations) -> int | None:
+    """Index (0-14) of the selected party on the party screen, from the row of dots above the party name.
+
+    FGA's template for the dot also matches many battle screens in greyscale, so use its colour and position.
+    """
+    r = loc.party_dots
+    h, s, v = cv2.split(frame.crop_hsv(r))
+    yellow = ((h >= 18) & (h <= 32) & (s > 150) & (v > 140)).astype(np.uint8)
+    n, _, stats, centres = cv2.connectedComponentsWithStats(yellow, connectivity=8)
+    blobs = [i for i in range(1, n) if stats[i][4] >= 12]
+    if len(blobs) != 1:
+        return None
+    _, _, w, h_, area = stats[blobs[0]]
+    if not (7 <= w <= 16 and 7 <= h_ <= 16 and area >= 0.5 * w * h_):
+        return None
+    x, y = centres[blobs[0]] / SCRIPT_TO_IMAGE + (r.x - loc.geo.center_x, r.y)
+    index = round(x / 50)
+    return index + 7 if abs(index) <= 7 and abs(x - 50 * index) <= 12 and abs(y - 100) <= 14 else None
+
+
+def is_apple(frame: Frame, loc: Locations, kind: str) -> bool:
+    """Whether the AP list shows this apple at its usual place. Never true for Saint Quartz."""
+    p = loc.apple(kind)
+    quartz = frame.find("stamina", loc.stamina_list, 0.70)
+    if quartz is not None and abs(quartz.y - p.y) < 150:
+        return False
+    h, s, v = np.median(frame.crop_hsv(Region(p.x - 50, p.y - 50, 100, 100)).reshape(-1, 3), axis=0)
+    if v < 150:
+        return False  # greyed out: none left
+    return bool({
+        "gold": 18 <= h <= 34 and s > 200,
+        "silver": s < 60,
+        "cobalt": 88 <= h <= 110 and s > 150,
+        "bronze": 8 <= h <= 24 and 60 <= s <= 170,
+    }[kind])
+
+
 # -- overlays ----------------------------------------------------------------------------------
 class Box(NamedTuple):
     region: Region

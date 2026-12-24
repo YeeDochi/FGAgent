@@ -17,16 +17,19 @@ from harness import device
 from harness.__main__ import main
 from harness.choices import resolve_choices
 from harness.client import BridgeClient, BridgeError, CardChain, CardPick, OrderChange, ServantSkill, parse_action
-from harness.config import BridgeConfig, ChoiceSkill, ConfigError, load_config, parse_config
+from harness.config import SUPPORT_TABS, BridgeConfig, ChoiceSkill, ConfigError, load_config, parse_config
 from harness.device import AdbDevice, DeviceError, ImageDevice, find_adb, pick_serial
 from harness.executor import Executor, ScreenLost
 from harness.fallback import choose_cards
 from harness.geometry import Geometry, Point
 from harness.locations import Locations
 from harness.loop import BattleLoop
+from harness.navigator import Navigator
 from harness.recorder import FrameRecorder
 from harness.state import Hand, HandCard
-from harness.vision import ASSETS, DigitReader, Frame, dialog_kind, load_template, read_enemy_gauge
+from harness.vision import (
+    ASSETS, DigitReader, Frame, dialog_kind, is_apple, load_template, party_dot, read_enemy_gauge, screen_name,
+)
 
 PARTY = ["artoria", "zhuge_liang", "cu_chulainn", "altria_caster", "heracles", "mash"]
 ENEMY = {"name": "Moriarty", "class_name": "archer", "max_hp": 218960, "break_bars": [177905]}
@@ -121,6 +124,9 @@ class FakeGame:
                 self._paste(img, self.face[self.field[s]], r.x + 100, r.y + 100)
         elif mode == "result":
             self._center(img, "result", loc.result)
+        return self._to_device(img)
+
+    def _to_device(self, img):
         full = np.zeros((self.h, self.w), np.uint8)
         g = self.geo
         area = cv2.resize(img, (g.area_w, g.area_h), interpolation=cv2.INTER_CUBIC)
@@ -929,3 +935,499 @@ def test_inspect_reads_gauges_from_the_clean_screen(cli, tmp_path, capsys):
     draw_enemy(img, 1, breaks=1, charge=2)
     assert cli("inspect", str(tmp_path / "grid.png"), "--screenshot", save_png(tmp_path / "s.png", img)) == 0
     assert "breaks=1, charge=2, charge_max=3" in capsys.readouterr().out
+
+
+# -- outside battle ----------------------------------------------------------------------------
+class FakeWorld(FakeGame):
+    """The screens around the battles. `after` lists what follows each battle; `mode` is the current screen."""
+
+    NAV = ("menu", "stamina", "apple_popup", "support", "refresh", "party", "story", "skip_popup", "results", "drops",
+           "friend", "repeat", "withdraw", "retry", "novel")
+    APPLES = {"gold": (28, 240, 250), "silver": (0, 10, 240), "cobalt": (97, 190, 240), "bronze": (15, 100, 250)}
+
+    def __init__(self, size=(1280, 720), mode="support", turns=1, after=("drops", "repeat"), ap=99, lists=((0, 1, 2),),
+                 scenes=(), lose=False, **kw):
+        super().__init__(size, turns, **kw)
+        self.lose = lose
+        self.mode, self.after, self.ap = mode, after, ap
+        self.queue: list = []
+        self.lists, self.scroll, self.tab = list(lists), 0, None
+        self.scenes = list(scenes)  # where cutscenes play: "quest", "start", "battle"
+        self.after_story = None
+        self.repeated = self.bottom = False
+        self.log: list = []
+        self.lines = 0  # dialogue lines tapped
+        self.quartz = 0
+        rng = np.random.default_rng(11)
+        self.supports = [cv2.resize(rng.integers(0, 256, (12, 12), np.uint8), (70, 70)) for _ in range(12)]
+
+    # -- flow --
+    def _story_then(self, place, mode):
+        if place in self.scenes:
+            self.scenes.remove(place)
+            self.mode, self.after_story = "story", mode
+        else:
+            self.mode = mode
+
+    def _enter_quest(self):
+        if self.ap <= 0:
+            self.mode, self.bottom = "stamina", False
+        else:
+            self.ap -= 1
+            self._story_then("quest", "support")
+
+    def _start_battle(self):
+        self.turn, self.used, self.field, self.reserve = 1, set(), [0, 1, 2], [3, 4, 5]
+        self.queue = list(self.after)
+        self.log.append("battle")
+        self.mode = "battle"
+
+    def _next(self):
+        self.mode = self.queue.pop(0) if self.queue else "menu"
+
+    # -- drawing --
+    def _rows(self):
+        return [(i, 460 + 400 * n - self.scroll) for n, i in enumerate(self.lists[0])]
+
+    def screenshot(self):
+        if self.mode == "result":  # drawn by the battle; from here on this class takes over
+            self._story_then("battle", "withdraw" if self.lose else "results")
+        if self.mode not in self.NAV:
+            return super().screenshot()
+        img, loc, mode = self.bg.copy(), self.loc, self.mode
+        simple = {"menu": ("menu", loc.menu), "results": ("result", loc.result), "drops": ("mat_rewards", loc.drops_next),
+                  "friend": ("support_extra", loc.friend_request), "repeat": ("repeat", loc.repeat),
+                  "withdraw": ("withdraw", loc.withdraw), "retry": ("retry", loc.retry),
+                  "story": ("storyskip", loc.story_skip_search)}
+        if mode in simple:
+            self._center(img, *simple[mode])
+        elif mode == "stamina" and not self.bottom:
+            self._center(img, "stamina", loc.stamina)
+        elif mode in ("support", "refresh"):
+            self._center(img, "support_screen", loc.support_screen)
+            if mode == "support":
+                self._center(img, "support_extra", loc.support_extra)
+                self._center(img, "support_refresh", loc.support_refresh_icon)
+                if not self.lists[0]:
+                    self._center(img, "support_not_found", loc.support_not_found)
+                for i, y in self._rows():
+                    if 340 <= y <= 1200:
+                        self._paste(img, self.supports[i], loc.support_list.x + 60, y)
+                        self._paste(img, load_template("support_region_tool", self.server),
+                                    loc.support_setup_button.x + 60, y)
+        elif mode == "novel":
+            img[200:260, 300:420] = 255
+        if mode == "story":
+            img[600:640, 100 : 110 + 13 * (self.lines % 30)] = 230
+        if mode == "apple_popup":
+            img[520:600, 200:-200] = 220
+        full = self._to_device(img)
+        if mode == "party":
+            self._disc(full, loc._pc(50, 100), 11, (24, 250, 220))
+        if mode == "stamina":
+            for kind in (("cobalt", "bronze") if self.bottom else ("gold", "silver")):
+                self._disc(full, loc.apple(kind), 75, self.APPLES[kind])
+        return full
+
+    def _disc(self, full, p, radius, hsv):
+        bgr = cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0].tolist()
+        cv2.circle(full, self.geo.to_screen(p), round(radius * self.geo.scale), bgr, -1)
+
+    # -- input --
+    def tap(self, x, y):
+        if self.mode not in self.NAV:
+            super().tap(x, y)
+            return
+        self.taps += 1
+        loc, mode = self.loc, self.mode
+        hit = lambda p: self._hit(x, y, p)  # noqa: E731
+        if mode == "menu" and hit(loc.top_quest):
+            self.repeated = False
+            self._enter_quest()
+        elif mode == "stamina":
+            if hit(loc.stamina_scroll(True)) or hit(loc.stamina_scroll(False)):
+                self.bottom = hit(loc.stamina_scroll(True))
+            for kind in (("cobalt", "bronze") if self.bottom else ("gold", "silver")):
+                if hit(loc.apple(kind)):
+                    self.mode, self.kind = "apple_popup", kind
+            if not self.bottom and loc.stamina.y * self.geo.scale <= y <= 500 * self.geo.scale and x < self.w / 2:
+                self.quartz += 1
+        elif mode == "apple_popup" and hit(loc.stamina_ok):
+            self.log.append(self.kind)
+            self.ap += 1
+            self._enter_quest()
+        elif mode == "support":
+            for tab in SUPPORT_TABS:
+                if hit(loc.support_class(tab)):
+                    self.tab, self.scroll = tab, 0
+            picked = next((i for i, ry in self._rows() if ry >= 340 and
+                           self._hit(x, y, Point(loc.support_list.x + 130, ry + 70))), None)
+            if hit(loc.first_support) and self.lists[0]:
+                picked = self.lists[0][0]
+            if hit(loc.support_refresh):
+                self.mode = "refresh"
+            elif picked is not None:
+                self.log.append(f"{self.tab}:{picked}")
+                if self.repeated:
+                    self._start_battle()
+                else:
+                    self.mode = "party"
+        elif mode == "refresh" and hit(loc.support_refresh_yes):
+            self.log.append("refresh")
+            self.lists, self.scroll, self.mode = self.lists[1:] or self.lists, 0, "support"
+        elif mode == "party" and hit(loc.start_quest):
+            self._story_then("start", "battle")
+            if self.mode == "battle":
+                self._start_battle()
+        elif mode == "story":
+            if hit(loc.story_skip):
+                self.mode = "skip_popup"
+            elif hit(loc.dialogue):
+                self.lines += 1
+                if self.lines % 5 == 0:
+                    self._end_story("read")
+        elif mode == "skip_popup" and hit(loc.story_skip_yes):
+            self._end_story("skip")
+        elif mode == "results" and hit(loc.result_next):
+            self._next()
+        elif mode == "drops" and hit(loc.drops_next.center):
+            self._next()
+        elif mode == "friend" and hit(loc.friend_request_reject):
+            self.log.append("declined")
+            self._next()
+        elif mode == "repeat":
+            if hit(loc.repeat.center):
+                self.log.append("repeat")
+                self.repeated = True
+                self._enter_quest()
+            elif hit(loc.repeat_close(loc.repeat.center)):
+                self.log.append("close")
+                self.mode = "menu"
+        elif mode == "retry" and hit(loc.retry.center):
+            self.log.append("retry")
+            self.mode = "support"
+        elif mode == "novel":
+            self.log.append((x, y))
+            self.mode = "menu"
+
+    def _end_story(self, how):
+        self.log.append(how)
+        self.mode = self.after_story
+        if self.mode == "battle":
+            self._start_battle()
+
+    def swipe(self, x1, y1, x2, y2, duration_ms=300):
+        assert self.mode == "support" and y2 < y1
+        self.log.append("scroll")
+        self.scroll += round((y1 - y2) / self.geo.scale)
+
+
+def navigate(world, mode="farm", on_unknown=None, save_frames=None, **over):
+    cfg = make_config(bridge={"enabled": False}, **over)
+    clock = Clock()
+    return Navigator(cfg, Executor(world, cfg, clock.sleep, clock), mode, on_unknown=on_unknown, save_frames=save_frames)
+
+
+def support_image(world, i, path):
+    """Crop a support portrait at device resolution, as a player would."""
+    size = round(70 * 2 * world.geo.scale)
+    return save_png(path, cv2.resize(world.supports[i], (size, size), interpolation=cv2.INTER_CUBIC))
+
+
+def support_only(world, **support):
+    nav = navigate(world, support=support)
+    nav.ex.frame()
+    return nav._select_support()
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2400, 1080)])
+@pytest.mark.parametrize("tab", ["all", "caster", "berserker", "mix"])
+def test_first_support_in_the_chosen_class(size, tab):
+    world = FakeWorld(size, lists=[(4, 5)])
+    assert support_only(world, class_tab=tab)
+    assert world.log == [f"{tab}:4"] and world.mode == "party"
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2400, 1080)])
+def test_support_template_is_found_by_scrolling_and_refreshing(size, tmp_path):
+    world = FakeWorld(size, lists=[(0, 1, 2, 3), (), (4, 5, 6, 7, 8)])
+    path = support_image(world, 8, tmp_path / "s.png")
+    assert support_only(world, class_tab="caster", mode="template", template_path=path, max_scrolls=3)
+    # Four looks at the first list, none at the empty one, then down to the fifth row.
+    assert world.log == ["scroll"] * 3 + ["refresh"] * 2 + ["scroll"] * 2 + ["caster:8"]
+
+
+def test_missing_support_stops_a_farm_but_not_a_story(tmp_path):
+    over = {"mode": "template", "max_scrolls": 1, "max_refreshes": 1, "class_tab": "saber"}
+    world = FakeWorld()
+    over["template_path"] = support_image(world, 9, tmp_path / "s.png")
+    assert navigate(world, support=over).run().outcome == "support_not_found"
+    assert world.log == ["scroll", "refresh", "scroll"]
+    world = FakeWorld(after=["withdraw"])  # a story quest with its own guests
+    assert navigate(world, "story", support=over).run().outcome == "defeated"
+    assert "all:0" in world.log and world.log[-1] == "battle"
+
+
+def test_empty_support_list_is_refreshed_only_so_often():
+    world = FakeWorld(lists=[()])
+    assert not support_only(world, max_refreshes=2)
+    assert world.log == ["refresh"] * 2
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (2400, 1080)])
+def test_farm_repeats_the_quest(size, tmp_path):
+    world = FakeWorld(size, after=["drops", "friend", "repeat"])
+    nav = navigate(world, farm={"runs": 2}, save_frames=tmp_path / "out")
+    result = nav.run()
+    assert (result.outcome, result.runs, result.refills) == ("done", 2, 0)
+    assert world.log == ["all:0", "battle", "declined", "repeat", "all:0", "battle", "declined", "close"]
+    assert len(world.plays) == 2
+    names = {p.name for p in (tmp_path / "out").iterdir()}
+    assert {"nav_001_support.png", "nav_002_party.png", "battle_01", "battle_02"} <= names
+    assert (tmp_path / "out" / "battle_02" / "turn_01_battle.png").exists()
+
+
+def test_farm_from_the_quest_list_without_a_repeat_button():
+    world = FakeWorld(mode="menu", after=["drops"])
+    assert navigate(world, farm={"runs": 2}).run().outcome == "done"
+    assert world.log == ["all:0", "battle"] * 2
+    # Started at the support screen: the top quest of the list may be another one.
+    world = FakeWorld(after=["drops"])
+    result = navigate(world, farm={"runs": 2}).run()
+    assert (result.outcome, result.runs, world.mode) == ("quest_list", 1, "menu")
+
+
+def test_out_of_ap_never_spends_anything_by_default():
+    for farm in ({"runs": 0}, {"runs": 0, "refill_apple": "gold"}, {"runs": 0, "max_refills": 5}):
+        world = FakeWorld(mode="menu", ap=1)
+        result = navigate(world, farm=farm).run()
+        assert (result.outcome, result.runs, result.refills) == ("out_of_ap", 1, 0)
+        assert world.mode == "stamina" and world.quartz == 0
+        taps = world.taps
+        assert navigate(world, "story").run().outcome == "out_of_ap" and world.taps == taps
+
+
+@pytest.mark.parametrize("kind", ["gold", "silver", "cobalt", "bronze"])
+def test_only_the_chosen_apple_is_used_up_to_the_limit(kind):
+    world = FakeWorld(mode="menu", ap=0)
+    result = navigate(world, farm={"runs": 0, "refill_apple": kind, "max_refills": 2}).run()
+    assert (result.outcome, result.runs, result.refills) == ("out_of_ap", 2, 2)
+    assert world.log.count(kind) == 2 and world.quartz == 0
+
+
+def test_refill_stops_when_the_apple_is_not_where_expected():
+    world = FakeWorld(mode="stamina", ap=0)
+    world.APPLES = {**FakeWorld.APPLES, "gold": (90, 100, 235)}  # Saint Quartz moved into the row
+    result = navigate(world, farm={"refill_apple": "gold", "max_refills": 1}).run()
+    assert (result.outcome, result.refills, world.mode) == ("refill_failed", 0, "stamina")
+
+
+def test_apples_are_told_apart_on_real_screenshots():
+    loc = Locations(Geometry(1584, 720))
+    r = loc.stamina_list
+    seen = {}
+    for name in ("top", "bottom"):
+        raw = (ASSETS / "samples" / f"ap_list_{name}_wide.png").read_bytes()
+        crop = cv2.imdecode(np.frombuffer(raw, np.uint8), 1)
+        img = np.zeros((720, 1584, 3), np.uint8)
+        x, y = round(r.x / 2), round(r.y / 2)
+        img[y : y + crop.shape[0], x : x + crop.shape[1]] = crop
+        frame = Frame(img, "En")
+        seen[name] = {k for k in ("gold", "silver", "cobalt", "bronze") if is_apple(frame, loc, k)}
+        assert screen_name(frame, loc) == ("stamina" if name == "top" else None)
+    assert seen == {"top": {"gold", "silver"}, "bottom": {"cobalt", "bronze"}}
+
+
+@pytest.mark.parametrize("mode", ["farm", "story"])
+def test_defeat_stops_without_touching_the_revive_screen(mode):
+    world = FakeWorld(lose=True)
+    result = navigate(world, mode).run()
+    assert (result.outcome, result.runs) == ("defeated", 0)
+    taps = world.taps
+    assert navigate(world, mode, farm={"refill_apple": "gold", "max_refills": 9}).run().outcome == "defeated"
+    assert world.taps == taps and world.mode == "withdraw"
+
+
+def test_connection_retry_outside_battle():
+    world = FakeWorld(mode="retry")
+    assert navigate(world).run().outcome == "done"
+    assert world.log[0] == "retry"
+
+
+def test_story_skips_scenes_and_asks_about_new_screens(tmp_path):
+    asked = []
+
+    def handler(frame, device):
+        asked.append(frame.bgr.shape)
+        if len(asked) == 1:
+            return False  # not sure yet: the navigator waits and asks again
+        device.tap(700, 460)
+        return True
+
+    world = FakeWorld(mode="menu", scenes=["quest", "start", "battle"], after=["friend", "novel"], ap=1)
+    result = navigate(world, "story", handler, save_frames=tmp_path).run()
+    assert (result.outcome, result.runs) == ("out_of_ap", 1)
+    assert world.log == ["skip", "all:0", "skip", "battle", "skip", "declined", (700, 460)]
+    assert asked == [(720, 1280, 3)] * 2
+
+
+def test_story_dialogue_is_read_when_skipping_is_off():
+    world = FakeWorld(mode="menu", scenes=["quest", "battle"], ap=1, after=[])
+    assert navigate(world, "story", story={"skip_cutscenes": False}).run().outcome == "out_of_ap"
+    assert world.log == ["read", "all:0", "battle", "read"] and world.lines == 10
+
+
+def test_story_closes_the_repeat_dialog_and_notices_free_quests():
+    world = FakeWorld(mode="menu", after=["repeat"])
+    result = navigate(world, "story").run()
+    assert (result.outcome, result.runs) == ("no_story_quest", 2)
+    assert "repeat" not in world.log and world.log.count("close") == 2
+
+
+def test_story_limits():
+    world = FakeWorld(mode="menu")
+    result = navigate(world, "story", story={"max_steps": 3}).run()
+    assert (result.outcome, result.steps) == ("max_steps", 3)
+    world = FakeWorld()
+    assert navigate(world, "story", story={"auto_pick_support": False}).run().outcome == "support"
+    assert world.taps == 0
+
+
+def test_unknown_or_stuck_screens_end_the_run_without_guessing(tmp_path, monkeypatch):
+    world = FakeWorld(mode="novel")
+    with pytest.raises(ScreenLost):
+        navigate(world, screen_timeout_s=20, save_frames=tmp_path).run()
+    assert world.taps == 0 and (tmp_path / "turn_00_lost.png").exists()
+
+    world = FakeWorld(mode="menu")
+    world._enter_quest = lambda: None  # the tap does nothing
+    with pytest.raises(ScreenLost, match="menu"):
+        navigate(world).run()
+    assert world.taps == 3
+
+    monkeypatch.setattr("harness.navigator.MAX_HANDLED", 3)
+    world = FakeWorld(mode="novel")
+    world.tap = lambda x, y: None
+    with pytest.raises(ScreenLost, match="handler"):  # a handler that always claims success cannot loop forever
+        navigate(world, on_unknown=lambda frame, device: True).run()
+
+
+def test_battle_screens_are_not_mistaken_for_the_party_screen():
+    world = FakeWorld(mode="party")
+    frame = Frame(world.screenshot(), "Kr")
+    assert party_dot(frame, world.loc) == 8 and screen_name(frame, world.loc) is None
+    game = FakeGame()
+    for game.mode in ("battle", "cards", "result", "unknown"):
+        assert party_dot(Frame(game.screenshot(), "Kr"), game.loc) is None
+
+
+def test_navigation_config_is_validated(tmp_path):
+    cfg = make_config()
+    assert (cfg.farm.refill_apple, cfg.farm.max_refills, cfg.farm.runs) == ("none", 0, 1)
+    assert cfg.farm.decline_friend_request and cfg.story.skip_cutscenes and cfg.story.max_steps == 200
+    for bad in ({"farm": {"refill_apple": "quartz"}}, {"farm": {"runs": -1}}, {"farm": {"runs": True}},
+                {"support": {"class_tab": "ruler"}}, {"support": {"mode": "template"}}, {"story": {"max_steps": 0}},
+                {"story": {"skip_cutscenes": "no"}}, {"support": {"typo": 1}}):
+        with pytest.raises(ConfigError):
+            make_config(**bad)
+    with pytest.raises(ConfigError, match="template_path"):
+        navigate(FakeWorld(), support={"mode": "template", "template_path": str(tmp_path / "missing.png")})
+    relative = parse_config({"party": PARTY, "waves": [[ENEMY]], "support": {"template_path": "a.png"}}, tmp_path)
+    assert relative.support.template_path == str(tmp_path / "a.png")
+
+
+# -- freeform control --------------------------------------------------------------------------
+class InputLog:
+    def __init__(self, size=(1920, 1080)):
+        self.size, self.calls = size, []
+
+    def screenshot(self):
+        return np.zeros((self.size[1], self.size[0], 3), np.uint8)
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return lambda *args: self.calls.append((name, *args))
+
+
+@pytest.fixture
+def remote(tmp_path, monkeypatch):
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text(json.dumps({"party": PARTY, "waves": [[ENEMY]], "bridge": {"enabled": False}}), encoding="utf-8")
+
+    def run(dev, *args):
+        monkeypatch.setattr("harness.__main__.open_device", lambda *a: dev)
+        return main(["--config", str(cfg), *args])
+
+    return run
+
+
+@pytest.mark.parametrize(
+    "size,args,call",
+    [
+        ((1920, 1080), ("tap", "960", "540"), ("tap", 960, 540)),
+        ((1920, 1080), ("tap", "500", "500", "--norm"), ("tap", 960, 540)),
+        ((2400, 1080), ("tap", "250", "100.5", "--norm"), ("tap", 600, 109)),
+        ((1280, 720), ("tap", "1000", "1000", "--norm"), ("tap", 1279, 719)),
+        ((1080, 1920), ("tap", "500", "250", "--norm"), ("tap", 540, 480)),
+        ((1920, 1080), ("swipe", "500", "800", "500", "200", "--norm"), ("swipe", 960, 864, 960, 216, 300)),
+        ((1920, 1080), ("swipe", "10", "20", "30", "40", "--ms", "750"), ("swipe", 10, 20, 30, 40, 750)),
+        ((1920, 1080), ("back",), ("back",)),
+    ],
+)
+def test_freeform_input(remote, size, args, call):
+    dev = InputLog(size)
+    assert remote(dev, *args) == 0
+    assert dev.calls == [call]
+
+
+@pytest.mark.parametrize("args", [("tap", "1001", "5", "--norm"), ("tap", "1920", "5"),
+                                  ("swipe", "5", "5", "5", "1500", "--norm")])
+def test_input_outside_the_screen_is_refused(remote, args, capsys):
+    dev = InputLog()
+    assert remote(dev, *args) == 2 and not dev.calls
+    assert "Error" in capsys.readouterr().err
+
+
+def test_adb_input_commands(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(device.subprocess, "run",
+                        lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, b"", b""))
+    dev = AdbDevice("PHONE", str(touch(tmp_path / "adb.exe")))
+    dev.swipe(1, 2, 3, 4)
+    dev.back()
+    dev.keyevent(3)
+    assert [c[3:] for c in calls] == [["shell", "input", "swipe", "1", "2", "3", "4", "300"],
+                                      ["shell", "input", "keyevent", "4"], ["shell", "input", "keyevent", "3"]]
+    with pytest.raises(ValueError):
+        dev.swipe(1, 2, 3, 4, 60_000)
+    still = ImageDevice(save_png(tmp_path / "s.png", np.zeros((72, 128, 3), np.uint8)))
+    for act in (lambda: still.swipe(1, 2, 3, 4), still.back, lambda: still.keyevent(4)):
+        with pytest.raises(DeviceError):
+            act()
+
+
+def test_screen_command_draws_the_grid_and_names_the_screen(cli, tmp_path, capsys):
+    shot = save_png(tmp_path / "s.png", FakeWorld(mode="menu").screenshot())
+    assert cli("screen", str(tmp_path / "grid.png"), "--screenshot", shot) == 0
+    assert "1280x720, screen: menu" in capsys.readouterr().out
+    assert (cv2.imread(str(tmp_path / "grid.png")) != cv2.imread(shot)).any()
+    portrait = save_png(tmp_path / "p.png", np.zeros((1280, 720, 3), np.uint8))
+    assert cli("screen", str(tmp_path / "p2.png"), "--no-grid", "--screenshot", portrait) == 0
+    assert "portrait" in capsys.readouterr().out
+
+
+def test_farm_and_story_commands(remote, monkeypatch, capsys):
+    world = FakeWorld()
+    assert remote(world, "farm", "--runs", "3") == 0 and world.taps == 0  # no --execute
+    assert "screen" in capsys.readouterr().out.lower()
+    clock = Clock()
+    monkeypatch.setattr("harness.__main__.Executor", lambda dev, cfg: Executor(dev, cfg, clock.sleep, clock))
+    assert remote(world, "farm", "--runs", "2", "--execute") == 0
+    assert world.log.count("battle") == 2
+    world = FakeWorld(mode="menu", ap=0)
+    assert remote(world, "farm", "--runs", "1", "--execute") == 1  # stopped early
+    assert "AP" in capsys.readouterr().out
+    world = FakeWorld(mode="menu", scenes=["quest"], ap=1, after=[])
+    assert remote(world, "story", "--execute", "--no-skip") == 0
+    assert world.log[0] == "read"

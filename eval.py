@@ -203,9 +203,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--env", choices=("sim", "mvp"), default="sim", help="sim=real simulator, mvp=lightweight")
     parser.add_argument(
         "--pool",
-        choices=("atlas_train", "atlas_unseen", "atlas_all", "preset"),
+        choices=("atlas_train", "atlas_unseen", "atlas_all", "atlas_na_train", "atlas_na_unseen", "atlas_na_all", "preset"),
         default="atlas_unseen",
-        help="Servant pool to evaluate on (atlas_unseen = 15 held-out zero-shot servants!)",
+        help="Servant pool to evaluate on (atlas_na_unseen = 63 held-out NA servants!)",
     )
     parser.add_argument("--model", type=str, default=None, help="Path to trained MaskablePPO .zip model")
     parser.add_argument("--episodes", type=int, default=100, help="Number of evaluation episodes")

@@ -117,6 +117,10 @@ class FrameRecorder:
         self.data["actions"].append(str(action))
         self._flush()
 
+    def screen(self, step: int, name: str, frame: Frame) -> None:
+        """A screen outside battle."""
+        self._write(f"nav_{step:03d}_{name}.png", cv2.imencode(".png", frame.bgr)[1].tobytes())
+
     def lost(self, frame: Frame | None, reason: str) -> None:
         if frame is not None:
             self._frame("lost", frame, [], {"error": reason})

@@ -15,6 +15,9 @@ OCR_FIELDS = {"party_hp": 3, "party_np": 3, "enemy_hp": 3, "crit": 5, "stars": 1
 # Choice-skill layout -> number of options. "np*" shows NP cards, "choice*" shows buttons, "none" turns a default off.
 CHOICE_KINDS = {"np2": 2, "np3": 3, "choice2": 2, "choice3": 3, "transform": 1, "none": 1}
 
+SUPPORT_TABS = ("all", "saber", "archer", "lancer", "rider", "caster", "assassin", "berserker", "extra", "mix")
+APPLES = ("none", "bronze", "silver", "gold", "cobalt")
+
 
 class ConfigError(ValueError):
     pass
@@ -87,6 +90,67 @@ class DelayConfig:
     servant_details: float = 0.25
     master_menu: float = 1.5
     poll: float = 0.3
+    navigation: float = 2.0  # after a tap that opens another screen outside battle
+
+
+def _choice(where: str, value: Any, options: tuple[str, ...]) -> None:
+    if value not in options:
+        raise ConfigError(f"{where} must be one of {', '.join(options)}: {value!r}")
+
+
+def _count(where: str, value: Any, least: int = 0) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < least:
+        raise ConfigError(f"{where} must be a whole number of at least {least}: {value!r}")
+
+
+def _flag(where: str, value: Any) -> None:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where} must be true or false: {value!r}")
+
+
+@dataclass
+class SupportConfig:
+    """How to pick a support. "template" looks for an image cropped from a `harness capture` screenshot."""
+
+    class_tab: str = "all"
+    mode: str = "first"
+    template_path: str = ""
+    max_scrolls: int = 4  # per refresh
+    max_refreshes: int = 3
+
+    def __post_init__(self) -> None:
+        _choice("support.class_tab", self.class_tab, SUPPORT_TABS)
+        _choice("support.mode", self.mode, ("first", "template"))
+        if not isinstance(self.template_path, str) or (self.mode == "template" and not self.template_path):
+            raise ConfigError("support.template_path must name an image when support.mode is 'template'")
+        _count("support.max_scrolls", self.max_scrolls)
+        _count("support.max_refreshes", self.max_refreshes)
+
+
+@dataclass
+class FarmConfig:
+    runs: int = 1  # 0 = until something stops it
+    refill_apple: str = "none"  # Saint Quartz is deliberately not an option
+    max_refills: int = 0  # apples are used only if this is raised as well
+    decline_friend_request: bool = True
+
+    def __post_init__(self) -> None:
+        _count("farm.runs", self.runs)
+        _choice("farm.refill_apple", self.refill_apple, APPLES)
+        _count("farm.max_refills", self.max_refills)
+        _flag("farm.decline_friend_request", self.decline_friend_request)
+
+
+@dataclass
+class StoryConfig:
+    skip_cutscenes: bool = True
+    max_steps: int = 200  # screens handled before stopping
+    auto_pick_support: bool = True
+
+    def __post_init__(self) -> None:
+        _flag("story.skip_cutscenes", self.skip_cutscenes)
+        _count("story.max_steps", self.max_steps, 1)
+        _flag("story.auto_pick_support", self.auto_pick_support)
 
 
 @dataclass
@@ -108,6 +172,9 @@ class Config:
     delays: DelayConfig = field(default_factory=DelayConfig)
     ocr: dict[str, list[Region]] = field(default_factory=dict)
     choice_skills: dict[str, dict[str, int | ChoiceSkill]] = field(default_factory=dict)  # name -> "s1".."s3"
+    support: SupportConfig = field(default_factory=SupportConfig)
+    farm: FarmConfig = field(default_factory=FarmConfig)
+    story: StoryConfig = field(default_factory=StoryConfig)
 
     def __post_init__(self) -> None:
         if not 1 <= len(self.party) <= 6 or not all(isinstance(n, str) and n.strip() for n in self.party):
@@ -133,15 +200,18 @@ class Config:
                     raise ConfigError(f"choice_skills.{name}.{key} must be an option number or an object")
 
 
+SECTIONS = {"bridge": BridgeConfig, "delays": DelayConfig, "support": SupportConfig, "farm": FarmConfig,
+            "story": StoryConfig}
+
+
 def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("Config must be a JSON object")
     data = {k: v for k, v in data.items() if not k.startswith("_")}  # "_comment" keys
     try:
-        if "bridge" in data:
-            data["bridge"] = _build(BridgeConfig, data["bridge"], "bridge")
-        if "delays" in data:
-            data["delays"] = _build(DelayConfig, data["delays"], "delays")
+        for name, cls in SECTIONS.items():
+            if name in data:
+                data[name] = _build(cls, data[name], name)
         if "waves" in data:
             data["waves"] = [
                 [_build(EnemyConfig, e, f"waves[{w}][{i}]") for i, e in enumerate(wave)]
@@ -163,6 +233,8 @@ def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
     except (TypeError, ValueError, AttributeError) as exc:
         raise ConfigError(f"Malformed config: {exc}") from exc
     cfg.digits_dir = str(base_dir / cfg.digits_dir)
+    if cfg.support.template_path:
+        cfg.support.template_path = str(base_dir / cfg.support.template_path)
     return cfg
 
 

@@ -42,6 +42,8 @@ ADB_LOCATIONS = (
 )
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 CONNECT_TIMEOUT = 3.0
+KEY_BACK = 4
+MAX_SWIPE_MS = 10_000  # has to stay below the adb timeout
 
 
 class DeviceError(RuntimeError):
@@ -54,6 +56,12 @@ class Device(Protocol):
         ...
 
     def tap(self, x: int, y: int) -> None: ...
+
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None: ...
+
+    def keyevent(self, code: int) -> None: ...
+
+    def back(self) -> None: ...
 
 
 def decode_image(raw: bytes) -> np.ndarray:
@@ -265,21 +273,35 @@ class AdbDevice:
                 self._reconnect()
         raise AssertionError("unreachable")
 
-    def tap(self, x: int, y: int) -> None:
-        cmd = ("shell", "input", "tap", str(int(x)), str(int(y)))
+    def _input(self, *args: str | int) -> None:
+        cmd = ("shell", "input", *(str(a) for a in args))
         try:
             self._run(*cmd)
         except DeviceError as exc:
-            # Repeat only if adb never reached the device; after a timeout the tap may have landed.
+            # Repeat only if adb never reached the device; after a timeout the input may have landed.
             if not any(s in str(exc) for s in ("not found", "offline")):
                 raise
-            log.warning("Tap was not delivered, retrying: %s", exc)
+            log.warning("Input was not delivered, retrying: %s", exc)
             self._reconnect()
             self._run(*cmd)
 
+    def tap(self, x: int, y: int) -> None:
+        self._input("tap", int(x), int(y))
+
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
+        if not 0 < duration_ms <= MAX_SWIPE_MS:
+            raise ValueError(f"Swipe duration must be 1 to {MAX_SWIPE_MS} ms, got {duration_ms}")
+        self._input("swipe", int(x1), int(y1), int(x2), int(y2), int(duration_ms))
+
+    def keyevent(self, code: int) -> None:
+        self._input("keyevent", int(code))
+
+    def back(self) -> None:
+        self.keyevent(KEY_BACK)
+
 
 class ImageDevice:
-    """A single still image. Taps are refused, so it can never be used to play."""
+    """A single still image. Input is refused, so it can never be used to play."""
 
     def __init__(self, path: str | Path) -> None:
         self._img = decode_image(Path(path).read_bytes())
@@ -289,3 +311,12 @@ class ImageDevice:
 
     def tap(self, x: int, y: int) -> None:
         raise DeviceError("Still-image device cannot tap")
+
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
+        raise DeviceError("Still-image device cannot swipe")
+
+    def keyevent(self, code: int) -> None:
+        raise DeviceError("Still-image device has no keys")
+
+    def back(self) -> None:
+        self.keyevent(KEY_BACK)

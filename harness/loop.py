@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Callable
 
 from .client import BridgeClient, BridgeError, CardChain, MasterSkill, OrderChange, ServantSkill, SetTarget
 from .config import Config
@@ -9,16 +10,21 @@ from .executor import Executor, ScreenLost
 from .fallback import choose_cards
 from .recorder import FrameRecorder
 from .state import BattleState, Hand
+from .vision import Frame
 
 log = logging.getLogger("harness")
 
 MAX_REPLANS = 3
 
+# Called with a frame the battle loop does not know and the seconds it has waited for a known one. Returns "wait" if
+# it dealt with the screen, an outcome to end the battle, or None to leave the screen to the timeout.
+Interrupt = Callable[[Frame, float], "str | None"]
+
 
 class BattleLoop:
     def __init__(self, cfg: Config, executor: Executor, client: BridgeClient | None = None,
-                 recorder: FrameRecorder | None = None) -> None:
-        self.cfg, self.ex = cfg, executor
+                 recorder: FrameRecorder | None = None, interrupt: Interrupt | None = None) -> None:
+        self.cfg, self.ex, self.interrupt = cfg, executor, interrupt
         self.client = client or (BridgeClient(cfg.bridge) if cfg.bridge.enabled else None)
         self.state = BattleState(cfg)
         self.recorder = recorder
@@ -157,9 +163,9 @@ class BattleLoop:
 
     # -- whole battle --------------------------------------------------------------------------
     def _wait_for_turn(self) -> str:
-        """Wait for the next turn or the end: 'turn', 'won' or 'defeated'."""
-        end = self.ex.clock() + self.cfg.screen_timeout_s
-        while self.ex.clock() < end:
+        """Wait for the next turn or the end: 'turn', 'won', 'defeated' or an outcome of `interrupt`."""
+        start = self.ex.clock()
+        while (waited := self.ex.clock() - start) < self.cfg.screen_timeout_s:
             frame = self.ex.frame()
             loc = self.ex.loc
             if self.ex.is_idle(frame):
@@ -173,6 +179,12 @@ class BattleLoop:
                 log.warning("Connection lost; tapping Retry")
                 self.ex.tap(retry)
                 self.ex.sleep(2.0)
+            elif self.interrupt:
+                outcome = self.interrupt(frame, waited)
+                if outcome == "wait":
+                    start = self.ex.clock()
+                elif outcome is not None:
+                    return outcome
             self.ex.sleep(self.cfg.delays.poll)
         raise ScreenLost(f"No known screen for {self.cfg.screen_timeout_s:.0f}s")
 
