@@ -139,9 +139,9 @@ const EFFECT = { ATK_UP:["공격력 증가","%"], DEF_UP:["방어력 증가","%"
   EVADE:["회피",""], INVULN:["무적",""], SPECIAL_INVULN:["대숙정방어",""], SURE_HIT:["필중",""], IGNORE_INVULN:["무적 관통",""], IGNORE_DEF:["방어 무시",""], TAUNT:["타겟 집중",""], GUTS:["거츠","n"],
   NP_CHARGE:["NP 충전","p"], NP_REGEN:["매턴 NP 획득","p"], NP_LOSS:["NP 감소","p"], HEAL:["HP 회복","n"], HP_REGEN:["매턴 HP 회복","n"], HP_LOSS:["HP 소모","n"], HP_LOSS_LETHAL:["HP 소모(쓰러질 수 있음)","n"], HEAL_UP:["HP 회복량 증가","%"], HEAL_DOWN:["HP 회복량 감소","%"], STAR_GAIN:["스타 획득","n"], STAR_REGEN:["매턴 스타 획득","n"], STAR_LOSS:["스타 소모","n"],
   ATK_DOWN:["공격력 감소","%"], DEF_DOWN:["방어력 감소","%"], NP_DMG_DOWN:["보구 위력 감소","%"], CRIT_DMG_DOWN:["크리티컬 위력 감소","%"], STAR_DROP_DOWN:["스타 발생률 감소","%"], CRIT_CHANCE_UP:["크리티컬 확률 증가","%"], CRIT_CHANCE_DOWN:["크리티컬 확률 감소","%"], CRIT_CHANCE_RESIST:["피격 크리티컬 확률 감소","%"], HP_DRAIN:["매턴 HP 감소","n"], BURN:["화상","n"], POISON:["독","n"], CURSE:["저주","n"], BURN_AMP:["화상 피해 증가","%"], POISON_AMP:["독 피해 증가","%"], CURSE_AMP:["저주 피해 증가","%"], STUN:["스턴",""], CHARM:["매료",""], SKILL_SEAL:["스킬 봉인",""], NP_SEAL:["보구 봉인",""], CHARGE_DOWN:["차지 감소","n"],
-  DEBUFF_RESIST:["약체 내성 증가","%"], DEBUFF_CHANCE:["약체 부여율 증가","%"], DEBUFF_IMMUNE:["약체 무효",""], DEBUFF_CLEAR:["약체 해제",""], BUFF_CLEAR:["강화 해제",""], BUFF_REMOVAL_RESIST:["강화 해제 내성","%"],
+  DEBUFF_RESIST:["약체 내성 증가","%"], DEBUFF_CHANCE:["약체 부여율 증가","%"], DEBUFF_IMMUNE:["약체 무효",""], DEBUFF_CLEAR:["약체 해제",""], BUFF_CLEAR:["강화 해제",""], STATE_CLEAR:["고유 상태 소모",""], STATE_MOVE:["상태 가져오기",""], CLASS_AFFINITY:["클래스 상성 변경",""], NP_NEEDS_ALLY:["희생할 아군이 있어야 보구 사용",""], BUFF_REMOVAL_RESIST:["강화 해제 내성","%"],
   BUFF_BLOCK:["강화 무효",""], BUFF_RESIST:["강화 내성 증가","%"], BUFF_CHANCE:["강화 성공률 증가","%"], TRAIT_ADD:["특성 부여",""], TRAIT_REMOVE:["특성 제거",""], FIELD_ADD:["필드 부여",""], FIELD_REMOVE:["필드 제거",""], CHECK:["조건 확인",""],
-  OVERCHARGE_UP:["오버차지 단계 상승","n"], CARD_RES_UP:["내성 증가","%"], CARD_RES_DOWN:["내성 감소","%"], COOLDOWN_DOWN:["스킬 쿨타임 감소","n"], MAX_HP_UP:["최대 HP 증가","n"], INSTANT_DEATH:["즉사",""], FORCE_DEATH:["자신을 희생해 쓰러짐",""],
+  OVERCHARGE_UP:["오버차지 단계 상승","n"], CARD_RES_UP:["내성 증가","%"], CARD_RES_DOWN:["내성 감소","%"], COOLDOWN_DOWN:["스킬 쿨타임 감소","n"], MAX_HP_UP:["최대 HP 증가","n"], INSTANT_DEATH:["즉사",""], FORCE_DEATH:["희생되어 쓰러짐",""],
   CARD_CHANGE:["카드로 변경",""], NP_CHANGE:["보구 변경",""], CARD_SHUFFLE:["커맨드 카드 다시 배분",""], CARD_LOCK:["커맨드 카드 고정",""], NO_CARDS:["커맨드 카드 배분 제외",""],
   TRIGGER_BEFORE_ATTACK:["공격 전 발동","%"], TRIGGER_ON_ATTACK:["공격 후 발동","%"], TRIGGER_ON_HIT:["피격 시 발동","%"], TRIGGER_ON_GUTS:["거츠 시 발동","%"], TRIGGER_ON_DEATH:["쓰러질 때 발동","%"], TRIGGER_TURN_END:["턴 종료 시 발동","%"], TRIGGER_DELAYED:["지연 발동","%"],
   DEATH_RESIST:["즉사 내성 증가","%"], DEATH_CHANCE:["즉사 성공률 증가","%"], DEATH_IMMUNE:["즉사 무효",""] };
@@ -176,6 +176,7 @@ function tell(f, i) {
     else if (m = line.match(/^\[NP\] (.+?): (.+?)(?: \(OC (\d)\))?$/)) { s.mark = "보구"; s.cls = f.actor ? f[f.actor.side][f.actor.i].np_card : ""; say(`${ko(m[1])}, 보구 「${ko(m[2])}」`); if (m[3]) s.notes.push(`오버차지 ${m[3]}단계`); }
     else if (m = line.match(/^\[Chain\] (\w+) chain(?:: (NP|stars) \+(\d+))?/)) { s.mark = "체인"; const c = m[1][0]; s.cls = c; say(`${CARD[c]} 체인` + (m[2] ? `: ${m[2] === "NP" ? "NP" : "스타"} +${m[3]}${m[2] === "NP" ? "%" : "개"}` : ": 버스터 피해 증가")); }
     else if (m = line.match(/^\[Card\] (.+) is stunned$/)) say(`${ko(m[1])}, 스턴으로 행동 불가`);
+    else if (m = line.match(/^\[Card\] (.+) has nobody to sacrifice$/)) say(`${ko(m[1])}, 희생할 아군이 없어 보구 사용 불가`);
     else if (m = line.match(/^\[Card\] (.+) is defeated$/)) say(`${ko(m[1])}, 쓰러져서 행동 불가`);
     else if (m = line.match(/^\[Enemy\] (.+)#(\d+) is stunned$/)) say(`${foeName(m[1], m[2], f)}, 스턴으로 행동 불가`);
     else if (m = line.match(/^\[Enemy\] (.+)#(\d+) GUTS, HP ([\d,]+)$/)) say(`${foeName(m[1], m[2], f)}, 거츠로 HP ${m[3]} 부활`);

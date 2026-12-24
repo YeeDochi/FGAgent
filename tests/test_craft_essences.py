@@ -62,6 +62,13 @@ def buff(unit, effect_type):
     ("prisma_cosmos_mlb", 1000, 1500, 0, [(E.NP_REGEN, 10, -1, None)]),
     ("poster_girl", 0, 3000, 0, [(E.TAUNT, 0, 3, None), (E.ATK_UP, 0.6, 3, None)]),
     ("volumen_hydrargyrum", 0, 3000, 0, [(E.INVULN, 0, -1, 3), (E.DAMAGE_PLUS, 200, -1, None)]),
+    ("holy_night_supper", 2000, 0, 50, [(E.CRIT_DMG_UP, 0.15, -1, None), (E.NP_DMG_UP, 0.15, -1, None)]),
+    ("cranking", 2000, 0, 50, [(E.BUSTER_UP, 0.08, -1, None), (E.NP_DMG_UP, 0.15, -1, None)]),
+    ("traces_of_christmases_past", 2000, 0, 50, [(E.QUICK_UP, 0.1, -1, None), (E.NP_GAIN_UP, 0.1, -1, None)]),
+    ("ocean_flyer", 2000, 0, 50, [(E.ARTS_UP, 0.08, -1, None), (E.NP_DMG_UP, 0.15, -1, None)]),
+    ("first_sunrise", 2000, 0, 50, [(E.BUSTER_UP, 0.2, -1, None)]),
+    ("devilish_bodhisattva", 1000, 1600, 60, [(E.OVERCHARGE_UP, 2, -1, 1)]),
+    ("fondant_au_chocolat", 2000, 0, 50, [(E.POWER_UP, 0.3, -1, None)]),
 ])
 def test_presets(key, atk, hp, np, effects):
     ce = CRAFT_ESSENCES[key]
@@ -72,7 +79,8 @@ def test_presets(key, atk, hp, np, effects):
 
 
 def test_preset_table_is_complete():
-    assert len(CRAFT_ESSENCES) == 14
+    assert len(CRAFT_ESSENCES) == 21
+    assert len({ce.name for ce in CRAFT_ESSENCES.values()}) == 21
     with pytest.raises(FrozenInstanceError):
         CRAFT_ESSENCES["kaleidoscope"].atk = 1
 
@@ -231,3 +239,24 @@ def test_snapshot_names_the_ce_of_party_and_reserve():
     assert [s["ce"] for s in snap["party"]] == ["Kaleidoscope (MLB)", None, None]
     assert [s["ce"] for s in snap["reserve"]] == ["Prisma Cosmos", None]
     assert snap["party"][0]["max_hp"] == 10000 and snap["party"][0]["atk"] == 12000 and snap["reserve"][0]["hp"] == 11500
+
+
+def test_devilish_bodhisattva_raises_the_overcharge_of_one_np():
+    ramp = tuple(NoblePhantasm("n", B, 4.0 + n) for n in range(1, 5))
+    s = servant(noble_phantasm=NoblePhantasm("n", B, 4.0, overcharged=ramp), max_hp=10**6)
+    eng = battle(equip_ce(s, "devilish_bodhisattva"))
+    for overcharge in ("(OC 3)", ""):
+        eng.party[0].np = 100
+        [line] = [x for x in turn(eng, CardChoice("np", 0)).log if x.startswith("[NP] s: n")]
+        assert line == f"[NP] s: n {overcharge}".rstrip()
+
+
+def test_fondant_au_chocolat_only_helps_against_the_divine():
+    def hit(ce, **foe):
+        eng = battle(equip_ce(servant(), ce), waves=[[enemy(**foe)]])
+        return turn(eng).attacks[0].damage
+
+    plain = CraftEssence("same stats", atk=2000)
+    assert hit("fondant_au_chocolat") == hit(plain)
+    divine = dict(traits=frozenset({"divine"}))
+    assert hit("fondant_au_chocolat", **divine) == pytest.approx(hit(plain, **divine) * 1.3, rel=1e-3)

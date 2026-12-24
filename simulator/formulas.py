@@ -95,8 +95,9 @@ def attribute_advantage(atk_attr: str | None, def_attr: str | None) -> float:
     return ATTRIBUTE_AFFINITY[atk_attr].get(def_attr, 1.0)
 
 
-def _common_damage(atk, atk_class, def_class, atk_attr, def_attr, atk_mod, def_mod, rand) -> float:
-    return (atk * ATTACK_RATE * CLASS_ATK_MOD[atk_class] * class_advantage(atk_class, def_class)
+def _common_damage(atk, atk_class, def_class, atk_attr, def_attr, atk_mod, def_mod, rand, class_mod) -> float:
+    return (atk * ATTACK_RATE * CLASS_ATK_MOD[atk_class]
+            * (class_advantage(atk_class, def_class) if class_mod is None else class_mod)
             * attribute_advantage(atk_attr, def_attr) * max(1 + atk_mod - def_mod, 0) * rand)
 
 
@@ -105,15 +106,17 @@ def card_damage(
     atk_class: str = "shielder", def_class: str = "shielder", atk_attr: str | None = None, def_attr: str | None = None,
     card_mod: float = 0.0, atk_mod: float = 0.0, def_mod: float = 0.0, power_mod: float = 0.0, crit: bool = False, crit_mod: float = 0.0,
     same_color: bool = False, buster_chain: bool = False, flat_damage: float = 0.0, rand: float = 1.0,
+    class_mod: float | None = None,
 ) -> float:
     """Face card / Extra attack damage. `first_card` is the turn's 1st card and boosts every card.
 
-    `mighty` (Buster + Arts + Quick chain) gives all three first-card bonuses at once.
+    `mighty` (Buster + Arts + Quick chain) gives all three first-card bonuses at once. `class_mod` replaces the usual
+    class advantage.
     """
     card_value = _at(CARD_DAMAGE, card, position) * max(1 + card_mod, 0)
     if mighty or first_card is B:
         card_value += FIRST_BUSTER_DAMAGE
-    damage = _common_damage(atk, atk_class, def_class, atk_attr, def_attr, atk_mod, def_mod, rand) * card_value
+    damage = _common_damage(atk, atk_class, def_class, atk_attr, def_attr, atk_mod, def_mod, rand, class_mod) * card_value
     # Power up shares one bracket with critical strength (and with NP strength in np_damage)
     damage *= max(1 + power_mod + (crit_mod if crit else 0), 0.001) * (CRIT_MULT if crit else 1)
     if card is EX:
@@ -127,8 +130,9 @@ def np_damage(
     atk: float, card: CardType, np_mult: float, *, atk_class: str = "shielder",
     def_class: str = "shielder", atk_attr: str | None = None, def_attr: str | None = None, card_mod: float = 0.0,
     atk_mod: float = 0.0, def_mod: float = 0.0, power_mod: float = 0.0, np_dmg_mod: float = 0.0, special_mult: float = 1.0, flat_damage: float = 0.0, rand: float = 1.0,
+    class_mod: float | None = None,
 ) -> float:
-    damage = (_common_damage(atk, atk_class, def_class, atk_attr, def_attr, atk_mod, def_mod, rand) * np_mult * special_mult
+    damage = (_common_damage(atk, atk_class, def_class, atk_attr, def_attr, atk_mod, def_mod, rand, class_mod) * np_mult * special_mult
               * CARD_DAMAGE[card][0] * max(1 + card_mod, 0) * max(1 + power_mod + np_dmg_mod, 0.001))
     return max(damage + flat_damage, 0)
 

@@ -1,6 +1,6 @@
-"""List what parse_servant leaves out, grouped by the reason: python -m simulator.audit <servants.json> [category numbers]
+"""List what parse_servant leaves out, grouped by the reason: python -m simulator.audit [servants.json] [category numbers]
 
-Reads data/atlas_servants_na.json or a full Atlas Academy nice_servant.json. With category numbers every effect of those
+Reads data/atlas_servants_na.json by default, or a full Atlas Academy nice_servant.json. With category numbers every effect of those
 categories is printed. The numbers in docs/KNOWN_GAPS.md and docs/NEXT_FIDELITY_AUDIT.md come from here.
 """
 from __future__ import annotations
@@ -15,6 +15,7 @@ from . import servant_pool as sp
 from .formulas import CLASS_ATK_MOD
 from .models import EffectType as E
 
+DEFAULT_PATH = Path(__file__).parents[1] / "data" / "atlas_servants_na.json"
 CATEGORIES = (
     "Resistance or immunity to one kind of debuff",
     "Field conditions and field traits",
@@ -89,7 +90,7 @@ def _sources(data: dict) -> Iterator[tuple[str, list[dict], dict]]:
         latest[s["num"]] = s
     for num, s in sorted(latest.items()):
         yield f"S{num}", sp.at_level(s["functions"], 10), sp._TARGETS
-    yield "NP", sp.at_level(max(data["noblePhantasms"], key=lambda n: n["priority"])["functions"], 1), sp._TARGETS
+    yield "NP", sp.merge_damage(sp.at_level(max(data["noblePhantasms"], key=lambda n: n["priority"])["functions"], 1)), sp._TARGETS
     for p in data["classPassive"]:
         yield "passive", p["functions"], sp._PASSIVE_TARGETS
 
@@ -149,7 +150,7 @@ def main(path: str, categories: Sequence[int] = ()) -> None:
             b["type"] in sp._COSMETIC_BUFFS or b["type"] == "addIndividuality" and not b["vals"]
             and f["svals"][-1]["Value"] in sp._NO_TRAIT for b in f["buffs"])
                         for _, functions, _ in _sources(data) for f in functions
-                        if f["funcTargetTeam"] != "enemy")
+                        if f["funcTargetTeam"] != "enemy" and f is not sp.BLANK)
     if total != (listed := sum(map(len, found.values()))):
         raise AssertionError(f"parse_servant skipped {total} effects, but {listed} were found one by one")
     for c in categories:
@@ -169,4 +170,6 @@ def main(path: str, categories: Sequence[int] = ()) -> None:
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    main(sys.argv[1], [int(c) for c in sys.argv[2:]])
+    args = sys.argv[1:]
+    file = args.pop(0) if args and not args[0].isdigit() else str(DEFAULT_PATH)
+    main(file, [int(c) for c in args])

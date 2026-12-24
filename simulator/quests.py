@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .formulas import CLASS_ATK_MOD
 from .models import CardType, Enemy, Skill
-from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, BLANK, FIELD_TRAITS, _names, at_level, parse_effects, parse_identity, parse_special
+from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, BLANK, FIELD_TRAITS, _names, at_level, merge_damage, parse_effects, parse_identity, parse_special
 
 FIELD_SIZE = 3
 
@@ -38,7 +38,7 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
         raise ValueError(f"unsupported enemy class {data['svt']['className']}")
     skipped = [] if skipped is None else skipped
     np_data = data["noblePhantasm"].get("noblePhantasm") or {"card": "1", "functions": []}
-    functions = at_level(np_data["functions"], data["noblePhantasm"].get("noblePhantasmLv", 1))
+    functions = merge_damage(at_level(np_data["functions"], data["noblePhantasm"].get("noblePhantasmLv", 1)))
     damage = next((f for f in functions if f["funcType"].startswith("damageNp")), None)
     mods, passives = data["serverMod"], data.get("classPassive") or {}
     shift_ids = (data.get("enemyScript") or {}).get("shift") or ()

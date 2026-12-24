@@ -116,6 +116,10 @@ class EffectType(str, Enum):
     FIELD_ADD = "FIELD_ADD"
     FIELD_REMOVE = "FIELD_REMOVE"
     CHECK = "CHECK"  # does nothing, but tells later effects (`after_func`) whether it reached anyone
+    STATE_CLEAR = "STATE_CLEAR"  # takes a servant's own counters (`removes`), whether they count as good or bad
+    STATE_MOVE = "STATE_MOVE"  # takes the buffs with one of `removes` from the units in `among` and carries them on
+    CLASS_AFFINITY = "CLASS_AFFINITY"  # replaces class advantages, see `Effect.affinity`
+    NP_NEEDS_ALLY = "NP_NEEDS_ALLY"  # the NP takes the life of an ally, so there has to be one left to take
 
 
 class TargetType(str, Enum):
@@ -155,7 +159,7 @@ INSTANT = frozenset({
     EffectType.NP_CHARGE, EffectType.NP_LOSS, EffectType.HEAL, EffectType.HP_LOSS, EffectType.HP_LOSS_LETHAL,
     EffectType.STAR_GAIN, EffectType.STAR_LOSS, EffectType.COOLDOWN_DOWN, EffectType.CHARGE_DOWN, EffectType.DEBUFF_CLEAR,
     EffectType.BUFF_CLEAR, EffectType.INSTANT_DEATH, EffectType.FORCE_DEATH, EffectType.ORDER_CHANGE,
-    EffectType.CARD_SHUFFLE, EffectType.CHECK,
+    EffectType.CARD_SHUFFLE, EffectType.CHECK, EffectType.STATE_CLEAR, EffectType.STATE_MOVE,
 })
 FIELD_EFFECTS = frozenset({EffectType.FIELD_ADD, EffectType.FIELD_REMOVE})
 
@@ -199,9 +203,16 @@ DEBUFF_TRAITS = frozenset().union(*(BUFF_TRAITS.get(t, ()) for t in DEBUFFS), _O
     # Kinds of charm and stun, and the two that are triggers: "fear" and "confusion"
     "buffCharmFemale", "buffPigify", "3077", "buffTerrorStunChanceAfterTurn", "buffConfusion"})
 POSITIVE_TRAITS = frozenset().union(*BUFF_TRAITS.values()) - DEBUFF_TRAITS
-# The ones special attacks and other trait conditions can ask for. The last two are counters of single servants (Kingprotea,
-# Cnoc na Riabh); others like them are left out until something in the simulator gives them.
-TRACKED_STATES = DEBUFF_TRAITS | POSITIVE_TRAITS | {DEBUFF_STATE, BUFF_STATE, "kingproteaProliferation", "myFairSoldier"}
+# The ones special attacks and other trait conditions can ask for. The ones listed by name belong to single servants
+# (Kingprotea, Cnoc na Riabh, Elisabeth (Halloween)) or keep Chen Gong from sacrificing a unit; others like them are left
+# out until something in the simulator gives them.
+TRACKED_STATES = DEBUFF_TRAITS | POSITIVE_TRAITS | {
+    DEBUFF_STATE, BUFF_STATE, "kingproteaProliferation", "kingproteaInfiniteProliferation", "myFairSoldier",
+    "happyHalloween", "cantBeSacrificed"}
+# Counters that NPs and skills of the same servant count or use up. All but the first three are given by TRAIT_ADD.
+COUNTERS = frozenset({
+    "kingproteaProliferation", "kingproteaInfiniteProliferation", "happyHalloween", "happyHalloweenCounter", "exaltation",
+    "like", "vengeance", "manuscriptComplete", "elementalsWrath", "magicBullet", "protoMerlinNPChargeBlock"})
 
 
 def type_traits(effect_type: EffectType, states: Collection[str]) -> frozenset[str]:
@@ -270,12 +281,22 @@ class Effect:
     while_hp: tuple[float, float] = ()  # buff that only counts while its carrier's HP is within this share of the max HP
     # Added to `value` by the carrier's HP: (at the top of the range, at the bottom, bottom, top), nothing above the range
     hp_scale: tuple[float, float, float, float] = ()
-    per_state: tuple[str, ...] = ()  # `value` counts once for every buff of the carrier with one of these traits
+    # `value` counts once for every buff of the carrier with one of these traits. NP_CHARGE: for every such buff of the
+    # units in `among`, seen from the unit that gets the NP, and with `per_trait` also for every such trait of their own.
+    per_state: tuple[str, ...] = ()
+    per_trait: bool = False
+    among: tuple[TargetType, ...] = (TargetType.SELF,)
+    # CLASS_AFFINITY: (whether for attacks "by" or "on" the carrier, its class, the other class, multiplier, how).
+    # "force" replaces the usual multiplier, "min" and "max" only lower or raise it.
+    affinity: tuple[tuple[str, str, str, float, str], ...] = ()
     # Only works after effect number `after_func` (from 1) of the same skill or NP did; negative = only if that one failed.
     # An effect that removes buffs works if it finds one. `after_who`: "any" = on somebody, "all" = on every target,
     # "same" = on the unit that this effect is about to reach. Not for passives.
     after_func: int | None = None
     after_who: str = "any"
+    # Only one of the units in `target`: the "first" or "last" in formation order, one at "random", or the one with the
+    # "lowest_hp" share. Units that `needs` and `forbids` rule out are passed over.
+    pick: str = ""
 
     def reaches(self, unit: Combatant) -> bool:
         return (not self.needs or unit.matches(self.needs, passives=self.sees_passives)) and not (
@@ -303,6 +324,12 @@ class Buff:
     while_hp: tuple[float, float] = ()
     hp_scale: tuple[float, float, float, float] = ()
     per_state: tuple[str, ...] = ()
+    affinity: tuple[tuple[str, str, str, float, str], ...] = ()
+
+    @property
+    def marks(self) -> frozenset[str]:
+        """Everything the buff can be counted or taken by: its own traits and the ones it gives to its carrier."""
+        return self.all_traits.union(self.grants) if self.effect_type is EffectType.TRAIT_ADD else self.all_traits
 
     @property
     def traits(self) -> frozenset[str]:
@@ -350,6 +377,8 @@ class NoblePhantasm:
     special_traits: tuple[str, ...] = ()
     special_per_state: float = 0.0  # added to special_mult for every buff on the target with one of special_traits
     special_state_limit: int = 0  # ... counting at most this many
+    special_own: bool = False  # the user has to have special_traits, not the target
+    special_all: bool = False  # ... with all of special_traits
     hp_low_mult: float = 0.0  # added to damage_mult in proportion to the user's missing HP (all of it at 0 HP)
     np_gain: float | None = None  # % per hit; None = the servant's np_gain
     overcharged: tuple[NoblePhantasm, ...] = ()  # this NP at Overcharge 2-5; empty = the same at every level
@@ -440,6 +469,12 @@ class Combatant:
         if self.buffs and not TRACKED_STATES.isdisjoint(required):
             own |= self.states(passives)
         return own.issuperset(required) if need_all else not own.isdisjoint(required)
+
+    def count_states(self, names: Collection[str], own_traits: bool = False, passives: bool = True) -> int:
+        """How many buffs with one of these traits the unit carries, plus how many of them it has by itself."""
+        count = sum(not b.marks.isdisjoint(names) for b in self.buffs if passives or not b.passive)
+        # Every unit in the game "canBeInBattle", also the ones made by hand that do not list it
+        return count + len(self.traits.union({"canBeInBattle"}).intersection(names)) if own_traits else count
 
     def active(self, b: Buff) -> bool:
         """Whether a buff of this unit counts here and now."""
@@ -603,8 +638,10 @@ class Enemy(Combatant):
     np_aoe: bool = False
     np_special_mult: float = 1.0  # extra multiplier against targets with one of np_special_traits
     np_special_traits: tuple[str, ...] = ()
-    np_special_per_state: float = 0.0  # these three work like the fields of NoblePhantasm
+    np_special_per_state: float = 0.0  # these five work like the fields of NoblePhantasm
     np_special_state_limit: int = 0
+    np_special_own: bool = False
+    np_special_all: bool = False
     np_hp_low_mult: float = 0.0
     np_effects: tuple[Effect, ...] = ()  # applied after the damage
     cards: tuple[CardType, ...] = (CardType.ARTS,)  # one is picked at random for each normal attack

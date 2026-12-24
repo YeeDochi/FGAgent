@@ -24,8 +24,9 @@ def _black_grail(np_dmg: float) -> tuple[Effect, ...]:
 
 
 # Checked against the Atlas Academy NA data (nice_equip.json, 2026-12). ATK and HP are those of the CE's max level (100, or
-# 80 for 4 stars) with or without "(MLB)". Golden Sumo and Aerial Drive are the MLB versions, Poster Girl and Volumen
-# Hydrargyrum the ones without (MLB: 80% ATK, 500 Damage Plus).
+# 80 for 4 stars) with or without "(MLB)". Golden Sumo, Aerial Drive and everything from Holy Night Supper on are the MLB
+# versions, Poster Girl and Volumen Hydrargyrum the ones without (MLB: 80% ATK, 500 Damage Plus). Event bonuses (more
+# drops) are left out.
 CRAFT_ESSENCES: dict[str, CraftEssence] = {
     "kaleidoscope": CraftEssence("Kaleidoscope", atk=2000, starting_np=80.0),
     "kaleidoscope_mlb": CraftEssence("Kaleidoscope (MLB)", atk=2000, starting_np=100.0),
@@ -43,6 +44,19 @@ CRAFT_ESSENCES: dict[str, CraftEssence] = {
     "poster_girl": CraftEssence("Poster Girl", hp=3000, effects=(Effect(E.TAUNT, 0, 3), Effect(E.ATK_UP, 0.6, 3))),
     "volumen_hydrargyrum": CraftEssence("Volumen Hydrargyrum", hp=3000, effects=(
         Effect(E.INVULN, 0, -1, times=3), Effect(E.DAMAGE_PLUS, 200, -1))),
+    "holy_night_supper": CraftEssence("Holy Night Supper", atk=2000, starting_np=50.0, effects=(
+        Effect(E.CRIT_DMG_UP, 0.15, -1), Effect(E.NP_DMG_UP, 0.15, -1))),
+    "cranking": CraftEssence("First Day of Filming", atk=2000, starting_np=50.0, effects=(  # JP: "Crank-in"
+        Effect(E.BUSTER_UP, 0.08, -1), Effect(E.NP_DMG_UP, 0.15, -1))),
+    "traces_of_christmases_past": CraftEssence("Traces of Christmases Past", atk=2000, starting_np=50.0, effects=(
+        Effect(E.QUICK_UP, 0.1, -1), Effect(E.NP_GAIN_UP, 0.1, -1))),
+    "ocean_flyer": CraftEssence("Ocean Flier", atk=2000, starting_np=50.0, effects=(
+        Effect(E.ARTS_UP, 0.08, -1), Effect(E.NP_DMG_UP, 0.15, -1))),
+    "first_sunrise": CraftEssence("First Sunrise", atk=2000, starting_np=50.0, effects=(Effect(E.BUSTER_UP, 0.2, -1),)),
+    "devilish_bodhisattva": CraftEssence("Devilish Bodhisattva", atk=1000, hp=1600, starting_np=60.0, effects=(
+        Effect(E.OVERCHARGE_UP, 2, -1, times=1),)),
+    "fondant_au_chocolat": CraftEssence("Fondant au Chocolat", atk=2000, starting_np=50.0, effects=(
+        Effect(E.POWER_UP, 0.3, -1, versus=("divine",)),)),
 }
 
 

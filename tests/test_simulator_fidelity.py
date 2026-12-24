@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from env.fgo_sim_env import OBS_DIM, FGOSimEnv, _encode_effects
+from simulator import formulas as F
 from simulator.craft_essences import equip_ce
 from simulator.engine import BattleEngine, CardChoice, TurnResult
 from simulator.features import effect_features
@@ -692,9 +693,9 @@ def test_removal_by_trait(names, gone):
 def test_removal_leaves_passives_and_unknown_states_are_reported():
     eng, _ = cast(sub_state("buffIncreaseDamage"), foe_buffs=[Buff(E.ATK_UP, 0.1, -1, passive=True), Buff(E.ATK_UP, 0.2, 3)])
     assert [b.value for b in eng.enemies[0].buffs] == [0.1]
-    for names in (["manuscriptComplete"], ["buffBurn", "manuscriptComplete"], ["buffBurn", "buffAtkUp"], []):
+    for names in (["normalAokoBuff"], ["buffBurn", "manuscriptComplete"], ["buffBurn", "buffAtkUp"], []):
         assert sub_state(*names) is None
-    assert sub_state("magicBullet", Value=10, Value2=0) is None is sub_state("buffGuts", Value=1, Value2=0)
+    assert sub_state("normalAokoBuff", Value=10, Value2=0) is None is sub_state("buffGuts", Value=1, Value2=0)
 
 
 def test_removal_with_a_limit_takes_the_newest():
@@ -759,8 +760,7 @@ def test_only_servant_mechanics_are_left_unread():
         left += [data["name"]] * skipped.count("subState")
         assert lost.isdisjoint(skipped)
         assert not any(x.split()[-1] in ("downNpdamage", "downCriticaldamage", "downCriticalpoint", "upGainHp", "downGainHp") for x in skipped)
-    assert sorted(set(left)) == ["Aozaki Aoko", "Chloe von Einzbern", "Elisabeth Báthory (Halloween)", "Kingprotea", "Lady Avalon"
-                                 ] and len(left) == 6
+    assert left == ["Aozaki Aoko"]  # part of her transformation
 
 
 def test_zhuge_liang_preset_curse_matches_the_na_data():
@@ -1036,7 +1036,7 @@ def test_most_na_triggers_are_read():
         unread += [x for x in skipped if x.endswith(("Function", "MainOnly", "ExecuteSelf")) and ">" not in x]
         found += [e for e in (*(e for k in s.skills for e in k.effects), *s.noble_phantasm.pre_effects,
                               *s.noble_phantasm.effects, *s.passives) if e.sub_effects]
-    assert (len(found), len(unread)) == (153, 23)
+    assert (len(found), len(unread)) == (154, 22)
     assert all(e.effect_type.value.startswith("TRIGGER_") for e in found)
 
 
@@ -2224,7 +2224,8 @@ def test_buffs_that_count_while_the_carrier_is_in_a_state():
 
 
 def test_kingprotea_grows_with_every_proliferation():
-    [np_up] = [e for k in parse_servant(raw("Kingprotea")).skills for e in k.effects if e.per_state]
+    [np_up] = [e for k in parse_servant(raw("Kingprotea")).skills for e in k.effects
+               if e.per_state and e.effect_type is E.NP_DMG_UP]
     eng = cast_skill(np_up)
     for n in range(4):
         assert eng.party[0].total(E.NP_DMG_UP) == pytest.approx(0.1 * n)
@@ -2293,6 +2294,222 @@ def test_attack_conditions_from_atlas():
     assert (None, (), ("buffTerrorStunChanceAfterTurn",)) in found("Abigail Williams", E.POWER_UP)
 
 
+# ---------- NPs and skills aimed at one unit of the party ----------
+
+def np_turn(eng, slot=0, np_=100):
+    eng.party[slot].np = np_
+    return eng.execute_cards([CardChoice("np", slot), *pick(0, 1)])
+
+
+def test_chen_gong_sacrifices_the_first_other_ally():
+    chen = parse_servant(raw("Chen Gong"))
+    party = [servant("a"), chen, servant("c"), servant("d"), servant("e")]
+    eng = engine(party, [enemy(name=f"e{i}") for i in range(3)])
+    result = np_turn(eng, 1)
+    hits = [a for a in result.attacks if a.is_np]
+    assert [(a.card_type, a.target_idx) for a in hits] == [(A, 0), (A, 1), (A, 2)] and all(a.damage > 0 for a in hits)
+    order = [i for i, x in enumerate(result.log) if x.startswith("[NP] Chen Gong A") or "FORCE_DEATH" in x]
+    assert "FORCE_DEATH" in result.log[order[-1]] and result.log[order[-1]].endswith("-> a")  # after the damage
+    # The first reserve takes the empty place when the turn is over
+    assert [s.name for s in eng.party] == ["d", "Chen Gong", "c"] and [s.name for s in eng.reserve] == ["e"]
+    assert "[Party] d enters for a" in result.log and all(s.alive for s in eng.party)
+
+
+@pytest.mark.parametrize("dead, slot, victim", [((), 0, "b"), ((), 1, "a"), ((), 2, "a"), (("a",), 1, "c"), (("a",), 2, "b")])
+def test_who_chen_gong_sacrifices(dead, slot, victim):
+    names = ["a", "b", "c"]
+    party = [parse_servant(raw("Chen Gong")) if i == slot else servant(n) for i, n in enumerate(names)]
+    eng = engine(party)
+    for s in eng.party:
+        if s.name in dead:
+            s.hp = 0
+    eng._deal_hand()
+    standing = {s.name for s in eng.party if s.alive}
+    np_turn(eng, slot)
+    assert standing - {s.name for s in eng.party if s.alive} == {victim}
+
+
+def test_the_sacrifice_ignores_resistance_but_not_guts():
+    chen = parse_servant(raw("Chen Gong"))
+    safe = servant("a", passives=(Effect(E.DEATH_IMMUNE, 0, -1), Effect(E.DEATH_RESIST, 9, -1)))
+    eng = engine([chen, safe, servant("c")])
+    np_turn(eng)
+    assert [s.alive for s in eng.party] == [True, False, True]
+    eng = engine([chen, servant("a", passives=(Effect(E.GUTS, 700, -1, times=1),)), servant("c")], [enemy(atk=0)])
+    np_turn(eng)
+    assert eng.party[1].hp == 700
+    # Units that cannot be sacrificed are passed over
+    eng = engine([chen, servant("a"), servant("c")])
+    eng.party[1].buffs = [Buff(E.STUN, 0, 3, states=("cantBeSacrificed",))]
+    np_turn(eng)
+    assert [s.alive for s in eng.party] == [True, True, False]
+
+
+def test_chen_gong_cannot_use_his_np_alone():
+    chen = parse_servant(raw("Chen Gong"))
+    eng = engine([chen, servant("a")])
+    eng.party[0].np = eng.party[1].np = 100
+    assert CardChoice("np", 0) in eng.get_valid_cards()
+    eng.party[1].buffs = [Buff(E.STUN, 0, 3, states=("cantBeSacrificed",))]
+    assert CardChoice("np", 0) not in eng.get_valid_cards()
+    eng = engine([chen])
+    eng.party[0].np = 100
+    assert CardChoice("np", 0) not in eng.get_valid_cards()
+    # The only other one falls to its own NP first, so his NP does not happen and he keeps the gauge
+    eng = engine([chen, parse_servant(raw("Arash"))], [enemy(atk=0)])
+    eng.party[0].np = eng.party[1].np = 100
+    result = eng.execute_cards([CardChoice("np", 1), CardChoice("np", 0), *pick(0)])
+    assert "[Card] Chen Gong has nobody to sacrifice" in result.log
+    assert eng.party[0].alive and eng.party[0].np >= 100 and not any(a.is_np and a.actor_idx == 0 for a in result.attacks)
+
+
+def test_chen_gongs_victim_plays_no_more_cards():
+    eng = engine([parse_servant(raw("Chen Gong")), servant("a"), servant("c")])
+    eng.party[0].np = 100
+    eng.hand = [replace(c, servant_idx=1) for c in eng.hand]
+    result = eng.execute_cards([CardChoice("np", 0), *pick(0, 1)])
+    assert result.log.count("[Card] a is defeated") == 2 and not any(a.actor_idx == 1 for a in result.attacks)
+
+
+def test_one_unit_of_the_party():
+    def reached(how, target=T.ALL_ALLIES, seed=0, **kw):
+        eng = engine([servant(n, skills=(skill(Effect(E.ATK_UP, 0.1, 3, target, pick=how, **kw)),)) for n in "abc"], seed=seed)
+        eng.party[1].hp, eng.party[2].hp = 400_000, 300_000
+        eng.party[2].max_hp = 500_000  # 60% of it, more than b's 40%
+        eng.use_skill(0, 0)
+        return "".join(s.name for s in eng.party if s.has(E.ATK_UP))
+
+    assert (reached("first", T.OTHER_ALLIES), reached("last", T.OTHER_ALLIES), reached("lowest_hp")) == ("b", "c", "b")
+    assert {reached("random", seed=n) for n in range(20)} == {"a", "b", "c"}
+    assert reached("first", T.OTHER_ALLIES, needs=("dragon",)) == ""
+    crane = parse_servant(raw("Miss Crane"))
+    eng = engine([servant("a"), servant("b"), crane], [enemy(atk=0)])
+    np_turn(eng, 2)
+    assert [(s.np >= 30, s.has(E.NP_DMG_UP)) for s in eng.party[:2]] == [(True, True), (False, False)]
+
+
+# ---------- counters of single servants ----------
+
+@pytest.mark.parametrize("number, mark, per, limit", [
+    (343, "exaltation", 0.1, 12), (339, "like", 0.05, 10), (303, "vengeance", 0.25, 4),  # Charlemagne, Bunyan, Kagekiyo
+    (388, "manuscriptComplete", 0.1, 10), (393, "elementalsWrath", 0.1, 10)])  # Chloe, Wandjina
+def test_nps_that_count_the_users_own_counters(number, mark, per, limit):
+    s = parse_servant(by_number(number))
+    base = np_hit(s)
+    assert not base.special
+    marks = lambda n: [Buff(E.TRAIT_ADD, 0, 3, grants=(mark,)) for _ in range(n)]
+    for n in (1, 3, limit, limit + 3):
+        hit = np_hit(s, own_buffs=marks(n))
+        assert hit.special and hit.damage == pytest.approx(base.damage * (1 + per * min(n, limit)), rel=1e-4)
+    assert np_hit(s, foe_buffs=marks(3)).damage == base.damage  # not the target's
+
+
+def test_aoko_uses_up_ten_magic_bullets_the_oldest_first():
+    aoko = next(d for d in atlas() if (d["name"], d["collectionNo"]) == ("Aozaki Aoko", 0))  # after she transformed
+    eng = engine([parse_servant(aoko)], [enemy(atk=0)])
+    eng.party[0].buffs += [Buff(E.TRAIT_ADD, n, -1, grants=("magicBullet",)) for n in range(1, 13)]
+    np_turn(eng)
+    assert [b.value for b in eng.party[0].buffs if b.grants == ("magicBullet",) and b.value] == [11, 12]
+
+
+def test_kiara_counts_mental_debuffs_and_heroine_xx_needs_both_traits():
+    kiara = parse_servant(raw("Sessyoin Kiara (Moon Cancer)"))
+    charm = [Buff(E.CHARM, 0, 3)]
+    assert np_hit(kiara, charm * 2).damage == pytest.approx(np_hit(kiara).damage * 1.4, rel=1e-4)
+    xx = parse_servant(raw("Mysterious Heroine XX (Alter)"))
+    hit = lambda cls, *traits: _np_against(xx, enemy(class_name=cls, traits=frozenset(traits)))
+    assert hit("ruler", "servant") == pytest.approx(hit("ruler") * 2, rel=1e-4)
+    assert hit("shielder", "servant") == hit("shielder")
+
+
+def _np_against(s, foe):
+    eng = engine([s], [foe])
+    return np_turn(eng).attacks[0].damage
+
+
+def test_np_charges_that_count_states():
+    def used(name, k, buffs=(), foes=1, allies=(), foe_traits=()):
+        eng = engine([parse_servant(raw(name), np_level=5), *allies], [enemy(traits=frozenset(foe_traits)) for _ in range(foes)])
+        eng.party[0].buffs += buffs
+        eng.use_skill(0, k)
+        return eng
+
+    # Kingprotea: 20% for every proliferation, which are used up
+    grown = [Buff(E.MAX_HP_UP, 4000, -1, states=("kingproteaProliferation",)) for _ in range(4)]
+    eng = used("Kingprotea", 1, grown)
+    assert eng.party[0].np == 80 and not count(eng.party[0], E.MAX_HP_UP)
+    assert used("Kingprotea", 1).party[0].np == 0
+    # Van Gogh curses herself three times first
+    curse = Buff(E.CURSE, 100, 3)
+    assert (used("Van Gogh", 0).party[0].np, used("Van Gogh", 0, [curse]).party[0].np) == (30, 40)
+    # Lady Avalon and Heroine XX (Alter): for every enemy
+    for foes in (1, 3):
+        eng = used("Lady Avalon", 2, foes=foes)
+        assert eng.party[0].np == 20 * foes
+        assert not any(b.grants for u in (*eng.party, *eng.enemies) for b in u.buffs if not b.passive)
+        assert used("Mysterious Heroine XX (Alter)", 2, foes=foes).party[0].np == 20 + 10 * foes
+    # Kazuradrop: for every other Sakura on either side, and a turn less cooldown if there is none
+    sakura = servant("bb", traits=frozenset({"sakuraSeries"}))
+    alone, both = used("Kazuradrop", 1), used("Kazuradrop", 1, allies=[sakura], foe_traits=("sakuraSeries",))
+    assert (alone.party[0].np, both.party[0].np) == (50, 150)
+
+
+def test_every_ally_is_charged_by_its_own_count():
+    eng = engine([parse_servant(by_number(388), np_level=2), servant("a"), servant("b")])
+    for s, n in zip(eng.party, (1, 3, 0)):
+        s.buffs += [Buff(E.TRAIT_ADD, 0, 5, grants=("manuscriptComplete",)) for _ in range(n)]
+    eng.use_skill(0, 2)
+    assert [s.np for s in eng.party] == [10, 30, 0]
+    assert not any(b.grants == ("manuscriptComplete",) for s in eng.party for b in s.buffs)
+
+
+def test_van_gogh_takes_all_curses_on_herself():
+    eng = engine([parse_servant(raw("Van Gogh")), servant("a")], [enemy()])
+    eng.party[1].buffs = [Buff(E.CURSE, 300, 3), Buff(E.BURN, 300, 3)]
+    eng.enemies[0].buffs = [Buff(E.CURSE, 700, 3)]
+    eng.use_skill(0, 2, 1)
+    assert {b.value for b in eng.party[0].buffs if b.effect_type is E.CURSE} >= {300, 700}
+    assert [b.effect_type for b in eng.party[1].buffs if b.effect_type in (E.CURSE, E.BURN)] == [E.BURN]
+    assert not eng.enemies[0].has(E.CURSE)
+
+
+def test_overcharge_adds_a_second_damage():
+    for name, mults in (("Arash", [8, 10, 12, 14, 16]), ("Chen Gong", [9, 11.25, 13.5, 15.75, 18])):
+        np_ = parse_servant(raw(name)).noble_phantasm
+        assert [np_.at_overcharge(n).damage_mult for n in range(1, 6)] == mults
+
+
+# ---------- changed class advantages ----------
+
+def test_class_advantages_changed_by_buffs():
+    def ratio(name, k, foe_class, defending=False):
+        """Damage with the skill over damage without it."""
+        damage = []
+        for use in (False, True):
+            eng = engine([parse_servant(raw(name))], [enemy(class_name=foe_class)])
+            if use:
+                eng.use_skill(0, k)
+            pair = (eng.enemies[0], eng.party[0]) if defending else (eng.party[0], eng.enemies[0])
+            mod = eng._class_mod(*pair)
+            damage.append(F.class_advantage(*(u.class_name for u in pair)) if mod is None else mod)
+        return tuple(damage)
+
+    assert ratio("Kama", 2, "alterEgo") == (1, 2) and ratio("Kama", 2, "alterEgo", True) == (1.5, 0.5)
+    assert ratio("Kama", 2, "rider") == (2, 2)
+    assert ratio("Semiramis", 1, "caster") == (0.5, 1) and ratio("Semiramis", 1, "caster", True) == (2, 1)
+    # Reines only takes the disadvantage away: "min" leaves a better one alone
+    eng = engine([parse_servant(raw("Sima Yi (Reines)")), servant("s", class_name="archer")], [enemy(atk=0)])
+    np_turn(eng)
+    archer = eng.party[1]
+    assert [F.class_advantage(c, "archer") for c in ("lancer", "berserker", "saber")] == [2, 1.5, 0.5]
+    assert [eng._class_mod(enemy(class_name=c), archer) for c in ("lancer", "berserker", "saber")] == [1, 1, 0.5]
+    # A passive: Kiara has the advantage over Rulers all the time, and it reaches the damage
+    kiara = parse_servant(raw("Sessyoin Kiara"))
+    plain = replace(kiara, passives=tuple(e for e in kiara.passives if e.effect_type is not E.CLASS_AFFINITY))
+    foe = enemy(class_name="ruler")
+    assert _np_against(kiara, foe) == pytest.approx(_np_against(plain, foe) * 1.5, rel=1e-4)
+
+
 # ---------- coverage and replay ----------
 
 def test_functions_that_do_nothing_are_not_gaps():
@@ -2306,7 +2523,7 @@ def test_audit_accounts_for_every_skipped_effect(capsys):
     from simulator import audit
     audit.main(str(DATA / "atlas_servants_na.json"))  # raises if its categories do not add up to what the parser skips
     servants, read, skipped = (int(n) for n in re.findall(r"\d+", capsys.readouterr().out)[:3])
-    assert servants == 423 and read >= 5658 and skipped <= 153
+    assert servants == 423 and read >= 5690 and skipped <= 110
 
 
 def test_resistances_fields_and_traits_survive_random_battles_and_replays(tmp_path):
@@ -2346,6 +2563,23 @@ def test_conditional_effects_survive_random_battles_and_replays(tmp_path):
             play_random(e, seed)
         assert eng.get_state_snapshot() == quiet.get_state_snapshot()
     write_html(eng.frames, tmp_path / "r.html")
+
+
+def test_sacrifices_and_counters_survive_random_battles_and_replays(tmp_path):
+    from simulator.benchmark import play_random
+    from simulator.replay import RecordingEngine, write_html
+    names = ("Chen Gong", "Arash", "Miss Crane", "Kingprotea", "Van Gogh", "Lady Avalon", "Chloe von Einzbern", "Wandjina",
+             "Kama", "Sima Yi (Reines)", "Elisabeth Báthory (Halloween)", "Kōnstantînos XI", "Percival", "Duryodhana")
+    everyone = [parse_servant(raw(n), np_level=2) for n in names]
+    for seed in range(16):
+        party = [everyone[0], *(everyone[1 + i] for i in np.random.default_rng(seed).permutation(len(everyone) - 1)[:5])]
+        party = [equip_ce(s, "kaleidoscope_mlb") for s in party]
+        eng, quiet = RecordingEngine(), BattleEngine(enable_logging=False)
+        for e in (eng, quiet):
+            e.reset(party, [[enemy(max_hp=300000, atk=4000, class_name="alterEgo")] * 2] * 2, seed)
+            play_random(e, seed)
+        assert eng.get_state_snapshot() == quiet.get_state_snapshot()
+        write_html(eng.frames, tmp_path / "r.html")
 
 
 def test_new_mechanics_survive_random_battles_and_replays(tmp_path):

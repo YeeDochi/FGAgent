@@ -216,8 +216,15 @@ Lookahead로 결정한 응답에는 `"lookahead_used": true`가 추가됩니다.
 | `prisma_cosmos_mlb` | Prisma Cosmos (MLB) |
 | `poster_girl` | Poster Girl |
 | `volumen_hydrargyrum` | Volumen Hydrargyrum |
+| `holy_night_supper` | Holy Night Supper |
+| `cranking` | First Day of Filming |
+| `traces_of_christmases_past` | Traces of Christmases Past |
+| `ocean_flyer` | Ocean Flier |
+| `first_sunrise` | First Sunrise |
+| `devilish_bodhisattva` | Devilish Bodhisattva |
+| `fondant_au_chocolat` | Fondant au Chocolat |
 
-`_mlb`는 한계돌파 버전입니다. `golden_sumo`, `aerial_drive`는 한계돌파, `poster_girl`, `volumen_hydrargyrum`은 명함 수치입니다. 턴 제한 효과는 `turn`만큼 지난 것으로 계산합니다(전열은 1턴부터 있었다고 가정).
+`_mlb`는 한계돌파 버전입니다. `golden_sumo`, `aerial_drive`와 `holy_night_supper`부터 아래 7종은 한계돌파, `poster_girl`, `volumen_hydrargyrum`은 명함 수치입니다. 턴 제한 효과는 `turn`만큼 지난 것으로 계산합니다(전열은 1턴부터 있었다고 가정).
 
 ### 1.2 Lookahead (수읽기 모드)
 `"lookahead": true`이면 정책의 즉답 대신, 시뮬레이터에서 여러 후보 턴을 다음 웨이브까지 진행해 보고 가장 좋은 턴을 고릅니다. 1웨이브에 스킬과 보구를 모두 쓰지 않고 3턴 클리어에 필요한 자원을 남기는 것이 목적입니다. `mode`와 `cards_only`는 그대로 동작하고, 계산 시간은 보통 수십~수백 ms입니다.

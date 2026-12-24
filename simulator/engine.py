@@ -59,7 +59,7 @@ class TurnResult:
 
 def _buff(e: Effect, turns: float, passive: bool = False) -> Buff:
     return Buff(e.effect_type, e.value, turns, e.times, e.card, passive, e.versus, e.versus_all, e.states, e.sub_effects,
-                e.on, e.once, e.grants, e.while_field, e.while_has, e.while_hp, e.hp_scale, e.per_state)
+                e.on, e.once, e.grants, e.while_field, e.while_has, e.while_hp, e.hp_scale, e.per_state, e.affinity)
 
 
 class BattleEngine:
@@ -199,7 +199,12 @@ class BattleEngine:
             return []
         return [CardChoice("card", i) for i in range(len(self.hand))] + [
             CardChoice("np", i) for i, s in enumerate(self.party)
-            if s.alive and not s.stunned and not s.has(E.NP_SEAL) and s.np >= F.FULL_NP]
+            if s.alive and not s.stunned and not s.has(E.NP_SEAL) and s.np >= F.FULL_NP and self._can_sacrifice(s)]
+
+    def _can_sacrifice(self, s: Servant) -> bool:
+        """False for a servant whose NP takes an ally's life (Chen Gong) while nobody else in front could give it."""
+        return not s.has(E.NP_NEEDS_ALLY) or any(
+            u.alive and u is not s and not u.matches(("cantBeSacrificed",)) for u in self.party)
 
     def get_valid_actions(self) -> dict[str, list]:
         """Everything playable now. Entries are the arguments of the method they belong to:
@@ -395,6 +400,8 @@ class BattleEngine:
                 result.log.append(f"[Card] {self.party[card.servant_idx].name} is defeated")
             elif self.party[card.servant_idx].stunned:
                 result.log.append(f"[Card] {self.party[card.servant_idx].name} is stunned")
+            elif is_np and not self._can_sacrifice(self.party[card.servant_idx]):  # the ally fell after the cards were chosen
+                result.log.append(f"[Card] {self.party[card.servant_idx].name} has nobody to sacrifice")
             elif is_np:
                 self._use_np(card.servant_idx, result, nps_in_a_row)
                 nps_in_a_row += 1
@@ -496,7 +503,8 @@ class BattleEngine:
             hits = np_.hits
             base_np_gain = actor.np_gain if np_.np_gain is None else np_.np_gain
             special_mult = self._special_mult(
-                target, np_.special_traits, np_.special_mult, np_.special_per_state, np_.special_state_limit)
+                actor if np_.special_own else target, np_.special_traits, np_.special_mult, np_.special_per_state,
+                np_.special_state_limit, np_.special_all)
             special = special or special_mult != 1
             damage = F.np_damage(actor.atk, card, np_.damage_mult + self._hp_low_bonus(actor, np_.hp_low_mult),
                                  np_dmg_mod=actor.np_dmg_mod(target), special_mult=special_mult, **mods)
@@ -603,8 +611,9 @@ class BattleEngine:
         mods = self._battle_mods(enemy, target, card, self._attack_traits(card, crit, is_np))
         special = self._special_buff(enemy, target)
         if is_np:
-            special_mult = self._special_mult(target, enemy.np_special_traits, enemy.np_special_mult,
-                                              enemy.np_special_per_state, enemy.np_special_state_limit)
+            special_mult = self._special_mult(
+                enemy if enemy.np_special_own else target, enemy.np_special_traits, enemy.np_special_mult,
+                enemy.np_special_per_state, enemy.np_special_state_limit, enemy.np_special_all)
             special = special or special_mult != 1
             damage = F.np_damage(enemy.atk, card, enemy.np_mult + self._hp_low_bonus(enemy, enemy.np_hp_low_mult),
                                  np_dmg_mod=enemy.np_dmg_mod(target), special_mult=special_mult, **mods)
@@ -644,13 +653,28 @@ class BattleEngine:
                    and attacker.active(b) for b in attacker.buffs)
 
     @staticmethod
-    def _special_mult(target: Combatant, traits: tuple[str, ...], mult: float, per_state: float, limit: int) -> float:
-        """Multiplier of a special attack NP against this target; 1 if it has none of the traits."""
-        if (mult == 1 and not per_state) or not target.matches(traits):
+    def _special_mult(
+        unit: Combatant, traits: tuple[str, ...], mult: float, per_state: float, limit: int, need_all: bool = False,
+    ) -> float:
+        """Multiplier of a special attack NP; 1 if `unit`, the target or for some NPs the user, lacks the traits."""
+        if (mult == 1 and not per_state) or not unit.matches(traits, need_all):
             return 1.0
-        if per_state:
-            mult += per_state * min(sum(not b.all_traits.isdisjoint(traits) for b in target.buffs), limit)
-        return mult
+        return mult + per_state * min(unit.count_states(traits), limit) if per_state else mult
+
+    @staticmethod
+    def _class_mod(attacker: Combatant, target: Combatant) -> float | None:
+        """Class advantage of an attack while buffs change it, None while none does. The attacker's come first, and the
+        newest buff before the older ones, as in Chaldea."""
+        mod = None
+        for unit, side, other in ((attacker, "by", target), (target, "on", attacker)):
+            for b in reversed(unit.buffs):
+                if b.effect_type is not E.CLASS_AFFINITY or not unit.active(b):
+                    continue
+                for when, own, foe, rate, how in b.affinity:
+                    if (when, own, foe) == (side, unit.class_name, other.class_name):
+                        usual = F.class_advantage(attacker.class_name, target.class_name) if mod is None else mod
+                        mod = rate if how == "force" else min(rate, usual) if how == "min" else max(rate, usual)
+        return mod
 
     @staticmethod
     def _hp_low_bonus(user: Combatant, mult: float) -> float:
@@ -664,7 +688,7 @@ class BattleEngine:
         ignore_def = ignore_def or attacker.has(E.IGNORE_DEF)
         def_up = 0 if ignore_def else target.total(E.DEF_UP, foe=attacker)
         return dict(atk_class=attacker.class_name, def_class=target.class_name,
-                    atk_attr=attacker.attribute, def_attr=target.attribute,
+                    class_mod=self._class_mod(attacker, target), atk_attr=attacker.attribute, def_attr=target.attribute,
                     atk_mod=attacker.total(E.ATK_UP, foe=target) - attacker.total(E.ATK_DOWN, foe=target),
                     def_mod=def_up - target.total(E.DEF_DOWN, foe=attacker), card_mod=attacker.card_mod(card, target, attack),
                     power_mod=attacker.total(E.POWER_UP, card, target, attack),
@@ -993,6 +1017,8 @@ class BattleEngine:
                     log.append(f"    {e.effect_type.value}")
                 continue
             aimed = self._effect_targets(e.target, actor, allies, foes, ally, foe)
+            if e.pick:
+                aimed = self._pick([u for u in aimed if e.reaches(u)], e.pick)
             outcomes[i] = aimed, worked
             targets = [u for u in aimed if e.reaches(u)]
             if e.after_func and e.after_who == "same":
@@ -1006,7 +1032,7 @@ class BattleEngine:
                     log.append(f"    {e.effect_type.value} {'+' if gain else '-'}{e.value}")
                 continue
             for unit in targets:
-                rate = e.probability
+                rate, value = e.probability, e.value
                 if e.effect_type is E.INSTANT_DEATH:
                     if (isinstance(unit, Enemy) and unit.break_bars_remaining > 0) or unit.consume(E.DEATH_IMMUNE):
                         log.append(f"    {e.effect_type.value} blocked by {unit.name}")
@@ -1033,9 +1059,15 @@ class BattleEngine:
                 if e.effect_type is E.CHECK:
                     worked.append(id(unit))
                     continue
+                if e.effect_type is E.NP_CHARGE and e.per_state:
+                    count = self._count_among(e, unit, allies, foes)
+                    if not count:
+                        log.append(f"    {e.effect_type.value} missed {unit.name}")
+                        continue
+                    value *= count
                 if e.effect_type in (E.NP_CHARGE, E.NP_LOSS):
                     if isinstance(unit, Servant):
-                        self._add_np(unit, e.value if e.effect_type is E.NP_CHARGE else -e.value)
+                        self._add_np(unit, value if e.effect_type is E.NP_CHARGE else -value)
                 elif e.effect_type is E.HEAL:
                     unit.heal(e.value)
                 elif e.effect_type in (E.HP_LOSS, E.HP_LOSS_LETHAL):
@@ -1044,7 +1076,9 @@ class BattleEngine:
                     if isinstance(unit, Servant):
                         delta = int(e.value)
                         unit.cooldowns = [max(cd - delta, 0) if cd > 0 else 0 for cd in unit.cooldowns]
-                elif e.effect_type in (E.DEBUFF_CLEAR, E.BUFF_CLEAR):
+                elif e.effect_type is E.STATE_MOVE:
+                    self._move_states(e, unit, allies, foes)
+                elif e.effect_type in (E.DEBUFF_CLEAR, E.BUFF_CLEAR, E.STATE_CLEAR):
                     gone = {id(b) for b in self._removable(e, unit)}
                     cleared = bool(gone)
                     unit.buffs = [b for b in unit.buffs if id(b) not in gone]
@@ -1067,13 +1101,13 @@ class BattleEngine:
                             unit.hp = min(unit.hp, unit.effective_max_hp)
                     elif e.effect_type is E.NP_CHANGE and isinstance(unit, Servant):
                         unit.sync_np()
-                if e.effect_type not in (E.DEBUFF_CLEAR, E.BUFF_CLEAR) or cleared:
+                if e.effect_type not in (E.DEBUFF_CLEAR, E.BUFF_CLEAR, E.STATE_CLEAR) or cleared:
                     worked.append(id(unit))
                 if self.enable_logging:
                     about = e.versus or e.removes or e.grants
                     versus = f"({'/'.join(about)})" if about else ""
                     card = f"[{e.card.value}]" if e.card else ""
-                    log.append(f"    {e.effect_type.value}{card}{versus} {e.value or ''} -> {unit.name}")
+                    log.append(f"    {e.effect_type.value}{card}{versus} {value or ''} -> {unit.name}")
                 if e.effect_type in (E.INSTANT_DEATH, E.FORCE_DEATH):
                     unit.hp = 0
                 # Enemies get their Guts in _clear_corpses
@@ -1094,11 +1128,35 @@ class BattleEngine:
 
     @staticmethod
     def _removable(e: Effect, unit: Combatant) -> list[Buff]:
-        """The buffs a BUFF_CLEAR / DEBUFF_CLEAR effect takes from the unit; never passives."""
+        """The buffs a *_CLEAR effect takes from the unit; never passives."""
+        if e.effect_type is E.STATE_CLEAR:  # counters are used up from the oldest one on
+            return [b for b in unit.buffs if not b.passive and not b.marks.isdisjoint(e.removes)][:e.times]
         debuffs = e.effect_type is E.DEBUFF_CLEAR
         found = [b for b in unit.buffs if not b.passive and is_debuff(b) == debuffs
                  and (not b.traits.isdisjoint(e.removes) if e.removes else NEUTRAL not in b.states)]
         return found[-e.times:] if e.times else found
+
+    def _pick(self, units: list[Combatant], how: str) -> list[Combatant]:
+        """The one unit that `Effect.pick` stands for, or nobody if there is none."""
+        if not units:
+            return []
+        if how == "lowest_hp":  # the first of several with the same share
+            return [min(units, key=lambda u: u.hp / u.effective_max_hp)]
+        # Only random() is asked for, because the harness runs effects with dice that have nothing else
+        return [units[int(self.rng.random() * len(units)) if how == "random" else {"first": 0, "last": -1}[how]]]
+
+    def _among(self, e: Effect, unit: Combatant, allies: Sequence[Combatant], foes: Sequence[Combatant]) -> list[Combatant]:
+        return [u for t in e.among for u in self._effect_targets(t, unit, allies, foes, unit, unit)]
+
+    def _count_among(self, e: Effect, unit: Combatant, allies: Sequence[Combatant], foes: Sequence[Combatant]) -> int:
+        """How often an NP charge with `per_state` counts for `unit`."""
+        return sum(u.count_states(e.per_state, e.per_trait, passives=e.sees_passives) for u in self._among(e, unit, allies, foes))
+
+    def _move_states(self, e: Effect, unit: Combatant, allies: Sequence[Combatant], foes: Sequence[Combatant]) -> None:
+        for giver in self._among(e, unit, allies, foes):
+            moved = [b for b in giver.buffs if not b.passive and not b.marks.isdisjoint(e.removes)]
+            giver.buffs = [b for b in giver.buffs if not any(b is m for m in moved)]
+            unit.buffs = unit.buffs + moved
 
     @staticmethod
     def _effect_targets(

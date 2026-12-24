@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD
 from .models import (
-    ATTACK_TRAITS, BUFF_STATE, CARD_BUFF, CARD_TRAIT, DEBUFF_STATE, DEBUFF_TRAITS, DEBUFFS, NEUTRAL, POSITIVE_TRAITS,
+    ATTACK_TRAITS, BUFF_STATE, CARD_BUFF, CARD_TRAIT, COUNTERS, DEBUFF_STATE, DEBUFF_TRAITS, DEBUFFS, NEUTRAL, POSITIVE_TRAITS,
     TRACKED_STATES, CardType, Effect, EffectType as E,
     NoblePhantasm, Servant, Skill, TargetType as T, check_append_level, type_traits,
 )
@@ -25,7 +25,10 @@ _CARDS = {"1": CardType.ARTS, "2": CardType.BUSTER, "3": CardType.QUICK, "4": Ca
 _CARD_TRAITS = {trait: card for card, trait in CARD_TRAIT.items()}
 _TARGETS = {"self": T.SELF, "ptOne": T.ONE_ALLY, "ptAll": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
             "ptOneOther": T.NOT_ONE_ALLY, "enemy": T.ONE_ENEMY, "enemyAll": T.ALL_ENEMIES,
-            "commandTypeSelfTreasureDevice": T.SELF}
+            "commandTypeSelfTreasureDevice": T.SELF, "ptSelfAnotherFirst": T.OTHER_ALLIES, "ptSelfAnotherLast": T.OTHER_ALLIES,
+            "ptRandom": T.ALL_ALLIES, "ptOneHpLowestRate": T.ALL_ALLIES}
+# The ones that stand for a single unit of the group -> Effect.pick
+_PICKS = {"ptSelfAnotherFirst": "first", "ptSelfAnotherLast": "last", "ptRandom": "random", "ptOneHpLowestRate": "lowest_hp"}
 _PASSIVE_TARGETS = {"self": T.SELF, "ptAll": T.ALL_ALLIES, "ptFull": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
                     "ptOtherFull": T.OTHER_ALLIES}
 _TRAIT_NAMES: dict[str, str] = json.loads(Path(__file__).with_name("data").joinpath("traits.json").read_text("utf-8"))
@@ -49,7 +52,7 @@ _VERSUS_BUFFS = {"upDamage", "upAtk", "downAtk", "upDefence", "downDefence", "up
                  "upGrantInstantdeath", "upDamageIndividuality", "upDamageIndividualityActiveonly"}
 # States that special attack NPs count, and the only ones that parse_effects reads as targets without `live_conditions`
 _NP_STATES = {DEBUFF_STATE, "buffBound", "buffBurn", "buffPoison", "buffCurse", "buffCharm", "skillSeal", "buffDefUp",
-              "buffEvade"}
+              "buffEvade", "buffMentalEffect"}
 # Effect arguments that make a buff depend on the battle
 _LIVE_ARGS = {"while_hp", "hp_scale", "per_state", "on"}
 # Special attack against buff states instead of traits
@@ -86,6 +89,16 @@ _COSMETIC_FUNCTIONS, _COSMETIC_BUFFS = {"none", "displayBuffstring"}, {"changeBg
 # Target "traits" that are really states given by buffs, on top of every buff* name. The ones in TRACKED_STATES count.
 _STATE_TRAITS = {"happyHalloween", "quickBuff", "artsBuff", "busterBuff", "robinCounter",
                  "robinAllGone", "kuonjiAliceHasSkill3", "kingproteaProliferation", "myFairSoldier", "wrathOfTheEnshrinedDeity", "holdingHolyGrail", "2941", "3121", "3122", "10006", "10028"}
+
+# NP charges that count buffs -> whether they count the units' own traits too
+_COUNTED_CHARGES = {"gainNpBuffIndividualSum": False, "gainNpIndividualSum": True, "gainNpTargetSum": True}
+# Their "Value2": on whom. Seen from the unit that gets the NP.
+_COUNTED_UNITS = {0: (T.SELF,), 1: (T.ALL_ALLIES,), 2: (T.ALL_ENEMIES,), 3: (T.ALL_ALLIES, T.ALL_ENEMIES),
+                  4: (T.OTHER_ALLIES, T.ALL_ENEMIES)}
+# Whom "moveState" takes buffs from
+_MOVED_FROM = {"ptOther": (T.OTHER_ALLIES,), "enemyAll": (T.ALL_ENEMIES,), "fieldOther": (T.OTHER_ALLIES, T.ALL_ENEMIES)}
+# How "overwriteClassRelation" changes a class advantage -> Effect.affinity
+_AFFINITY_RULES = {"overwriteForce": "force", "overwriteMoreThanTarget": "min", "overwriteLessThanTarget": "max"}
 
 # Atlas buff type -> (effect type, factor on Value)
 _BUFFS = {
@@ -150,16 +163,24 @@ def parse_identity(attribute: str | None, traits: list[dict]) -> dict:
 
 
 def parse_special(damage: dict | None, skipped: list[str]) -> dict:
-    """The NoblePhantasm arguments of an NP that is stronger in some cases. Ones that check rarity or the user's states
+    """The NoblePhantasm arguments of an NP that is stronger in some cases. Ones that check rarity or states nobody gives
     are reported as skipped."""
     if damage is None or damage["funcType"] in ("damageNp", "damageNpPierce"):
         return {}
     vals, per_state, limit = damage["svals"][0], 0, 0
     if damage["funcType"] == "damageNpHpratioLow":
         return dict(hp_low_mult=vals["Target"] / 1000)
+    if damage["funcType"] == "damageNpIndividualSum" and vals["Target"] == 0 and vals["Correction"] and vals.get("ParamAddMaxCount"):
+        names = tuple(_TRAIT_NAMES.get(str(i), str(i)) for i in vals["TargetList"])
+        if COUNTERS.issuperset(names):  # on the user
+            return dict(special_mult=vals["Value2"] / 1000, special_traits=names, special_own=True,
+                        special_per_state=vals["Correction"] / 1000, special_state_limit=vals["ParamAddMaxCount"])
     by_state = damage["funcType"] == "damageNpStateIndividualFix"
+    need_all = damage["funcType"] == "damageNpAndOrCheckIndividuality" and bool(vals.get("AndCheckIndividualityList"))
     if by_state or damage["funcType"] == "damageNpIndividual":
         ids, mult = [vals["Target"]], vals["Correction"]
+    elif need_all and "AndOrCheckIndividualityList" not in vals:
+        ids, mult = vals["AndCheckIndividualityList"], vals["Correction"]
     elif damage["funcType"] == "damageNpIndividualSum" and vals["Target"] == 1 and (
             vals["Correction"] == 0 or len(vals["TargetList"]) == 1):
         ids, mult = vals["TargetList"], vals["Value2"] + vals["Correction"]
@@ -175,7 +196,8 @@ def parse_special(damage: dict | None, skipped: list[str]) -> dict:
                          else all(n == "buffEvade" or not n.startswith("buff") and not n.isdigit() for n in names)):
         skipped.append(damage["funcType"])
         return {}
-    return dict(special_mult=mult / 1000, special_traits=names, special_per_state=per_state / 1000, special_state_limit=limit)
+    return dict(special_mult=mult / 1000, special_traits=names, special_per_state=per_state / 1000,
+                special_state_limit=limit, special_all=need_all)
 
 
 def _parse_guard(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | None:
@@ -252,10 +274,27 @@ def _parse_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | N
     return None
 
 
+def _parse_affinity(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | None:
+    """_parse_buff for class advantages. Classes that the simulator does not know are left out."""
+    script = buff["script"]
+    if buff["ckSelfIndv"] or buff["ckOpIndv"] or not script.keys() <= _HARMLESS_SCRIPT | {"relationId"}:
+        return None
+    attacks, defends = script["relationId"]["atkSide"], script["relationId"]["defSide"]
+    found = [("by", own, foe, rule) for own, foes in attacks.items() for foe, rule in foes.items()]
+    found += [("on", own, foe, rule) for foe, owns in defends.items() for own, rule in owns.items()]
+    if any(rule["type"] not in _AFFINITY_RULES for *_, rule in found):
+        return None
+    return (E.CLASS_AFFINITY, 0), None, dict(affinity=tuple(
+        (when, own, foe, rule["damageRate"] / 1000, _AFFINITY_RULES[rule["type"]]) for when, own, foe, rule in found
+        if own in CLASS_ATK_MOD and foe in CLASS_ATK_MOD))
+
+
 def _parse_plain_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | None:
     """_parse_buff without the conditions that any buff can have."""
     own, other, versus = _names(buff["ckSelfIndv"]), _names(buff["ckOpIndv"]), {}
     kind, script = buff["type"], buff.get("script") or {}
+    if kind == "overwriteClassRelation":
+        return _parse_affinity(buff)
     if other and TRACKED_STATES.issuperset(other):  # asks for the same buffs by type
         script = {k: v for k, v in script.items() if k != "CheckOpponentBuffTypes"}
     need_all = script.get("checkIndvType") in (1, 3)
@@ -354,10 +393,40 @@ def _parse_trait_change(buff: dict, vals: dict) -> tuple[E, dict] | None:
     return kind, dict(grants=grants, stack_limit=vals.get("SameBuffLimitNum", 0), **conditions)
 
 
+def _needs_sacrifice(buff: dict, vals: dict) -> bool:
+    """Whether this is Chen Gong's rule: no NP without another unit in front that can be sacrificed."""
+    who = (buff.get("script") or {}).get("TargetIndiv") or {}
+    return vals.get("OnFieldCount") == -1 and _names(buff["ckSelfIndv"]) == ["chenGongNp"] and (
+        who.get("name"), who.get("negative")) == ("cantBeSacrificed", True)
+
+
+def _parse_counted_charge(function: dict) -> dict | None:
+    """Effect arguments of an NP charge that is worth more for every buff or trait, None if those are not modelled."""
+    names, by_trait = tuple(_names(function["traitVals"])), _COUNTED_CHARGES[function["funcType"]]
+    # With "Value2" for a plain count of the unit's own buffs, the game does not look at it
+    among = _COUNTED_UNITS.get(function["svals"][-1].get("Value2", 0) if by_trait else 0)
+    known = all(n in COUNTERS | TRACKED_STATES or by_trait and _plain_traits([n]) for n in names)
+    return dict(per_state=names, per_trait=by_trait, among=among) if names and known and among else None
+
+
+def _parse_move(vals: dict) -> tuple[tuple[str, ...], tuple[T, ...]] | None:
+    """(traits of the buffs that are taken over, from whom), None if either is not modelled."""
+    source = vals["DependFunc"]
+    names, among = tuple(_names(source["traitVals"])), _MOVED_FROM.get(source["funcTargetType"])
+    sure = source["funcType"] == "subState" and vals["DependFuncVals"].keys() <= {"Rate", "HideMiss", "HideNoEffect"} and (
+        vals["DependFuncVals"]["Rate"] >= 1000)
+    return (names, among) if names and among and sure and (COUNTERS | TRACKED_STATES).issuperset(names) else None
+
+
 def _parse_removal(function: dict) -> tuple[E, tuple[str, ...], int | None] | None:
     """(effect type, traits of the removed buffs, most buffs removed), or None if it is after a state that is not modelled."""
     names, vals = _names(function["traitVals"]), function["svals"][-1]
-    # "Value" above 0 counts from the oldest buff, which only servants' own counters use
+    # "Value" above 0 counts from the oldest buff, which only servants' own counters use. Next to a known counter there can
+    # be names of effects that are not modelled, so there is nothing to remove of those. Ordinary states follow other rules.
+    if not COUNTERS.isdisjoint(names) and (DEBUFF_TRAITS | POSITIVE_TRAITS).isdisjoint(names) and not any(
+            t.get("negative") for t in function["traitVals"]):
+        first, last = vals.get("Value", 0), vals.get("Value2", 0)
+        return (E.STATE_CLEAR, tuple(names), max(first, last) or None) if first > 0 or not last else None
     if not names or vals.get("Value", 0) > 0 or any(t.get("negative") for t in function["traitVals"]):
         return None
     limit = vals.get("Value2", 0) or None
@@ -470,6 +539,11 @@ def parse_effects(
         needs, forbids = (tuple(_names([t for t in f["functvals"] if bool(t.get("negative")) is n])) for n in (False, True))
         state = any((n.startswith("buff") or n in _STATE_TRAITS) and n not in TRACKED_STATES
                     for n in needs + forbids) or f.get("overWriteTvalsList")
+        sees_passives = bool(needs + forbids and vals.get("IncludePassiveIndividuality"))
+        if "TargetIndiv" in vals:  # units that the function passes over when it looks for its target
+            passed_over = _TRAIT_NAMES.get(str(-vals["TargetIndiv"])) if isinstance(vals["TargetIndiv"], int) else None
+            state = state or passed_over not in TRACKED_STATES or f["funcTargetType"] not in _PICKS
+            forbids, sees_passives = (*forbids, passed_over), True
         needs_field = tuple(_names(f["funcquestTvals"]))
         on_field = FIELD_TRAITS.issuperset(needs_field) and not any(t.get("negative") for t in f["funcquestTvals"])
         if target and not state and on_field and conditions.isdisjoint(vals) and known:
@@ -482,6 +556,9 @@ def parse_effects(
                     states = _extra_states(found[0], f["buffs"][0])
             elif kind in _NP_CHANGES:
                 found = E.NP_CHANGE, 0
+            elif kind == "donotNobleCondMismatch":
+                if _needs_sacrifice(f["buffs"][0], vals):
+                    found, states = (E.NP_NEEDS_ALLY, 0), _extra_states(E.NP_NEEDS_ALLY, f["buffs"][0])
             elif kind == "changeCommandCardType":
                 found, card = (E.CARD_CHANGE, 0), _CARDS[str(vals["Value"])]
             elif kind in _TRAIT_CHANGES:
@@ -501,6 +578,13 @@ def parse_effects(
             elif f["funcType"] == "subState":
                 if removal := _parse_removal(f):
                     found, removes, limit = (removal[0], 0), *removal[1:]
+            elif f["funcType"] in _COUNTED_CHARGES:
+                if counted := _parse_counted_charge(f):
+                    found, extra = _FUNCTIONS["gainNp"], counted
+                    sees_passives = bool(vals.get("GainNpTargetPassiveIndividuality"))
+            elif f["funcType"] == "moveState":
+                if moved := _parse_move(vals):
+                    found, removes, extra = (E.STATE_MOVE, 0), moved[0], dict(among=moved[1])
             else:
                 found = _FUNCTIONS.get(f["funcType"])
         if not live_conditions and (
@@ -527,8 +611,8 @@ def parse_effects(
                         times if times > 0 else limit, card, **extra, needs=needs, forbids=forbids, states=states,
                         removes=removes, once=bool(vals.get("CheckDuplicate")) and target is not T.ONE_ENEMY,
                         min_stars=vals.get("StarHigher", 0), max_stars=max_stars, needs_field=needs_field,
-                        sees_passives=bool(needs + forbids and vals.get("IncludePassiveIndividuality")), needs_hp=needs_hp,
-                        after_func=after_func, after_who=after_who)
+                        sees_passives=sees_passives, needs_hp=needs_hp, after_func=after_func, after_who=after_who,
+                        pick=_PICKS.get(f["funcTargetType"], ""))
         number[i] = len(effects) + 1
         effects.append(replace(effect, **trigger) if trigger else effect)
     return effects
@@ -539,10 +623,25 @@ def at_level(functions: list[dict], level: int) -> list[dict]:
     return [f | {"svals": [f["svals"][min(level, len(f["svals"])) - 1]]} for f in functions]
 
 
+def merge_damage(functions: list[dict]) -> list[dict]:
+    """NP functions with the damage that some NPs only add from Overcharge 2 on (Arash) as part of the main damage.
+
+    Approximation: in the data it is a second attack, which would roll its own damage and could gain NP and stars again.
+    """
+    at = next((i for i, f in enumerate(functions) if f["funcType"] == "damageNp"), len(functions))
+    more = [i for i, f in enumerate(functions) if i > at and (f["funcType"], f["funcTargetType"]) == (
+        "damageNp", functions[at]["funcTargetType"])]
+    if not more:
+        return functions
+    vals = functions[at]["svals"][0]
+    total = vals["Value"] + sum(functions[i]["svals"][0]["Value"] for i in more if functions[i]["svals"][0].get("Rate", 1000) > 0)
+    return [BLANK if i in more else f | {"svals": [vals | {"Value": total}]} if i == at else f for i, f in enumerate(functions)]
+
+
 def _parse_np(data: dict, np_gain: float | None, level: int, overcharge: int, skipped: list[str]) -> NoblePhantasm:
     # Atlas keeps one list per Overcharge level ("svals", "svals2", ...) with one entry per NP level.
     key = f"svals{overcharge}" if overcharge > 1 else "svals"
-    functions = at_level([f | {"svals": f.get(key, f["svals"])} for f in data["functions"]], level)
+    functions = merge_damage(at_level([f | {"svals": f.get(key, f["svals"])} for f in data["functions"]], level))
     at = next((i for i, f in enumerate(functions) if f["funcType"].startswith("damageNp")), None)
     damage = None if at is None else functions[at]
     return NoblePhantasm(
