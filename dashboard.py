@@ -256,16 +256,20 @@ async function refresh() {
       ? 'Bridge ON · ' + (b.model || 'loaded')
       : 'Bridge OFF';
     document.getElementById('bridgeInfo').innerHTML = b.online
-      ? `활성 모델: <code>${b.model || '-'}</code> · Lookahead 기본: <code>${b.lookahead ?? false}</code> · 서번트 DB: <code>${b.servants_loaded ?? '-'}</code>`
+      ? `활성 모델: <code>${b.model || '-'}</code> · 백엔드: <code>${b.backend || '-'}</code> · 서번트 DB: <code>${b.servants_indexed ?? '-'}</code>기`
       : '브릿지 서버(8765) 연결 안 됨';
 
     // Training
     const t = d.training || {};
     const lat = t.latest || {};
-    document.getElementById('kStep').textContent = lat.timesteps ? Number(lat.timesteps).toLocaleString() : '-';
-    document.getElementById('kWin').textContent = lat.win_rate ? (Number(lat.win_rate) * 100).toFixed(1) + '%' : '-';
-    document.getElementById('kTurn').textContent = lat.avg_turns ? Number(lat.avg_turns).toFixed(2) + 'T' : '-';
-    document.getElementById('kRew').textContent = lat.mean_reward ? Number(lat.mean_reward).toFixed(2) : '-';
+    const stepVal = lat.step ?? lat.timesteps;
+    const winVal = lat.win_rate_pct ?? (lat.win_rate ? Number(lat.win_rate) * 100 : null);
+    const turnVal = lat.avg_clear_turn ?? lat.avg_turns;
+    const rewVal = lat.avg_reward ?? lat.mean_reward;
+    document.getElementById('kStep').textContent = stepVal ? Number(stepVal).toLocaleString() : '-';
+    document.getElementById('kWin').textContent = winVal != null ? Number(winVal).toFixed(1) + '%' : '-';
+    document.getElementById('kTurn').textContent = turnVal ? Number(turnVal).toFixed(2) + 'T' : '-';
+    document.getElementById('kRew').textContent = rewVal ? Number(rewVal).toFixed(2) : '-';
     document.getElementById('trainAgo').textContent = t.exists ? `${t.updated_ago_s}s 전 갱신` : '기록 없음';
 
     // Models
