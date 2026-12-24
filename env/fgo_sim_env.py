@@ -143,9 +143,9 @@ def _encode_effects(effects: tuple[Effect, ...] | list[Effect]) -> np.ndarray:
             v[7] = 1.0
         elif et in (E.DEF_DOWN, E.ATK_DOWN) or "RESIST_DOWN" in et.name:
             v[8] += (val if val else 0.25) * prob
-        elif et in (E.STUN, E.SKILL_SEAL, E.NP_SEAL):
+        elif et in (E.STUN, E.CHARM, E.SKILL_SEAL, E.NP_SEAL):
             v[9] = max(v[9], prob)
-        elif et is E.CHARGE_DOWN:
+        elif et is E.CHARGE_DOWN and val > 0:
             v[10] = max(v[10], prob)
 
         if ef.target in (T.ALL_ALLIES, T.OTHER_ALLIES):

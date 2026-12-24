@@ -124,22 +124,23 @@ const ATTR = { sky:"천", earth:"지", human:"인", star:"성", beast:"수" };
 // Common traits; the rest show their Atlas Academy name
 const TRAIT = { genderMale:"남성", genderFemale:"여성", dragon:"용", divine:"신성", demonic:"마성", undead:"사령", demon:"악마", humanoid:"인간형", servant:"서번트",
   riding:"기승", king:"왕", arthur:"아서", saberface:"알트리아 얼굴", giant:"거인", superGiant:"초거대", wildbeast:"야수", roman:"로마", oni:"오니", threatToHumanity:"인류의 위협",
-  alignmentLawful:"질서", alignmentChaotic:"혼돈", alignmentNeutral:"중립", alignmentGood:"선", alignmentEvil:"악", alignmentBalanced:"중용", weakToEnumaElish:"에누마 엘리시 특공 대상" };
+  alignmentLawful:"질서", alignmentChaotic:"혼돈", alignmentNeutral:"중립", alignmentGood:"선", alignmentEvil:"악", alignmentBalanced:"중용", weakToEnumaElish:"에누마 엘리시 특공 대상",
+  buffNegativeEffect:"약체 상태", buffBurn:"화상 상태", buffPoison:"독 상태", buffCurse:"저주 상태", buffCharm:"매료 상태", buffBound:"구속 상태", buffDefUp:"방어력 증가 상태", skillSeal:"스킬 봉인 상태" };
 const CARD = { B:"버스터", A:"아츠", Q:"퀵", EX:"엑스트라" };
 // label, how to show the value ("%": fraction, "p": percent points, "n": plain number, "": none)
 const EFFECT = { ATK_UP:["공격력 증가","%"], DEF_UP:["방어력 증가","%"], BUSTER_UP:["버스터 강화","%"], ARTS_UP:["아츠 강화","%"], QUICK_UP:["퀵 강화","%"], EXTRA_UP:["엑스트라 강화","%"],
   NP_DMG_UP:["보구 위력 증가","%"], CRIT_DMG_UP:["크리티컬 위력 증가","%"], POWER_UP:["위력 증가","%"], NP_GAIN_UP:["NP 획득량 증가","%"], DEF_NP_GAIN_UP:["피격 NP 증가","%"],
   STAR_DROP_UP:["스타 발생률 증가","%"], STAR_WEIGHT_UP:["스타 집중도 증가","%"], DAMAGE_PLUS:["추가 대미지","n"], DAMAGE_CUT:["대미지 감소","n"],
   EVADE:["회피",""], INVULN:["무적",""], SPECIAL_INVULN:["대숙정방어",""], SURE_HIT:["필중",""], IGNORE_INVULN:["무적 관통",""], IGNORE_DEF:["방어 무시",""], TAUNT:["타겟 집중",""], GUTS:["거츠","n"],
-  NP_CHARGE:["NP 충전","p"], NP_REGEN:["매턴 NP 획득","p"], NP_LOSS:["NP 감소","p"], HEAL:["HP 회복","n"], HP_REGEN:["매턴 HP 회복","n"], HP_LOSS:["HP 소모","n"], STAR_GAIN:["스타 획득","n"], STAR_REGEN:["매턴 스타 획득","n"],
-  ATK_DOWN:["공격력 감소","%"], DEF_DOWN:["방어력 감소","%"], CRIT_CHANCE_UP:["크리티컬 확률 증가","%"], CRIT_CHANCE_DOWN:["크리티컬 확률 감소","%"], HP_DRAIN:["매턴 HP 감소","n"], STUN:["스턴",""], SKILL_SEAL:["스킬 봉인",""], NP_SEAL:["보구 봉인",""], CHARGE_DOWN:["차지 감소","n"],
-  DEBUFF_RESIST:["약체 내성","%"], DEBUFF_CHANCE:["약체 부여율","%"], DEBUFF_IMMUNE:["약체 무효",""], DEBUFF_CLEAR:["약체 해제",""], BUFF_CLEAR:["강화 해제",""],
+  NP_CHARGE:["NP 충전","p"], NP_REGEN:["매턴 NP 획득","p"], NP_LOSS:["NP 감소","p"], HEAL:["HP 회복","n"], HP_REGEN:["매턴 HP 회복","n"], HP_LOSS:["HP 소모","n"], STAR_GAIN:["스타 획득","n"], STAR_REGEN:["매턴 스타 획득","n"], STAR_LOSS:["스타 소모","n"],
+  ATK_DOWN:["공격력 감소","%"], DEF_DOWN:["방어력 감소","%"], CRIT_CHANCE_UP:["크리티컬 확률 증가","%"], CRIT_CHANCE_DOWN:["크리티컬 확률 감소","%"], HP_DRAIN:["매턴 HP 감소","n"], BURN:["화상","n"], POISON:["독","n"], CURSE:["저주","n"], BURN_AMP:["화상 피해 증가","%"], POISON_AMP:["독 피해 증가","%"], CURSE_AMP:["저주 피해 증가","%"], STUN:["스턴",""], CHARM:["매료",""], SKILL_SEAL:["스킬 봉인",""], NP_SEAL:["보구 봉인",""], CHARGE_DOWN:["차지 감소","n"],
+  DEBUFF_RESIST:["약체 내성","%"], DEBUFF_CHANCE:["약체 부여율","%"], DEBUFF_IMMUNE:["약체 무효",""], DEBUFF_CLEAR:["약체 해제",""], BUFF_CLEAR:["강화 해제",""], BUFF_REMOVAL_RESIST:["강화 해제 내성","%"],
   OVERCHARGE_UP:["오버차지 단계 상승","n"], CARD_RES_UP:["내성 증가","%"], CARD_RES_DOWN:["내성 감소","%"], COOLDOWN_DOWN:["스킬 쿨타임 감소","n"], MAX_HP_UP:["최대 HP 증가","n"], INSTANT_DEATH:["즉사",""], FORCE_DEATH:["자신을 희생해 쓰러짐",""], DEATH_RESIST:["즉사 내성 증가","%"], DEATH_CHANCE:["즉사 성공률 증가","%"], DEATH_IMMUNE:["즉사 무효",""] };
-const BAD = /DOWN|STUN|SEAL|DRAIN/;
+const BAD = /DOWN|STUN|SEAL|DRAIN|BURN|POISON|CURSE|CHARM/;
 const NOTE = { EVADE:"회피", INVULN:"무적", SPECIAL_INVULN:"대숙정방어", GUTS:"거츠 발동", defeated:"쓰러짐" };
 const trait = t => TRAIT[t] ?? (t.startsWith("attribute") ? ATTR[t.slice(9).toLowerCase()] + " 속성" : t.startsWith("class") ? CLS[t[5].toLowerCase() + t.slice(6)] : null) ?? t;
 const effect = (type, v, versus = [], card) => { let [label, unit] = EFFECT[type] ?? [type, "n"]; v = +v;
-  if (v < 0) { label = label.replace("증가", "감소"); v = -v; }
+  if (v < 0) { label = label.replace(/증가|감소/, w => w === "증가" ? "감소" : "증가"); v = -v; }
   if (versus.length) label = (type === "POWER_UP" ? "특공" : label) + `(${versus.map(trait).join("/")})`;
   if (card) label = CARD[card] + " " + label;
   return label + (!unit || !v ? "" : " " + (unit === "%" ? Math.round(v * 100) + "%" : unit === "p" ? v + "%" : num(v))); };
@@ -162,6 +163,7 @@ function tell(f, i) {
       s.mark = m[1] ? "보구" : "적"; s.cls = s.foe = "foe"; s.amount = m[6]; say(`${foeName(m[2], m[3], f)}, ${m[1] ? "보구로 " : ""}${ko(m[5])} 공격`);
       const extra = [m[7] && "크리티컬", m[8] && "특공", NOTE[m[9]], +m[11] && `NP +${+m[11]}%`].filter(Boolean); if (extra.length) s.notes.push(extra.join(", "));
     }
+    else if (m = line.match(/^\[Enemy Skill\] (.+)#(\d+): (.+)$/)) { s.mark = "적 스킬"; s.cls = s.foe = "foe"; say(`${foeName(m[1], m[2], f)}의 ${ko(m[3])}`); }
     else if (m = line.match(/^\[NP\] (.+?): (.+?)(?: \(OC (\d)\))?$/)) { s.mark = "보구"; s.cls = f.actor ? f[f.actor.side][f.actor.i].np_card : ""; say(`${ko(m[1])}, 보구 「${ko(m[2])}」`); if (m[3]) s.notes.push(`오버차지 ${m[3]}단계`); }
     else if (m = line.match(/^\[Chain\] (\w+) chain(?:: (NP|stars) \+(\d+))?/)) { s.mark = "체인"; const c = m[1][0]; s.cls = c; say(`${CARD[c]} 체인` + (m[2] ? `: ${m[2] === "NP" ? "NP" : "스타"} +${m[3]}${m[2] === "NP" ? "%" : "개"}` : ": 버스터 피해 증가")); }
     else if (m = line.match(/^\[Card\] (.+) is stunned$/)) say(`${ko(m[1])}, 스턴으로 행동 불가`);
@@ -173,7 +175,7 @@ function tell(f, i) {
     else if (m = line.match(/^\[Wave\] (\d+)\/(\d+) cleared$/)) { s.mark = "돌파"; say(`웨이브 ${m[1]} 돌파`); }
     else if (m = line.match(/^\[Party\] (.+) enters for (.+)$/)) { s.mark ||= "교대"; say(`${ko(m[2])} 대신 ${ko(m[1])} 등장`); }
     else if (m = line.match(/^\s+(\w+) (missed|blocked by) (.+)$/)) s.notes.push(`${ko(m[3])}: ${effect(m[1], 0)} ${m[2] === "missed" ? "실패" : "무효"}`);
-    else if (m = line.match(/^\s+STAR_GAIN \+([\d.]+)$/)) s.notes.push(effect("STAR_GAIN", m[1]));
+    else if (m = line.match(/^\s+(STAR_GAIN|STAR_LOSS) [+-]([\d.]+)$/)) s.notes.push(effect(m[1], m[2]));
     else if (m = line.match(/^\s+(\w+)(?:\[(\w+)\])?(?:\(([^)]*)\))? ([-\d.]*) ?-> (.+)$/)) { const k = effect(m[1], m[4], m[3]?.split("/"), m[2]); if (!given.has(k)) given.set(k, []); given.get(k).push(ko(m[5])); }
     else { say(line.trim()); s.unknown = true; }
   }

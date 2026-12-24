@@ -14,6 +14,7 @@ from simulator.servant_pool import _CARDS, parse_servant
 
 ATLAS_NA_URL = "https://api.atlasacademy.io/export/NA/nice_servant.json"
 OUT_PATH = Path("data/atlas_servants_na.json")
+SKILL_CONDITIONS = ("NP_HIGHER", "STAR_HIGHER")  # when a skill may be used, one value per skill level
 
 
 def _trim_func(f: dict) -> dict:
@@ -30,6 +31,8 @@ def _trim_func(f: dict) -> dict:
                 "ckSelfIndv": b.get("ckSelfIndv", []),
                 "ckOpIndv": b.get("ckOpIndv", []),
                 "script": b.get("script") or {},
+                # The buff's own traits: the only place that tells burn, poison, curse and charm apart
+                "vals": [{"id": t["id"], "name": t["name"]} for t in b.get("vals", [])],
             }
             for b in f.get("buffs", [])
         ],
@@ -53,7 +56,8 @@ def trim_servant(d: dict) -> dict:
             "num": s["num"],
             "priority": s["priority"],
             "name": s["name"],
-            "coolDown": [s["coolDown"][-1]],
+            "coolDown": s["coolDown"],
+            "script": {k: v for k, v in (s.get("script") or {}).items() if k in SKILL_CONDITIONS},
             "functions": [_trim_func(f) for f in s.get("functions", [])],
         }
         for _, s in sorted(best_skills.items())

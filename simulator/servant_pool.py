@@ -1,17 +1,21 @@
 """Atlas Academy servant loader and the preset pool built from it.
 
-data/servants.json holds trimmed Atlas JP entries (fetched 2026-12): level 10 skills, every NP level,
+data/servants.json holds trimmed Atlas JP entries (fetched 2026-12): every skill and NP level,
 max-level stats without Fous/CEs, latest strengthened versions only.
 data/traits.json is the Atlas trait id -> name table.
 """
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD
-from .models import CARD_BUFF, CardType, Effect, EffectType as E, NoblePhantasm, Servant, Skill, TargetType as T
+from .models import (
+    CARD_BUFF, DEBUFF_STATE, DEBUFFS, TRACKED_STATES, TYPE_STATES, CardType, Effect, EffectType as E, NoblePhantasm,
+    Servant, Skill, TargetType as T,
+)
 
 _CARDS = {"1": CardType.ARTS, "2": CardType.BUSTER, "3": CardType.QUICK, "4": CardType.EXTRA}
 _CARD_TRAITS = {"cardArts": CardType.ARTS, "cardBuster": CardType.BUSTER, "cardQuick": CardType.QUICK,
@@ -20,11 +24,12 @@ _TARGETS = {"self": T.SELF, "ptOne": T.ONE_ALLY, "ptAll": T.ALL_ALLIES, "ptOther
             "ptOneOther": T.NOT_ONE_ALLY, "enemy": T.ONE_ENEMY, "enemyAll": T.ALL_ENEMIES}
 _PASSIVE_TARGETS = {"self": T.SELF, "ptAll": T.ALL_ALLIES, "ptFull": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
                     "ptOtherFull": T.OTHER_ALLIES}
-_DEBUFF_TRAIT = "buffNegativeEffect"
 _TRAIT_NAMES: dict[str, str] = json.loads(Path(__file__).with_name("data").joinpath("traits.json").read_text("utf-8"))
 # Buff types whose "only against these traits" condition the engine checks
 _VERSUS_BUFFS = {"upDamage", "upAtk", "downAtk", "upDefence", "downDefence", "upCriticaldamage", "upNpdamage",
-                 "upGrantInstantdeath"}
+                 "upGrantInstantdeath", "upDamageIndividuality", "upDamageIndividualityActiveonly"}
+# Special attack against buff states instead of traits
+_STATE_VERSUS_BUFFS = {"upDamageIndividuality", "upDamageIndividualityActiveonly"}
 # Buff script keys that do not limit when the buff counts; any other key (HP threshold, field, ...) is not modelled
 _HARMLESS_SCRIPT = {"ProgressSelfTurn", "checkIndvType", "missText", "ReleaseText", "DamageRelease", "AppId"}
 
@@ -58,11 +63,20 @@ _BUFFS = {
     "upResistInstantdeath": (E.DEATH_RESIST, 1e-3), "upNonresistInstantdeath": (E.DEATH_RESIST, -1e-3),
     "upGrantInstantdeath": (E.DEATH_CHANCE, 1e-3), "avoidInstantdeath": (E.DEATH_IMMUNE, 0),
     "addMaxhp": (E.MAX_HP_UP, 1), "subMaxhp": (E.MAX_HP_UP, -1),
+    "upDamageIndividuality": (E.POWER_UP, 1e-3), "upDamageIndividualityActiveonly": (E.POWER_UP, 1e-3),
+    "upToleranceSubstate": (E.BUFF_REMOVAL_RESIST, 1e-3),
 }
+# Buff types that stand for several states: the buff's own traits ("vals") tell which. Data without them keeps the
+# general effect type.
+_BUFF_KINDS = {
+    "reduceHp": {"buffBurn": E.BURN, "buffPoison": E.POISON, "buffCurse": E.CURSE}, "donotAct": {"buffCharm": E.CHARM},
+}
+_AMPLIFIERS = {"buffBurn": E.BURN_AMP, "buffPoison": E.POISON_AMP, "buffCurse": E.CURSE_AMP}
 # Atlas function type -> (effect type, factor on Value)
 _FUNCTIONS = {
     "gainNp": (E.NP_CHARGE, 1e-2), "gainStar": (E.STAR_GAIN, 1), "gainHp": (E.HEAL, 1), "lossHpSafe": (E.HP_LOSS, 1),
-    "delayNpturn": (E.CHARGE_DOWN, 1), "lossNp": (E.NP_LOSS, 1e-2),
+    "delayNpturn": (E.CHARGE_DOWN, 1), "hastenNpturn": (E.CHARGE_DOWN, -1), "lossNp": (E.NP_LOSS, 1e-2),
+    "lossStar": (E.STAR_LOSS, 1),
     "shortenSkill": (E.COOLDOWN_DOWN, 1), "extendSkill": (E.COOLDOWN_DOWN, -1),
     "instantDeath": (E.INSTANT_DEATH, 0), "forceInstantDeath": (E.FORCE_DEATH, 0),
 }
@@ -79,11 +93,12 @@ def parse_identity(attribute: str | None, traits: list[dict]) -> dict:
 
 
 def parse_special(damage: dict | None, skipped: list[str]) -> tuple[float, tuple[str, ...]]:
-    """(multiplier, traits) of a special attack NP. Ones that check buffs, HP, rarity or the user are reported as skipped."""
+    """(multiplier, traits) of a special attack NP. Ones that count buffs or check HP, rarity or the user are reported as skipped."""
     if damage is None or damage["funcType"] in ("damageNp", "damageNpPierce"):
         return 1.0, ()
     vals = damage["svals"][0]
-    if damage["funcType"] == "damageNpIndividual":
+    by_state = damage["funcType"] == "damageNpStateIndividualFix"
+    if by_state or damage["funcType"] == "damageNpIndividual":
         ids, mult = [vals["Target"]], vals["Correction"]
     elif damage["funcType"] == "damageNpIndividualSum" and vals["Target"] == 1 and (
             vals["Correction"] == 0 or len(vals["TargetList"]) == 1):
@@ -91,8 +106,9 @@ def parse_special(damage: dict | None, skipped: list[str]) -> tuple[float, tuple
     else:
         ids, mult = [], 0
     names = tuple(_TRAIT_NAMES.get(str(i), str(i)) for i in ids)
-    # Unnamed ids may be buff traits, which are not tracked
-    if not names or any(n.startswith("buff") or n.isdigit() for n in names):
+    # Unnamed ids may be buff traits, and only some of those are tracked
+    if not names or not (TRACKED_STATES.issuperset(names) if by_state
+                         else all(not n.startswith("buff") and not n.isdigit() for n in names)):
         skipped.append(damage["funcType"])
         return 1.0, ()
     return mult / 1000, names
@@ -107,6 +123,12 @@ def _parse_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | N
     if kind != "guts" and (negative or not script.keys() <= _HARMLESS_SCRIPT):
         return None
     card = _CARD_TRAITS.get(own[0]) if len(own) == 1 else None
+    if kind in _STATE_VERSUS_BUFFS and not (other and TRACKED_STATES.issuperset(other)):
+        return None
+    if kind == "upFuncHpReduce":
+        return ((_AMPLIFIERS[own[0]], 1e-3), None, {}) if len(own) == 1 and own[0] in _AMPLIFIERS and not other else None
+    if kind == "upToleranceSubstate":  # lists every kind of buff next to the general one
+        return (_BUFFS[kind], None, {}) if "buffPositiveEffect" in other and not own else None
     if kind == "upCommandall":
         return ((CARD_BUFF[card], 1e-3), None, {}) if card and not other else None
     if kind in ("upDefencecommandall", "downDefencecommandall"):
@@ -117,15 +139,25 @@ def _parse_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | N
     if kind in _VERSUS_BUFFS and other and script.get("checkIndvType", 0) in (0, 1, 2, 3):
         versus = dict(versus=tuple(other), versus_all=script.get("checkIndvType") in (1, 3))
         other = []
-    elif kind == "upGrantstate" and own == [_DEBUFF_TRAIT]:
+    elif kind == "upGrantstate" and own == [DEBUFF_STATE]:
         own = []
     elif kind in ("upTolerance", "downTolerance", "avoidState"):
-        if other != [_DEBUFF_TRAIT]:
+        if other != [DEBUFF_STATE]:
             return None
         other = []
     elif kind == "guts":
         other = []
-    return (_BUFFS[kind], card, versus) if kind in _BUFFS and not own and not other else None
+    if kind not in _BUFFS or own or other:
+        return None
+    states = {t["name"] for t in buff.get("vals", ())}
+    special = next((e for state, e in _BUFF_KINDS.get(kind, {}).items() if state in states), None)
+    return (special, _BUFFS[kind][1]) if special else _BUFFS[kind], card, versus
+
+
+def _extra_states(effect_type: E, buff: dict) -> tuple[str, ...]:
+    """Tracked states a buff gives that its effect type does not already imply."""
+    implied = {TYPE_STATES.get(effect_type), DEBUFF_STATE if effect_type in DEBUFFS else None}
+    return tuple(sorted({t["name"] for t in buff.get("vals", ())} & TRACKED_STATES - implied))
 
 
 def parse_effects(
@@ -139,14 +171,15 @@ def parse_effects(
         if f["funcTargetTeam"] == (caster if f["funcTargetType"].startswith("enemy") else foe):
             continue
         label = " ".join([f["funcType"], *(b["type"] for b in f["buffs"])])
-        found, card, versus = None, None, {}
+        found, card, versus, states = None, None, {}, ()
         needs, forbids = (tuple(_names([t for t in f["functvals"] if bool(t.get("negative")) is n])) for n in (False, True))
         state = any(n.startswith("buff") or n in _STATE_TRAITS for n in needs + forbids) or f.get("overWriteTvalsList")
         if target and not state and not f["funcquestTvals"] and _CONDITION_VALS.isdisjoint(vals):
             if f["funcType"] in ("addState", "addStateShort"):
                 found, card, versus = _parse_buff(f["buffs"][0]) or (None, None, {})
+                states = _extra_states(found[0], f["buffs"][0]) if found else ()
             elif f["funcType"] == "subState":
-                found = {_DEBUFF_TRAIT: (E.DEBUFF_CLEAR, 0), "buffPositiveEffect": (E.BUFF_CLEAR, 0)}.get(
+                found = {DEBUFF_STATE: (E.DEBUFF_CLEAR, 0), "buffPositiveEffect": (E.BUFF_CLEAR, 0)}.get(
                     " ".join(_names(f["traitVals"])))
             else:
                 found = _FUNCTIONS.get(f["funcType"])
@@ -156,19 +189,19 @@ def parse_effects(
         value = round(vals.get("Value", 0) * found[1], 6)
         times = vals.get("Count", -1)
         effects.append(Effect(found[0], value, vals.get("Turn", 0), target, vals.get("Rate", 1000) / 1000,
-                              times if times > 0 else None, card, **versus, needs=needs, forbids=forbids))
+                              times if times > 0 else None, card, **versus, needs=needs, forbids=forbids, states=states))
     return effects
 
 
-def at_np_level(functions: list[dict], level: int) -> list[dict]:
-    """NP functions reduced to the values of one NP level. Lists cut down to one entry are the same at every level."""
+def at_level(functions: list[dict], level: int) -> list[dict]:
+    """Functions reduced to the values of one NP or skill level. Lists cut down to one entry are the same at every level."""
     return [f | {"svals": [f["svals"][min(level, len(f["svals"])) - 1]]} for f in functions]
 
 
 def _parse_np(data: dict, np_gain: float | None, level: int, overcharge: int, skipped: list[str]) -> NoblePhantasm:
     # Atlas keeps one list per Overcharge level ("svals", "svals2", ...) with one entry per NP level.
     key = f"svals{overcharge}" if overcharge > 1 else "svals"
-    functions = at_np_level([f | {"svals": f.get(key, f["svals"])} for f in data["functions"]], level)
+    functions = at_level([f | {"svals": f.get(key, f["svals"])} for f in data["functions"]], level)
     at = next((i for i, f in enumerate(functions) if f["funcType"].startswith("damageNp")), None)
     damage = None if at is None else functions[at]
     special_mult, special_traits = parse_special(damage, skipped)
@@ -184,14 +217,44 @@ def _parse_np(data: dict, np_gain: float | None, level: int, overcharge: int, sk
     )
 
 
-def parse_servant(data: dict, skipped: list[str] | None = None, np_level: int = 1) -> Servant:
+def _cooldown(cooldowns: list[int], level: int) -> int:
+    """Cooldown at a skill level. A list cut down to level 10 is extended by the game's rule: 1 turn less at 6 and at 10."""
+    if len(cooldowns) > 1:
+        return cooldowns[min(level, len(cooldowns)) - 1]
+    return cooldowns[0] + (level < 6) + (level < 10)
+
+
+def _parse_skill(data: dict, level: int, skipped: list[str]) -> Skill:
+    def needed(condition: str) -> int:
+        values = (data.get("script") or {}).get(condition) or [0]
+        return values[min(level, len(values)) - 1]
+
+    return Skill(data["name"], _cooldown(data["coolDown"], level),
+                 tuple(parse_effects(at_level(data["functions"], level), _TARGETS, skipped)),
+                 min_np=needed("NP_HIGHER"), min_stars=needed("STAR_HIGHER"))
+
+
+def parse_servant(
+    data: dict, skipped: list[str] | None = None, np_level: int = 1, skill_levels: Sequence[int] = (10, 10, 10),
+    fou_atk: int = 0, fou_hp: int = 0, level_scale: float = 1.0,
+) -> Servant:
     """Build a Servant from one Atlas Academy "nice servant" object.
 
     Uses the highest-priority version of each skill and NP. Labels of functions the simulator does not
-    model (conditions on buff states, HP or fields, NP type change, ...) are appended to `skipped`.
+    model (conditions on HP or fields, NP type change, ...) are appended to `skipped`.
+
+    `level_scale` multiplies the stats of the natural max level: below 1 for a servant still being raised, up to
+    1.25 for grails. Fous are added afterwards.
     """
     if not 1 <= np_level <= 5:
         raise ValueError(f"np_level must be 1 to 5, not {np_level}")
+    skill_levels = tuple(skill_levels)
+    if len(skill_levels) != 3 or any(lv not in range(1, 11) for lv in skill_levels):
+        raise ValueError(f"skill_levels must be three levels from 1 to 10, not {skill_levels}")
+    if fou_atk < 0 or fou_hp < 0:
+        raise ValueError("fou_atk and fou_hp cannot be negative")
+    if not 0 < level_scale <= 1.25:
+        raise ValueError(f"level_scale must be above 0 and at most 1.25, not {level_scale}")
     skipped = [] if skipped is None else skipped
     skills: dict[int, dict] = {}
     for s in data["skills"]:
@@ -206,7 +269,8 @@ def parse_servant(data: dict, skipped: list[str] | None = None, np_level: int = 
     if any(n != noble_phantasm for n in overcharged):
         noble_phantasm = replace(noble_phantasm, overcharged=tuple(overcharged))
     return Servant(
-        name=data["name"], class_name=data["className"], max_hp=data["hpMax"], atk=data["atkMax"],
+        name=data["name"], class_name=data["className"],
+        max_hp=max(round(data["hpMax"] * level_scale), 1) + fou_hp, atk=round(data["atkMax"] * level_scale) + fou_atk,
         **parse_identity(data.get("attribute"), data.get("traits", [])),
         death_rate=data.get("instantDeathChance", 0) / 1000,
         deck=tuple(_CARDS[c] for c in data["cards"]),
@@ -215,25 +279,28 @@ def parse_servant(data: dict, skipped: list[str] | None = None, np_level: int = 
         card_np_gain={c: gains[k] for k, c in (("buster", CardType.BUSTER), ("quick", CardType.QUICK), ("extra", CardType.EXTRA))
                       if gains.get(k, np_gain) != np_gain},
         star_rate=data["starGen"] / 1000, star_weight=data["starAbsorb"],
-        skills=tuple(Skill(s["name"], s["coolDown"][-1], tuple(parse_effects(s["functions"], _TARGETS, skipped)))
-                     for _, s in sorted(skills.items())),
-        noble_phantasm=noble_phantasm, np_level=np_level,
+        skills=tuple(_parse_skill(s, skill_levels[min(num, 3) - 1], skipped) for num, s in sorted(skills.items())),
+        noble_phantasm=noble_phantasm, np_level=np_level, skill_levels=skill_levels,
         passives=tuple(e for p in data["classPassive"] for e in parse_effects(p["functions"], _PASSIVE_TARGETS, skipped)),
     )
 
 
-def load_servants(path: str | Path, np_level: int = 1) -> list[Servant]:
-    """Load a downloaded nice_servant.json, skipping classes and card layouts the simulator does not support."""
+def load_servants(path: str | Path, np_level: int = 1, **growth) -> list[Servant]:
+    """Load a downloaded nice_servant.json, skipping classes and card layouts the simulator does not support.
+
+    `growth`: skill_levels, fou_atk, fou_hp and level_scale of parse_servant, the same for everyone.
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return [parse_servant(d, np_level=np_level) for d in data
+    return [parse_servant(d, np_level=np_level, **growth) for d in data
             if d["className"] in CLASS_ATK_MOD and d["noblePhantasms"] and _CARDS.keys() <= d["hitsDistribution"].keys()]
 
 
 _PRESETS: dict[str, dict] = json.loads(Path(__file__).with_name("data").joinpath("servants.json").read_text("utf-8"))
 
 
-def load_preset(key: str, np_level: int = 1) -> Servant:
-    return parse_servant(_PRESETS[key], np_level=np_level)
+def load_preset(key: str, np_level: int = 1, **growth) -> Servant:
+    """`growth`: skill_levels, fou_atk, fou_hp and level_scale of parse_servant."""
+    return parse_servant(_PRESETS[key], np_level=np_level, **growth)
 
 
 SERVANT_POOL: dict[str, Servant] = {key: load_preset(key) for key in _PRESETS}

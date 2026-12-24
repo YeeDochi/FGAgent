@@ -958,6 +958,7 @@ def test_debuff_immunity_blocks_and_is_used_up_only_by_debuffs():
     assert eng.enemies[0].has(E.DEBUFF_IMMUNE)
     eng.use_skill(0, 0)
     assert not eng.enemies[0].stunned and not eng.enemies[0].has(E.DEBUFF_IMMUNE)
+    eng.party[0].cooldowns[0] = 0  # a free skill without cooldown still works only once a turn
     eng.use_skill(0, 0)
     assert eng.enemies[0].stunned
 
@@ -1620,8 +1621,10 @@ def test_parser_reads_special_nps():
     assert (n.damage_mult, n.special_mult, n.special_traits) == (3.0, 1.5, ("dragon",))
     n = np_("damageNpIndividualSum", Target=1, Value2=1500, Correction=0, TargetList=[109, 115])
     assert (n.special_mult, n.special_traits) == (1.5, ("classAlterEgo", "classMoonCancer"))
-    # Depends on buffs, on the user or on the number of matches: still only the base multiplier, and reported
-    for bad in (("damageNpStateIndividualFix", dict(Target=3011, Correction=2000)),
+    n = np_("damageNpStateIndividualFix", Target=3011, Correction=2000)
+    assert (n.special_mult, n.special_traits) == (2.0, ("buffPoison",))
+    # Depends on an untracked state, on the user or on the number of matches: still only the base multiplier, and reported
+    for bad in (("damageNpStateIndividualFix", dict(Target=3024, Correction=2000)),
                 ("damageNpIndividualSum", dict(Target=1, Value2=1000, Correction=100, TargetList=[3015])),
                 ("damageNpIndividualSum", dict(Target=0, Value2=1000, Correction=0, TargetList=[2002]))):
         skipped = []

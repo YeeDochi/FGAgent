@@ -40,7 +40,7 @@ FGO(Fate/Grand Order)의 실제 공개 전투 공식 기반 **순수 Python + Nu
 | `export_onnx.py` | MaskablePPO → ONNX 변환 + PyTorch 정합성/추론 속도 검증 |
 | `advisor.py` | 실전 전투 상태(JSON/대화형) 기반 스킬·오첸·카드 3장 추천 CLI |
 | `bridge_server.py` | FGA 하네스 연동용 로컬 HTTP JSON 브릿지 서버 (`GET /v1/health`, `POST /v1/decide`) |
-| `harness/` | PC에서 ADB로 화면을 읽고 탭하는 전투 하네스 (FGA 좌표·템플릿 이식, 사용법은 `harness/README.md`) |
+| `harness/` | PC에서 ADB로 화면을 읽고 탭하는 하네스. 전투, 반복 파밍, 스토리, 자유 조작 (FGA 좌표·템플릿 이식, 사용법은 `harness/README.md`) |
 | `docs/FGA_BRIDGE_API.md` | FGA ↔ FGAgent 통신 프로토콜 v1.0 공식 명세서 (Kotlin 하네스 예시 포함) |
 | `data/quest_shinjuku_moriarty.json` | 신주쿠 최종전(모리어티 3게이지 + 에니그마 2게이지) 실제 퀘스트 JSON |
 | `data/sample_battle_state.json` | `advisor.py --state`용 샘플 전투 상태 템플릿 |

@@ -1,8 +1,8 @@
 """Load enemy waves from an Atlas Academy quest phase (/nice/{region}/quest/{id}/{phase}).
 
 Break bars are loaded from `enemyScript.shift` and `deck == "shift"` entries.
-Not in that data, so approximated: enemy card types and hit counts (random card, 1 hit), enemy skills,
-and AI scripts.
+Not in that data, so approximated: enemy card types and hit counts (random card, 1 hit) and AI scripts
+(an enemy's skills are known, but when it uses them is random).
 """
 from __future__ import annotations
 
@@ -10,10 +10,27 @@ import json
 from pathlib import Path
 
 from .formulas import CLASS_ATK_MOD
-from .models import CardType, Enemy
-from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, at_np_level, parse_effects, parse_identity, parse_special
+from .models import CardType, Enemy, Skill
+from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, at_level, parse_effects, parse_identity, parse_special
 
 FIELD_SIZE = 3
+
+
+def _parse_skills(data: dict | list | None, skipped: list[str]) -> tuple[Skill, ...]:
+    """Enemy skills: Atlas gives {"skill1": {...}, "skillLv1": 10, ...}; a plain list of skills is read at max level.
+
+    A skill nothing is left of is dropped, because using it would only waste the enemy's action.
+    """
+    if isinstance(data, dict):
+        found = [(data.get(f"skill{n}"), data.get(f"skillLv{n}") or 1) for n in (1, 2, 3)]
+    else:
+        found = [(s, 10) for s in data or ()]
+    skills = []
+    for s, level in found:
+        if s and (effects := parse_effects(at_level(s["functions"], level), _TARGETS, skipped, caster="enemy")):
+            cooldowns = s.get("coolDown") or [0]
+            skills.append(Skill(s["name"], cooldowns[min(level, len(cooldowns)) - 1], tuple(effects)))
+    return tuple(skills)
 
 
 def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, dict] | None = None) -> Enemy:
@@ -21,7 +38,7 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
         raise ValueError(f"unsupported enemy class {data['svt']['className']}")
     skipped = [] if skipped is None else skipped
     np_data = data["noblePhantasm"].get("noblePhantasm") or {"card": "1", "functions": []}
-    functions = at_np_level(np_data["functions"], data["noblePhantasm"].get("noblePhantasmLv", 1))
+    functions = at_level(np_data["functions"], data["noblePhantasm"].get("noblePhantasmLv", 1))
     damage = next((f for f in functions if f["funcType"].startswith("damageNp")), None)
     special_mult, special_traits = parse_special(damage, skipped)
     mods, passives = data["serverMod"], data.get("classPassive") or {}
@@ -40,7 +57,7 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
         np_special_mult=special_mult, np_special_traits=special_traits,
         np_effects=tuple(parse_effects([f for f in functions if f is not damage], _TARGETS, skipped, caster="enemy")),
         np_mod=mods["tdRate"] / 1000, def_np_mod=mods["tdAttackRate"] / 1000, star_mod=mods["starRate"] / 1000,
-        break_bars=break_bars,
+        break_bars=break_bars, skills=_parse_skills(data.get("skills"), skipped),
     )
 
 

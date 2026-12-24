@@ -73,6 +73,16 @@ class EffectType(str, Enum):
     COOLDOWN_DOWN = "COOLDOWN_DOWN"  # reduces skill cooldowns (negative value extends)
     MAX_HP_UP = "MAX_HP_UP"  # temporary max HP change (negative = max HP down)
     ORDER_CHANGE = "ORDER_CHANGE"  # Mystic Code only, run through BattleEngine.order_change
+    # HP every turn like HP_DRAIN, but other effects can tell them apart
+    BURN = "BURN"
+    POISON = "POISON"
+    CURSE = "CURSE"
+    BURN_AMP = "BURN_AMP"  # on the victim: raises the damage it takes from burn (1.0 = double)
+    POISON_AMP = "POISON_AMP"
+    CURSE_AMP = "CURSE_AMP"
+    CHARM = "CHARM"  # cannot act, like STUN
+    BUFF_REMOVAL_RESIST = "BUFF_REMOVAL_RESIST"  # chance to block BUFF_CLEAR
+    STAR_LOSS = "STAR_LOSS"  # takes critical stars that are already on the cards
 
 
 class TargetType(str, Enum):
@@ -96,7 +106,24 @@ CARD_BUFF = {
 DEBUFFS = frozenset({
     EffectType.ATK_DOWN, EffectType.DEF_DOWN, EffectType.STUN, EffectType.HP_DRAIN, EffectType.CRIT_CHANCE_DOWN,
     EffectType.SKILL_SEAL, EffectType.NP_SEAL, EffectType.CARD_RES_DOWN,
+    EffectType.BURN, EffectType.POISON, EffectType.CURSE, EffectType.CHARM,
+    EffectType.BURN_AMP, EffectType.POISON_AMP, EffectType.CURSE_AMP,
 })
+
+# Damage every turn -> the effect that raises it
+DOT_AMP = {
+    EffectType.HP_DRAIN: None, EffectType.BURN: EffectType.BURN_AMP, EffectType.POISON: EffectType.POISON_AMP,
+    EffectType.CURSE: EffectType.CURSE_AMP,
+}
+
+# Atlas trait names a unit has for as long as it carries a buff. TYPE_STATES come with the effect type itself; the
+# other TRACKED_STATES only with buffs that list them in `states`.
+DEBUFF_STATE = "buffNegativeEffect"
+TYPE_STATES = {
+    EffectType.BURN: "buffBurn", EffectType.POISON: "buffPoison", EffectType.CURSE: "buffCurse",
+    EffectType.CHARM: "buffCharm", EffectType.SKILL_SEAL: "skillSeal", EffectType.DEF_UP: "buffDefUp",
+}
+TRACKED_STATES = frozenset({DEBUFF_STATE, "buffBound", *TYPE_STATES.values()})
 
 # Atlas "addStateShort" buffs: they end half a turn earlier, i.e. with the caster's own turn.
 SHORT_BUFFS = frozenset({
@@ -121,6 +148,7 @@ class Effect:
     versus_all: bool = False  # ... with all of them
     needs: tuple[str, ...] = ()  # only reaches targets with one of these traits
     forbids: tuple[str, ...] = ()  # ... and with none of these
+    states: tuple[str, ...] = ()  # TRACKED_STATES the buff gives beyond those of its effect type
 
     def reaches(self, unit: Combatant) -> bool:
         return (not self.needs or unit.matches(self.needs)) and not (self.forbids and unit.matches(self.forbids))
@@ -136,6 +164,12 @@ class Buff:
     passive: bool = False
     versus: tuple[str, ...] = ()
     versus_all: bool = False
+    states: tuple[str, ...] = ()
+
+
+def is_debuff(b: Effect | Buff) -> bool:
+    """Some types are only a debuff when they go down (debuff resist, max HP); `states` tells for those."""
+    return b.effect_type in DEBUFFS or DEBUFF_STATE in b.states
 
 
 @dataclass(frozen=True)
@@ -143,6 +177,10 @@ class Skill:
     name: str
     cooldown: int
     effects: tuple[Effect, ...]
+    # Usable only while the user's NP gauge (%) / the party's critical stars are at least this high. The price itself
+    # is an ordinary NP_LOSS / STAR_LOSS effect, as in the game data.
+    min_np: float = 0.0
+    min_stars: int = 0
 
 
 @dataclass(frozen=True)
@@ -201,7 +239,19 @@ class Combatant:
 
     @property
     def stunned(self) -> bool:
-        return self.has(EffectType.STUN)
+        return self.has(EffectType.STUN) or self.has(EffectType.CHARM)
+
+    @property
+    def states(self) -> set[str]:
+        """TRACKED_STATES given by the current buffs."""
+        found = set()
+        for b in self.buffs:
+            found.update(b.states)
+            if b.effect_type in TYPE_STATES:
+                found.add(TYPE_STATES[b.effect_type])
+            if b.effect_type in DEBUFFS:
+                found.add(DEBUFF_STATE)
+        return found
 
     @property
     def atk_mod(self) -> float:
@@ -212,10 +262,12 @@ class Combatant:
         return self.total(EffectType.DEF_UP) - self.total(EffectType.DEF_DOWN)
 
     def matches(self, required: tuple[str, ...], need_all: bool = False) -> bool:
-        """Trait check. Class and attribute count as traits too ("classSaber", "attributeSky")."""
+        """Trait check. Class, attribute and buff states count too ("classSaber", "attributeSky", "buffPoison")."""
         own = {"class" + self.class_name[0].upper() + self.class_name[1:], *self.traits}
         if self.attribute:
             own.add("attribute" + self.attribute.capitalize())
+        if self.buffs and not TRACKED_STATES.isdisjoint(required):
+            own |= self.states
         return own.issuperset(required) if need_all else not own.isdisjoint(required)
 
     def has(self, effect_type: EffectType) -> bool:
@@ -281,6 +333,7 @@ class Servant(Combatant):
     skills: tuple[Skill, ...]
     noble_phantasm: NoblePhantasm
     np_level: int = 1  # sets the gauge limit; the NP's own numbers are in noble_phantasm
+    skill_levels: tuple[int, ...] = (10, 10, 10)  # for information; the numbers are already in skills
     np: float = 0.0
     cooldowns: list[int] = field(default_factory=list)
     ce: CraftEssence | None = None  # BattleEngine.reset adds its stats to the battle copy
@@ -314,6 +367,8 @@ class Enemy(Combatant):
     # Break gauges: HP of each subsequent bar after the initial max_hp
     break_bars: tuple[int, ...] = ()
     break_effects: tuple[tuple[Effect, ...], ...] = ()  # optional effects triggered on each bar break
+    skills: tuple[Skill, ...] = ()  # one is picked at random; cooldowns are not used
+    skill_chance: float = 0.25  # chance that an action is a skill instead of an attack
     bars_broken: int = 0
     broken_this_turn: bool = False
 
