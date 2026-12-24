@@ -19,6 +19,7 @@ from harness.__main__ import main
 from harness.choices import resolve_choices
 from harness.client import (
     BridgeClient, BridgeError, CardChain, CardPick, MasterSkill, OrderChange, ServantSkill, SetTarget, parse_action,
+    wave_specs,
 )
 from harness.config import SUPPORT_TABS, BridgeConfig, ChoiceSkill, ConfigError, load_config, parse_config
 from harness.device import AdbDevice, DeviceError, ImageDevice, find_adb, pick_serial
@@ -1919,8 +1920,9 @@ class Recommender(StubClient):
         super().__init__()
         self.answer, self.asked = answer, []
 
-    def recommend_support(self, my_servants, candidates=None, use_lookahead=True, timeout=15.0):
-        json.dumps(my_servants)
+    def recommend_support(self, my_servants, candidates=None, use_lookahead=True, timeout=15.0, quest_waves=None):
+        json.dumps([my_servants, quest_waves])
+        self.quest_waves = quest_waves
         self.asked.append((my_servants, use_lookahead))
         return self.answer
 
@@ -1954,12 +1956,126 @@ def test_bridge_is_asked_about_the_own_servants():
     party_nav(world, support={"auto_backtrack": True}, client=client, np_levels=[1, 4, 1, 1, 1, 1], append5=[7] * 6,
               ces=["kaleidoscope_mlb", "", "black_grail", "", "", ""]).run()
     assert client.asked[0][0] == [  # not the support in slot 3
-        {"name": "arcueid", "np_level": 2, "append2": 0, "append5": 1, "ce": "kaleidoscope_mlb"},
-        {"name": "koyan", "np_level": 4, "append2": 10, "append5": 6},
-        {"name": "mash", "np_level": 3, "append2": 2, "append5": 3},
-        {"name": "arash", "np_level": 5, "append5": 7},
-        {"name": "waver", "np_level": 1, "append2": 9, "append5": 4},
+        {"name": "arcueid", "np_level": 2, "append2": 0, "append5": 1, "skill_levels": [7, 10, 1],
+         "ce": "kaleidoscope_mlb"},
+        {"name": "koyan", "np_level": 4, "append2": 10, "append5": 6},  # no skill levels, so the server uses its default
+        {"name": "mash", "np_level": 3, "append2": 2, "append5": 3, "skill_levels": [10, 9, 9]},
+        {"name": "arash", "np_level": 5, "append5": 7, "skill_levels": [1, 1, 5]},
+        {"name": "waver", "np_level": 1, "append2": 9, "append5": 4, "skill_levels": [1, 1, 3]},
     ]
+
+
+def test_recommendation_request_has_skill_levels_and_quest_waves(http_server):
+    """What arrives at the server, and that the real server understands it."""
+    from deck_builder import _support_member, _support_waves
+
+    bodies = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            bodies.append((self.path, body))
+            data = json.dumps(recommended("assassin")).encode() if "recommend" in self.path else b"{}"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    url, world = http_server(Handler), PartyWorld()
+    world.bars[1] = ("", "-/10/-/-/6")
+    waves = [[ENEMY, {**ENEMY, "np_aoe": True}], [{"name": "Boss", "class_name": "lancer", "max_hp": 60000, "charge_max": 4}]]
+    nav = party_nav(world, support={"auto_backtrack": True}, client=BridgeClient(BridgeConfig(url=url)), waves=waves)
+    assert nav.run().outcome == "done"
+    body, = (body for path, body in bodies if path == "/v1/recommend-support")
+    assert [s.get("skill_levels") for s in body["my_servants"]] == [[7, 10, 1], None, [10, 9, 9], [1, 1, 5], [1, 1, 3]]
+    assert "skill_levels" not in body["my_servants"][1]
+    enemy = {**ENEMY, "charge_max": 3, "np_aoe": False}
+    assert body["quest_waves"] == [[enemy, {**enemy, "np_aoe": True}],
+                                   [{"name": "Boss", "class_name": "lancer", "max_hp": 60000, "charge_max": 4,
+                                     "break_bars": [], "np_aoe": False}]]
+    warnings = []
+    parsed = _support_waves(body["quest_waves"], warnings)
+    assert [[e.max_hp for e in w] for w in parsed] == [[218960, 218960], [60000]] and not warnings
+    assert parsed[0][0].break_bars == (177905,)
+    assert _support_member(body["my_servants"][0], "x")[0].skill_levels == (7, 10, 1)
+    BridgeClient(BridgeConfig(url=url)).recommend_support(["mash"], quest_waves=wave_specs([]) or None)
+    assert "quest_waves" not in bodies[-1][1]  # nothing configured: the server's default quest
+
+
+# The support is in slot 3, where the configured party has "koyan".
+OBERON = recommended("pretender", name="Oberon")
+
+
+def rename_nav(world, answer, client=None, support=None, **over):
+    support = {"auto_backtrack": True, "update_runtime_support_name": True, **(support or {})}
+    return party_nav(world, support=support, client=client or Recommender(answer), **over)
+
+
+def test_runtime_support_name_follows_the_recommendation(tmp_path, caplog):
+    client = Recommender(OBERON)
+    nav = rename_nav(PartyWorld(), OBERON, client, farm={"runs": 2}, np_levels=[1, 1, 4, 1, 1, 1])
+    before, at_pick = nav.cfg, []
+    select = nav._select_support
+    nav._select_support = lambda: at_pick.append(nav.cfg.party[2]) or select()
+    with caplog.at_level("INFO", "harness"):
+        assert nav.run().outcome == "done"
+    assert nav.cfg.party == ["arcueid", "koyan", "Oberon", "mash", "arash", "waver"]
+    assert at_pick == ["koyan", "Oberon"]  # renamed after the pick, and kept for the next battle
+    assert before.party[2] == "koyan" and nav.cfg.np_levels[2] == 4
+    assert client.requests and all(r["party"][2]["name"] == "Oberon" for r in client.requests)
+    warning, = (m for m in caplog.messages if m.startswith("The recommended support is"))
+    assert "Oberon" in warning and "koyan" in warning and "slot 3" in warning
+
+
+@pytest.mark.parametrize("mode", ["first", "template"])
+def test_runtime_support_name_is_kept_by_default(mode, tmp_path, caplog):
+    assert not make_config().support.update_runtime_support_name
+    world, client = PartyWorld(lists=[(0, 1, 2)]), Recommender(OBERON)
+    image = support_image(world, 1, tmp_path / "s.png") if mode == "template" else ""
+    nav = party_nav(world, support={"auto_backtrack": True, "mode": mode, "template_path": image}, client=client)
+    assert nav.run().outcome == "done" and nav.cfg.party[2] == "koyan"
+    assert any(m.startswith("The recommended support is Oberon") and "update_runtime_support_name" in m
+               for m in caplog.messages)
+    assert client.requests and all(r["party"][2]["name"] == "koyan" for r in client.requests)
+
+
+def test_runtime_support_name_with_a_template(tmp_path):
+    for picture, name, outcome in ((1, "Oberon", "done"), (3, "koyan", "support_not_found")):
+        world = PartyWorld(lists=[(0, 1, 2)])
+        image = support_image(world, picture, tmp_path / f"{picture}.png")
+        nav = rename_nav(world, OBERON, support={"mode": "template", "template_path": image, "max_refreshes": 0})
+        assert nav.run().outcome == outcome and nav.cfg.party[2] == name
+
+
+def test_runtime_support_name_when_the_first_pick_stays():
+    world = PartyWorld()
+    nav = rename_nav(world, OBERON, support={"class_tab": "extra"})
+    assert nav.run().outcome == "done" and world.log == ["extra:0", "battle", "close"]
+    assert nav.cfg.party[2] == "Oberon"
+
+
+@pytest.mark.parametrize("answer,warning", [
+    (recommended("assassin", name="Koyanskaya of Light"), None),  # the same servant as "koyan"
+    (recommended("caster"), "not a known servant"), (recommended("caster", name=None), "not a known servant"),
+    (None, "No usable recommendation"),
+])
+def test_runtime_support_name_is_kept_without_a_different_servant(answer, warning, caplog):
+    nav = rename_nav(PartyWorld(), answer)
+    assert nav.run().outcome == "done" and nav.cfg.party[2] == "koyan"
+    assert not any(m.startswith("The recommended support is") for m in caplog.messages)
+    assert warning is None or any(warning in m for m in caplog.messages)
+
+
+def test_runtime_support_name_with_choice_skills_and_a_short_party():
+    skills = {"Emiya": {"s3": 1}, "Space Ishtar": {"s2": 2}}
+    nav = rename_nav(PartyWorld(), OBERON, party=["Space Ishtar", "waver", "Emiya"], choice_skills=skills)
+    assert nav.run().outcome == "done" and nav.cfg.party == ["Space Ishtar", "waver", "Oberon"]
+    assert nav.cfg.choice_skills == {"Space Ishtar": {"s2": 2}}  # Emiya left the party, and his choice with him
+    nav = rename_nav(PartyWorld(), OBERON, party=["arcueid", "waver"])  # the support's slot is not configured
+    assert nav.run().outcome == "done" and nav.cfg.party == ["arcueid", "waver"]
 
 
 @pytest.mark.parametrize("answer", [None, {}, {"recommended": None}, {"recommended": {"name": "x"}}, recommended("??")])
@@ -2048,7 +2164,8 @@ def test_backtrack_and_reading_together_get_the_real_supports_levels():
     assert (nav.cfg.np_levels[2], nav.cfg.append2[2], nav.cfg.append5[2]) == (5, 10, 10)
 
 
-@pytest.mark.parametrize("bad", [{"support": {"auto_backtrack": 1}}, {"support": {"use_bridge_recommend": 1}}, {"read_party_on_confirm": "yes"},
+@pytest.mark.parametrize("bad", [{"support": {"auto_backtrack": 1}}, {"support": {"use_bridge_recommend": 1}},
+                                 {"support": {"update_runtime_support_name": "yes"}}, {"read_party_on_confirm": "yes"},
                                  {"party_read": {"interval_s": 0}}, {"party_read": {"max_frames": 1}},
                                  {"party_read": {"typo": 1}}])
 def test_party_reading_config_is_validated(bad):

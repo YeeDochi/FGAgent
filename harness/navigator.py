@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 from .choices import resolve_choices
-from .client import BridgeClient
+from .client import BridgeClient, wave_specs
 from .config import Config, ConfigError
 from .device import Device
 from .executor import Executor, ScreenLost
@@ -39,6 +39,7 @@ MAX_HANDLED = 50  # consecutive screens left to the handler
 MAX_RETRIES = 20
 BACK_TIMEOUT_S = 10.0  # the support screen has a Back button at the same place, so do not tap twice in a hurry
 MAX_BACK_TAPS = 3
+RECOMMEND_TIMEOUT_S = 60.0  # hard quests take the simulator longer than its default one; the party screen can wait
 
 AFTER_BATTLE = {"battle", "results", "drops", "rank_up", "ce_reward", "ce_details", "friend_request", "story"}
 BEFORE_PARTY = {"menu", "stamina", "support", "party", "story"}
@@ -104,6 +105,7 @@ class Navigator:
         # Support backtrack, once per farm: "pending" -> "inspect" (temporary support) -> "back" -> "done"
         self._backtrack = "pending" if cfg.support.auto_backtrack and mode == "farm" else "done"
         self._temporary_tab = ""
+        self._new_support: tuple[int, str] | None = None  # party index and name, to apply once the support is picked
 
     def _load_template(self) -> np.ndarray:
         path = Path(self.cfg.support.template_path)
@@ -342,6 +344,8 @@ class Navigator:
             log.warning("The support's slot is not recognisable; keeping the configured levels")
         self.cfg = replace(self.cfg, support=replace(self.cfg.support, class_tab=tab))
         log.info("Support class for this party: %s (%s)", tab, "going back for it" if swap else "already picked")
+        if not swap:
+            self._rename_support()
         return swap
 
     def _recommended_tab(self, reads: list[PartySlotRead], support: int | None) -> str | None:
@@ -355,7 +359,8 @@ class Navigator:
         if not mine:
             return None
         log.info("Asking the bridge which support suits %s", ", ".join(s["name"] for s in mine))
-        answer = self.client.recommend_support(mine, use_lookahead=True)
+        answer = self.client.recommend_support(
+            mine, use_lookahead=True, timeout=RECOMMEND_TIMEOUT_S, quest_waves=wave_specs(self.cfg.waves) or None)
         best = answer.get("recommended") if isinstance(answer, dict) else None
         tab = support_tab(best.get("class_name")) if isinstance(best, dict) else None
         if tab is None:
@@ -365,7 +370,46 @@ class Navigator:
         log.info("Recommended support: %s (%s), 3-turn clear rate %s, average turns %s -> class tab %s",
                  best.get("name"), best["class_name"], f"{rate:.0%}" if isinstance(rate, (int, float)) else "?",
                  f"{turns:.1f}" if isinstance(turns, (int, float)) else "?", tab)
+        self._compare_support(support, best.get("name"))
         return tab
+
+    def _compare_support(self, slot: int, name: object) -> None:
+        """Say so if the recommended servant is not the configured support, and prepare the rename if it is wanted."""
+        from servant_lookup import find_servant
+
+        def identity(spec: object) -> tuple[str, str] | None:  # "koyan" and "Koyanskaya of Light" are the same
+            try:
+                servant = find_servant(spec) if isinstance(spec, str) else None
+            except ValueError:
+                return None
+            return servant and (servant.name, servant.class_name)
+
+        if slot >= len(self.cfg.party):
+            log.warning("The support is in slot %d, but the configured party has only %d member(s)",
+                        slot + 1, len(self.cfg.party))
+            return
+        new, configured = identity(name), self.cfg.party[slot]
+        if new is None:
+            log.warning("The recommended support %r is not a known servant; keeping %s in slot %d", name, configured, slot + 1)
+        elif new != identity(configured):
+            update = self.cfg.support.update_runtime_support_name
+            log.warning("The recommended support is %s, but the configured party has %s in slot %d; battles are planned "
+                        "with %s", name, configured, slot + 1, "the recommended one" if update else
+                        "the configured one (see support.update_runtime_support_name)")
+            if update:
+                self._new_support = slot, name
+
+    def _rename_support(self) -> None:
+        """Put the recommended support into the party of this run. The config file is not touched."""
+        if self._new_support is None:
+            return
+        (slot, name), self._new_support = self._new_support, None
+        party = list(self.cfg.party)
+        old, party[slot] = party[slot], name
+        # Config rejects choices for servants outside the party.
+        choices = {k: v for k, v in self.cfg.choice_skills.items() if k in party}
+        self.cfg = replace(self.cfg, party=party, choice_skills=choices)
+        log.info("Support in slot %d for this run: %s -> %s", slot + 1, old, name)
 
     def _own_servants(self, reads: list[PartySlotRead], support: int) -> list[dict]:
         """The party without the support, for the bridge. Levels that were not read keep their configured value."""
@@ -380,6 +424,8 @@ class Navigator:
                     level = configured[slot]
                 if level is not None:
                     spec[key] = level
+            if read and read.skill_levels:  # otherwise the server uses its default
+                spec["skill_levels"] = list(read.skill_levels)
             if cfg.ces and cfg.ces[slot]:
                 spec["ce"] = cfg.ces[slot]
             out.append(spec)
@@ -411,6 +457,7 @@ class Navigator:
             self._backtrack = "done"  # nobody to go on with, so handle the empty list as usual
         if not self._select_support():
             raise _Stop("support_not_found")
+        self._rename_support()
         self.ex.sleep(self.cfg.delays.navigation)
 
     def _wait_supports(self) -> tuple[Frame, bool]:

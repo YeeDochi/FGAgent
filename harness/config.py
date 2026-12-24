@@ -124,6 +124,9 @@ class SupportConfig:
     max_refreshes: int = 3
     auto_backtrack: bool = False  # farm: look at the party first, then come back for the class that suits it
     use_bridge_recommend: bool = True  # let the bridge simulate which support suits it; False = by NP card type
+    # Plan battles with the recommended servant in the support's slot. Only the class tab is picked, so turn this on
+    # only if the pick is sure to be that servant, e.g. with a template of it.
+    update_runtime_support_name: bool = False
 
     def __post_init__(self) -> None:
         _choice("support.class_tab", self.class_tab, SUPPORT_TABS)
@@ -134,6 +137,7 @@ class SupportConfig:
         _count("support.max_refreshes", self.max_refreshes)
         _flag("support.auto_backtrack", self.auto_backtrack)
         _flag("support.use_bridge_recommend", self.use_bridge_recommend)
+        _flag("support.update_runtime_support_name", self.update_runtime_support_name)
 
 
 @dataclass

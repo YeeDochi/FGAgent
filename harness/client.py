@@ -7,9 +7,9 @@ import logging
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Sequence
 
-from .config import BridgeConfig
+from .config import BridgeConfig, EnemyConfig
 
 log = logging.getLogger("harness")
 
@@ -98,6 +98,24 @@ def parse_action(a: Any) -> Action:
     raise BridgeError(f"Unknown action type: {kind!r}")
 
 
+def wave_specs(waves: Sequence[Sequence[EnemyConfig]]) -> list[list[dict]]:
+    """Configured waves in the format of the bridge's "remaining_waves" and "quest_waves"."""
+    return [
+        [
+            {
+                "name": e.name,
+                "class_name": e.class_name,
+                "max_hp": e.max_hp,
+                "charge_max": e.charge_max,
+                "break_bars": list(e.break_bars),
+                "np_aoe": e.np_aoe,
+            }
+            for e in wave
+        ]
+        for wave in waves
+    ]
+
+
 class BridgeClient:
     def __init__(self, cfg: BridgeConfig) -> None:
         self.cfg = cfg
@@ -131,14 +149,17 @@ class BridgeClient:
         return self._call("/v1/health")
 
     def recommend_support(self, my_servants: list, candidates: list | None = None, use_lookahead: bool = True,
-                          timeout: float = 15.0) -> dict | None:
+                          timeout: float = 15.0, quest_waves: list | None = None) -> dict | None:
         """Friend supports for this party, best first ("recommended", "rankings"). None if the bridge cannot tell.
 
-        Every candidate plays whole battles, so this takes seconds and has its own timeout.
+        Every candidate plays whole battles, so this takes seconds and has its own timeout. Without `quest_waves`
+        (see `wave_specs`) they play the server's default farming quest.
         """
         body = {"my_servants": my_servants, "use_lookahead": use_lookahead}
         if candidates:
             body["candidates"] = candidates
+        if quest_waves:
+            body["quest_waves"] = quest_waves
         try:
             return self._call("/v1/recommend-support", body, timeout, versioned=False)  # the answer has no version
         except BridgeError as exc:

@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, replace
 import numpy as np
 
 from .choices import resolve_choices
-from .client import SCHEMA_VERSION, CardChain, MasterSkill, ServantSkill
+from .client import SCHEMA_VERSION, CardChain, MasterSkill, ServantSkill, wave_specs
 from .config import ChoiceSkill, Config
 from .locations import Locations
 from .vision import DigitReader, EnemyGauge, Frame, read_enemy_gauge
@@ -549,20 +549,7 @@ class BattleState:
             "party": party,
             "reserve": [self._member(m, i) for i, m in enumerate(self.queue)],
             "enemies": enemies,
-            "remaining_waves": [
-                [
-                    {
-                        "name": e.name,
-                        "class_name": e.class_name,
-                        "max_hp": e.max_hp,
-                        "charge_max": e.charge_max,
-                        "break_bars": list(e.break_bars),
-                        "np_aoe": e.np_aoe,
-                    }
-                    for e in wave
-                ]
-                for wave in self.cfg.waves[max(self.wave, 0) + 1 :]
-            ],
+            "remaining_waves": wave_specs(self.cfg.waves[max(self.wave, 0) + 1 :]),
         }
         if self.cfg.bridge.lookahead:
             req["lookahead"] = True
