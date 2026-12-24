@@ -23,10 +23,21 @@ def mask_fn(env: gym.Env) -> np.ndarray:
     return env.unwrapped.action_masks()
 
 
-def make_env(seed: int, env_mode: str, pool_mode: str = "atlas_train"):
+def make_env(
+    seed: int,
+    env_mode: str,
+    pool_mode: str = "atlas_train",
+    break_bar_prob: float = 0.0,
+    include_break_obs: bool = False,
+):
     def _init() -> gym.Env:
         env = (
-            FGOSimEnv(enable_logging=False, pool_mode=pool_mode)
+            FGOSimEnv(
+                enable_logging=False,
+                pool_mode=pool_mode,
+                break_bar_prob=break_bar_prob,
+                include_break_obs=include_break_obs,
+            )
             if env_mode == "sim"
             else FGOCombatEnv(enable_logging=False)
         )
@@ -208,7 +219,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=3e-4, help="Initial learning rate")
     parser.add_argument("--ent-coef", type=float, default=0.015, help="Entropy coefficient")
     parser.add_argument("--save-dir", type=str, default="models", help="Directory to save models")
+    parser.add_argument("--save-prefix", type=str, default=None, help="Custom model filename prefix")
     parser.add_argument("--log-dir", type=str, default="logs", help="Directory for CSV/plot logs")
+    parser.add_argument("--break-bar-prob", type=float, default=0.0, help="Probability of break bar on final boss")
+    parser.add_argument("--include-break-obs", action="store_true", help="Include break-bar count in observation (341d)")
     parser.add_argument("--device", type=str, default="auto", help="Torch device (auto/cuda/cpu)")
     return parser.parse_args()
 
@@ -216,16 +230,21 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     os.makedirs(args.save_dir, exist_ok=True)
-    prefix = "fgo_sim_ppo" if args.env == "sim" else "fgo_ppo"
+    prefix = args.save_prefix or ("fgo_sim_ppo" if args.env == "sim" else "fgo_ppo")
     best_model_path = os.path.join(args.save_dir, f"{prefix}_best")
     final_model_path = os.path.join(args.save_dir, f"{prefix}_final")
 
     print(
         f"Starting MaskablePPO training | env={args.env} | pool={args.pool} | timesteps={args.timesteps:,} | "
-        f"n_envs={args.n_envs} | device={args.device} | seed={args.seed}"
+        f"n_envs={args.n_envs} | break_prob={args.break_bar_prob} | device={args.device} | seed={args.seed}"
     )
 
-    vec_env = DummyVecEnv([make_env(args.seed + i, args.env, args.pool) for i in range(args.n_envs)])
+    vec_env = DummyVecEnv(
+        [
+            make_env(args.seed + i, args.env, args.pool, args.break_bar_prob, args.include_break_obs)
+            for i in range(args.n_envs)
+        ]
+    )
 
     model = MaskablePPO(
         policy="MlpPolicy",

@@ -2143,3 +2143,43 @@ def test_replay_records_break_bar_frame():
     assert rec.frames[0]["enemies"][0]["break_bars"] == 1
     assert rec.frames[-1]["enemies"][0]["break_bars"] == 0 and rec.frames[-1]["enemies"][0]["hp"] == 5000
 
+
+# ========== Cooldown Reduction & Max HP Up ==========
+
+def test_cooldown_down_reduces_other_skills_without_affecting_self():
+    s0 = servant("a", skills=(
+        skill(Effect(E.ATK_UP, 0.2, 3, T.SELF), cooldown=5),
+        skill(Effect(E.COOLDOWN_DOWN, 2, 0, T.SELF), cooldown=6),
+    ))
+    eng = engine([s0, servant("b"), servant("c")], [[enemy(atk=0, charge_max=99)]])
+    eng.use_skill(0, 0)
+    assert eng.party[0].cooldowns == [5, 0]
+    eng.use_skill(0, 1)
+    assert eng.party[0].cooldowns == [3, 6]
+
+
+def test_max_hp_up_raises_hp_and_clamps_on_expiry():
+    s0 = servant("a", max_hp=10000, skills=(skill(Effect(E.MAX_HP_UP, 3000, 1, T.SELF)),))
+    eng = engine([s0, servant("b"), servant("c")], [[enemy(atk=0, charge_max=99)]])
+    eng.use_skill(0, 0)
+    assert eng.party[0].hp == 13000 and eng.party[0].effective_max_hp == 13000
+    assert eng.get_state_snapshot()["party"][0]["max_hp"] == 13000
+    # After 1 full turn, MAX_HP_UP expires and HP clamps back to 10,000
+    eng.execute_cards(pick(0, 1, 2))
+    assert eng.party[0].effective_max_hp == 10000 and eng.party[0].hp == 10000
+
+
+def test_parser_loads_shorten_skill_and_add_maxhp():
+    skipped = []
+    funcs = [
+        func("shortenSkill", "ptAll", "player", Value=1, Turn=0),
+        func("addState", "ptAll", "player", "addMaxhp", Value=3000, Turn=3),
+    ]
+    effects = parse_effects(funcs, {"ptAll": T.ALL_ALLIES}, skipped)
+    assert not skipped
+    assert [(e.effect_type, e.value, e.turns) for e in effects] == [
+        (E.COOLDOWN_DOWN, 1, 0),
+        (E.MAX_HP_UP, 3000, 3),
+    ]
+
+

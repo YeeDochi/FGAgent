@@ -57,11 +57,13 @@ _BUFFS = {
     "upChagetd": (E.OVERCHARGE_UP, 1), "upHate": (E.TAUNT, 0), "guts": (E.GUTS, 1), "donotAct": (E.STUN, 0),
     "upResistInstantdeath": (E.DEATH_RESIST, 1e-3), "upNonresistInstantdeath": (E.DEATH_RESIST, -1e-3),
     "upGrantInstantdeath": (E.DEATH_CHANCE, 1e-3), "avoidInstantdeath": (E.DEATH_IMMUNE, 0),
+    "addMaxhp": (E.MAX_HP_UP, 1), "subMaxhp": (E.MAX_HP_UP, -1),
 }
 # Atlas function type -> (effect type, factor on Value)
 _FUNCTIONS = {
     "gainNp": (E.NP_CHARGE, 1e-2), "gainStar": (E.STAR_GAIN, 1), "gainHp": (E.HEAL, 1), "lossHpSafe": (E.HP_LOSS, 1),
     "delayNpturn": (E.CHARGE_DOWN, 1), "lossNp": (E.NP_LOSS, 1e-2),
+    "shortenSkill": (E.COOLDOWN_DOWN, 1), "extendSkill": (E.COOLDOWN_DOWN, -1),
     "instantDeath": (E.INSTANT_DEATH, 0), "forceInstantDeath": (E.FORCE_DEATH, 0),
 }
 

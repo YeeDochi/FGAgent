@@ -151,7 +151,7 @@ class BattleEngine:
         def unit(u: Combatant) -> dict:
             return {
                 "name": u.name, "class_name": u.class_name, "attribute": u.attribute, "traits": sorted(u.traits),
-                "hp": u.hp, "max_hp": u.max_hp, "atk": u.atk,
+                "hp": u.hp, "max_hp": u.effective_max_hp, "atk": u.atk,
                 "buffs": [{"type": b.effect_type.value, "value": b.value, "turns": b.turns, "times": b.times,
                            "card": b.card and b.card.value, "passive": b.passive, "versus": list(b.versus)} for b in u.buffs],
             }
@@ -513,7 +513,7 @@ class BattleEngine:
     def _try_guts(unit: Combatant) -> bool:
         if unit.alive or (isinstance(unit, Enemy) and unit.break_bars_remaining > 0) or not (guts := unit.consume(E.GUTS)):
             return False
-        unit.hp = min(int(guts.value), unit.max_hp)
+        unit.hp = min(int(guts.value), unit.effective_max_hp)
         return True
 
     def _servant_fall(self, servant: Servant) -> str:
@@ -531,7 +531,7 @@ class BattleEngine:
         """HP regen, then curse, burn and poison at the end of the unit's own turn; they cannot kill once the wave is cleared."""
         if not unit.alive:
             return
-        unit.hp = min(unit.hp + int(unit.total(E.HP_REGEN)), unit.max_hp)
+        unit.hp = min(unit.hp + int(unit.total(E.HP_REGEN)), unit.effective_max_hp)
         if not (drain := int(unit.total(E.HP_DRAIN))):
             return
         unit.hp = max(unit.hp - drain, 1 if result.wave_cleared else 0)
@@ -682,19 +682,29 @@ class BattleEngine:
                 elif e.effect_type is E.NP_LOSS:
                     self._add_np(unit, -e.value)
                 elif e.effect_type is E.HEAL:
-                    unit.hp = min(unit.hp + int(e.value), unit.max_hp)
+                    unit.hp = min(unit.hp + int(e.value), unit.effective_max_hp)
                 elif e.effect_type is E.HP_LOSS:
                     unit.hp = max(unit.hp - int(e.value), 1)
+                elif e.effect_type is E.COOLDOWN_DOWN:
+                    if isinstance(unit, Servant):
+                        delta = int(e.value)
+                        unit.cooldowns = [max(cd - delta, 0) if cd > 0 else 0 for cd in unit.cooldowns]
                 elif e.effect_type is E.DEBUFF_CLEAR:
                     unit.buffs = [b for b in unit.buffs if b.effect_type not in DEBUFFS]
                 elif e.effect_type is E.BUFF_CLEAR:
                     unit.buffs = [b for b in unit.buffs if b.passive or b.effect_type in DEBUFFS]
+                    unit.hp = min(unit.hp, unit.effective_max_hp)
                 elif e.effect_type is E.CHARGE_DOWN:
                     unit.charge = max(unit.charge - int(e.value), 0)
                 elif e.effect_type not in (E.INSTANT_DEATH, E.FORCE_DEATH):
                     turns = e.turns - 0.5 if e.turns > 0 and e.effect_type in SHORT_BUFFS else e.turns
                     unit.buffs.append(Buff(e.effect_type, e.value, turns, e.times, e.card,
                                            versus=e.versus, versus_all=e.versus_all))
+                    if e.effect_type is E.MAX_HP_UP:
+                        if e.value > 0:
+                            unit.hp = min(unit.hp + int(e.value), unit.effective_max_hp)
+                        else:
+                            unit.hp = min(unit.hp, unit.effective_max_hp)
                 if self.enable_logging:
                     versus = f"({'/'.join(e.versus)})" if e.versus else ""
                     card = f"[{e.card.value}]" if e.card else ""

@@ -109,10 +109,10 @@ def _encode_effects(effects: tuple[Effect, ...] | list[Effect]) -> np.ndarray:
         elif et in (E.CRIT_DMG_UP, E.STAR_GAIN, E.STAR_REGEN, E.STAR_WEIGHT_UP, E.STAR_DROP_UP):
             scale = 30.0 if et in (E.STAR_GAIN, E.STAR_REGEN) else (5.0 if et is E.STAR_WEIGHT_UP else 1.0)
             v[3] += (val / scale if val else 0.5) * prob
-        elif et in (E.NP_CHARGE, E.NP_REGEN, E.NP_GAIN_UP):
-            scale = 100.0 if et in (E.NP_CHARGE, E.NP_REGEN) else 1.0
+        elif et in (E.NP_CHARGE, E.NP_REGEN, E.NP_GAIN_UP, E.COOLDOWN_DOWN):
+            scale = 100.0 if et in (E.NP_CHARGE, E.NP_REGEN) else (3.0 if et is E.COOLDOWN_DOWN else 1.0)
             v[4] += (val / scale) * prob
-        elif et in (E.HEAL, E.HP_REGEN):
+        elif et in (E.HEAL, E.HP_REGEN, E.MAX_HP_UP):
             v[5] += (val / 4000.0) * prob
         elif et in (E.EVADE, E.INVULN, E.SPECIAL_INVULN):
             v[6] = 1.0

@@ -66,6 +66,8 @@ class EffectType(str, Enum):
     OVERCHARGE_UP = "OVERCHARGE_UP"  # levels added to the next NP
     CARD_RES_UP = "CARD_RES_UP"  # against the card type in `card`
     CARD_RES_DOWN = "CARD_RES_DOWN"
+    COOLDOWN_DOWN = "COOLDOWN_DOWN"  # reduces skill cooldowns (negative value extends)
+    MAX_HP_UP = "MAX_HP_UP"  # temporary max HP change (negative = max HP down)
     ORDER_CHANGE = "ORDER_CHANGE"  # Mystic Code only, run through BattleEngine.order_change
 
 
@@ -190,6 +192,10 @@ class Combatant:
         return self.hp > 0
 
     @property
+    def effective_max_hp(self) -> int:
+        return max(1, self.max_hp + int(self.total(EffectType.MAX_HP_UP)))
+
+    @property
     def stunned(self) -> bool:
         return self.has(EffectType.STUN)
 
@@ -255,6 +261,8 @@ class Combatant:
             if b.turns > 0:
                 b.turns -= 0.5
         self.buffs = [b for b in self.buffs if b.turns != 0]
+        if self.hp > self.effective_max_hp:
+            self.hp = self.effective_max_hp
 
 
 @dataclass(kw_only=True)

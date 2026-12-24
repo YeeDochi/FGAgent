@@ -86,7 +86,7 @@ class RecordingEngine(BattleEngine):
 
     def _snap(self, lines, actor=None, hit=None) -> None:
         def unit(u) -> dict:
-            return {"name": u.name, "cls": u.class_name, "attribute": u.attribute, "hp": u.hp, "max_hp": u.max_hp,
+            return {"name": u.name, "cls": u.class_name, "attribute": u.attribute, "hp": u.hp, "max_hp": u.effective_max_hp,
                     "buffs": [{"type": b.effect_type.value, "value": b.value, "turns": b.turns, "times": b.times,
                                "card": b.card and b.card.value, "versus": list(b.versus)}
                               for b in u.buffs if not b.passive]}
