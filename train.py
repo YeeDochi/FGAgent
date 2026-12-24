@@ -5,6 +5,7 @@ import csv
 import os
 import time
 from collections import deque
+from typing import Any
 
 import gymnasium as gym
 import numpy as np
@@ -109,15 +110,39 @@ def resume_model(checkpoint: str, env: VecEnv, lr: float = 3e-4, ent_coef: float
     )
 
 
+def compute_rl_rating(avg_reward: float, avg_turn: float, win_rate_pct: float) -> float:
+    """ELO-style skill rating anchored at ~1000 for a random agent (~12 reward, ~12T, ~65% win)."""
+    speed_term = max(0.0, (12.0 - avg_turn) * 18.0) if avg_turn > 0 else 0.0
+    win_term = (win_rate_pct - 65.0) * 3.0
+    return round(1000.0 + (avg_reward - 12.0) * 22.0 + speed_term + win_term, 1)
+
+
 def save_training_artifacts(
-    history: list[tuple[int, float, float, float]], log_dir: str
+    history: list[tuple[Any, ...]], log_dir: str
 ) -> tuple[str, str | None]:
     os.makedirs(log_dir, exist_ok=True)
     csv_path = os.path.join(log_dir, "training_history.csv")
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+    fieldnames = [
+        "step",
+        "win_rate_pct",
+        "avg_clear_turn",
+        "avg_reward",
+        "rl_rating",
+        "policy_loss",
+        "value_loss",
+        "entropy",
+        "approx_kl",
+        "explained_variance",
+    ]
+    tmp_csv = csv_path + ".tmp"
+    with open(tmp_csv, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["step", "win_rate_pct", "avg_clear_turn", "avg_reward"])
+        writer.writerow(fieldnames)
         writer.writerows(history)
+    try:
+        os.replace(tmp_csv, csv_path)
+    except OSError:
+        pass
 
     plot_path: str | None = None
     if not history:
@@ -130,37 +155,83 @@ def save_training_artifacts(
         import matplotlib.pyplot as plt
 
         steps = [row[0] for row in history]
-        win_rates = [row[1] for row in history]
         clear_turns = [row[2] for row in history]
         rewards = [row[3] for row in history]
+        ratings = [row[4] if len(row) > 4 else compute_rl_rating(row[3], row[2], row[1]) for row in history]
+        p_losses = [row[5] if len(row) > 5 else None for row in history]
+        v_losses = [row[6] if len(row) > 6 else None for row in history]
+        entropies = [row[7] if len(row) > 7 else None for row in history]
+        kls = [row[8] if len(row) > 8 else None for row in history]
+        exp_vars = [row[9] if len(row) > 9 else None for row in history]
 
-        fig, axes = plt.subplots(1, 3, figsize=(15, 4.2))
+        plt.style.use("dark_background")
+        fig, axes = plt.subplots(2, 3, figsize=(15, 7.6), facecolor="#0b0f17")
+        for ax in axes.flat:
+            ax.set_facecolor("#111827")
+            ax.grid(True, alpha=0.2, color="#64748b")
 
-        axes[0].plot(steps, win_rates, color="#2563eb", linewidth=2)
-        axes[0].set_title("Win Rate (Rolling 100)")
-        axes[0].set_xlabel("Timesteps")
-        axes[0].set_ylabel("Win Rate (%)")
-        axes[0].set_ylim(0, 105)
-        axes[0].grid(True, alpha=0.3)
+        def _plot_opt(ax, ys, color, label=None):
+            pts = []
+            for x, y in zip(steps, ys):
+                if y is None or y == "":
+                    continue
+                fy = float(y)
+                if not np.isnan(fy):
+                    pts.append((x, fy))
+            if pts:
+                ax.plot([p[0] for p in pts], [p[1] for p in pts], color=color, linewidth=2, label=label)
 
-        axes[1].plot(steps, clear_turns, color="#16a34a", linewidth=2)
-        axes[1].set_title("Avg Clear Turns (Wins)")
-        axes[1].set_xlabel("Timesteps")
-        axes[1].set_ylabel("Turns")
-        axes[1].grid(True, alpha=0.3)
+        # 1. RL Skill Rating (ELO-style)
+        axes[0, 0].plot(steps, ratings, color="#38bdf8", linewidth=2.2)
+        axes[0, 0].set_title("RL Skill Rating (ELO-style, Random≈1000)")
+        axes[0, 0].set_ylabel("Rating")
 
-        axes[2].plot(steps, rewards, color="#ea580c", linewidth=2)
-        axes[2].set_title("Avg Episode Reward")
-        axes[2].set_xlabel("Timesteps")
-        axes[2].set_ylabel("Reward")
-        axes[2].grid(True, alpha=0.3)
+        # 2. Value Loss (Critic)
+        _plot_opt(axes[0, 1], v_losses, "#f97316")
+        axes[0, 1].set_title("Value Loss (Critic Convergence ↓)")
+        axes[0, 1].set_ylabel("MSE Loss")
 
-        fig.suptitle("FGAgent MaskablePPO Training Progress", fontsize=13, fontweight="bold")
+        # 3. Policy Loss & Approx KL
+        _plot_opt(axes[0, 2], p_losses, "#a855f7", label="Policy Loss")
+        axes[0, 2].set_title("Policy Gradient Loss & KL")
+        axes[0, 2].set_ylabel("Policy Loss")
+        if any(k is not None for k in kls):
+            ax_kl = axes[0, 2].twinx()
+            _plot_opt(ax_kl, kls, "#facc15", label="Approx KL")
+            ax_kl.set_ylabel("KL", color="#facc15")
+
+        # 4. Explained Variance
+        _plot_opt(axes[1, 0], exp_vars, "#22c55e")
+        axes[1, 0].axhline(0.0, color="#ef4444", linestyle="--", alpha=0.5)
+        axes[1, 0].set_title("Explained Variance (Critic Accuracy → 1.0)")
+        axes[1, 0].set_xlabel("Timesteps")
+        axes[1, 0].set_ylim(-0.2, 1.05)
+
+        # 5. Policy Entropy
+        _plot_opt(axes[1, 1], entropies, "#ec4899")
+        axes[1, 1].set_title("Policy Entropy (Exploration → Convergence)")
+        axes[1, 1].set_xlabel("Timesteps")
+
+        # 6. Avg Reward & Clear Turns
+        axes[1, 2].plot(steps, rewards, color="#14b8a6", linewidth=2, label="Reward")
+        axes[1, 2].set_title("Avg Reward & Clear Turns")
+        axes[1, 2].set_xlabel("Timesteps")
+        axes[1, 2].set_ylabel("Reward", color="#14b8a6")
+        ax_t = axes[1, 2].twinx()
+        ax_t.plot(steps, clear_turns, color="#fbbf24", linewidth=1.8, linestyle="--", label="Turns")
+        ax_t.set_ylabel("Turns ↓", color="#fbbf24")
+
+        fig.suptitle("FGAgent MaskablePPO — RL Diagnostics (ELO · Loss · Entropy · Explained Var)", fontsize=13, fontweight="bold")
         fig.tight_layout()
 
         plot_path = os.path.join(log_dir, "training_curve.png")
-        fig.savefig(plot_path, dpi=150)
+        tmp_png = plot_path + ".tmp.png"
+        fig.savefig(tmp_png, dpi=140, facecolor=fig.get_facecolor())
         plt.close(fig)
+        try:
+            os.replace(tmp_png, plot_path)
+        except OSError:
+            pass
     except Exception as exc:
         print(f"[Warning] Failed to save training curve plot: {exc}")
 
@@ -187,7 +258,8 @@ class FGOTrainingCallback(BaseCallback):
         self.ep_wins: deque[int] = deque(maxlen=window_size)
         self.ep_clear_turns: deque[int] = deque(maxlen=window_size)
         self.ep_rewards: deque[float] = deque(maxlen=window_size)
-        self.history: list[tuple[int, float, float, float]] = []
+        self.history: list[tuple[Any, ...]] = []
+        self.rollout_count: int = 0
         self.best_score: float = -1e9
         self.start_time: float = 0.0
         self.pbar: tqdm | None = None
@@ -230,8 +302,33 @@ class FGOTrainingCallback(BaseCallback):
         win_rate = float(np.mean(self.ep_wins)) * 100.0
         avg_turn = float(np.mean(self.ep_clear_turns)) if self.ep_clear_turns else 0.0
         avg_rew = float(np.mean(self.ep_rewards)) if self.ep_rewards else 0.0
+        rating = compute_rl_rating(avg_rew, avg_turn, win_rate)
 
-        self.history.append((self.num_timesteps, win_rate, avg_turn, avg_rew))
+        logs = getattr(getattr(self.model, "logger", None), "name_to_value", {}) or {}
+        p_loss = logs.get("train/policy_gradient_loss")
+        v_loss = logs.get("train/value_loss")
+        ent_loss = logs.get("train/entropy_loss")
+        entropy = -float(ent_loss) if ent_loss is not None else None
+        approx_kl = logs.get("train/approx_kl")
+        exp_var = logs.get("train/explained_variance")
+
+        self.history.append(
+            (
+                self.num_timesteps,
+                round(win_rate, 2),
+                round(avg_turn, 3),
+                round(avg_rew, 4),
+                rating,
+                round(float(p_loss), 5) if p_loss is not None else "",
+                round(float(v_loss), 4) if v_loss is not None else "",
+                round(entropy, 4) if entropy is not None else "",
+                round(float(approx_kl), 5) if approx_kl is not None else "",
+                round(float(exp_var), 4) if exp_var is not None else "",
+            )
+        )
+        self.rollout_count += 1
+        if self.rollout_count % 4 == 0:
+            save_training_artifacts(self.history, self.log_dir)
 
         if len(self.ep_wins) >= min(50, self.window_size) and avg_rew > self.best_score:
             self.best_score = avg_rew
@@ -247,10 +344,11 @@ class FGOTrainingCallback(BaseCallback):
 
         if self.pbar is not None:
             self.pbar.set_postfix(
-                win=f"{win_rate:.1f}%",
+                elo=f"{rating:.0f}",
+                vloss=f"{v_loss:.1f}" if v_loss is not None else "-",
+                evar=f"{exp_var:.2f}" if exp_var is not None else "-",
                 turn=f"{avg_turn:.2f}T",
                 rew=f"{avg_rew:.2f}",
-                best=f"{self.best_score:.2f}" if self.best_score > -1e8 else "-",
             )
 
     def _on_training_end(self) -> None:

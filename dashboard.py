@@ -456,12 +456,14 @@ HTML_PAGE = """<!doctype html>
   </div>
 
   <div class="card wide">
-    <h2>📈 최신 학습 커브 & 지표 <span class="muted" id="trainAgo"></span></h2>
+    <h2>📈 강화학습 진단 (ELO · Loss · Entropy · Explained Var) <span class="muted" id="trainAgo"></span></h2>
     <div class="kpis">
-      <div class="kpi"><div class="lbl">최근 스텝</div><div class="val cyan" id="kStep">-</div></div>
-      <div class="kpi"><div class="lbl">최근 승률</div><div class="val green" id="kWin">-</div></div>
+      <div class="kpi"><div class="lbl">RL Rating (ELO)</div><div class="val cyan" id="kElo">-</div></div>
+      <div class="kpi"><div class="lbl">Value Loss ↓</div><div class="val amber" id="kVloss">-</div></div>
+      <div class="kpi"><div class="lbl">Policy Loss</div><div class="val" id="kPloss">-</div></div>
+      <div class="kpi"><div class="lbl">Explained Var →1</div><div class="val green" id="kEvar">-</div></div>
+      <div class="kpi"><div class="lbl">Entropy</div><div class="val" id="kEnt">-</div></div>
       <div class="kpi"><div class="lbl">평균 클리어 턴</div><div class="val amber" id="kTurn">-</div></div>
-      <div class="kpi"><div class="lbl">최근 리워드</div><div class="val" id="kRew">-</div></div>
     </div>
     <img id="curveImg" class="preview" src="/img/training_curve.png" alt="Training curve" onerror="this.style.display='none'" />
   </div>
@@ -640,18 +642,31 @@ async function refresh() {
     showModelChoices(d.onnx_models || [], baseName(b.model));
     showUnknown(d.unknown_screens);
 
-    // Training
+    // Training (RL Diagnostics: ELO, Losses, Explained Var, Entropy, Clear Turns)
     const t = d.training || {};
     const lat = t.latest || {};
-    const stepVal = lat.step ?? lat.timesteps;
-    const winVal = lat.win_rate_pct ?? (lat.win_rate ? Number(lat.win_rate) * 100 : null);
-    const turnVal = lat.avg_clear_turn ?? lat.avg_turns;
-    const rewVal = lat.avg_reward ?? lat.mean_reward;
-    document.getElementById('kStep').textContent = stepVal ? Number(stepVal).toLocaleString() : '-';
-    document.getElementById('kWin').textContent = winVal != null ? Number(winVal).toFixed(1) + '%' : '-';
-    document.getElementById('kTurn').textContent = turnVal ? Number(turnVal).toFixed(2) + 'T' : '-';
-    document.getElementById('kRew').textContent = rewVal ? Number(rewVal).toFixed(2) : '-';
-    document.getElementById('trainAgo').textContent = t.exists ? `${t.updated_ago_s}s 전 갱신` : '기록 없음';
+    const numOrNull = v => (v !== undefined && v !== null && v !== '' && !Number.isNaN(Number(v))) ? Number(v) : null;
+    const stepVal = numOrNull(lat.step ?? lat.timesteps);
+    const turnVal = numOrNull(lat.avg_clear_turn ?? lat.avg_turns);
+    const rewVal = numOrNull(lat.avg_reward ?? lat.mean_reward);
+    const winVal = numOrNull(lat.win_rate_pct ?? (lat.win_rate ? Number(lat.win_rate) * 100 : null));
+    let eloVal = numOrNull(lat.rl_rating);
+    if (eloVal == null && rewVal != null && turnVal != null && winVal != null) {
+      eloVal = 1000 + (rewVal - 12) * 22 + Math.max(0, (12 - turnVal) * 18) + (winVal - 65) * 3;
+    }
+    const vlossVal = numOrNull(lat.value_loss);
+    const plossVal = numOrNull(lat.policy_loss);
+    const evarVal = numOrNull(lat.explained_variance);
+    const entVal = numOrNull(lat.entropy);
+    document.getElementById('kElo').textContent = eloVal != null ? Math.round(eloVal).toLocaleString() : '-';
+    document.getElementById('kVloss').textContent = vlossVal != null ? vlossVal.toFixed(2) : '-';
+    document.getElementById('kPloss').textContent = plossVal != null ? plossVal.toFixed(4) : '-';
+    document.getElementById('kEvar').textContent = evarVal != null ? evarVal.toFixed(3) : '-';
+    document.getElementById('kEnt').textContent = entVal != null ? entVal.toFixed(3) : '-';
+    document.getElementById('kTurn').textContent = turnVal != null ? turnVal.toFixed(2) + 'T' : '-';
+    document.getElementById('trainAgo').textContent = t.exists
+      ? `${stepVal ? stepVal.toLocaleString() + ' steps · ' : ''}${t.updated_ago_s}s 전 갱신`
+      : '기록 없음';
 
     // Models
     const mHtml = (d.models || []).slice(0, 8).map(m =>
