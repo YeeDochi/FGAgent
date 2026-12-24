@@ -360,9 +360,11 @@ def resolve_default_model(explicit: str | None) -> str:
     if explicit:
         return explicit
     for cand in (
+        "models/fgo_sim_ppo_v4_best.onnx",
         "models/fgo_sim_ppo_v3_best.onnx",
         "models/fgo_sim_ppo_v2_best.onnx",
         "models/fgo_sim_ppo_best.onnx",
+        "models/fgo_sim_ppo_v4_best.zip",
         "models/fgo_sim_ppo_v3_best.zip",
         "models/fgo_sim_ppo_v2_best.zip",
         "models/fgo_sim_ppo_best.zip",
