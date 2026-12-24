@@ -59,7 +59,7 @@ class TurnResult:
 
 def _buff(e: Effect, turns: float, passive: bool = False) -> Buff:
     return Buff(e.effect_type, e.value, turns, e.times, e.card, passive, e.versus, e.versus_all, e.states, e.sub_effects,
-                e.on, e.once, e.grants, e.while_field, e.while_has)
+                e.on, e.once, e.grants, e.while_field, e.while_has, e.while_hp, e.hp_scale, e.per_state)
 
 
 class BattleEngine:
@@ -407,7 +407,7 @@ class BattleEngine:
                              mighty=mighty, crit=crit, buster_chain=chain is CardType.BUSTER,
                              same_color=chain is not None)
                 actor.spend({E.ATK_UP, E.POWER_UP, CARD_BUFF[card.card_type]} | ({E.CRIT_DMG_UP} if crit else set()),
-                            card.card_type, targets)
+                            card.card_type, targets, self._attack_traits(card.card_type, crit, False))
                 self._attack_triggers(actor, E.TRIGGER_ON_ATTACK, targets, card.card_type, crit, False, result.log)
                 self._hit_triggers(targets, actor, card.card_type, crit, False, result.log)
         self._clear_corpses(result.log)
@@ -474,7 +474,8 @@ class BattleEngine:
             self._attack_triggers(actor, E.TRIGGER_BEFORE_ATTACK, hit, np_.card_type, False, True, result.log)
             for t in targets:
                 self._attack(servant_idx, t, np_.card_type, 1, result, np_=np_)
-            actor.spend({E.ATK_UP, E.POWER_UP, CARD_BUFF[np_.card_type], E.NP_DMG_UP}, np_.card_type, hit)
+            actor.spend({E.ATK_UP, E.POWER_UP, CARD_BUFF[np_.card_type], E.NP_DMG_UP}, np_.card_type, hit,
+                        self._attack_traits(np_.card_type, False, True))
             self._attack_triggers(actor, E.TRIGGER_ON_ATTACK, hit, np_.card_type, False, True, result.log)
         result.stars_gained = max(result.stars_gained + self._apply_effects(
             np_.effects, actor, self.party, self.enemies, actor, self.enemies[self.target_idx], result.log), 0)
@@ -487,8 +488,9 @@ class BattleEngine:
         same_color: bool = False, np_: NoblePhantasm | None = None,
     ) -> None:
         actor, target, is_np = self.party[servant_idx], self.enemies[target_idx], np_ is not None
-        card_mod = actor.card_mod(card, target)
-        mods = self._battle_mods(actor, target, is_np and np_.ignore_def) | {"card_mod": card_mod}
+        attack = self._attack_traits(card, crit, is_np)
+        mods = self._battle_mods(actor, target, card, attack, is_np and np_.ignore_def)
+        card_mod = mods["card_mod"]
         special = self._special_buff(actor, target)
         if is_np:
             hits = np_.hits
@@ -507,10 +509,10 @@ class BattleEngine:
         damage = 0 if self._blocked(actor, target) else int(damage)
 
         was_alive = target.alive
-        np_gain_mod = actor.total(E.NP_GAIN_UP)
+        np_gain_mod = actor.total(E.NP_GAIN_UP, card, target, attack)
         np_mod = F.ENEMY_NP_MOD.get(target.class_name, 1.0) if target.np_mod is None else target.np_mod
         star_mod = F.ENEMY_STAR_MOD.get(target.class_name, 0.0) if target.star_mod is None else target.star_mod
-        star_mod += actor.total(E.STAR_DROP_UP) - actor.total(E.STAR_DROP_DOWN)
+        star_mod += actor.total(E.STAR_DROP_UP, card, target, attack) - actor.total(E.STAR_DROP_DOWN, card, target, attack)
         np_gain, stars, overkill_hits = 0.0, 0, 0
         for hit in F.split_damage(damage, hits):
             target.hp -= hit
@@ -598,9 +600,8 @@ class BattleEngine:
         self, enemy: Enemy, enemy_idx: int, servant_idx: int, is_np: bool, card: CardType, crit: bool, result: TurnResult,
     ) -> None:
         target = self.party[servant_idx]
-        mods = self._battle_mods(enemy, target)
+        mods = self._battle_mods(enemy, target, card, self._attack_traits(card, crit, is_np))
         special = self._special_buff(enemy, target)
-        mods["card_mod"] = enemy.card_mod(card, target)
         if is_np:
             special_mult = self._special_mult(target, enemy.np_special_traits, enemy.np_special_mult,
                                               enemy.np_special_per_state, enemy.np_special_state_limit)
@@ -648,7 +649,7 @@ class BattleEngine:
         if (mult == 1 and not per_state) or not target.matches(traits):
             return 1.0
         if per_state:
-            mult += per_state * min(sum(not b.traits.isdisjoint(traits) for b in target.buffs), limit)
+            mult += per_state * min(sum(not b.all_traits.isdisjoint(traits) for b in target.buffs), limit)
         return mult
 
     @staticmethod
@@ -656,15 +657,19 @@ class BattleEngine:
         """What an NP that hits harder at low HP adds to its damage multiplier."""
         return mult * (1 - user.hp / user.effective_max_hp) if mult else 0.0
 
-    def _battle_mods(self, attacker: Combatant, target: Combatant, ignore_def: bool = False) -> dict:
+    def _battle_mods(
+        self, attacker: Combatant, target: Combatant, card: CardType, attack: Collection[str], ignore_def: bool = False,
+    ) -> dict:
         """Damage inputs shared by both sides. Ignoring defence still profits from defence downs."""
         ignore_def = ignore_def or attacker.has(E.IGNORE_DEF)
         def_up = 0 if ignore_def else target.total(E.DEF_UP, foe=attacker)
         return dict(atk_class=attacker.class_name, def_class=target.class_name,
                     atk_attr=attacker.attribute, def_attr=target.attribute,
                     atk_mod=attacker.total(E.ATK_UP, foe=target) - attacker.total(E.ATK_DOWN, foe=target),
-                    def_mod=def_up - target.total(E.DEF_DOWN, foe=attacker), power_mod=attacker.total(E.POWER_UP, foe=target),
-                    flat_damage=attacker.total(E.DAMAGE_PLUS) - target.total(E.DAMAGE_CUT), rand=F.damage_roll(self.rng))
+                    def_mod=def_up - target.total(E.DEF_DOWN, foe=attacker), card_mod=attacker.card_mod(card, target, attack),
+                    power_mod=attacker.total(E.POWER_UP, card, target, attack),
+                    flat_damage=attacker.total(E.DAMAGE_PLUS) - target.total(E.DAMAGE_CUT, card, attack=attack),
+                    rand=F.damage_roll(self.rng))
 
     @staticmethod
     def _try_guts(unit: Combatant) -> bool:
@@ -715,16 +720,16 @@ class BattleEngine:
         if foes_hit is None:
             foes_hit = [self.enemies[self.target_idx] if ours else next((s for s in others if s.alive), others[0])]
         used = []
+        outcomes = [[] for _ in triggers]
         for n, foe in enumerate(foes_hit):
-            for b in triggers:
+            for b, outcome in zip(triggers, outcomes):
                 if (n and b.once) or (b.versus and not foe.matches(b.versus, b.versus_all)) or (
                         b.value and self.rng.random() >= b.value):
                     continue
                 if not any(b is u for u in used):
                     used.append(b)
                 log.append(f"[Trigger] {holder.name}: {b.effect_type.value}")
-                effects = b.sub_effects if n == 0 else [e for e in b.sub_effects if not e.once]
-                stars = self._apply_effects(effects, holder, allies, others, holder, foe, log)
+                stars = self._apply_effects(b.sub_effects, holder, allies, others, holder, foe, log, outcome, repeat=n > 0)
                 if ours:
                     self._trigger_stars += stars
         for b in used:
@@ -955,29 +960,49 @@ class BattleEngine:
     def _apply_effects(
         self, effects: Sequence[Effect], actor: Combatant | None, allies: Sequence[Combatant],
         foes: Sequence[Combatant], ally: Combatant | None, foe: Combatant, log: list[str],
+        outcomes: list[tuple[list[Combatant], list[int]]] | None = None, repeat: bool = False,
     ) -> int:
-        """Apply skill / NP effects and return the stars they generate, minus the ones they take."""
+        """Apply skill / NP effects and return the stars they generate, minus the ones they take.
+
+        `outcomes` holds, for every effect, its targets and the ids of those it worked on. `repeat`: these effects ran
+        before in the same attack, so the ones marked `once` are passed over and keep the outcome in `outcomes`.
+        """
         stars = 0
-        for e in effects:
+        outcomes = [] if outcomes is None else outcomes
+        outcomes += [([], []) for _ in range(len(effects) - len(outcomes))]
+        for i, e in enumerate(effects):
+            if repeat and e.once:
+                continue
+            outcomes[i] = [], (worked := [])  # nobody so far, which also counts as a failure
             if e.min_stars or e.max_stars is not None:
                 held = self._held_stars() + stars
                 if held < e.min_stars or (e.max_stars is not None and held > e.max_stars):
                     log.append(f"    {e.effect_type.value} needs {'at least' if held < e.min_stars else 'at most'} "
                                f"{e.min_stars if held < e.min_stars else e.max_stars} stars")
                     continue
+            if e.after_func and e.after_who != "same" and not self._after_fits(e, outcomes):
+                log.append(f"    {e.effect_type.value} needs effect {abs(e.after_func)} to {'work' if e.after_func > 0 else 'fail'}")
+                continue
             if not self._field_fits(e):
                 log.append(f"    {e.effect_type.value} needs field {'/'.join(e.needs_field)}")
                 continue
             if e.effect_type is E.CARD_SHUFFLE:  # about the deck, not a unit
                 if allies is self.party and not self._enemy_phase:
                     self._shuffle_cards()
+                    worked.append(id(actor))
                     log.append(f"    {e.effect_type.value}")
                 continue
-            targets = [u for u in self._effect_targets(e.target, actor, allies, foes, ally, foe) if e.reaches(u)]
+            aimed = self._effect_targets(e.target, actor, allies, foes, ally, foe)
+            outcomes[i] = aimed, worked
+            targets = [u for u in aimed if e.reaches(u)]
+            if e.after_func and e.after_who == "same":
+                before = outcomes[abs(e.after_func) - 1][1]
+                targets = [u for u in targets if (id(u) in before) == (e.after_func > 0)]
             if e.effect_type in (E.STAR_GAIN, E.STAR_LOSS):
                 if (targets or not e.needs) and self.rng.random() < e.probability:
                     gain = e.effect_type is E.STAR_GAIN
                     stars += int(e.value) if gain else -int(e.value)
+                    worked += map(id, targets)
                     log.append(f"    {e.effect_type.value} {'+' if gain else '-'}{e.value}")
                 continue
             for unit in targets:
@@ -1005,6 +1030,9 @@ class BattleEngine:
                 if self.rng.random() >= round(rate, 6):
                     log.append(f"    {e.effect_type.value} missed {unit.name}")
                     continue
+                if e.effect_type is E.CHECK:
+                    worked.append(id(unit))
+                    continue
                 if e.effect_type in (E.NP_CHARGE, E.NP_LOSS):
                     if isinstance(unit, Servant):
                         self._add_np(unit, e.value if e.effect_type is E.NP_CHARGE else -e.value)
@@ -1018,6 +1046,7 @@ class BattleEngine:
                         unit.cooldowns = [max(cd - delta, 0) if cd > 0 else 0 for cd in unit.cooldowns]
                 elif e.effect_type in (E.DEBUFF_CLEAR, E.BUFF_CLEAR):
                     gone = {id(b) for b in self._removable(e, unit)}
+                    cleared = bool(gone)
                     unit.buffs = [b for b in unit.buffs if id(b) not in gone]
                     unit.hp = min(unit.hp, unit.effective_max_hp)
                     if isinstance(unit, Servant):
@@ -1038,6 +1067,8 @@ class BattleEngine:
                             unit.hp = min(unit.hp, unit.effective_max_hp)
                     elif e.effect_type is E.NP_CHANGE and isinstance(unit, Servant):
                         unit.sync_np()
+                if e.effect_type not in (E.DEBUFF_CLEAR, E.BUFF_CLEAR) or cleared:
+                    worked.append(id(unit))
                 if self.enable_logging:
                     about = e.versus or e.removes or e.grants
                     versus = f"({'/'.join(about)})" if about else ""
@@ -1051,6 +1082,15 @@ class BattleEngine:
             self._sync_field()
             self._fall_triggers(log)
         return stars
+
+    @staticmethod
+    def _after_fits(e: Effect, outcomes: Sequence[tuple[list[Combatant], list[int]]]) -> bool:
+        """Whether the earlier effect that `e` depends on worked, or failed, the way `e` needs it to."""
+        aimed, worked = outcomes[abs(e.after_func) - 1]
+        everywhere = bool(worked) and all(id(u) in worked for u in aimed)
+        if e.after_func > 0:
+            return everywhere if e.after_who == "all" else bool(worked)
+        return not (worked if e.after_who == "all" else everywhere)
 
     @staticmethod
     def _removable(e: Effect, unit: Combatant) -> list[Buff]:

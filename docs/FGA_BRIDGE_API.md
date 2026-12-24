@@ -62,7 +62,10 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
       "cooldowns": [0, 2, 0],
       "append2": 10,
       "append5": 1,
-      "ce": "black_grail"
+      "ce": "black_grail",
+      "buffs": [
+        { "type": "ATK_UP", "value": 0.3, "turns": 1.5, "times": null, "card": null, "versus": [] }
+      ]
     },
     {
       "slot": 1,
@@ -132,6 +135,7 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
 | `party[].append2`, `party[].append5` | `int` | 선택 (기본 `0`) | 어펜드 스킬 레벨 `0`(미해금) ~ `10`. `append2` = 마력장전(`np`를 생략했을 때의 시작 NP), `append5` = 스킬 재장전(이미 쿨타임이 도는 스킬은 재장전 횟수를 쓴 것으로 간주). 범위를 벗어나면 `warnings`에 표시하고 `0 ~ 10`으로 맞춤. `reserve[]`에도 사용 가능 |
 | `party[].ce` | `string` \| `null` | 선택 (기본 없음) | 장착한 개념예장 키([§1.1](#11-개념예장-키-ce)). ATK/HP, 시작 NP, 지속 효과(흑성배의 보구 위력·HP 감소, 2030의 스타 등)를 반영. 모르는 키는 `warnings`에 표시하고 예장 없이 계산. `reserve[]`에도 사용 가능 |
 | `party[].np` | `float` | 선택 (기본: 시작 NP) | `0.0 ~ 300.0` (100 이상이면 보구 활성화). **값을 보내면 항상 그 값이 우선**합니다. 못 읽었으면 `0`을 보내지 말고 생략하세요. 생략하면 `append2`와 `ce`의 시작 NP(둘 다 없으면 `0`)로 계산 |
+| `party[].buffs`, `reserve[].buffs`, `enemies[].buffs` | `object[]` | 선택 (기본 `[]`) | 스킬·보구로 지금 걸려 있는 버프/디버프 목록([§1.3](#13-활성-버프-buffs)). 못 쓰는 항목은 `warnings`에 표시하고 그 항목만 무시 |
 | `lookahead` | `bool` | 선택 (기본: 서버의 `--lookahead` 설정) | `true`: 시뮬레이터로 여러 수를 미리 두어 보고 이번 턴을 결정([§1.2](#12-lookahead-수읽기-모드)). `false`: 서버 기본값이 켜져 있어도 끔. `true`/`false` 이외의 값은 `422` |
 | `remaining_waves` | `object[][]` | 선택 (기본 없음) | **현재 웨이브 다음**에 나올 웨이브들의 적 목록(순서대로). 마지막 웨이브면 `[]`. 형식은 [§1.2](#12-lookahead-수읽기-모드) |
 | `enemies[].class_name` | `string` | 필수 | `"saber"`, `"archer"`, `"lancer"`, `"rider"`, `"caster"`, `"assassin"`, `"berserker"`, `"ruler"`, `"avenger"`, `"shielder"`, `"alterEgo"`, `"moonCancer"`, `"foreigner"`, `"pretender"` |
@@ -235,9 +239,34 @@ Lookahead로 결정한 응답에는 `"lookahead_used": true`가 추가됩니다.
 
 - 적 필드는 `enemies[]`와 같습니다: `name`, `class_name`, `max_hp`, `atk`, `charge_max`, `break_bars`, `np_aoe`. 아직 등장하지 않았으므로 HP는 `max_hp`로 가득 찬 상태로 시작합니다(`max_hp`가 없으면 `hp`를 대신 사용, 둘 다 없으면 100,000으로 가정하고 `warnings`에 표시).
 - 전체 웨이브 수는 `total_waves`와 `wave + remaining_waves 길이` 중 큰 값입니다. 모자란 웨이브는 위의 약한 적으로 채웁니다.
-- **한계:** 요청에는 이미 걸려 있는 버프/디버프를 담는 필드가 없습니다. 2턴째부터는 앞 턴에 건 버프를 모르는 채로 계산하므로 화력을 과소평가해 스킬을 더 쓸 수 있고, 여유가 적은 편성에서는 3턴 클리어를 놓칠 수 있습니다.
+- **`buffs`도 함께 보내세요.** 요청은 매번 독립적으로 계산되므로, 앞 턴이나 같은 턴의 앞선 요청에서 건 버프는 [`buffs`](#13-활성-버프-buffs)로 알려야 합니다. 생략하면 화력을 과소평가해 스킬을 더 쓰거나 3턴 클리어를 놓칠 수 있습니다.
 - 빈 웨이브(`[[]]`)나 목록이 아닌 값은 `422`입니다.
 - `harness`는 설정의 `waves`에서 이 값을 자동으로 채웁니다. `append2`, `append5`, `ces`, `bridge.lookahead`도 `harness_config.json`에서 설정합니다.
+
+### 1.3 활성 버프 (`buffs`)
+`party[]`, `reserve[]`, `enemies[]`의 각 유닛에 **지금 걸려 있는** 버프/디버프입니다. `lookahead`를 쓰지 않아도 반영됩니다.
+
+```json
+"buffs": [
+  { "type": "ATK_UP", "value": 0.3, "turns": 2.5, "times": null, "card": null, "versus": [] },
+  { "type": "CRIT_DMG_UP", "value": 0.5, "turns": 2.5, "card": "B" },
+  { "type": "INVULN", "turns": 3, "times": 1 }
+]
+```
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `type` | `string` | 필수. `simulator.EffectType` 이름: `ATK_UP`, `DEF_UP`, `BUSTER_UP`, `ARTS_UP`, `QUICK_UP`, `NP_DMG_UP`, `CRIT_DMG_UP`, `POWER_UP`(특공), `NP_GAIN_UP`, `INVULN`, `EVADE`, `GUTS`, `ATK_DOWN`, `DEF_DOWN`, `STUN` 등 |
+| `value` | `float` | 기본 `0`. 비율은 소수(`0.3` = 30%). `NP_REGEN`은 NP%, `DAMAGE_PLUS`·`GUTS`·`HP_REGEN` 등은 수치 그대로 |
+| `turns` | `float` | 남은 턴. 아군 턴이 끝날 때와 적 턴이 끝날 때 `0.5`씩 줄어듭니다. 공격 버프는 시전한 쪽의 턴이 끝날 때 사라지므로 3턴짜리를 막 쓴 직후는 `2.5`이고, 화면에 보이는 정수를 그대로 보내도 아군 공격 횟수는 같습니다. `0.5` 단위로 올림. 생략·`null`·음수 = 턴 제한 없음 |
+| `times` | `int` \| `null` | 남은 횟수(회피 1회 등). `null` = 횟수 제한 없음 |
+| `card` | `"B"` \| `"A"` \| `"Q"` \| `"EX"` \| `null` | 특정 카드에만 적용되는 버프 |
+| `versus` | `string[]` | 이 특성 중 하나를 가진 상대에게만 적용(Atlas 특성명). 예: `["dragon"]`, `["classSaber"]` |
+
+- **넣지 않는 것:** 클래스/패시브 스킬과 개념예장(`ce`) 효과는 서버가 직접 계산하므로 중복해서 보내지 마세요. `"passive": true`인 항목은 조용히 무시합니다.
+- **드문 조건(선택):** `versus_all`, `states`, `grants`(`TRAIT_*`, `FIELD_*`), `on`, `while_field`, `while_has`, `while_hp`, `hp_scale`, `per_state`는 `simulator.models.Buff`의 같은 이름 필드입니다.
+- **무시되는 것(`warnings` 표시):** 모르는 `type`, 즉시 효과(`NP_CHARGE` 등), 다른 효과를 발동시키는 `TRIGGER_*`, 이미 끝난 버프, 형식이 잘못된 값. 나머지 버프는 그대로 적용합니다.
+- **`harness`는 자동으로 채웁니다.** 사용한 서번트/마스터 스킬의 효과를 시뮬레이터 데이터에서 찾아 기록하고, 매 턴 1턴씩 줄이며, 후열 서번트의 버프는 멈춰 둡니다. 성공 확률이 50%를 넘는 효과는 걸린 것으로 봅니다. 추적하지 않는 것: 보구 효과, 적이 건 버프/디버프, `TRIGGER_*`. 적의 공격으로 소모된 회피·무적·거츠 횟수도 화면에서 알 수 없어 턴이 끝날 때까지 남은 것으로 봅니다.
 
 ---
 

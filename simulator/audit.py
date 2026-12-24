@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import servant_pool as sp
 from .formulas import CLASS_ATK_MOD
+from .models import EffectType as E
 
 CATEGORIES = (
     "Resistance or immunity to one kind of debuff",
@@ -45,8 +46,6 @@ _BY_FUNCTION = {k: c for c, kinds in {
     11: "gainNpBuffIndividualSum gainNpIndividualSum gainNpTargetSum gainNpFromTargets gainHpFromTargets gainMultiplyNp",
     15: "transformServant moveState moveToLastSubmember",
 }.items() for k in kinds.split()}
-_FILLER = {"funcType": "none", "funcTargetType": "self", "funcTargetTeam": "player", "functvals": [], "funcquestTvals": [],
-           "traitVals": [], "buffs": [], "svals": [{}]}
 
 
 def categorize(f: dict) -> int:
@@ -59,7 +58,7 @@ def categorize(f: dict) -> int:
         return 1
     if not vals.keys().isdisjoint({"ActSet", "ActSelectIndex"}):
         return 3
-    if vals.get("Rate", 0) < 0 or "TriggeredFuncPosition" in vals:
+    if vals.get("Rate", 0) < 0 or not vals.keys().isdisjoint(sp._AFTER_VALS):
         return 4
     if not script.keys().isdisjoint({"HP_LOWER", "HP_HIGHER"}) or any("HpRate" in k or k.startswith("RatioHP") for k in vals):
         return 5
@@ -98,14 +97,18 @@ def _sources(data: dict) -> Iterator[tuple[str, list[dict], dict]]:
 def skipped_functions(data: dict) -> Iterator[tuple[str, dict]]:
     """(where, Atlas function) of everything of the servant that is not modelled."""
     for where, functions, targets in _sources(data):
-        damage = next((f for f in functions if where == "NP" and f["funcType"].startswith("damageNp")), None)
+        at = next((i for i, f in enumerate(functions) if where == "NP" and f["funcType"].startswith("damageNp")), None)
+        before = 0
         for i, f in enumerate(functions):
             missing = []
-            if f is damage:
+            if i == at:
                 sp.parse_special(f, missing)
-            else:  # keeps the function's position and the texts that conditions refer to
-                around = [g if g["funcType"] == "displayBuffstring" else _FILLER for g in functions[:i]]
-                sp.parse_effects([*around, f], targets, missing, star_conditions=where[0] == "S")
+                before = 0
+            else:  # conditions refer to the functions before, so parse those too and see what this one adds
+                start = 0 if at is None or i < at else at + 1
+                sp.parse_effects([sp.BLANK] * start + functions[start:i + 1], targets, missing,
+                                 star_conditions=where[0] == "S", live_conditions=True)
+                missing, before = missing[before:], len(missing)
             unlinked = f["buffs"] and f["buffs"][0]["type"] in sp._NP_CHANGES and str(data["collectionNo"]) not in sp._NP_VARIANTS
             if any(" > " not in label for label in missing) or unlinked and f["funcTargetTeam"] != "enemy":
                 yield where, f
@@ -136,7 +139,8 @@ def main(path: str, categories: Sequence[int] = ()) -> None:
         skipped = []
         s = sp.parse_servant(data, skipped)
         np = s.noble_phantasm
-        parsed += sum(len(k.effects) for k in s.skills) + len(np.pre_effects) + len(np.effects) + len(s.passives)
+        parsed += sum(e.effect_type is not E.CHECK for effects in (
+            *(k.effects for k in s.skills), np.pre_effects, np.effects, s.passives) for e in effects)
         inner += sum(" > " in label for label in skipped)
         total += sum(" > " not in label for label in skipped)
         for where, f in skipped_functions(data):

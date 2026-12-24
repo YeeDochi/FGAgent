@@ -6,6 +6,7 @@ import os
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -16,7 +17,9 @@ from bridge_server import decide, make_handler
 from harness import device
 from harness.__main__ import main
 from harness.choices import resolve_choices
-from harness.client import BridgeClient, BridgeError, CardChain, CardPick, OrderChange, ServantSkill, parse_action
+from harness.client import (
+    BridgeClient, BridgeError, CardChain, CardPick, MasterSkill, OrderChange, ServantSkill, SetTarget, parse_action,
+)
 from harness.config import SUPPORT_TABS, BridgeConfig, ChoiceSkill, ConfigError, load_config, parse_config
 from harness.device import AdbDevice, DeviceError, ImageDevice, find_adb, pick_serial
 from harness.executor import Executor, ScreenLost
@@ -26,10 +29,12 @@ from harness.locations import Locations
 from harness.loop import BattleLoop
 from harness.navigator import Navigator
 from harness.recorder import FrameRecorder
-from harness.state import Hand, HandCard
+from harness.state import BattleState, Hand, HandCard
 from harness.vision import (
     ASSETS, DigitReader, Frame, dialog_kind, is_apple, load_template, party_dot, read_enemy_gauge, screen_name,
 )
+from servant_lookup import find_servant
+from simulator import MYSTIC_CODES, BattleEngine, CardChoice, Enemy
 
 PARTY = ["artoria", "zhuge_liang", "cu_chulainn", "altria_caster", "heracles", "mash"]
 ENEMY = {"name": "Moriarty", "class_name": "archer", "max_hp": 218960, "break_bars": [177905]}
@@ -801,6 +806,271 @@ def test_request_describes_builds_and_upcoming_waves():
     assert s.request()["remaining_waves"] == []
     s.wave = 3  # more waves than configured
     assert s.request()["remaining_waves"] == []
+
+
+# -- active buffs ------------------------------------------------------------------------------
+class Screen:
+    """Stands in for a frame when only the wave number matters."""
+
+    def __init__(self, wave=0):
+        self.wave = wave
+
+    def crop(self, region):
+        return self.wave
+
+    def score(self, stage, region):
+        return (float(stage == self.wave),)
+
+
+def next_turn(state, wave=0):
+    state.begin_turn(Screen(wave), SimpleNamespace(stage_count=None))
+
+
+def make_state(party=PARTY, waves=((ENEMY,),), **over):
+    state = BattleState(make_config(party=list(party), waves=[list(w) for w in waves], np_levels=[1] * 6, **over))
+    next_turn(state)
+    return state
+
+
+def sent(unit):
+    """Request entry -> {(type, card): (value, turns, times)}"""
+    return {(b["type"], b["card"]): (b["value"], b["turns"], b["times"]) for b in unit["buffs"]}
+
+
+def test_buffs_are_tracked_ticked_and_frozen_in_reserve():
+    s = make_state(["arcueid", "koyan", "waver", "mash"], waves=[[ENEMY, ENEMY], [ENEMY]])
+    assert all(u["buffs"] == [] for key in ("party", "reserve", "enemies") for u in s.request()[key])
+    s.buffs_cast(ServantSkill(1, 2, 0))  # NFF Special on Arcueid
+    s.buffs_cast(ServantSkill(0, 0, None))  # Mystic Eyes: defence down on all enemies
+    s.buffs_cast(ServantSkill(2, 2, None))  # Tactician's Command: everybody in front
+    s.buffs_cast(MasterSkill(0, None))
+    s.target = 1
+    s.buffs_cast(MasterSkill(1, None))  # Gandr on the target
+    req = s.request()
+    assert req["party"][0]["buffs"][0] == {
+        "type": "BUSTER_UP", "value": 0.5, "turns": 2.5, "times": None, "card": None, "versus": []}
+    assert sent(req["party"][0]).keys() == {
+        ("BUSTER_UP", None), ("CRIT_DMG_UP", "B"), ("STAR_WEIGHT_UP", "B"), ("ATK_UP", None), ("DAMAGE_PLUS", None)}
+    assert [(b["type"], b["value"], b["turns"]) for b in req["party"][1]["buffs"]] == [
+        ("ATK_UP", 0.3, 2.5), ("DAMAGE_PLUS", 500, 2.5), ("ATK_UP", 0.3, 0.5)]
+    assert req["reserve"][0]["buffs"] == []
+    assert sent(req["enemies"][0]) == {("SKILL_SEAL", None): (0, 1, None), ("DEF_DOWN", None): (0.2, 2.5, None)}
+    assert sent(req["enemies"][1]).keys() == {("SKILL_SEAL", None), ("DEF_DOWN", None), ("STUN", None)}
+
+    # One turn later the 1-turn buffs are over; the seal of a dead enemy is nobody's business
+    next_turn(s)
+    s.enemy_alive[1] = False
+    req = s.request()
+    assert {b["turns"] for b in req["party"][0]["buffs"]} == {1.5} and len(req["party"][1]["buffs"]) == 2
+    assert sent(req["enemies"][0]) == {("DEF_DOWN", None): (0.2, 1.5, None)} and req["enemies"][1]["buffs"] == []
+
+    # In the back line nothing runs out, and master skills do not reach it
+    s.order_changed(0, 0)
+    s.buffs_cast(MasterSkill(0, None))
+    for _ in range(3):
+        next_turn(s)
+    req = s.request()
+    assert [u["buffs"] for u in req["party"]] == [[]] * 3
+    assert req["reserve"][0]["name"] == "arcueid" and len(req["reserve"][0]["buffs"]) == 6
+    assert {b["turns"] for b in req["reserve"][0]["buffs"]} == {1.5}
+    s.order_changed(0, 0)
+    next_turn(s)
+    assert {b["turns"] for b in s.request()["party"][0]["buffs"]} == {0.5}
+
+    # The next wave starts clean, the servants keep theirs
+    s.buffs_cast(ServantSkill(0, 0, None))
+    assert s.request()["enemies"][0]["buffs"]
+    next_turn(s, wave=1)
+    req = s.request()
+    assert [e["buffs"] for e in req["enemies"]] == [[]] and ("ATK_UP", None) in sent(req["party"][0])
+    out = decide(req, PolicyRunner(resolve_default_model(None)))
+    assert not [w for w in out["warnings"] if "buffs" in w]
+    s.wave = 0  # `harness plan` sets the wave itself
+    assert len(s.request()["enemies"]) == 2
+
+
+def test_buffs_with_uses_skills_with_choices_and_unknown_servants():
+    # Waver's overcharge buff is for one NP
+    s = make_state(["arcueid", "waver", "Emiya", "mash"])
+    s.buffs_cast(ServantSkill(1, 0, 0))
+    hand = Hand([HandCard(i, "B", 0) for i in range(5)], [True] * 3)
+    s.cards_played(CardChain((CardPick("card", 0), CardPick("card", 1), CardPick("card", 2))), hand)
+    assert sent(s.request()["party"][0])["OVERCHARGE_UP", None] == (2, 2.5, 1)
+    s.cards_played(CardChain((CardPick("np", 0), CardPick("card", 1), CardPick("card", 2))), hand)
+    assert sent(s.request()["party"][0]).keys() == {("CRIT_DMG_UP", None), ("NP_DMG_UP", None)}
+    unread = Hand([HandCard(0, None, 1, stunned=True), *(HandCard(i, None, None) for i in range(1, 5))], [False] * 3)
+    s.cards_played(CardChain((CardPick("card", 0), CardPick("card", 1), CardPick("card", 2))), unread)
+
+    # Effects that will probably work count
+    s = make_state(["Merlin", "Oberon", "Space Ishtar"])
+    s.buffs_cast(ServantSkill(0, 0, None))  # Oberon lowers the chance of Merlin's buffs to 80%
+    s.buffs_cast(ServantSkill(2, 2, None))  # 80% as well
+    assert sent(s.request()["party"][2]).keys() >= {("ATK_UP", None), ("QUICK_UP", None), ("ARTS_UP", None)}
+
+    # Emiya's NP becomes what the harness picks in the dialog: Arts, Buster, or no dialog at all
+    for choice, value in ((0, 1), (1, 0), ({"kind": "none"}, 0)):
+        skill = ChoiceSkill(**choice) if isinstance(choice, dict) else choice
+        s = make_state(["Emiya", "waver", "mash"], choice_skills={"Emiya": {"s3": skill}})
+        s.buffs_cast(ServantSkill(0, 2, None))
+        assert sent(s.request()["party"][0])["NP_CHANGE", None][0] == value
+
+    # A servant the simulator does not know has unknown skills, but still gets the buffs of others
+    s = make_state(["nobody", "waver", "mash"], mystic_code="unknown")
+    for action in (ServantSkill(0, 0, None), MasterSkill(0, None), ServantSkill(1, 0, None)):  # the last lacks its target
+        s.buffs_cast(action)
+    assert all(u["buffs"] == [] for u in s.request()["party"])
+    s.buffs_cast(ServantSkill(1, 2, None))
+    assert sent(s.request()["party"][0]).keys() == {("ATK_UP", None), ("DAMAGE_PLUS", None)}
+
+
+def test_loop_tracks_what_it_casts_but_not_what_was_cancelled():
+    client = StubClient([ServantSkill(1, 2, None), MasterSkill(0, None), OrderChange(0, 2)], [CHAIN], [CHAIN], [CHAIN], [CHAIN])
+    assert make_loop(FakeGame(turns=2), client).run() == "won"
+    first, replanned, cards, later = client.requests[:4]
+    assert first["party"][0]["buffs"] == []
+    for req in (replanned, cards):  # the same turn already knows about them
+        assert [b["type"] for b in req["party"][1]["buffs"]] == ["ATK_UP", "DAMAGE_PLUS", "ATK_UP"]
+        assert req["party"][0]["name"] == "mash" and req["party"][0]["buffs"] == []
+        assert req["reserve"][2]["name"] == "artoria" and len(req["reserve"][2]["buffs"]) == 3
+    assert [b["turns"] for b in later["party"][1]["buffs"]] == [1.5, 1.5]
+    assert [b["turns"] for b in later["reserve"][2]["buffs"]] == [2.5, 2.5, 0.5]
+
+    _, loop = play_choice("heracles", 1, ["np2"])
+    assert (0, 1) in loop.state.refused and loop.state.request()["party"][0]["buffs"] == []
+
+
+def test_fallen_servants_lose_their_buffs():
+    game = FakeGame()
+    loop = make_loop(game, StubClient())
+    s, frame = loop.state, loop.ex.frame()
+    s.begin_turn(frame, loop.ex.loc)
+    loop._sync()
+    s.buffs_cast(ServantSkill(1, 2, None))
+    game.field[0] = game.reserve.pop(0)  # altria_caster takes the place of artoria
+    loop._sync()
+    party = s.request()["party"]
+    assert party[0]["name"] == "altria_caster" and party[0]["buffs"] == [] and party[1]["buffs"]
+    assert s.buffs.members[0].buffs == []
+    s.check_slot(1, Frame(np.zeros((1080, 1920, 3), np.uint8), "Kr"), loop.ex.loc)
+    dead = s.request()["party"][1]
+    assert dead["alive"] is False and dead["buffs"] == []
+
+
+def foreseeable(kind, times):
+    """Enemy attacks and critical hits use up buffs in ways the screen does not show."""
+    return times is None or kind not in ("EVADE", "INVULN", "SPECIAL_INVULN", "GUTS", "CRIT_DMG_UP")
+
+
+@pytest.mark.parametrize("party", [
+    ["arcueid", "koyan", "koyan", "waver", "castoria", "mash"], ["merlin", "skadi", "waver", "reines", "Morgan", "castoria"],
+    ["Emiya", "Space Ishtar", "Gilgamesh", "Lady Avalon", "summer skadi", "heracles"],
+])
+def test_tracked_buffs_are_those_of_a_simulated_battle(party):
+    """Random skills, order changes and cards (no NPs): the tracker has to end up with the buffs of the real engine."""
+    for seed in range(4):
+        rng = np.random.default_rng(seed)
+        enemies = [{"name": "e", "class_name": "saber", "max_hp": 10**8, "charge_max": 0} for _ in range(3)]
+        s = make_state(party, waves=[enemies])
+        eng = BattleEngine()
+        eng.reset([find_servant(n) for n in party], [[Enemy(**e, atk=1) for e in enemies]], seed, MYSTIC_CODES["combat_uniform"])
+
+        def compare():
+            req = s.request()
+            for key, units in (("party", eng.party), ("reserve", eng.reserve), ("enemies", eng.enemies)):
+                for entry, unit in zip(req[key], units, strict=True):
+                    real = [(b.effect_type.value, b.value, b.turns, b.times, b.card and b.card.value, list(b.versus))
+                            for b in unit.buffs if not b.passive and not b.sub_effects and foreseeable(b.effect_type.value, b.times)]
+                    assert [tuple(b.values())[:6] for b in entry["buffs"] if foreseeable(b["type"], b["times"])] == real, unit.name
+
+        casts = 0
+        for _ in range(8):
+            for _ in range(4):
+                valid = eng.get_valid_actions()
+                s.stars = eng._held_stars()
+                sure = [(i, k, a) for i, k, a in valid["skills"] if all(
+                    e.probability >= 1 and not e.sub_effects and not getattr(e, "needs_hp", ()) for e in eng.party[i].skills[k].effects)]
+                if valid["order_changes"] and rng.random() < 0.3:
+                    front, back = valid["order_changes"][rng.integers(len(valid["order_changes"]))]
+                    eng.order_change(front, back)
+                    s.order_changed(front, back)
+                elif sure:
+                    i, k, a = sure[rng.integers(len(sure))]
+                    choice = s.choices.get((s.field[i], k))
+                    nps = eng.get_np_choices(i, k)
+                    pick = next((n for n, np_ in enumerate(nps) if np_.card_type.value == "A"), None) if choice else None
+                    eng.use_skill(i, k, a, pick)
+                    s.buffs_cast(ServantSkill(i, k, a))
+                    casts += 1
+                compare()
+            cards = rng.permutation(5)[:3]
+            hand = Hand([HandCard(n, c.card_type.value, c.servant_idx) for n, c in enumerate(eng.hand)], [False] * 3)
+            s.cards_played(CardChain(tuple(CardPick("card", int(c)) for c in cards)), hand)
+            eng.execute_cards([CardChoice("card", int(c)) for c in cards])
+            next_turn(s)
+            compare()
+        assert casts > 10
+
+
+def loop_battle(runner, seed, send_buffs=True):
+    """Arcueid + double Koyanskaya against 15k / 40k / 60k waves the way the harness plays: `BattleState.request` before
+    the skills and again before the cards. Returns the turns it took, or None if 3 were not enough."""
+    names = ["arcueid", "koyan", "koyan", "waver"]
+    ces = ["kaleidoscope", "", "", "fragment_of_2030_mlb"]
+    waves = [[{"name": f"e{i}", "class_name": "saber", "max_hp": hp} for i in range(3)] for hp in (15_000, 40_000, 60_000)]
+    s = BattleState(make_config(party=names, waves=waves, ces=ces, append5=[1, 0, 0, 0], bridge={"lookahead": True}))
+    units = [{"name": n, "ce": ce, "append5": int(n == "arcueid")} for n, ce in zip(names, ces)]
+    env = build_env_from_state_dict({"party": units[:3], "reserve": units[3:], "enemies": waves[0], "remaining_waves": waves[1:],
+                                     "seed": seed})
+    eng = env.eng
+
+    def ask(cards_only):
+        for m, unit in zip(s.field + s.queue, eng.party + eng.reserve):  # what the screen shows
+            s.hp[m], s.np[m], s.cooldowns[m] = unit.hp, unit.np, list(unit.cooldowns)
+        for i, e in enumerate(eng.enemies):
+            s.enemy_hp[i], s.enemy_alive[i] = e.hp, e.alive
+        s.stars, s.target = eng._held_stars(), eng.target_idx
+        hand = Hand([HandCard(i, c.card_type.value, c.servant_idx, crit_pct=c.stars * 10) for i, c in enumerate(eng.hand)],
+                    [False] * 3)
+        req = s.request(hand, cards_only)
+        if not send_buffs:
+            for unit in (*req["party"], *req["reserve"], *req["enemies"]):
+                del unit["buffs"]
+        response = decide(json.loads(json.dumps(req)), runner)
+        assert response["lookahead_used"] and response["warnings"] == []
+        return hand, response["actions"]
+
+    while eng.state == "ongoing" and eng.turn <= 3:
+        next_turn(s, eng.wave_idx)
+        replan = True
+        while replan:
+            replan = False
+            for raw in ask(cards_only=False)[1]:
+                action = parse_action(raw)
+                if isinstance(action, CardChain):
+                    break
+                if isinstance(action, SetTarget):
+                    eng.set_target(action.enemy)
+                    continue
+                env.step(raw["raw_action"])
+                if isinstance(action, OrderChange):
+                    s.master_skill_used(2)
+                    s.order_changed(action.front, action.back)
+                    replan = True
+                    break
+                if isinstance(action, MasterSkill):
+                    s.master_skill_used(action.skill)
+                s.buffs_cast(action)
+        hand, (chain,) = ask(cards_only=True)
+        for card in chain["cards"]:
+            env.step(card["raw_action"])
+        s.cards_played(parse_action(chain), hand)
+    return eng.turn - 1 if eng.state == "win" else None
+
+
+def test_tracked_buffs_make_the_three_turn_clear():
+    runner = PolicyRunner(resolve_default_model(None))
+    assert [loop_battle(runner, seed) for seed in range(6)] == [3] * 6
+    assert [loop_battle(runner, seed, send_buffs=False) for seed in range(2)] == [None] * 2  # why requests carry them
 
 
 # -- choice skills -----------------------------------------------------------------------------

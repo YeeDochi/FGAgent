@@ -12,9 +12,10 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from simulator import (
     CardChoice,
     CardType,
     CommandCard,
+    EffectType as E,
     Enemy,
     MYSTIC_CODES,
     SERVANT_POOL,
@@ -34,6 +36,7 @@ from simulator import (
     equip_ce,
     load_preset,
 )
+from simulator.models import FIELD_EFFECTS, INSTANT, Buff, Combatant
 from simulator.quests import load_quest
 
 CARD_MAP = {"B": CardType.BUSTER, "A": CardType.ARTS, "Q": CardType.QUICK}
@@ -267,8 +270,88 @@ def _age_ce_buffs(s: Servant, turns: int) -> None:
             b.turns -= turns
 
 
+# Conditions of rare buffs, next to the main fields of a "buffs" entry: trait names, numbers (how many) and flags
+_BUFF_FIELDS = {f.name for f in fields(Buff)}
+_BUFF_NAMES = ("versus", "states", "grants", "on", "while_field", "while_has", "per_state")
+_BUFF_NUMBERS = {"while_hp": 2, "hp_scale": 4}
+_BUFF_FLAGS = ("versus_all",)
+
+
+def buff_to_dict(b: Buff) -> dict[str, Any]:
+    """A "buffs" entry that parse_buff turns into the same buff again. Trigger buffs cannot be described."""
+    out: dict[str, Any] = {"type": b.effect_type.value, "value": b.value, "turns": b.turns, "times": b.times,
+                           "card": b.card and b.card.value, "versus": list(b.versus)}
+    for key in (*_BUFF_NAMES[1:], *_BUFF_NUMBERS, *_BUFF_FLAGS):
+        if value := getattr(b, key, None):
+            out[key] = value if key in _BUFF_FLAGS else list(value)
+    return out
+
+
+def parse_buff(raw: Any, unit: Combatant | None = None) -> Buff:
+    """Buff of a "buffs" entry; ValueError if it is unusable. `unit` is who carries it, needed to check NP_CHANGE."""
+    if not isinstance(raw, dict):
+        raise ValueError("not an object")
+    try:
+        kind = E(raw.get("type"))
+    except ValueError:
+        raise ValueError(f"unknown type {raw.get('type')!r}") from None
+    if kind in INSTANT:
+        raise ValueError(f"{kind.value} is an instant effect, not a buff")
+    if kind.value.startswith("TRIGGER_"):
+        raise ValueError(f"{kind.value} is not supported")
+
+    def number(key: str, default: float) -> float:
+        value = raw.get(key)
+        try:
+            value = float(default if value is None else value)
+        except (TypeError, ValueError, OverflowError):
+            value = math.nan
+        if not abs(value) <= 1e6:  # NaN as well
+            raise ValueError(f"{kind.value} has a bad {key} {raw[key]!r}")
+        return value
+
+    # The simulator counts in half turns and would never see any other number run out
+    turns = number("turns", -1)
+    turns = -1 if turns < 0 else math.ceil(turns * 2) / 2
+    times = None if raw.get("times") is None else int(number("times", 0))
+    if turns == 0 or times is not None and times <= 0:
+        raise ValueError(f"{kind.value} is already used up")
+    card = raw.get("card")
+    if card is not None and card not in [c.value for c in CardType]:
+        raise ValueError(f"{kind.value} has an unknown card {card!r}")
+    if kind is E.CARD_CHANGE and card not in CARD_MAP:
+        raise ValueError(f"{kind.value} needs a card (B, A or Q)")
+    value = number("value", 0)
+    if kind is E.NP_CHANGE and isinstance(unit, Servant) and value not in range(len(unit.np_variants) + 1):
+        raise ValueError(f"{unit.name} has no NP {raw['value']!r} to change to")
+
+    extra: dict[str, Any] = {key: bool(raw.get(key)) for key in _BUFF_FLAGS}
+    for key in (*_BUFF_NAMES, *_BUFF_NUMBERS):
+        found = raw.get(key) or ()
+        fits = isinstance(found, (list, tuple)) and (
+            all(isinstance(n, str) and n for n in found) if key in _BUFF_NAMES
+            else not found or len(found) == _BUFF_NUMBERS[key] and all(type(n) in (int, float) and abs(n) <= 1e6 for n in found))
+        if not fits or key == "hp_scale" and found and not found[2] < found[3]:
+            raise ValueError(f"{kind.value} has a bad {key} {found!r}")
+        if key in _BUFF_FIELDS:
+            extra[key] = tuple(found)
+        elif found:  # without its condition the buff would count all the time
+            raise ValueError(f"{kind.value} has a {key}, which the simulator does not know")
+    if kind in FIELD_EFFECTS or kind in (E.TRAIT_ADD, E.TRAIT_REMOVE):  # engine snapshots list the traits in "versus"
+        extra["grants"], extra["versus"] = extra["grants"] or extra["versus"], ()
+    return Buff(kind, value, turns, times, CardType(card) if card else None, **extra)
+
+
+def _add_buffs(unit: Combatant, entry: dict[str, Any]) -> None:
+    """Passive skills and craft essences are known already, so "buffs" only adds to them."""
+    unit.buffs += [parse_buff(b, unit) for b in entry.get("buffs") or ()
+                   if not (isinstance(b, dict) and b.get("passive"))]
+
+
 def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     """Construct an FGOSimEnv positioned at the exact battle state described in `data`.
+
+    "buffs" of a party, reserve or enemies entry lists what skills and NPs have put on that unit so far, see parse_buff.
 
     "remaining_waves" lists the enemies of the waves after the current one, in the format of "enemies". Waves that
     "total_waves" counts but nobody described get a weak placeholder enemy, so a lookahead underestimates them.
@@ -306,6 +389,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
         _age_ce_buffs(s, eng.turn - 1)
     for i, p in enumerate(party_specs):
         s = eng.party[i]
+        _add_buffs(s, p)
         if "hp" in p:
             s.hp = int(p["hp"])
         if "np" in p:
@@ -316,6 +400,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     for i, r in enumerate(reserve_specs):
         if i < len(eng.reserve):
             s = eng.reserve[i]
+            _add_buffs(s, r)
             if "hp" in r:
                 s.hp = int(r["hp"])
             if "np" in r:
@@ -325,8 +410,17 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
 
     for i, e in enumerate(data["enemies"]):
         en = eng.enemies[i]
+        _add_buffs(en, e)
         en.hp = int(e.get("hp", en.max_hp))
         en.charge = int(e.get("charge", 0))
+
+    # What the engine does whenever buffs come or go
+    for s in (*eng.party, *eng.reserve):
+        s.sync_np()
+    eng._field_changes = any(b.effect_type in FIELD_EFFECTS for u in (*eng.party, *eng.reserve, *eng.enemies)
+                             for b in u.buffs) or eng._field_changes
+    eng._sync_field()
+    eng._retype_hand()  # a hand in `data` already shows the changed cards
 
     if "master_cooldowns" in data and eng.mystic_code:
         eng.master_cooldowns = [int(cd) for cd in data["master_cooldowns"][: len(eng.mystic_code.skills)]]

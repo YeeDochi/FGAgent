@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
+from advisor import PolicyRunner, _party_member, build_env_from_state_dict, parse_buff, resolve_default_model
 from env.fgo_sim_env import FGOSimEnv
 from lookahead import MAX_HORIZON, plan_turn_with_lookahead
 from servant_lookup import SERVANT_INDEX
@@ -32,6 +32,28 @@ SCHEMA_VERSION = "1.0"
 DEFAULT_ENEMY_HP = 100_000
 DEFAULT_LOOKAHEAD_CANDIDATES = 12
 DEFAULT_LOOKAHEAD_HORIZON = 2
+
+
+def _normalize_buffs(section: str, idx: int, unit: dict[str, Any], warnings: list[str]) -> None:
+    """Drop the buffs that the simulator cannot use, each with a warning."""
+    where, raw = f"{section}[{idx}].buffs", unit.get("buffs")
+    if raw is None:
+        return
+    if not isinstance(raw, list):
+        warnings.append(f"{where} is not a list; ignored")
+        raw = []
+    changes_np = section != "enemies" and any(isinstance(b, dict) and b.get("type") == "NP_CHANGE" for b in raw)
+    servant = _party_member(unit) if changes_np else None
+    unit["buffs"] = []
+    for k, b in enumerate(raw):
+        if isinstance(b, dict) and b.get("passive"):  # known from the servant's data
+            continue
+        try:
+            parse_buff(b, servant)
+        except ValueError as exc:
+            warnings.append(f"{where}[{k}] ignored: {exc}")
+        else:
+            unit["buffs"].append(b)
 
 
 def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -70,6 +92,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
             if ce and (not isinstance(ce, str) or ce not in CRAFT_ESSENCES):
                 p["ce"] = None
                 warnings.append(f"{section}[{idx}].ce {ce!r} unknown; playing without a craft essence")
+            _normalize_buffs(section, idx, p, warnings)
 
     # Normalize enemies (unknown class -> shielder neutral)
     living_enemies = []
@@ -90,6 +113,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
             if "hp" in e and int(e["hp"]) <= 0:
                 e["hp"] = 1
             living_enemies.append(idx)
+        _normalize_buffs("enemies", idx, e, warnings)
 
     # Upcoming waves arrive at full HP, so only max_hp matters (hp is accepted in its place)
     upcoming = data.get("remaining_waves") or []

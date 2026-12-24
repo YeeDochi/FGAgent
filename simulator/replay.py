@@ -49,8 +49,8 @@ class RecordingEngine(BattleEngine):
         if chain:
             self._snap(self._new_lines(result))
 
-    def _apply_effects(self, effects, actor, allies, foes, ally, foe, log) -> int:
-        stars = super()._apply_effects(effects, actor, allies, foes, ally, foe, log)
+    def _apply_effects(self, effects, actor, allies, foes, ally, foe, log, *args, **kw) -> int:
+        stars = super()._apply_effects(effects, actor, allies, foes, ally, foe, log, *args, **kw)
         if effects and self._result:  # an NP; plain skills are shown by use_skill
             side = "party" if allies is self.party else "enemies"
             self._snap(self._new_lines(self._result), actor=(side, next(i for i, u in enumerate(allies) if u is actor)))

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .formulas import CLASS_ATK_MOD
 from .models import CardType, Enemy, Skill
-from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, FIELD_TRAITS, _names, at_level, parse_effects, parse_identity, parse_special
+from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, BLANK, FIELD_TRAITS, _names, at_level, parse_effects, parse_identity, parse_special
 
 FIELD_SIZE = 3
 
@@ -27,7 +27,7 @@ def _parse_skills(data: dict | list | None, skipped: list[str]) -> tuple[Skill, 
         found = [(s, 10) for s in data or ()]
     skills = []
     for s, level in found:
-        if s and (effects := parse_effects(at_level(s["functions"], level), _TARGETS, skipped, caster="enemy")):
+        if s and (effects := parse_effects(at_level(s["functions"], level), _TARGETS, skipped, caster="enemy", live_conditions=True)):
             cooldowns = s.get("coolDown") or [0]
             skills.append(Skill(s["name"], cooldowns[min(level, len(cooldowns)) - 1], tuple(effects)))
     return tuple(skills)
@@ -48,13 +48,13 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
         **parse_identity(data["svt"].get("attribute"), data.get("traits", [])),
         death_rate=data.get("deathRate", 0) / 1000,
         passives=tuple(e for kind in ("classPassive", "addPassive") for p in passives.get(kind) or ()
-                       for e in parse_effects(p["functions"], _PASSIVE_TARGETS, skipped, caster="enemy")),
+                       for e in parse_effects(p["functions"], _PASSIVE_TARGETS, skipped, caster="enemy", live_conditions=True)),
         charge_max=data["chargeTurn"], crit_rate=data["criticalRate"] / 1000,
         max_actions=max(data["ai"]["maxActNum"], 1), cards=(CardType.BUSTER, CardType.ARTS, CardType.QUICK),
         np_card=_CARDS[np_data["card"]], np_mult=damage["svals"][0]["Value"] / 1000 if damage else 0.0,
         np_aoe=bool(damage) and damage["funcTargetType"] == "enemyAll",
         **{f"np_{name}": value for name, value in parse_special(damage, skipped).items()},
-        np_effects=tuple(parse_effects([f for f in functions if f is not damage], _TARGETS, skipped, caster="enemy")),
+        np_effects=tuple(parse_effects([BLANK if f is damage else f for f in functions], _TARGETS, skipped, caster="enemy", live_conditions=True)),
         np_mod=mods["tdRate"] / 1000, def_np_mod=mods["tdAttackRate"] / 1000, star_mod=mods["starRate"] / 1000,
         break_bars=break_bars, skills=_parse_skills(data.get("skills"), skipped),
     )

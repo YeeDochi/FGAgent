@@ -6,12 +6,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, recommend_turn, resolve_default_model
+from advisor import (
+    SAMPLE_STATE, PolicyRunner, buff_to_dict, build_env_from_state_dict, parse_buff, recommend_turn, resolve_default_model,
+)
 from bridge_server import _normalize_request, decide
 from env.fgo_sim_env import FGOSimEnv, OBS_DIM
-from lookahead import plan_turn_with_lookahead
 from servant_lookup import find_servant
-from simulator import CRAFT_ESSENCES, EffectType as E
+from simulator import CRAFT_ESSENCES, Buff, CardType, EffectType as E
 from simulator.quests import load_quest
 
 
@@ -309,14 +310,120 @@ def test_normalize_remaining_waves_and_ce():
             _normalize_request(dict(LOOP_STATE, remaining_waves=bad))
 
 
+# ---------- active buffs ----------
+
+
+def _state(party=(), reserve=(), enemies=(), **kw):
+    """LOOP_STATE with these buffs on the first servant, the reserve and the first enemy."""
+    first = dict(LOOP_STATE["party"][0], buffs=list(party))
+    return dict(LOOP_STATE, party=[first, *LOOP_STATE["party"][1:]],
+                reserve=[dict(LOOP_STATE["reserve"][0], buffs=list(reserve))],
+                enemies=[dict(LOOP_STATE["enemies"][0], buffs=list(enemies)), *LOOP_STATE["enemies"][1:]], **kw)
+
+
+def test_state_dict_buffs():
+    atk = {"type": "ATK_UP", "value": 0.3, "turns": 2.5, "times": None, "card": None, "versus": []}
+    bare = build_env_from_state_dict(LOOP_STATE).eng
+    eng = build_env_from_state_dict(_state(
+        party=[atk, {"type": "CRIT_DMG_UP", "value": 0.5, "turns": 3, "card": "B"}, dict(atk, passive=True),
+               {"type": "POWER_UP", "value": 0.5, "versus": ["classSaber"]}],
+        reserve=[atk], enemies=[{"type": "DEF_DOWN", "value": 0.2, "turns": 0.5}, {"type": "STUN", "turns": 1}])).eng
+    s, e = eng.party[0], eng.enemies[0]
+    # They come on top of the passives, and the server already knows those
+    assert s.total(E.ATK_UP) - bare.party[0].total(E.ATK_UP) == pytest.approx(0.3)
+    assert s.total(E.CRIT_DMG_UP, CardType.BUSTER) - s.total(E.CRIT_DMG_UP, CardType.ARTS) == pytest.approx(0.5)
+    assert s.total(E.POWER_UP, foe=e) - s.total(E.POWER_UP) == pytest.approx(0.5)
+    assert eng.reserve[0].total(E.ATK_UP) == pytest.approx(0.3) and e.total(E.DEF_DOWN) == 0.2 and e.stunned
+    assert [b.turns for b in s.buffs if not b.passive] == [2.5, 3, -1]
+    assert not any(b for u in (eng.party[1], eng.enemies[1]) for b in u.buffs if not b.passive)
+
+    # Any number of turns runs out in the simulator's half-turn steps
+    s.buffs = [parse_buff(dict(atk, turns=t)) for t in (0.2, 1.3, 2)]
+    left = []
+    for _ in range(4):
+        s.tick_buffs()
+        left.append(len(s.buffs))
+    assert left == [2, 2, 1, 0]
+
+
+def test_buffs_that_change_cards_np_and_field():
+    env = build_env_from_state_dict(dict(_state(party=[{"type": "CARD_CHANGE", "card": "Q", "turns": 0.5}]), hand=[]))
+    assert {c.card_type for c in env.eng.hand if c.servant_idx == 0} <= {CardType.QUICK}
+
+    emiya = dict(LOOP_STATE, party=[{"name": "Emiya", "buffs": [{"type": "NP_CHANGE", "value": 1, "turns": 0.5}]}])
+    s = build_env_from_state_dict(emiya).eng.party[0]
+    assert s.noble_phantasm is s.np_variants[0] is not s.own_np
+    emiya["party"][0]["buffs"][0]["value"] = 7
+    with pytest.raises(ValueError, match="no NP 7"):
+        build_env_from_state_dict(emiya)
+    data, warnings = _normalize_request(emiya)
+    assert data["party"][0]["buffs"] == [] and "party[0].buffs[0]" in warnings[0]
+
+    field = {"type": "FIELD_ADD", "turns": 3, "versus": ["fieldSunlight"]}  # like in engine snapshots
+    assert build_env_from_state_dict(_state(party=[field])).eng.field_traits == {"fieldSunlight"}
+    assert build_env_from_state_dict(_state(reserve=[field])).eng.field_traits == set()
+
+
+def test_buff_round_trip():
+    for b in (Buff(E.ATK_UP, 0.3, 2.5), Buff(E.EVADE, 0, 3, 2), Buff(E.CRIT_DMG_UP, 1.0, 0.5, card=CardType.BUSTER),
+              Buff(E.POWER_UP, 0.5, -1, 1, versus=("dragon", "king"), versus_all=True),
+              Buff(E.DEBUFF_RESIST, -0.2, 3, states=("buffNegativeEffect",)),
+              Buff(E.POWER_UP, 0.5, 3, on=("cardNP",), while_field=("fieldSunlight",), while_has=("divine",)),
+              Buff(E.TRAIT_ADD, 0, 3, grants=("dragon",))):
+        assert parse_buff(buff_to_dict(b)) == b
+    assert buff_to_dict(Buff(E.ATK_UP, 0.3, 2.5)) == {
+        "type": "ATK_UP", "value": 0.3, "turns": 2.5, "times": None, "card": None, "versus": []}
+
+
+def test_noisy_buffs_are_dropped_with_a_warning(runner):
+    good = {"type": "ATK_UP", "value": 0.3, "turns": 2.5}
+    bad = [
+        {"type": "ATK_UPP"}, {}, "ATK_UP", None, 5, {"type": ["ATK_UP"]},  # not a known buff
+        {"type": "NP_CHARGE", "value": 50}, {"type": "TRIGGER_ON_ATTACK", "turns": 3},
+        dict(good, value="30%"), dict(good, value=float("nan")), dict(good, value=1e308), dict(good, value=[1]),
+        dict(good, turns=0), dict(good, turns="x"), dict(good, times=0), dict(good, times=-1),
+        dict(good, card="X"), dict(good, card=["B"]), {"type": "CARD_CHANGE", "turns": 1},
+        dict(good, versus="dragon"), dict(good, versus=[1]), dict(good, on=[None]),
+        dict(good, while_hp=[0.5]), dict(good, hp_scale=[0, 1, 1, 1]),
+    ]
+    for section in ("party", "reserve", "enemies"):
+        request = _state(**{section: [*bad, good]})
+        data, warnings = _normalize_request(request)
+        assert data[section][0]["buffs"] == [good] and len(request[section][0]["buffs"]) == len(bad) + 1
+        assert [w.split(" ")[0] for w in warnings] == [f"{section}[0].buffs[{k}]" for k in range(len(bad))]
+        response = decide(request, runner)
+        assert response["warnings"] == warnings and response["actions"][-1]["type"] == "card_chain"
+        for b in bad:
+            with pytest.raises(ValueError):
+                build_env_from_state_dict(_state(**{section: [b]}))
+    for nonsense in ("ATK_UP", {"type": "ATK_UP"}, 1):
+        request = dict(LOOP_STATE, party=[dict(LOOP_STATE["party"][0], buffs=nonsense), *LOOP_STATE["party"][1:]])
+        assert "party[0].buffs is not a list; ignored" in decide(request, runner)["warnings"]
+    request["party"][0]["buffs"] = [{"type": "TRIGGER_ON_ATTACK", "passive": True}]
+    assert decide(request, runner)["warnings"] == []
+    request["party"][0]["buffs"] = None
+    assert decide(request, runner)["warnings"] == []
+
+
+@pytest.fixture(scope="module")
+def runner():
+    try:
+        return PolicyRunner(resolve_default_model(None))
+    except FileNotFoundError:
+        pytest.skip("no exported model")
+
+
 def _request(env, waves):
-    """What the harness would send: everything on the screen, but not the active buffs."""
+    """What a client sees of the battle, with all buffs that can be described."""
     names = {find_servant(n).name: n for n in ("arcueid", "koyan", "waver")}
     ces = {ce.name: key for key, ce in CRAFT_ESSENCES.items()}
     eng = env.eng
 
+    def buffs(u):
+        return [buff_to_dict(b) for b in u.buffs if not b.passive and not b.sub_effects]
+
     def unit(s):
-        return {"name": names[s.name], "hp": s.hp, "np": s.np, "alive": s.alive, "cooldowns": list(s.cooldowns),
+        return {"name": names[s.name], "hp": s.hp, "np": s.np, "alive": s.alive, "cooldowns": list(s.cooldowns), "buffs": buffs(s),
                 "append5": s.append5_level, "ce": ces[s.ce.name] if s.ce else None}
 
     return {
@@ -324,33 +431,23 @@ def _request(env, waves):
         "stars": eng.stars, "target_idx": eng.target_idx, "mystic_code": "combat_uniform",
         "master_cooldowns": list(eng.master_cooldowns),
         "party": [unit(s) for s in eng.party], "reserve": [unit(s) for s in eng.reserve],
-        "enemies": [{"name": e.name, "class_name": e.class_name, "hp": e.hp, "max_hp": e.max_hp} for e in eng.enemies],
+        "enemies": [{"name": e.name, "class_name": e.class_name, "hp": e.hp, "max_hp": e.max_hp, "buffs": buffs(e)}
+                    for e in eng.enemies],
         "remaining_waves": waves[eng.wave_idx:],
         "hand": [{"servant_idx": c.servant_idx, "card": c.card_type.value, "stars": c.stars} for c in eng.hand],
     }
 
 
-@pytest.mark.parametrize("seed", range(3))
-@pytest.mark.parametrize("hps, requests", [
-    ((20_000, 25_000), 3),  # a new request every turn, like the harness
-    ((40_000, 60_000), 1),  # needs the buffs of earlier turns, which requests do not carry: later turns use the real battle
-])
-def test_lookahead_three_turn_clear_with_known_waves(hps, requests, seed):
-    try:
-        runner = PolicyRunner(resolve_default_model(None))
-    except FileNotFoundError:
-        pytest.skip("no exported model")
-
+@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("hps", [(20_000, 25_000), (40_000, 60_000)])  # the second needs the buffs of earlier turns
+def test_lookahead_three_turn_clear_with_known_waves(runner, hps, seed):
+    """A new request every turn; nothing else is carried over."""
     waves = [_wave(hp) for hp in hps]
     env = build_env_from_state_dict(dict(LOOP_STATE, remaining_waves=waves, seed=seed))
     for wave in range(3):
         assert (env.eng.state, env.eng.turn, env.eng.wave_idx) == ("ongoing", wave + 1, wave)
-        if wave < requests:
-            response = decide(_request(env, waves), runner)
-            assert response["lookahead_used"] and response["warnings"] == []
-            plan = [a["raw_action"] for step in response["actions"] for a in step.get("cards", [step])]
-        else:
-            plan = plan_turn_with_lookahead(env, runner)
-        for action in plan:
+        response = decide(_request(env, waves), runner)
+        assert response["lookahead_used"] and response["warnings"] == []
+        for action in [a["raw_action"] for step in response["actions"] for a in step.get("cards", [step])]:
             env.step(action)
     assert env.eng.state == "win" and env.eng.turn - 1 == 3

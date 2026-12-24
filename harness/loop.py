@@ -94,6 +94,8 @@ class BattleLoop:
         if self.recorder:
             self.recorder.action(action)
         self.ex.perform(action, self.state)
+        if isinstance(action, (ServantSkill, MasterSkill)):
+            self.state.buffs_cast(action)
 
     def _peek(self) -> Hand | None:
         """Read the hand before using skills: without it the server plans around made-up cards."""
@@ -147,6 +149,7 @@ class BattleLoop:
         if self.recorder:
             self.recorder.action(chain)
         self.ex.play_cards(chain)
+        self.state.cards_played(chain, hand)
 
     def play_turn(self) -> None:
         self.ex.sleep(self.cfg.delays.before_turn)

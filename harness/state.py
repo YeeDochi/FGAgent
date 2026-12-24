@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
 from .choices import resolve_choices
-from .client import SCHEMA_VERSION
-from .config import Config
+from .client import SCHEMA_VERSION, CardChain, MasterSkill, ServantSkill
+from .config import ChoiceSkill, Config
 from .locations import Locations
 from .vision import DigitReader, EnemyGauge, Frame, read_enemy_gauge
 
@@ -60,6 +60,111 @@ def master_skill_cooldowns(key: str) -> list[int]:
     return [s.cooldown for s in MYSTIC_CODES[key].skills] if key in MYSTIC_CODES else []
 
 
+class _BestGuess:
+    """Dice for the simulator that let an effect through if it is more likely to work than not."""
+
+    @staticmethod
+    def random() -> float:
+        return 0.5
+
+
+class BuffTracker:
+    """Buffs from the skills we cast. The screen only shows them as icons, so the simulator's own rules decide who gets
+    what: a BattleEngine holds the units, but never plays a turn.
+
+    Not tracked: buffs that trigger other effects, and anything NPs and enemies do. Whether an effect with a chance to
+    fail worked is a guess.
+    """
+
+    def __init__(self, cfg: Config) -> None:
+        from advisor import _find_servant
+        from simulator import MYSTIC_CODES, BattleEngine, Enemy, load_preset
+
+        party = []
+        for name in cfg.party:
+            try:
+                party.append(_find_servant(name))
+            except ValueError:  # its skills are unknown, but it can still receive buffs
+                party.append(replace(load_preset("mash"), name=name, skills=(), passives=()))
+        waves = [[Enemy(name=e.name, class_name=e.class_name or "shielder", max_hp=e.max_hp, atk=0) for e in wave]
+                 for wave in cfg.waves]
+        self.engine = BattleEngine(enable_logging=False)
+        self.engine.reset(party, waves, seed=0, mystic_code=MYSTIC_CODES.get(cfg.mystic_code))
+        self.engine.rng = _BestGuess()
+        self.members = [*self.engine.party, *self.engine.reserve]  # by party index
+
+    def enemies(self, wave: int) -> list:
+        """Go to `wave` (0-based, the last configured one at most)."""
+        self.engine.wave_idx = min(max(wave, 0), len(self.engine.waves) - 1)
+        return self.engine.enemies
+
+    def tick(self, front: list[int]) -> None:
+        """One turn passes, our half and the enemy's. Buffs in the back line stand still."""
+        for unit in (*(self.members[m] for m in front), *self.engine.enemies):
+            unit.tick_buffs()
+            unit.tick_buffs()
+
+    def fell(self, member: int) -> None:
+        self.members[member].buffs.clear()
+
+    def skill(self, member: int | None, skill: int, choice: ChoiceSkill | None = None) -> tuple:
+        """Effects of a servant's skill, or of a master skill if `member` is None."""
+        from simulator import EffectType
+
+        code = self.engine.mystic_code
+        skills = self.members[member].skills if member is not None else code.skills if code else ()
+        effects = skills[skill].effects if skill < len(skills) else ()
+        if member is None:
+            return effects
+        nps = [self.members[member].own_np, *self.members[member].np_variants]
+        cards = [np_.card_type.value for np_ in nps]
+        pick = choice.option if choice else 0  # no dialog, no change
+        if choice and choice.kind in ("np2", "np3") and len(set(cards)) == len(cards):  # the dialog shows them in this order
+            card = {"np2": "AB", "np3": "QAB"}[choice.kind][choice.option]
+            pick = cards.index(card) if card in cards else 0
+        return tuple(replace(e, value=pick) if e.effect_type is EffectType.NP_CHANGE and pick < len(nps) else e
+                     for e in effects)
+
+    def apply(self, effects: tuple, front: list[int], user: int | None, ally: int | None, foes: list, target: int,
+              stars: int) -> None:
+        from simulator import CardType, CommandCard, TargetType
+
+        if ally is None and any(e.target in (TargetType.ONE_ALLY, TargetType.NOT_ONE_ALLY) for e in effects):
+            log.warning("A skill was cast without its target; its buffs are not tracked")
+            return
+        eng = self.engine
+        eng.party = [self.members[m] for m in front]
+        eng.reserve = [unit for m, unit in enumerate(self.members) if m not in front]
+        eng.hand = [CommandCard(0, CardType.BUSTER, stars)]  # some effects need stars
+        for unit in self.members:
+            unit.hp = unit.effective_max_hp  # HP costs are not tracked
+        eng._apply_effects(effects, None if user is None else self.members[user], list(eng.party), foes,
+                           None if ally is None else self.members[ally], foes[target], [])
+
+    def attack(self, member: int, card: str | None, crit: bool = False) -> None:
+        """Use up "for N attacks" buffs. `card`: "B", "A", "Q" or "EX"; None = the NP."""
+        from simulator import CardType, EffectType as E
+        from simulator.models import CARD_BUFF
+
+        unit = self.members[member]
+        kinds = {E.ATK_UP, E.POWER_UP} | ({E.CRIT_DMG_UP} if crit else set())
+        if card is None:
+            np_ = unit.noble_phantasm
+            unit.spend({E.OVERCHARGE_UP}, np_.card_type, [])
+            if not np_.damage_mult:
+                return
+            kinds.add(E.NP_DMG_UP)
+        card_type = np_.card_type if card is None else CardType(card)
+        unit.spend(kinds | {CARD_BUFF[card_type]}, card_type, self.engine.enemies)
+
+    @staticmethod
+    def describe(unit) -> list[dict]:
+        """The "buffs" of a request. The server works out passives itself and has no way to take triggers."""
+        from advisor import buff_to_dict
+
+        return [buff_to_dict(b) for b in unit.buffs if not b.passive and not b.sub_effects]
+
+
 class BattleState:
     """Port of FGA's ServantTracker + StageTracker, extended with cooldown and enemy tracking."""
 
@@ -92,6 +197,7 @@ class BattleState:
         self.enemy_seen = [False] * 3
         self.enemy_alive = [True] * 3
         self.choices = resolve_choices(cfg)
+        self.buffs = BuffTracker(cfg)
         self.refused: set[tuple[int, int]] = set()  # skills whose dialog could not be answered
         self.reads: dict[str, int | None] = {}  # last OCR result per region, for the debug recorder
         self.gauges = [EnemyGauge()] * 3  # by screen slot
@@ -118,10 +224,13 @@ class BattleState:
             self.target = 0
             self.enemy_hp, self.enemy_seen, self.enemy_alive = [None] * 3, [False] * 3, [True] * 3
             self._reset_gauges()
+            for enemy in self.buffs.enemies(self.wave):
+                enemy.buffs.clear()
             self._stage = frame.crop(loc.stage_count)
             if self.wave >= len(self.cfg.waves):
                 log.warning("Wave %d is not in the config; reusing the last configured wave", self.wave + 1)
         if self.turn > 1:
+            self.buffs.tick([m for m in self.field if m is not None])
             self.master_cd = [max(c - 1, 0) for c in self.master_cd]
             for i in (p for p in self.field if p is not None):
                 self.cooldowns[i] = [max(c - 1, 0) for c in self.cooldowns[i]]
@@ -139,6 +248,8 @@ class BattleState:
         """Update who stands in `slot`. Returns True if their face card still has to be captured."""
         if not frame.has("servant_exist", loc.servant_present(slot), PRESENT_SIMILARITY):
             # An empty slot means nobody is left in the back line.
+            if self.field[slot] is not None:
+                self.buffs.fell(self.field[slot])
             self.field[slot] = None
             self.queue.clear()
             return False
@@ -155,6 +266,7 @@ class BattleState:
             if not self.queue:
                 log.warning("Slot %d shows an unexpected servant; keeping %s", slot + 1, self.cfg.party[member])
                 return False
+            self.buffs.fell(member)
             member = self.queue.pop(0)
             self.field[slot] = self.last_seen[slot] = member
             log.info("%s entered slot %d", self.cfg.party[member], slot + 1)
@@ -306,6 +418,37 @@ class BattleState:
         self.master_cd[skill] = self.master_max[skill] if skill < len(self.master_max) else 13
         self.np_ready = None
 
+    def buffs_cast(self, action: ServantSkill | MasterSkill) -> None:
+        """Record what a skill has put on everyone. Call it after the cast, before anything else changes."""
+        user = self.field[action.servant] if isinstance(action, ServantSkill) else None
+        if user is not None and (user, action.skill) in self.refused:
+            return  # it was cancelled
+        foes = self.buffs.enemies(self.wave)
+        for foe, alive in zip(foes, self.enemy_alive):
+            foe.hp = foe.effective_max_hp if alive else 0
+        self.buffs.apply(
+            self.buffs.skill(user, action.skill, self.choices.get((user, action.skill))),
+            front=[m for m in self.field if m is not None],
+            user=user,
+            ally=None if action.target is None else self.field[action.target],
+            foes=foes,
+            target=self.target,
+            stars=self.stars or 0,
+        )
+
+    def cards_played(self, chain: CardChain, hand: Hand) -> None:
+        """Attacks use up buffs that only last for a number of them."""
+        attackers = []
+        for pick in chain.cards:
+            card = None if pick.kind == "np" else hand.cards[pick.index]
+            slot = pick.index if card is None else card.slot
+            member = None if slot is None or card is not None and card.card is None else self.field[slot]
+            attackers.append(member)
+            if member is not None:
+                self.buffs.attack(member, card and card.card, crit=card is not None and (card.crit_pct or 0) > 50)
+        if attackers[0] is not None and len(set(attackers)) == 1:
+            self.buffs.attack(attackers[0], "EX")
+
     # -- enemy estimates -----------------------------------------------------------------------
     def _charge(self, i: int) -> tuple[int, int]:
         """(charge, maximum). Gauges fill by one per enemy turn and empty after the NP."""
@@ -346,6 +489,7 @@ class BattleState:
             "np_level": cfg.np_levels[member],
             "np": self.np.get(member, 0.0),
             "cooldowns": list(self.cooldowns[member]),
+            "buffs": self.buffs.describe(self.buffs.members[member]),
         }
         if cfg.append2:
             out["append2"] = cfg.append2[member]
@@ -369,7 +513,7 @@ class BattleState:
                 party.append(entry)
             elif self.last_seen[slot] is not None:  # keep the slot so that indices still line up
                 party.append({**self._member(self.last_seen[slot], slot), "alive": False, "hp": 0, "np": 0.0})
-        enemies = []
+        enemies, tracked = [], self.buffs.enemies(self.wave)
         for i, e in enumerate(self.wave_enemies):
             alive = self.enemy_alive[i]
             bar, break_bars = self._bars(i)
@@ -387,6 +531,7 @@ class BattleState:
                     "charge_max": charge_max,
                     "break_bars": break_bars,
                     "np_aoe": e.np_aoe,
+                    "buffs": self.buffs.describe(tracked[i]) if alive else [],
                 }
             )
         req = {
