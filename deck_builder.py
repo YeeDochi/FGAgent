@@ -23,8 +23,9 @@ from typing import Any
 
 import numpy as np
 
-from advisor import PolicyRunner, resolve_default_model
-from env.fgo_sim_env import FGOSimEnv
+from advisor import PolicyRunner, _enemy, resolve_default_model
+from env.fgo_sim_env import NUM_ENEMY_SLOTS, FGOSimEnv
+from lookahead import plan_turn_with_lookahead
 from servant_lookup import find_servant
 from simulator import (
     CRAFT_ESSENCES, SERVANT_POOL, Effect, EffectType as E, Enemy, Servant, TargetType as T, equip_ce, load_preset, load_quest,
@@ -47,6 +48,19 @@ SPEED_POINTS = 20.0  # x waves / turns
 PERFECT_POINTS = 10.0  # N waves in N turns
 SURVIVOR_POINTS = 10.0  # x share of the deck still alive
 LOSS_POINTS = 20.0  # x share of the quest's enemy HP removed; gives the search a slope while nothing wins yet
+
+FAST_TURNS = 3  # a clear within this many turns counts for three_turn_rate
+FAST_LOOKAHEAD_CANDIDATES = 4  # turns the planner compares when it plays whole battles
+
+# recommend_support
+SUPPORT_SLOT = 2
+MAX_SUPPORT_EVALS = 20
+META_SUPPORTS = ("Altria Caster", "Koyanskaya of Light", "Oberon", "Scáthach-Skadi", "Scáthach-Skadi (Ruler)",
+                 "Zhuge Liang (Lord El-Melloi II)", "Lady Avalon", "Merlin")
+SUPPORT_GROWTH = {"np_level": "np_level", "skill_levels": "skill_levels", "append2": "append2_level",
+                  "append5": "append5_level"}  # keys of a servant spec -> arguments of parse_servant
+SUPPORT_SPEC_KEYS = {"name", "ce", *SUPPORT_GROWTH}
+FARMING_WAVE_HP, FARMING_ATK = (25_000, 45_000, 80_000), 6_000  # HP of a whole wave, split among three enemies
 
 
 @dataclass(frozen=True)
@@ -74,6 +88,7 @@ class DeckEval:
     score: float
     episodes: int
     avg_progress: float = 0.0  # share of the quest's enemy HP removed, 0..1
+    three_turn_rate: float = 0.0  # battles won within FAST_TURNS turns, 0..1
 
 
 def default_model() -> str:
@@ -219,8 +234,12 @@ def battle_score(win: bool, turns: int, survivors: int, n_waves: int, progress: 
 
 def evaluate_deck(
     candidate: DeckCandidate, waves: list[list[Enemy]], runner: PolicyRunner, episodes: int = 3, seed: int = 0,
+    use_lookahead: bool = False,
 ) -> DeckEval:
-    """Play `episodes` battles with seeds seed, seed + 1, ... Decks compared with each other should share them."""
+    """Play `episodes` battles with seeds seed, seed + 1, ... Decks compared with each other should share them.
+
+    The policy picks every action by itself, or `use_lookahead` plans whole turns, which is stronger but slower.
+    """
     if episodes < 1:
         raise ValueError("episodes must be at least 1")
     env = FGOSimEnv(custom_party=candidate.equipped(), custom_waves=waves, mystic_code_key=MYSTIC_CODE)
@@ -230,9 +249,15 @@ def evaluate_deck(
         obs, info = env.reset(seed=seed + i)
         done = False
         while not done:
-            action = int(np.argmax(runner.action_probs(obs, info["action_mask"])))
-            obs, _, terminated, truncated, info = env.step(action)
-            done = terminated or truncated
+            if use_lookahead:
+                turn = plan_turn_with_lookahead(env, runner, num_candidates=FAST_LOOKAHEAD_CANDIDATES, seed=seed + i)
+            else:
+                turn = [int(np.argmax(runner.action_probs(obs, info["action_mask"])))]
+            for action in turn:
+                if done or not info["action_mask"][action]:
+                    break  # a skill effect went differently than planned: plan the rest of the turn again
+                obs, _, terminated, truncated, info = env.step(action)
+                done = terminated or truncated
         progress.append(_progress(env, total_hp))
         survivors.append(info["allies_alive"])
         if info["win"]:
@@ -241,7 +266,7 @@ def evaluate_deck(
     return DeckEval(
         candidate, win_rate=len(turns) / episodes, avg_turns=float(np.mean(turns)) if turns else math.inf,
         avg_survivors=float(np.mean(survivors)), score=float(np.mean(scores)), episodes=episodes,
-        avg_progress=float(np.mean(progress)),
+        avg_progress=float(np.mean(progress)), three_turn_rate=sum(t <= FAST_TURNS for t in turns) / episodes,
     )
 
 
@@ -462,6 +487,150 @@ def search_best_deck(
     finals = [evaluate_deck(found[g].candidate, waves, runner, final_episodes, seed + FINAL_SEED_OFFSET)
               for g in ranking()[:FINALISTS]]
     return sorted(finals, key=lambda e: -e.score)
+
+
+# --- Friend support ---------------------------------------------------------------------------------------------
+
+def _support_member(spec: Any, where: str) -> tuple[Servant, str | None]:
+    """(servant without CE, CE key) of a name, nickname, collection number or {"name": ..., "ce": ..., ...}."""
+    # null is what a client sends for something it does not know
+    data = {k: v for k, v in spec.items() if v is not None} if isinstance(spec, dict) else {"name": spec}
+    if unknown := sorted(map(str, data.keys() - SUPPORT_SPEC_KEYS)):
+        raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}; use {', '.join(sorted(SUPPORT_SPEC_KEYS))}")
+    name, ce, levels = data.get("name"), data.get("ce") or None, data.get("skill_levels", [])
+    if isinstance(name, bool) or not isinstance(name, (str, int)):
+        raise ValueError(f"{where}: needs a name, nickname or collection number")
+    where = f"{where} ({name})"
+    whole = [data.get(k, 1) for k in ("np_level", "append2", "append5")]
+    if not isinstance(levels, list) or any(type(n) is not int for n in (*whole, *levels)):
+        raise ValueError(f"{where}: np_level, append2, append5 and the three skill_levels must be whole numbers")
+    if ce and (not isinstance(ce, str) or ce not in CRAFT_ESSENCES):
+        raise ValueError(f"{where}: unknown craft essence {ce!r}; choose from {', '.join(CRAFT_ESSENCES)}")
+    growth = {arg: data[key] for key, arg in SUPPORT_GROWTH.items() if key in data}
+    try:
+        return _source(name)[0](**growth), ce
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from exc
+
+
+def _support_waves(specs: Any, warnings: list[str]) -> list[list[Enemy]]:
+    """Enemies of `quest_waves`: Enemy objects or dicts in the format of the bridge's "remaining_waves"."""
+    if not specs:
+        return [[Enemy(name=f"Enemy{i}", class_name="shielder", max_hp=hp // NUM_ENEMY_SLOTS, atk=FARMING_ATK)
+                 for i in range(NUM_ENEMY_SLOTS)] for hp in FARMING_WAVE_HP]
+    if not isinstance(specs, (list, tuple)):
+        raise ValueError("quest_waves must be a list of waves")
+    waves = []
+    for w, wave in enumerate(specs):
+        if not isinstance(wave, (list, tuple)) or not 1 <= len(wave) <= NUM_ENEMY_SLOTS:
+            raise ValueError(f"quest_waves[{w}] must be a list of 1 to {NUM_ENEMY_SLOTS} enemies")
+        waves.append([])
+        for i, spec in enumerate(wave):
+            where = f"quest_waves[{w}][{i}]"
+            if not isinstance(spec, Enemy):
+                if not isinstance(spec, dict):
+                    raise ValueError(f"{where} must be an object")
+                spec = {"name": f"Enemy{i}"} | {k: v for k, v in spec.items() if v is not None}
+                if str(spec.get("class_name")) not in F.CLASS_ATK_MOD:
+                    warnings.append(f"{where}.class_name {spec.get('class_name')!r} unsupported; fallback to 'shielder'")
+                    spec["class_name"] = "shielder"
+                try:
+                    spec = _enemy(spec)
+                except KeyError:
+                    raise ValueError(f"{where} needs max_hp") from None
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(f"{where}: {exc}") from exc
+            if spec.max_hp <= 0:
+                raise ValueError(f"{where}.max_hp must be above 0")
+            waves[-1].append(spec)
+    return waves
+
+
+def _support_reason(servant: Servant, result: DeckEval) -> str:
+    n = result.episodes
+    text = f"won {round(result.win_rate * n)}/{n}, {round(result.three_turn_rate * n)}/{n} within {FAST_TURNS} turns"
+    text += (f", {result.avg_turns:.1f} turns on average" if result.win_rate
+             else f", {result.avg_progress:.0%} of the enemy HP removed")
+    worth = Counter()
+    for effect in (e for skill in servant.skills for e in skill.effects):
+        if effect.target in (T.ONE_ALLY, T.ALL_ALLIES, T.OTHER_ALLIES, T.NOT_ONE_ALLY):
+            worth[effect.effect_type] += _support_worth([effect])
+    gives = [kind.value for kind, value in worth.most_common(3) if value > 0]
+    return f"{text}; gives {', '.join(gives)}" if gives else text
+
+
+@lru_cache(maxsize=1)
+def _support_runner(model: str) -> PolicyRunner:
+    return PolicyRunner(model)
+
+
+def recommend_support(
+    my_servants: Sequence[Any], candidates: Sequence[Any] | None = None, quest_waves: Sequence[Any] | None = None,
+    policy_runner: PolicyRunner | None = None, n_eval: int = 2, use_lookahead: bool = False, seed: int = 0,
+    support_slot: int = SUPPORT_SLOT, warnings: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Friend supports for a party, best first, by (win rate, 3-turn clear rate, fewest turns, enemy HP removed).
+
+    A servant is anything find_servant takes, or a dict with "name" and optionally "ce", "np_level", "skill_levels",
+    "append2" and "append5". `my_servants` is the party in formation order without the support, who joins at
+    `support_slot` (0 to 2, so always in the front line) and moves the others back; a full party of six gives up the
+    servant in that slot. `quest_waves` has the format of the bridge's "remaining_waves"; without it a 3-wave farming
+    quest is played.
+
+    Every candidate plays the same `n_eval` battles. The policy alone seldom finds 3-turn loops, so `use_lookahead`
+    tells supports apart much better, at about ten times the time. "score" is the average battle_score, for information:
+    it also counts survivors and does not decide the rank. "avg_turns" is None without a win.
+
+    Candidates that cannot be used are left out and named in `warnings`. Raises ValueError for other bad input and if
+    no candidate is left.
+    """
+    warnings = [] if warnings is None else warnings
+    if not isinstance(my_servants, (list, tuple)) or not 1 <= len(my_servants) <= DECK_SIZE:
+        raise ValueError(f"my_servants must be a list of 1 to {DECK_SIZE} servants")
+    if candidates is not None and not isinstance(candidates, (list, tuple)):
+        raise ValueError("candidates must be a list of servants")
+    if type(n_eval) is not int or not 1 <= n_eval <= MAX_SUPPORT_EVALS:
+        raise ValueError(f"n_eval must be a whole number from 1 to {MAX_SUPPORT_EVALS}")
+    if type(support_slot) is not int or not 0 <= support_slot < FRONT_SIZE:
+        raise ValueError(f"support_slot must be 0 to {FRONT_SIZE - 1}")
+    waves = _support_waves(quest_waves, warnings)
+    party = [_support_member(spec, f"my_servants[{i}]") for i, spec in enumerate(my_servants)]
+    if len(party) == DECK_SIZE:
+        del party[support_slot]
+
+    supports: list[tuple[Any, tuple[Servant, str | None]]] = []
+    skipped = []
+    for i, spec in enumerate(candidates or META_SUPPORTS):
+        try:
+            member = _support_member(spec, f"candidates[{i}]")
+        except ValueError as exc:
+            skipped.append(f"{exc}; skipped")
+            continue
+        if all(member != known for _, known in supports):  # "koyan" and "Koyanskaya of Light" are one candidate
+            supports.append((spec, member))
+    warnings += skipped
+    if not supports:
+        raise ValueError(f"no usable support candidate: {'; '.join(skipped)}")
+
+    runner = policy_runner or _support_runner(resolve_default_model(None))
+    results = []
+    for spec, member in supports:
+        servants, ces = zip(*party[:support_slot], member, *party[support_slot:])
+        deck = DeckCandidate(list(servants), list(ces))
+        results.append((spec, member[0], evaluate_deck(deck, waves, runner, n_eval, seed, use_lookahead)))
+    results.sort(key=lambda r: (-r[2].win_rate, -r[2].three_turn_rate, r[2].avg_turns, -r[2].avg_progress))
+    return [{
+        "rank": rank,
+        "name": servant.name,
+        "class_name": servant.class_name,
+        "candidate": spec,  # as it was asked for, so that the caller can find it again
+        "win_rate": ev.win_rate,
+        "three_turn_rate": ev.three_turn_rate,
+        "avg_turns": round(ev.avg_turns, 2) if ev.win_rate else None,
+        "avg_damage_ratio": round(ev.avg_progress, 4),
+        "score": round(ev.score, 2),
+        "reason": _support_reason(servant, ev),
+    } for rank, (spec, servant, ev) in enumerate(results, start=1)]
 
 
 # --- Export and CLI ---------------------------------------------------------------------------------------------

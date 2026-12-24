@@ -3,6 +3,7 @@
 Implements `docs/FGA_BRIDGE_API.md` (v1.0) using Python stdlib `http.server` + ONNX Runtime:
   - GET  /v1/health
   - POST /v1/decide
+  - POST /v1/recommend-support
 
 Usage:
     python bridge_server.py --host 127.0.0.1 --port 8765
@@ -23,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from advisor import PolicyRunner, _party_member, build_env_from_state_dict, parse_buff, resolve_default_model
+from deck_builder import SUPPORT_SLOT, recommend_support
 from env.fgo_sim_env import FGOSimEnv
 from lookahead import MAX_HORIZON, plan_turn_with_lookahead
 from servant_lookup import SERVANT_INDEX
@@ -323,6 +325,43 @@ def decide(
     return response
 
 
+def recommend(payload: Any, runner: PolicyRunner) -> dict[str, Any]:
+    """Answer a recommend-support request. Raises ValueError if it is invalid."""
+    t0 = time.perf_counter()
+    if not isinstance(payload, dict):
+        raise ValueError("the request must be a JSON object")
+    if not payload.get("my_servants"):
+        raise ValueError("my_servants must contain at least 1 servant")
+    options = {k: v for k, v in payload.items() if v is not None}
+    use_lookahead = options.get("use_lookahead", False)
+    if not isinstance(use_lookahead, bool):
+        raise ValueError("use_lookahead must be true or false")
+    # The slot belongs to the request, but it may also come with one of the servants
+    servants, support_slot = options["my_servants"], options.get("support_slot")
+    if isinstance(servants, list):
+        given = [s["support_slot"] for s in servants if isinstance(s, dict) and s.get("support_slot") is not None]
+        if support_slot is None and given:
+            support_slot = given[0]
+        servants = [{k: v for k, v in s.items() if k != "support_slot"} if isinstance(s, dict) else s for s in servants]
+    warnings: list[str] = []
+    rankings = recommend_support(
+        servants,
+        options.get("candidates"),
+        options.get("quest_waves"),
+        runner,
+        n_eval=options.get("n_eval", 2),
+        use_lookahead=use_lookahead,
+        support_slot=SUPPORT_SLOT if support_slot is None else support_slot,
+        warnings=warnings,
+    )
+    return {
+        "recommended": rankings[0],
+        "rankings": rankings,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        "warnings": warnings,
+    }
+
+
 class BridgeContext:
     """Thread-safe holder for hot-reloadable policy runner, telemetry recorder, API key, and lookahead defaults."""
 
@@ -476,6 +515,18 @@ def make_handler(
                     self._send_json(404, {"error": "model_not_found", "detail": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"error": "reload_failed", "detail": str(exc)})
+                return
+
+            if route == "/v1/recommend-support":
+                payload = self._read_json()
+                if payload is None:
+                    return
+                try:
+                    self._send_json(200, recommend(payload, ctx.get_runner()))
+                except ValueError as exc:
+                    self._send_json(400, {"error": "invalid_request", "detail": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"error": "internal_error", "detail": str(exc)})
                 return
 
             if route != "/v1/decide":

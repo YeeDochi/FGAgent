@@ -270,6 +270,46 @@ Lookahead로 결정한 응답에는 `"lookahead_used": true`가 추가됩니다.
 
 ---
 
+### `POST /v1/recommend-support`
+내 파티(서포트 제외)에 어떤 **프렌드 서포트**를 넣어야 가장 잘 클리어하는지, 후보마다 시뮬레이터로 전투를 돌려 순위를 매깁니다. `--api-key`를 설정했다면 `/v1/decide`와 똑같이 인증이 필요합니다.
+
+```json
+{
+  "my_servants": [{ "name": "arcueid", "ce": "kaleidoscope_mlb", "np_level": 2, "append5": 1 }, "koyan"],
+  "candidates": ["koyan", "castoria", "skadi", "oberon"],
+  "quest_waves": null,
+  "support_slot": 2,
+  "n_eval": 2,
+  "use_lookahead": true
+}
+```
+
+| 필드 | 기본값 | 설명 |
+|---|---|---|
+| `my_servants` | 필수 | 서포트를 뺀 진형 순서대로 1~6명. 이름·별명·도감번호, 또는 `name`과 선택 필드 `ce`([키](#11-개념예장-키-ce)), `np_level`, `skill_levels`(3개), `append2`, `append5`를 담은 객체. 생략한 값은 보구 1, 스킬 10/10/10, 어펜드 잠김 |
+| `candidates` | 주요 서포트 8명 | `my_servants`와 같은 형식. 못 쓰는 후보는 건너뛰고 `warnings`에 표시 |
+| `quest_waves` | 3웨이브 파밍 | 웨이브 목록. 적 필드는 `remaining_waves`와 같고 웨이브당 1~3명, `max_hp` 필수. 기본 퀘스트는 웨이브 합계 HP 25,000/45,000/80,000(상성 없는 적 3명) |
+| `support_slot` | `2` | 서포트가 들어갈 전열 슬롯(`0..2`). 그 자리부터의 서번트는 한 칸씩 뒤로 밀리고, 이미 6명이면 그 자리의 서번트를 대체. 파티가 짧으면 바로 다음 자리 |
+| `n_eval` | `2` | 후보마다 치르는 전투 수(1~20). 모든 후보가 같은 시드를 사용 |
+| `use_lookahead` | `false` | 수읽기로 플레이. 정책 단독은 3턴 루프를 거의 찾지 못해 순위가 부정확하므로, 몇 초 기다릴 수 있으면 `true` 권장(8명 기준 약 0.5초 → 약 4초). 서버의 `--lookahead` 설정과는 무관 |
+
+**Response `200 OK`** (`rankings`는 1위부터, `recommended`는 그 첫 항목)
+```json
+{
+  "recommended": {
+    "rank": 1, "name": "Koyanskaya of Light", "class_name": "assassin", "candidate": "koyan",
+    "win_rate": 1.0, "three_turn_rate": 1.0, "avg_turns": 3.0, "avg_damage_ratio": 1.0, "score": 135.0,
+    "reason": "won 2/2, 2/2 within 3 turns, 3.0 turns on average; gives NP_CHARGE, POWER_UP, COOLDOWN_DOWN"
+  },
+  "rankings": ["..."],
+  "elapsed_ms": 1843.2,
+  "warnings": []
+}
+```
+순위는 승률 → 3턴 클리어율 → 평균 턴(승리한 전투만, 없으면 `null`) → 적 HP 제거 비율 순으로 비교합니다. `score`는 생존자 수도 반영한 참고용 점수라 순위와 다를 수 있습니다. `candidate`는 요청에 보낸 값 그대로입니다. `my_servants`가 없거나 비었거나 알 수 없는 서번트가 있으면, 또는 쓸 수 있는 후보가 하나도 없으면 `400`입니다.
+
+---
+
 ## 2. Raw Action Index 규격 (`Discrete(56)`)
 온디바이스 ONNX 직접 추론 또는 디버깅 시 사용하는 고정 인덱스 맵입니다.
 
