@@ -33,6 +33,7 @@ def make_env(
     speed_clear_mode: bool = False,
     append_prob: float = 0.0,
     farming_prob: float = 0.0,
+    meta_prob: float = 0.0,
 ):
     def _init() -> gym.Env:
         env = (
@@ -45,6 +46,7 @@ def make_env(
                 speed_clear_mode=speed_clear_mode,
                 append_prob=append_prob,
                 farming_prob=farming_prob,
+                meta_prob=meta_prob,
             )
             if env_mode == "sim"
             else FGOCombatEnv(enable_logging=False)
@@ -243,6 +245,8 @@ def parse_args() -> argparse.Namespace:
                         help="Probability per servant of Append 2 (Lv.10), and separately of Append 5 (Lv.1-10)")
     parser.add_argument("--farming-prob", type=float, default=0.0,
                         help="Probability of generating 3T-clearable farming HP quests")
+    parser.add_argument("--meta-prob", type=float, default=0.0,
+                        help="Probability of a Buster/Arts/Quick system party (AoE damage dealer + 1-2 matching supports)")
     parser.add_argument("--speed-clear", action="store_true", help="Enable minimum-turn (N-wave N-turn) speed-clear rewards")
     parser.add_argument("--device", type=str, default="auto", help="Torch device (auto/cuda/cpu)")
     return parser.parse_args()
@@ -258,7 +262,7 @@ def main() -> None:
     print(
         f"Starting MaskablePPO training | env={args.env} | pool={args.pool} | timesteps={args.timesteps:,} | "
         f"n_envs={args.n_envs} | break_prob={args.break_bar_prob} | ce_prob={args.ce_prob} | "
-        f"append_prob={args.append_prob} | farming_prob={args.farming_prob} | "
+        f"append_prob={args.append_prob} | farming_prob={args.farming_prob} | meta_prob={args.meta_prob} | "
         f"speed_clear={args.speed_clear} | device={args.device} | seed={args.seed}"
     )
 
@@ -274,6 +278,7 @@ def main() -> None:
                 args.speed_clear,
                 args.append_prob,
                 args.farming_prob,
+                args.meta_prob,
             )
             for i in range(args.n_envs)
         ]

@@ -45,6 +45,49 @@ TRAINING_CE_KEYS: tuple[str, ...] = (
     "prisma_cosmos_mlb",
 )
 
+_WAVER = {("Zhuge Liang (Lord El-Melloi II)", "caster"), ("Zhuge Liang", "caster")}  # Atlas NA and preset name
+# The classic farming systems, for `meta_prob`: (NP card of the damage dealer, well-known supports, ally buffs of which
+# any other support needs one on top of an NP charge). Supports come with their class, because the Berserker "Altria
+# Caster" is a damage dealer.
+META_ARCHETYPES: dict[str, tuple[CardType, set[tuple[str, str]], set[E]]] = {
+    "buster": (CardType.BUSTER, _WAVER | {
+        ("Koyanskaya of Light", "assassin"), ("Oberon", "pretender"), ("Merlin", "caster"),
+    }, {E.BUSTER_UP, E.COOLDOWN_DOWN}),
+    "arts": (CardType.ARTS, _WAVER | {
+        ("Altria Caster", "caster"), ("Tamamo-no-Mae", "caster"), ("Xu Fu", "alterEgo"), ("Lady Avalon", "pretender"),
+    }, {E.ARTS_UP}),
+    "quick": (CardType.QUICK, _WAVER | {
+        ("Scáthach-Skadi", "caster"), ("Scáthach-Skadi (Ruler)", "ruler"), ("Oberon", "pretender"),
+    }, {E.QUICK_UP}),
+}
+
+
+def _ally_effects(s: Servant) -> set[E]:
+    """What the servant's skills give to any other ally."""
+    return {
+        ef.effect_type for sk in s.skills for ef in sk.effects
+        if ef.target in (T.ONE_ALLY, T.ALL_ALLIES, T.OTHER_ALLIES) and ef.value > 0 and not ef.needs
+    }
+
+
+def get_meta_rosters(pool: list[Servant]) -> dict[str, tuple[list[int], list[int]]]:
+    """Pool indices of the (damage dealers, supports) of each archetype; ones the pool has nobody for are left out."""
+    given = [_ally_effects(s) for s in pool]
+    rosters = {}
+    for key, (card, known, buffs) in META_ARCHETYPES.items():
+        supports = [
+            i for i, s in enumerate(pool)
+            if (s.name, s.class_name) in known or (E.NP_CHARGE in given[i] and given[i] & buffs)
+        ]
+        dealers = [
+            i for i, s in enumerate(pool)
+            if s.noble_phantasm.damage_mult > 0 and s.noble_phantasm.is_aoe and s.noble_phantasm.card_type is card
+            and any(k != i for k in supports)
+        ]
+        if dealers:
+            rosters[key] = dealers, supports
+    return rosters
+
 
 def get_servant_pool(pool_mode: str = "atlas_train", atlas_path: str | Path = ATLAS_DEFAULT_PATH) -> list[Servant]:
     """Return a list of Servant templates for the requested pool mode."""
@@ -200,6 +243,7 @@ class FGOSimEnv(gym.Env):
         speed_clear_mode: bool = False,
         append_prob: float = 0.0,
         farming_prob: float = 0.0,
+        meta_prob: float = 0.0,
     ) -> None:
         super().__init__()
         self.max_turns = max_turns
@@ -218,9 +262,12 @@ class FGOSimEnv(gym.Env):
         self.speed_clear_mode = speed_clear_mode
         self.append_prob = float(np.clip(append_prob, 0.0, 1.0))
         self.farming_prob = float(np.clip(farming_prob, 0.0, 1.0))
+        self.meta_prob = float(np.clip(meta_prob, 0.0, 1.0))
         self.turns_in_wave: int = 0
 
         self.servant_pool: list[Servant] = get_servant_pool(pool_mode)
+        self.meta_rosters = get_meta_rosters(self.servant_pool) if self.meta_prob > 0.0 else {}
+        self.meta_archetype: str | None = None  # of the current party; None = not sampled as one
         self.obs_dim = OBS_DIM + (NUM_ENEMY_SLOTS if include_break_obs else 0)
         self.action_space = spaces.Discrete(NUM_ACTIONS)
         self.observation_space = spaces.Box(
@@ -241,10 +288,13 @@ class FGOSimEnv(gym.Env):
         self.party_names: list[str] = []
 
     def _sample_party(self) -> list[Servant]:
+        self.meta_archetype = None
         if self.custom_party is not None:
             party = list(self.custom_party)
         elif self.fixed_party_keys is not None:
             party = [SERVANT_POOL[k] for k in self.fixed_party_keys]
+        elif self.meta_rosters and self.np_random.random() < self.meta_prob:
+            party = self._sample_meta_party()
         else:
             k = min(self.party_size, len(self.servant_pool))
             idxs = self.np_random.choice(len(self.servant_pool), size=k, replace=False)
@@ -262,6 +312,22 @@ class FGOSimEnv(gym.Env):
         if self.append_prob > 0.0:
             party = [self._roll_appends(s) for s in party]
         return party
+
+    def _sample_meta_party(self) -> list[Servant]:
+        """A Buster, Arts or Quick system: one AoE damage dealer and 1-2 supports in front, the rest random."""
+        rng = self.np_random
+        self.meta_archetype = list(self.meta_rosters)[int(rng.integers(len(self.meta_rosters)))]
+        dealers, supports = self.meta_rosters[self.meta_archetype]
+        dealer = int(rng.choice(dealers))
+        # The same support can come twice: the player's own and a friend's, as in double Koyanskaya or double Skadi
+        helpers = rng.choice([i for i in supports if i != dealer], size=int(rng.integers(1, 3)))
+        core = [dealer, *(int(i) for i in helpers)]
+        others = [i for i in range(len(self.servant_pool)) if i not in core]
+        rest = rng.choice(others, size=min(self.party_size - len(core), len(others)), replace=False)
+        members = [*core, *(int(i) for i in rest)]
+        # Shuffled, so that the policy does not learn to expect the damage dealer in one slot
+        front = rng.permutation(members[:FRONT_SIZE])
+        return [self.servant_pool[int(i)] for i in (*front, *members[FRONT_SIZE:])]
 
     def _roll_appends(self, s: Servant) -> Servant:
         """Unlock Append 2 (level 10) and Append 5 (level 1-10), each with chance append_prob, where still locked."""
