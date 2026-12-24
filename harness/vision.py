@@ -68,6 +68,10 @@ class Frame:
         """Crop at native resolution, for reading small digits."""
         return self._crop(self.full, r, self.geo.scale).copy()
 
+    def crop_bgr(self, r: Region) -> np.ndarray:
+        """Like `crop_full`, in colour."""
+        return self._crop(self._area, r, self.geo.scale).copy()
+
     def score(self, template: np.ndarray, r: Region) -> tuple[float, Point]:
         area = self._crop(self.gray, r, SCRIPT_TO_IMAGE)
         th, tw = template.shape[:2]

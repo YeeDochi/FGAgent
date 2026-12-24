@@ -28,6 +28,10 @@ from harness.geometry import Geometry, Point
 from harness.locations import Locations
 from harness.loop import BattleLoop
 from harness.navigator import Navigator
+from harness.party_reader import (
+    UNREADABLE, PartySlotRead, choose_best_support_class, classify_party_badge, parse_append_bar_text,
+    parse_skill_bar_text, party_support_slot, read_party_from_frames,
+)
 from harness.recorder import FrameRecorder
 from harness.state import BattleState, Hand, HandCard
 from harness.vision import (
@@ -1667,6 +1671,279 @@ def test_navigation_config_is_validated(tmp_path):
         navigate(FakeWorld(), support={"mode": "template", "template_path": str(tmp_path / "missing.png")})
     relative = parse_config({"party": PARTY, "waves": [[ENEMY]], "support": {"template_path": "a.png"}}, tmp_path)
     assert relative.support.template_path == str(tmp_path / "a.png")
+
+
+# -- party screen ------------------------------------------------------------------------------
+YELLOW, CYAN, BLUE = (27, 200, 230), (95, 210, 240), (110, 200, 230)  # HSV
+
+
+def bgr(hsv):
+    return cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0].tolist()
+
+
+def status_bar(text, icon, background=(100, 60, 80)):
+    """The bar of one card at 1920x1080: an icon made of dots, then white text with a black outline."""
+    img = np.full((40, 272, 3), bgr(background), np.uint8)
+    for a in np.arange(8) * np.pi / 4:
+        centre = round(19 + 12 * np.cos(a)), round(20 + 12 * np.sin(a))
+        cv2.circle(img, centre, 5, (0, 0, 0), -1)
+    for a in np.arange(8) * np.pi / 4:
+        centre = round(19 + 12 * np.cos(a)), round(20 + 12 * np.sin(a))
+        cv2.circle(img, centre, 3, bgr(icon), -1)
+    ink, x = np.zeros((40, 272), np.uint8), 41
+    for char in text:
+        if char == " ":
+            x += 44
+        elif char == "/":
+            cv2.line(ink, (x + 2, 30), (x + 9, 14), 255, 2)
+            x += 18
+        elif char == "-":
+            ink[22:26, x + 1 : x + 10] = 255
+            x += 17
+        else:
+            glyph = cv2.imread(str(ASSETS / "party_digits" / f"{char}_0.png"), 0)
+            columns = np.flatnonzero(glyph.max(axis=0) > 127)
+            glyph = cv2.resize(glyph[:, columns[0] : columns[-1] + 1], None, fx=22 / 24, fy=22 / 24)
+            ink[11:33, x : x + glyph.shape[1]] = glyph
+            x += glyph.shape[1] + 7
+    img[cv2.dilate(ink, np.ones((5, 5), np.uint8)) > 127] = 0
+    img[ink > 127] = 255
+    return img
+
+
+class PartyWorld(FakeWorld):
+    """Adds the status bars, the SUPPORT ribbon and the Back button to the party screen."""
+
+    BARS = [("7/10/1 2", "-/-/-/-/1"), ("10/1/6 1", "-/10/-/-/6"), ("10/10/10 2", "-/-/-/-/-"),
+            ("10/9/9 3", "-/2/-/-/3"), ("1/1/5 5", "-/-/-/-/-"), ("1/1/3 1", "10/9/8/7/4")]
+
+    def __init__(self, *args, period=2.0, support=2, **kw):
+        super().__init__(*args, **kw)
+        self.bars, self.period, self.support, self.clock = list(self.BARS), period, support, None
+        self.stuck = False
+
+    def screenshot(self):
+        full = super().screenshot()
+        if self.mode != "party":
+            return full
+        view = int(self.clock.t / self.period) % 2 if self.clock else 0
+        for slot, texts in enumerate(self.bars):
+            r = self.loc.party_status_icon(slot)
+            self._put(full, status_bar(texts[view], (YELLOW, CYAN)[view]), r._replace(w=363))
+        if self.support is not None:
+            ribbon = np.full((37, 165, 3), 250, np.uint8)
+            ribbon[8:30, 20:150:4] = ribbon[8:30, 21:150:4] = bgr((178, 200, 200))
+            self._put(full, ribbon, self.loc.party_support_ribbon(self.support))
+        return full
+
+    def _put(self, full, img, r):
+        (x0, y0), (x1, y1) = self.geo.to_screen(Point(r.x, r.y)), self.geo.to_screen(Point(r.x + r.w, r.y + r.h))
+        full[y0:y1, x0:x1] = cv2.resize(img, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+
+    def tap(self, x, y):
+        if self._hit(x, y, self.loc.back):
+            assert self.mode == "party", "Back on the support screen leaves the quest"
+            self.log.append("back")
+            self.mode = "party" if self.stuck else "support"
+        else:
+            super().tap(x, y)
+
+
+def party_nav(world, mode="farm", **over):
+    nav = navigate(world, mode, **{"party": ["arcueid", "koyan", "koyan", "mash", "arash", "waver"], **over})
+    world.clock = nav.ex.clock
+    return nav
+
+
+def test_party_badge_colours():
+    crop = lambda icon, background=(0, 0, 80): status_bar("", icon, background)[:, :38]  # noqa: E731
+    assert classify_party_badge(crop(YELLOW)) == "skills"
+    assert classify_party_badge(crop(CYAN)) == classify_party_badge(crop(BLUE)) == "append"
+    # Card art of the other colour behind the icon
+    assert classify_party_badge(crop(YELLOW, CYAN)) == "skills" and classify_party_badge(crop(CYAN, YELLOW)) == "append"
+    for other in ((0, 0, 80), (0, 0, 250), (60, 200, 200), (4, 200, 200)):
+        assert classify_party_badge(crop(other)) == "unknown"
+    assert classify_party_badge(np.zeros((0, 0, 3), np.uint8)) == "unknown"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [("7/10/1 2", ((7, 10, 1), 2)), ("10/10/10 5", ((10, 10, 10), 5)), ("\u2738 7 / 1 0/ 1  \u271d 2", ((7, 10, 1), 2)),
+     ("7|10\\1 2", ((7, 10, 1), 2)), ("7 10/1 2", ((7, 10, 1), 2)), ("lO/1/6 1", ((10, 1, 6), 1)),
+     ("7/10/12", ((7, 10, 1), 2)), ("10/10/105", ((10, 10, 10), 5)), ("10/10/10", ((10, 10, 10), None)),
+     ("10/10/10 9", ((10, 10, 10), None)), ("11/1/1 2", (None, 2)), ("0/1/1 2", (None, 2)),
+     (f"1{UNREADABLE}/1/6 1", (None, 1)), (f"7/10/1{UNREADABLE}", (None, None)), ("-/-/-/-/1", (None, None)),
+     ("7/10", (None, None)), ("", (None, None))],
+)
+def test_skill_bar_text(text, expected):
+    assert parse_skill_bar_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [("-/-/-/-/1", (0, 1)), ("-/10/-/-/1", (10, 1)), ("-/-/-/-/-", (0, 0)), ("-/10/-/-/6", (10, 6)),
+     ("10/9/8/7/4", (9, 4)), ("\u2756 - / 1 0 /\u2014|\u2013/ 6", (10, 6)), ("- 10 - - 6", (10, 6)), ("-/-/-/-1", (0, 1)),
+     (f"-/1{UNREADABLE}/-/-/1", None), ("-/11/-/-/1", None), ("-//-/-/1", None), ("-/-/-/1", None),
+     ("7/10/1 2", None), ("", None)],
+)
+def test_append_bar_text(text, expected):
+    assert parse_append_bar_text(text) == expected
+
+
+REAL_PARTY = [((7, 10, 1), 2), ((10, 1, 6), 1), ((10, 10, 10), 2), ((10, 9, 9), 3), ((1, 1, 5), 5), ((1, 1, 3), 1)]
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1600)])
+def test_party_levels_on_a_real_screenshot(size):
+    img = np.zeros((1080, 1920, 3), np.uint8)
+    for name, y in (("ribbon", 272), ("status", 606)):
+        crop = cv2.imread(str(ASSETS / "samples" / f"party_{name}_16x9.png"))
+        img[y : y + crop.shape[0]] = crop
+    geo = Geometry(*size)
+    full = np.zeros((size[1], size[0], 3), np.uint8)
+    full[geo.offset_y : geo.offset_y + geo.area_h] = cv2.resize(img, (geo.area_w, geo.area_h), interpolation=cv2.INTER_AREA)
+    frame = Frame(full, "Kr")
+    reads = read_party_from_frames([frame], Locations(geo))
+    assert [(r.skill_levels, r.np_level) for r in reads] == REAL_PARTY
+    assert all(r.append2 is None and r.append5 is None for r in reads)  # the other view was not on screen
+    assert party_support_slot(frame, Locations(geo)) == 2
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2400, 1080)])
+def test_both_party_views_are_merged(size):
+    world = PartyWorld(size, mode="party")
+    world.clock = Clock()
+    frames = []
+    for world.clock.t in (0.5, 2.7):
+        frames.append(Frame(world.screenshot(), "Kr"))
+    levels = [(0, 1), (10, 6), (0, 0), (2, 3), (0, 0), (9, 4)]
+    expected = [PartySlotRead(i, *skills, *append) for i, (skills, append) in enumerate(zip(REAL_PARTY, levels))]
+    assert read_party_from_frames(frames, world.loc) == expected
+    assert read_party_from_frames(frames[::-1], world.loc) == expected
+    assert party_support_slot(frames[0], world.loc) == 2
+
+    world.bars[0], world.clock.t = ("7/10/1 3", ""), 0.5  # contradicts the first frame
+    reads = read_party_from_frames([*frames, Frame(world.screenshot(), "Kr")], world.loc)
+    assert reads[0] == PartySlotRead(0, (7, 10, 1), None, 0, 1) and reads[1:] == expected[1:]
+    blank = Frame(FakeWorld(size, mode="party").screenshot(), "Kr")
+    assert read_party_from_frames([blank], world.loc) == [PartySlotRead(i) for i in range(6)]
+    assert party_support_slot(blank, world.loc) is None
+    custom = read_party_from_frames(frames[:1], world.loc, reader=lambda crop: "1/2/3 4")
+    assert custom == [PartySlotRead(i, (1, 2, 3), 4) for i in range(6)]
+
+
+@pytest.mark.parametrize(
+    "party,support,tab",
+    [(["arcueid", "koyan", "koyan", "mash", "arash", "waver"], 2, "assassin"),
+     (["castoria", "Space Ishtar", "castoria"], 2, "caster"),  # her NP is Arts unless the player picks another
+     (["Emiya", "castoria", "castoria"], None, "caster"),
+     (["cu_chulainn", "skadi", "skadi"], None, "caster"),
+     (["skadi", "summer skadi", "Jack the Ripper"], 1, "caster"),
+     (["arash", "Lancelot", "castoria"], None, "caster"),  # Arash is not the main damage dealer
+     (["koyan", "oberon", "Lancelot"], None, "caster"),  # neither are they, although their NPs do damage
+     (["waver", "merlin", "mash", "heracles"], None, "assassin"),  # from the back line if need be
+     (["arcueid", "Lancelot"], 0, "caster"), (["koyan", "waver"], None, "assassin"),
+     (["castoria", "waver", "arcueid"], 2, "all"), (["nobody we know"], None, "all"), ([], None, "all")],
+)
+def test_support_class_follows_the_main_damage_dealer(party, support, tab):
+    assert choose_best_support_class(party, support) == tab
+    assert tab in SUPPORT_TABS
+
+
+def test_support_class_follows_the_configured_np_type():
+    cfg = make_config(party=["Space Ishtar"], choice_skills={"Space Ishtar": {"s2": 2}})
+    assert choose_best_support_class(cfg.party, None, resolve_choices(cfg)) == "assassin"
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (2400, 1080)])
+def test_backtrack_picks_the_support_that_suits_the_party(size, tmp_path):
+    world = PartyWorld(size, lists=[(4, 5)])
+    nav = party_nav(world, support={"auto_backtrack": True}, farm={"runs": 2}, save_frames=tmp_path)
+    before, seen = nav.cfg, []
+    enter = nav._enter
+    nav._enter = lambda name, frame: seen.append(name) or enter(name, frame)
+    assert nav.run().outcome == "done"
+    # The second battle starts straight from the support screen, and there is no second look at the party.
+    assert world.log == ["all:4", "back", "assassin:4", "battle", "repeat", "assassin:4", "battle", "close"]
+    assert list(dict.fromkeys(seen))[:3] == ["support", "party", "battle"] and world.log.count("back") == 1
+    # The levels of the temporary support in slot 3 are not used.
+    assert (nav.cfg.np_levels, nav.cfg.append2, nav.cfg.append5) == (
+        [2, 1, 1, 3, 5, 1], [0, 10, 0, 2, 0, 9], [1, 6, 0, 3, 0, 4])
+    assert (before.np_levels, before.append2, before.support.class_tab) == ([1] * 6, [], "all")
+    assert (tmp_path / "nav_002_party2.png").exists()
+
+
+def test_backtrack_stays_when_the_first_pick_already_fits():
+    world = PartyWorld()
+    nav = party_nav(world, support={"auto_backtrack": True, "class_tab": "assassin"})
+    assert nav.run().outcome == "done" and world.log == ["assassin:0", "battle", "close"]
+    assert nav.cfg.np_levels == [2, 1, 2, 3, 5, 1]  # this support stays, so its level counts
+    world = PartyWorld()  # nobody does damage: the configured class is kept
+    party_nav(world, party=["waver", "mash"], support={"auto_backtrack": True, "class_tab": "saber"}).run()
+    assert world.log == ["saber:0", "battle", "close"]
+
+
+def test_backtrack_with_a_template_or_an_empty_class(tmp_path):
+    world = PartyWorld(lists=[(0, 1, 2)])
+    support = {"mode": "template", "template_path": support_image(world, 1, tmp_path / "s.png"),
+               "class_tab": "assassin", "auto_backtrack": True}
+    assert party_nav(world, support=support).run().outcome == "done"
+    assert world.log == ["assassin:0", "back", "assassin:1", "battle", "close"]
+    world = PartyWorld(lists=[()])
+    assert party_nav(world, support={"auto_backtrack": True, "max_refreshes": 1}).run().outcome == "support_not_found"
+    assert world.log == ["refresh"]
+
+
+def test_backtrack_never_starts_the_quest_with_the_wrong_support():
+    world = PartyWorld()
+    world.stuck = True
+    with pytest.raises(ScreenLost, match="go back"):
+        party_nav(world, support={"auto_backtrack": True}).run()
+    assert world.log == ["all:0"] + ["back"] * 3 and world.mode == "party"
+    world = PartyWorld(support=None)  # whose levels are the temporary support's is not known
+    nav = party_nav(world, support={"auto_backtrack": True})
+    assert nav.run().outcome == "done" and "back" in world.log and nav.cfg.np_levels == [1] * 6
+
+
+def test_backtrack_is_for_farming_and_off_by_default():
+    assert not make_config().support.auto_backtrack and not make_config().read_party_on_confirm
+    for mode, over in (("farm", {}), ("story", {"support": {"auto_backtrack": True}})):
+        world = PartyWorld(mode="menu", ap=1, after=[])
+        nav = party_nav(world, mode, farm={"runs": 1}, **over)
+        nav.run()
+        assert world.log[:2] == ["all:0", "battle"] and nav.cfg.np_levels == [1] * 6
+
+
+@pytest.mark.parametrize("period", [2.0, 1.1])  # at 1.1 both of the first two looks find the same view
+def test_party_levels_are_read_before_the_quest_starts(period):
+    world = PartyWorld(period=period)
+    nav = party_nav(world, read_party_on_confirm=True, party=PARTY[:5], append5=[7] * 5)
+    world.bars[1] = ("10/1/6 1", "")  # unreadable, so the configured values stay
+    assert nav.run().outcome == "done" and world.log == ["all:0", "battle", "close"]
+    assert (nav.cfg.np_levels[:5], nav.cfg.append2, nav.cfg.append5) == ([2, 1, 2, 3, 5], [0, 0, 0, 2, 0], [1, 7, 0, 3, 0])
+
+
+def test_backtrack_and_reading_together_get_the_real_supports_levels():
+    world = PartyWorld()
+    nav = party_nav(world, support={"auto_backtrack": True}, read_party_on_confirm=True)
+    tap = world.tap
+
+    def swap(x, y):
+        tap(x, y)
+        if world.log[-1:] == ["assassin:0"]:
+            world.bars[2] = ("10/10/10 5", "-/10/-/-/10")
+
+    world.tap = swap
+    assert nav.run().outcome == "done"
+    assert (nav.cfg.np_levels[2], nav.cfg.append2[2], nav.cfg.append5[2]) == (5, 10, 10)
+
+
+@pytest.mark.parametrize("bad", [{"support": {"auto_backtrack": 1}}, {"read_party_on_confirm": "yes"},
+                                 {"party_read": {"interval_s": 0}}, {"party_read": {"max_frames": 1}},
+                                 {"party_read": {"typo": 1}}])
+def test_party_reading_config_is_validated(bad):
+    with pytest.raises(ConfigError):
+        make_config(**bad)
 
 
 # -- freeform control --------------------------------------------------------------------------

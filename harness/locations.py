@@ -253,6 +253,25 @@ class Locations:
     def start_quest_search(self) -> Region:
         return self._rr(-900, 1140, 900, 300)
 
+    # The servant cards are not in FGA; measured on a Korean 1920x1080 screenshot.
+    def _party_card(self, slot: int, x: float, y: float, w: float, h: float) -> Region:
+        return self._rc((-1200, -800, -400, 29, 430, 829)[slot] + x, y, w, h)
+
+    def party_status_icon(self, slot: int) -> Region:
+        """Icon of the blinking bar above the craft essence: yellow = skills and NP, cyan = append skills."""
+        return self._party_card(slot, 4, 814, 50, 54)
+
+    def party_status_text(self, slot: int) -> Region:
+        return self._party_card(slot, 55, 814, 312, 54)
+
+    def party_support_ribbon(self, slot: int) -> Region:
+        return self._party_card(slot, 147, 367, 220, 49)
+
+    @property
+    def back(self) -> Point:
+        """The Back button at the top left of the support and party screens."""
+        return Point(184 + self._header_x, 87)
+
     # -- support screen ------------------------------------------------------------------------
     @property
     def _header_x(self) -> float:

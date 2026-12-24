@@ -32,7 +32,8 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 시작하세요. 목록에서 시작하면 맨 위 퀘스트를 고릅니다. 편성은 게임에 저장된 파티를 그대로 쓰므로 설정의 `party`, `waves`와 맞춰 두세요.
 
 ```json
-"support": { "class_tab": "caster", "mode": "template", "template_path": "castoria.png", "max_scrolls": 4, "max_refreshes": 3 },
+"support": { "class_tab": "caster", "mode": "template", "template_path": "castoria.png", "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false },
+"read_party_on_confirm": false,
 "farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true }
 ```
 
@@ -41,12 +42,42 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 | `support.class_tab` | `all`, `saber`, `archer`, `lancer`, `rider`, `caster`, `assassin`, `berserker`, `extra`, `mix` |
 | `support.mode` | `first`: 첫 번째 서포트. `template`: `template_path` 그림과 같은 서포트를 스크롤과 목록 갱신으로 찾음 |
 | `support.template_path` | **같은 기기**에서 `harness capture`로 찍은 화면에서 서번트 얼굴이나 예장을 잘라 낸 그림. 설정 파일 기준 경로 |
+| `support.auto_backtrack` | `true`면 파티 확인 화면을 먼저 보고, 파티에 맞는 클래스의 서포트를 다시 고름. 아래 참고 |
+| `read_party_on_confirm` | `true`면 퀘스트 개시 전에 파티 확인 화면에서 보구·어펜드 레벨을 읽어 설정값 대신 사용. 아래 참고 |
 | `farm.runs` | 전투 횟수. 0은 무제한. `--runs`가 우선 |
 | `farm.refill_apple` | `none`, `bronze`, `silver`, `gold`, `cobalt`(AP 40을 회복하는 파란 사과). **`max_refills`도 1 이상이어야** 사용함 |
 | `farm.max_refills` | 한 번 실행하는 동안 사과를 쓰는 최대 횟수 |
 | `farm.decline_friend_request` | `false`면 친구 신청 화면에서 멈춤 |
 
 성정석과 영주는 어떤 설정으로도 쓰지 않습니다. 사과도 그림 색을 확인한 뒤에만 누르고, 예상과 다르면 멈춥니다.
+
+### 파티 확인 화면 읽기
+
+서번트 카드의 개념예장 위에 있는 막대는 약 2초마다 두 화면을 번갈아 보여 줍니다. 아이콘 색으로 구분합니다.
+
+| 아이콘 | 예 | 뜻 |
+|---|---|---|
+| 노란색 | `7/10/1  2` | 액티브 스킬 1~3 레벨, 보구 레벨 |
+| 하늘색·파란색 | `-/10/-/-/1` | 어펜드 스킬 1~5 레벨. `-`는 미해금(0) |
+
+**`read_party_on_confirm: true`**: 퀘스트 개시를 누르기 전에 2.2초 간격으로 두 번 찍어 `np_levels`, `append2`, `append5`를 화면 값으로 바꿉니다.
+설정 파일은 고치지 않습니다. 한쪽 화면을 놓치면 `party_read.max_frames`(기본 4)장까지 더 찍습니다. 간격은 `party_read.interval_s`입니다.
+읽지 못했거나 두 번 읽은 값이 다르면 설정값을 그대로 씁니다. 액티브 스킬 레벨은 서버가 받지 않으므로 로그에만 남깁니다.
+
+**`support.auto_backtrack: true`** (`farm`에서만, 실행당 한 번):
+
+1. `class_tab`의 첫 번째 서포트를 임시로 골라 파티 확인 화면으로 갑니다. 이때 AP는 쓰지 않습니다.
+2. 위와 같이 레벨을 읽고, 설정의 `party`에서 주력 딜러의 보구 색을 보고 클래스를 정합니다.
+   Buster는 `assassin`(빛의 코얀스카야), Arts는 `caster`(캐스토리아), Quick은 `caster`(스카디)입니다.
+3. 임시 서포트의 클래스와 다르면 `돌아가기`를 누르고 그 클래스에서 다시 고릅니다. 같으면 그대로 출격합니다.
+   돌아가지 못하면 잘못된 서포트로 출격하지 않고 멈춥니다.
+
+- 주력 딜러는 `SUPPORT` 표시가 있는 칸을 빼고 앞에서부터 공격 보구를 가진 서번트입니다. 빛의 코얀스카야, 오베론, 룰러 스카디, 아라쉬는
+  다른 딜러가 없을 때만 고릅니다. 딜러를 찾지 못하면 `class_tab`을 그대로 씁니다.
+- **클래스 탭만 고릅니다.** `mode: "first"`면 그 탭의 첫 번째 서포트이므로 코얀스카야나 캐스토리아가 아닐 수 있습니다.
+  `template`이면 그림도 그 클래스의 서포트여야 합니다. 아니면 `support_not_found`로 멈춥니다.
+- 다시 고른 서포트의 레벨까지 읽으려면 `read_party_on_confirm`도 켜세요. 임시 서포트의 레벨은 버립니다.
+- 연속 출격 뒤의 서포트 선택 화면에서 시작하면 파티 확인 없이 바로 전투가 시작되므로 임시로 고른 서포트로 싸웁니다. 퀘스트 목록에서 시작하세요.
 
 ## 스토리 진행: `story`
 
@@ -210,6 +241,9 @@ FGA에는 HP/NP 인식이 없어 위치와 글꼴을 직접 알려줘야 합니�
 - `farm`, `story`는 가짜 게임 화면으로 끝까지 시험했고 **실제 기기에서는 아직 돌려 보지 않았습니다.** 퀘스트 목록, 서포트, 결과,
   AP 회복, 연속 출격 화면의 인식은 FGA의 실제 스크린샷으로 확인했습니다. 스토리 SKIP, 파티 편성, 친구 신청, 사과 사용 확인 창은
   실제 자료가 없습니다. 처음에는 `--runs 1 --save-frames`로 지켜보세요.
+- 파티 확인 화면의 스킬·보구 레벨과 `SUPPORT` 표시는 한국 서버 1920x1080 실제 화면 한 장으로 확인했습니다. **어펜드 화면(하늘색 아이콘)은
+  실제 자료가 없어 합성 화면으로만 시험했습니다.** `돌아가기` 버튼도 실제로 눌러 보지는 않았고, 18:9보다 넓은 화면에서의 위치는 추정입니다.
+  `--save-frames`를 켜면 `nav_XXX_party.png`, `nav_XXX_party2.png`에 두 화면이 저장되니 로그에 나온 값과 비교해 보세요.
 - 적 게이지와 선택 창은 FGA의 실제 스크린샷으로 맞췄습니다. 다만 브레이크가 2개 이상 남은 화면과 차지가 가득 찬 화면은
   실제 자료가 없어 합성 화면으로만 시험했습니다.
 - 웨이브당 적 3명까지, 마술예장은 서버가 아는 `chaldea`, `combat_uniform`만 지원합니다.

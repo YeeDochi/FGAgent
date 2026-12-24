@@ -25,7 +25,9 @@
   "adb_path": "",
   "adb_serial": "",
   "choice_skills": {},
-  "support": { "class_tab": "all", "mode": "first", "template_path": "", "max_scrolls": 4, "max_refreshes": 3 },
+  "support": { "class_tab": "all", "mode": "first", "template_path": "", "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false },
+  "read_party_on_confirm": false,
+  "party_read": { "interval_s": 2.2, "max_frames": 4 },
   "farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true },
   "story": { "skip_cutscenes": true, "max_steps": 200, "auto_pick_support": true },
   "ocr": {}

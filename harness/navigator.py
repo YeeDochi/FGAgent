@@ -6,19 +6,21 @@ know; those go to an `UnknownScreenHandler`, or stop the run.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
 import cv2
 import numpy as np
 
+from .choices import resolve_choices
 from .client import BridgeClient
 from .config import Config, ConfigError
 from .device import Device
 from .executor import Executor, ScreenLost
 from .geometry import SCRIPT_TO_IMAGE
 from .loop import BattleLoop
+from .party_reader import PartySlotRead, choose_best_support_class, party_support_slot, read_party_from_frames
 from .recorder import FrameRecorder
 from .vision import MIN_SIMILARITY, Frame, is_apple, party_dot, screen_name
 
@@ -33,6 +35,8 @@ MAX_VISITS = 15  # times in a row the same screen is handled before giving up
 MAX_MENU_VISITS = 3
 MAX_HANDLED = 50  # consecutive screens left to the handler
 MAX_RETRIES = 20
+BACK_TIMEOUT_S = 10.0  # the support screen has a Back button at the same place, so do not tap twice in a hurry
+MAX_BACK_TAPS = 3
 
 AFTER_BATTLE = {"battle", "results", "drops", "rank_up", "ce_reward", "ce_details", "friend_request", "story"}
 BEFORE_PARTY = {"menu", "stamina", "support", "party", "story"}
@@ -94,6 +98,9 @@ class Navigator:
         self._battle_scenes = 0
         self._static = 0  # dialogue taps in a row that changed nothing
         self._list_loaded_at = 0.0
+        # Support backtrack, once per farm: "pending" -> "inspect" (temporary support) -> "back" -> "done"
+        self._backtrack = "pending" if cfg.support.auto_backtrack and mode == "farm" else "done"
+        self._temporary_tab = ""
 
     def _load_template(self) -> np.ndarray:
         path = Path(self.cfg.support.template_path)
@@ -207,6 +214,9 @@ class Navigator:
 
     # -- battle --------------------------------------------------------------------------------
     def _on_battle(self, frame: Frame) -> None:
+        if self._backtrack != "done":
+            log.warning("The battle started without the party screen, so the support was not matched to the party")
+            self._backtrack = "done"
         number = self.result.runs + 1
         recorder = FrameRecorder(self.root / f"battle_{number:02d}") if self.root else None
         self._battle_screen, self._battle_scenes = None, 0
@@ -239,7 +249,7 @@ class Navigator:
     # -- before the battle ---------------------------------------------------------------------
     def _on_menu(self, frame: Frame) -> None:
         if self.mode == "farm":
-            if self.result.runs and not self._from_menu:
+            if (self.result.runs or self._backtrack == "back") and not self._from_menu:
                 raise _Stop("quest_list")  # started past the list, so the top quest may be a different one
             self._from_menu = True
         self.ex.tap(self.ex.loc.top_quest)
@@ -271,9 +281,74 @@ class Navigator:
         log.info("Used a refill (%s), %d of %d", kind, self.result.refills, self.cfg.farm.max_refills)
         self.ex.sleep(self.cfg.delays.navigation)
 
+    # -- party ---------------------------------------------------------------------------------
     def _on_party(self, frame: Frame) -> None:
+        if self._backtrack == "inspect":
+            self._backtrack = "back" if self._inspect_party(frame) else "done"
+        elif self._backtrack != "back" and self.cfg.read_party_on_confirm and self._visits == 1:
+            self._apply_party(self._read_party(frame))
+        if self._backtrack == "back":
+            self._leave_party()
+            return
         self.ex.tap(self.ex.loc.start_quest)
         self.ex.sleep(self.cfg.delays.navigation)
+
+    def _read_party(self, frame: Frame) -> list[PartySlotRead]:
+        """Look again after the status bars have changed, until both of their views were seen."""
+        cfg, frames = self.cfg.party_read, [frame]
+        while True:
+            # The later looks come at another interval, in case the first one matches the rhythm of the bars.
+            self.ex.sleep(cfg.interval_s if len(frames) == 1 else cfg.interval_s / 2)
+            frames.append(self._look())
+            if self.recorder:
+                self.recorder.screen(self.result.steps, f"party{len(frames)}", frames[-1])
+            reads = read_party_from_frames(frames, self.ex.loc)
+            both = any(r.np_level for r in reads) and any(r.append2 is not None for r in reads)
+            if both or len(frames) >= cfg.max_frames:
+                break
+        for r in reads:
+            log.info("Party slot %d: skills %s, NP %s, append 2: %s, append 5: %s", r.slot + 1,
+                     "/".join(map(str, r.skill_levels)) if r.skill_levels else "?",
+                     *("?" if v is None else v for v in (r.np_level, r.append2, r.append5)))
+        return reads
+
+    def _apply_party(self, reads: list[PartySlotRead], skip: int | None = None) -> None:
+        """Use the levels that were read; the others keep their configured value."""
+        size, update = len(self.cfg.party), {}
+        for name, attribute in (("np_levels", "np_level"), ("append2", "append2"), ("append5", "append5")):
+            found = {r.slot: getattr(r, attribute) for r in reads if r.slot < size and r.slot != skip}
+            found = {slot: value for slot, value in found.items() if value is not None}
+            if found:
+                old = getattr(self.cfg, name) or [0] * size
+                update[name] = [found.get(slot, value) for slot, value in enumerate(old)]
+        self.cfg = replace(self.cfg, **update)
+
+    def _inspect_party(self, frame: Frame) -> bool:
+        """Read the party behind the temporary support. True if another support has to be picked."""
+        reads, support = self._read_party(frame), party_support_slot(frame, self.ex.loc)
+        tab = choose_best_support_class(self.cfg.party, support, resolve_choices(self.cfg))
+        if tab == "all":  # nothing to go by
+            tab = self.cfg.support.class_tab
+        swap = tab != self._temporary_tab or self.template is not None
+        if not swap:
+            self._apply_party(reads)
+        elif support is not None:
+            self._apply_party(reads, skip=support)  # those levels belong to the support that is sent away
+        else:
+            log.warning("The support's slot is not recognisable; keeping the configured levels")
+        self.cfg = replace(self.cfg, support=replace(self.cfg.support, class_tab=tab))
+        log.info("Support class for this party: %s (%s)", tab, "going back for it" if swap else "already picked")
+        return swap
+
+    def _leave_party(self) -> None:
+        for _ in range(MAX_BACK_TAPS):
+            self.ex.tap(self.ex.loc.back)
+            end = self.ex.clock() + BACK_TIMEOUT_S
+            while self.ex.clock() < end:
+                self.ex.sleep(self.cfg.delays.poll)
+                if self._recognise(self._look()) != "party":
+                    return
+        raise ScreenLost("Could not go back from the party screen to the support list")
 
     # -- support -------------------------------------------------------------------------------
     def _on_support(self, frame: Frame) -> None:
@@ -281,6 +356,14 @@ class Navigator:
             if not self._ask(frame):
                 raise _Stop("support")
             return
+        if self._backtrack == "back":
+            self._backtrack = "done"
+        elif self._backtrack != "done":
+            if self._pick_temporary_support():
+                self._backtrack = "inspect"
+                self.ex.sleep(self.cfg.delays.navigation)
+                return
+            self._backtrack = "done"  # nobody to go on with, so handle the empty list as usual
         if not self._select_support():
             raise _Stop("support_not_found")
         self.ex.sleep(self.cfg.delays.navigation)
@@ -300,9 +383,9 @@ class Navigator:
                 raise ScreenLost("The support list did not load")
             self.ex.sleep(self.cfg.delays.poll)
 
-    def _pick_class(self) -> tuple[Frame, bool]:
+    def _pick_class(self, tab: str | None = None) -> tuple[Frame, bool]:
         self._wait_supports()
-        self.ex.tap(self.ex.loc.support_class(self.cfg.support.class_tab))
+        self.ex.tap(self.ex.loc.support_class(tab or self.cfg.support.class_tab))
         self.ex.sleep(0.5)
         return self._wait_supports()
 
@@ -314,6 +397,16 @@ class Navigator:
         self.ex.sleep(1.0)
         self.ex.tap(self.ex.loc.support_refresh_yes)
         self.ex.sleep(1.0)
+
+    def _pick_temporary_support(self) -> bool:
+        """Take the first support, only to get to the party screen. Does not refresh the list."""
+        for tab in dict.fromkeys((self.cfg.support.class_tab, "all")):
+            if self._pick_class(tab)[1]:
+                log.info("Taking a temporary support (%s) to look at the party", tab)
+                self.ex.tap(self.ex.loc.first_support)
+                self._temporary_tab = tab
+                return True
+        return False
 
     def _select_support(self) -> bool:
         cfg = self.cfg.support

@@ -119,6 +119,7 @@ class SupportConfig:
     template_path: str = ""
     max_scrolls: int = 4  # per refresh
     max_refreshes: int = 3
+    auto_backtrack: bool = False  # farm: look at the party first, then come back for the class that suits it
 
     def __post_init__(self) -> None:
         _choice("support.class_tab", self.class_tab, SUPPORT_TABS)
@@ -127,6 +128,20 @@ class SupportConfig:
             raise ConfigError("support.template_path must name an image when support.mode is 'template'")
         _count("support.max_scrolls", self.max_scrolls)
         _count("support.max_refreshes", self.max_refreshes)
+        _flag("support.auto_backtrack", self.auto_backtrack)
+
+
+@dataclass
+class PartyReadConfig:
+    """Timing for reading the blinking status bars of the party screen, which change about every 2 seconds."""
+
+    interval_s: float = 2.2  # between the first two frames
+    max_frames: int = 4  # more than two are taken only if one of the views was missed
+
+    def __post_init__(self) -> None:
+        if isinstance(self.interval_s, bool) or not isinstance(self.interval_s, (int, float)) or self.interval_s <= 0:
+            raise ConfigError(f"party_read.interval_s must be a positive number: {self.interval_s!r}")
+        _count("party_read.max_frames", self.max_frames, 2)
 
 
 @dataclass
@@ -179,6 +194,8 @@ class Config:
     ocr: dict[str, list[Region]] = field(default_factory=dict)
     choice_skills: dict[str, dict[str, int | ChoiceSkill]] = field(default_factory=dict)  # name -> "s1".."s3"
     support: SupportConfig = field(default_factory=SupportConfig)
+    read_party_on_confirm: bool = False  # take NP and append levels from the party screen before starting the quest
+    party_read: PartyReadConfig = field(default_factory=PartyReadConfig)
     farm: FarmConfig = field(default_factory=FarmConfig)
     story: StoryConfig = field(default_factory=StoryConfig)
 
@@ -198,6 +215,7 @@ class Config:
                 _count(name, level)
                 if level > 10:
                     raise ConfigError(f"{name} levels go from 0 (locked) to 10: {level}")
+        _flag("read_party_on_confirm", self.read_party_on_confirm)
         if not all(isinstance(ce, str) for ce in self.ces):
             raise ConfigError('ces must list craft essence keys, "" for none')
         if not self.waves or any(not 1 <= len(w) <= 3 for w in self.waves):
@@ -218,7 +236,7 @@ class Config:
 
 
 SECTIONS = {"bridge": BridgeConfig, "delays": DelayConfig, "support": SupportConfig, "farm": FarmConfig,
-            "story": StoryConfig}
+            "story": StoryConfig, "party_read": PartyReadConfig}
 
 
 def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
