@@ -13,6 +13,8 @@ import pytest
 import deck_builder as db
 from advisor import PolicyRunner, resolve_default_model
 from bridge_server import BridgeContext, make_handler
+from harness.client import BridgeClient
+from harness.config import BridgeConfig
 from servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, Enemy
 
@@ -48,6 +50,7 @@ def check_rankings(rankings, count):
         assert 0 <= r["three_turn_rate"] <= r["win_rate"] <= 1 and 0 <= r["avg_damage_ratio"] <= 1
         assert (r["avg_turns"] is None) == (r["win_rate"] == 0)
         assert r["name"] and r["reason"]
+        assert r["class_name"] == find_servant(r["name"]).class_name
     json.dumps(rankings, allow_nan=False)
 
 
@@ -170,6 +173,7 @@ def post(runner):
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read())
 
+    send.url = f"http://127.0.0.1:{server.server_address[1]}"
     yield send
     server.shutdown()
     server.server_close()
@@ -182,6 +186,15 @@ def test_http_recommendation(post):
     check_rankings(body["rankings"], 2)
     assert body["recommended"] == body["rankings"][0] and body["elapsed_ms"] > 0
     assert len(body["warnings"]) == 1
+
+
+def test_harness_client_gets_the_recommendation(post):
+    config = BridgeConfig(url=post.url, api_key="secret")
+    answer = BridgeClient(config).recommend_support([ARCUEID, "koyan"], ["oberon", "nobody"], use_lookahead=False)
+    check_rankings(answer["rankings"], 1)
+    assert answer["recommended"]["class_name"] == "pretender" and len(answer["warnings"]) == 1
+    assert BridgeClient(config).recommend_support(["nobody"]) is None  # HTTP 400
+    assert BridgeClient(BridgeConfig(url=post.url)).recommend_support(["mash"]) is None  # HTTP 401
 
 
 def test_http_support_slot(post, decks):

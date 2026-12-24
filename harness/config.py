@@ -42,6 +42,7 @@ class BridgeConfig:
     url: str = "http://127.0.0.1:8765"
     timeout_s: float = 2.0
     lookahead: bool = False  # ask for turns planned by simulator lookahead; False leaves it to the server
+    api_key: str = field(default="", repr=False)  # the server's --api-key, "" = none
 
     def __post_init__(self) -> None:
         parsed = urlparse(self.url)
@@ -50,6 +51,8 @@ class BridgeConfig:
         if not self.timeout_s > 0:
             raise ConfigError("bridge.timeout_s must be positive")
         _flag("bridge.lookahead", self.lookahead)
+        if not isinstance(self.api_key, str):
+            raise ConfigError("bridge.api_key must be a string")
         self.url = self.url.rstrip("/")
 
 
@@ -120,6 +123,7 @@ class SupportConfig:
     max_scrolls: int = 4  # per refresh
     max_refreshes: int = 3
     auto_backtrack: bool = False  # farm: look at the party first, then come back for the class that suits it
+    use_bridge_recommend: bool = True  # let the bridge simulate which support suits it; False = by NP card type
 
     def __post_init__(self) -> None:
         _choice("support.class_tab", self.class_tab, SUPPORT_TABS)
@@ -129,6 +133,7 @@ class SupportConfig:
         _count("support.max_scrolls", self.max_scrolls)
         _count("support.max_refreshes", self.max_refreshes)
         _flag("support.auto_backtrack", self.auto_backtrack)
+        _flag("support.use_bridge_recommend", self.use_bridge_recommend)
 
 
 @dataclass

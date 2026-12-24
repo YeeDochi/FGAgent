@@ -211,10 +211,18 @@ def party_support_slot(frame: Frame, loc: Locations) -> int | None:
 
 
 # -- which support -----------------------------------------------------------------------------
+STANDARD_CLASSES = {"saber", "archer", "lancer", "rider", "caster", "assassin", "berserker"}
+EXTRA_CLASSES = {"ruler", "avenger", "mooncancer", "alterego", "foreigner", "pretender", "beast", "shielder"}
 # Koyanskaya of Light, Castoria, Scáthach-Skadi. Skadi's Ruler form is under "extra", among many other classes.
 SUPPORT_CLASS = {"B": "assassin", "A": "caster", "Q": "caster"}
 # Their NPs do damage, but they are in a party for their skills.
 BOOSTERS = {"Koyanskaya of Light", "Oberon", "Scáthach-Skadi (Ruler)"}
+
+
+def support_tab(class_name: object) -> str | None:
+    """The support tab that lists a class, spelled like Atlas ("moonCancer") or not ("moon_cancer"). None if unknown."""
+    name = re.sub(r"[^a-z]", "", class_name.lower()) if isinstance(class_name, str) else ""
+    return name if name in STANDARD_CLASSES else "extra" if name in EXTRA_CLASSES else None
 
 
 def _np_card(servant, member: int, choices: Mapping[tuple[int, int], ChoiceSkill] | None) -> str:

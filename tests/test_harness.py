@@ -30,7 +30,7 @@ from harness.loop import BattleLoop
 from harness.navigator import Navigator
 from harness.party_reader import (
     UNREADABLE, PartySlotRead, choose_best_support_class, classify_party_badge, parse_append_bar_text,
-    parse_skill_bar_text, party_support_slot, read_party_from_frames,
+    parse_skill_bar_text, party_support_slot, read_party_from_frames, support_tab,
 )
 from harness.recorder import FrameRecorder
 from harness.state import BattleState, Hand, HandCard
@@ -329,7 +329,7 @@ def test_example_config_is_valid():
     [{"typo": 1}, {"party": []}, {"server": "XX"}, {"bridge": {"url": "file:///etc/passwd"}},
      {"ocr": {"party_hp": [[1, 2, 3, 4]]}}, {"waves": [[{"name": "x"}]]}, {"ocr": {"stars": [[1, 2]]}},
      {"append2": [10]}, {"append5": [11] * 6}, {"append2": [True] * 6}, {"append5": 10}, {"ces": ["kaleidoscope"]},
-     {"ces": [None] * 6}, {"bridge": {"lookahead": 1}}],
+     {"ces": [None] * 6}, {"bridge": {"lookahead": 1}}, {"bridge": {"api_key": 1}}],
 )
 def test_bad_config_is_rejected(bad):
     with pytest.raises(ConfigError):
@@ -367,6 +367,33 @@ def test_client_turns_every_failure_into_bridge_error(http_server):
     with pytest.raises(BridgeError):
         BridgeClient(BridgeConfig(url="http://127.0.0.1:1", timeout_s=0.3)).health()
     assert BridgeClient(BridgeConfig(url=http_server(raw_handler(json.dumps(ok).encode())))).decide(state) == ([], [])
+
+
+def test_client_asks_for_a_support(http_server):
+    seen, answer = [], {"recommended": {"name": "Oberon", "class_name": "pretender"}, "rankings": [], "warnings": []}
+
+    class H(raw_handler(json.dumps(answer).encode())):
+        def do_POST(self):
+            seen.append((self.path, self.headers["X-API-Key"]))
+            super().do_POST()
+
+    url = http_server(H)
+    assert BridgeClient(BridgeConfig(url=url, api_key="secret")).recommend_support([{"name": "arcueid"}]) == answer
+    assert BridgeClient(BridgeConfig(url=url)).recommend_support(["arcueid"], ["oberon"]) == answer
+    assert seen == [("/v1/recommend-support", "secret"), ("/v1/recommend-support", None)]
+    assert "secret" not in repr(BridgeConfig(api_key="secret"))
+
+
+def test_client_without_a_recommendation_returns_none(http_server):
+    for handler in (raw_handler(b"not json"), raw_handler(b"[]"), raw_handler(b'{"error":"x"}', 400),
+                    raw_handler(b"{}", 500), raw_handler(b"{}", delay=1.0)):
+        assert BridgeClient(BridgeConfig(url=http_server(handler))).recommend_support(["mash"], timeout=0.3) is None
+    assert BridgeClient(BridgeConfig(url="http://127.0.0.1:1")).recommend_support(["mash"], timeout=0.3) is None
+
+
+def test_support_request_has_its_own_timeout(http_server):
+    slow = BridgeClient(BridgeConfig(url=http_server(raw_handler(b"{}", delay=0.5)), timeout_s=0.1))
+    assert slow.recommend_support(["mash"]) == {}
 
 
 def test_server_accepts_enemies_fga_cannot_read():
@@ -1459,10 +1486,10 @@ class FakeWorld(FakeGame):
         self.scroll += round((y1 - y2) / self.geo.scale)
 
 
-def navigate(world, mode="farm", on_unknown=None, save_frames=None, **over):
-    cfg = make_config(bridge={"enabled": False}, **over)
+def navigate(world, mode="farm", on_unknown=None, save_frames=None, client=None, **over):
+    cfg = make_config(**{"bridge": {"enabled": False}, **over})
     clock = Clock()
-    return Navigator(cfg, Executor(world, cfg, clock.sleep, clock), mode, on_unknown=on_unknown, save_frames=save_frames)
+    return Navigator(cfg, Executor(world, cfg, clock.sleep, clock), mode, client, on_unknown, save_frames)
 
 
 def support_image(world, i, path):
@@ -1873,6 +1900,89 @@ def test_backtrack_picks_the_support_that_suits_the_party(size, tmp_path):
     assert (tmp_path / "nav_002_party2.png").exists()
 
 
+@pytest.mark.parametrize("names,tab", [
+    (("saber",), "saber"), (("archer",), "archer"), (("lancer",), "lancer"), (("rider",), "rider"),
+    (("caster",), "caster"), (("assassin", "Assassin"), "assassin"), (("berserker",), "berserker"),
+    (("ruler", "avenger", "moon_cancer", "moonCancer", "alter_ego", "alterEgo", "foreigner", "pretender", "beast",
+      "shielder"), "extra"),
+    (("", "??", None, 7), None),
+])
+def test_support_tab_of_every_class(names, tab):
+    assert {support_tab(name) for name in names} == {tab}
+    assert tab is None or tab in SUPPORT_TABS
+
+
+class Recommender(StubClient):
+    """A bridge that always recommends the same support. Battles use the fallback."""
+
+    def __init__(self, answer):
+        super().__init__()
+        self.answer, self.asked = answer, []
+
+    def recommend_support(self, my_servants, candidates=None, use_lookahead=True, timeout=15.0):
+        json.dumps(my_servants)
+        self.asked.append((my_servants, use_lookahead))
+        return self.answer
+
+
+def recommended(class_name, **over):
+    return {"recommended": {"name": "Somebody", "class_name": class_name, "three_turn_rate": 1.0, "avg_turns": 3.0, **over}}
+
+
+@pytest.mark.parametrize("answer,tab", [
+    (recommended("pretender"), "extra"), (recommended("moonCancer"), "extra"), (recommended("caster"), "caster"),
+    (recommended("ruler", avg_turns=None, three_turn_rate=None), "extra"),
+])
+def test_backtrack_follows_the_bridge(answer, tab):
+    world, client = PartyWorld(), Recommender(answer)
+    assert party_nav(world, support={"auto_backtrack": True}, farm={"runs": 2}, client=client).run().outcome == "done"
+    assert world.log == ["all:0", "back", f"{tab}:0", "battle", "repeat", f"{tab}:0", "battle", "close"]
+    assert len(client.asked) == 1 and client.asked[0][1] is True
+
+
+def test_backtrack_logs_the_recommendation(caplog):
+    client = Recommender(recommended("pretender", name="Oberon", three_turn_rate=0.5, avg_turns=3.5))
+    with caplog.at_level("INFO", "harness"):
+        party_nav(PartyWorld(), support={"auto_backtrack": True}, client=client).run()
+    line = next(m for m in caplog.messages if m.startswith("Recommended support"))
+    assert all(part in line for part in ("Oberon", "pretender", "50%", "3.5", "extra"))
+
+
+def test_bridge_is_asked_about_the_own_servants():
+    world, client = PartyWorld(), Recommender(recommended("assassin"))
+    world.bars[1], world.bars[4] = ("", "-/10/-/-/6"), ("1/1/5 5", "")  # one view each cannot be read
+    party_nav(world, support={"auto_backtrack": True}, client=client, np_levels=[1, 4, 1, 1, 1, 1], append5=[7] * 6,
+              ces=["kaleidoscope_mlb", "", "black_grail", "", "", ""]).run()
+    assert client.asked[0][0] == [  # not the support in slot 3
+        {"name": "arcueid", "np_level": 2, "append2": 0, "append5": 1, "ce": "kaleidoscope_mlb"},
+        {"name": "koyan", "np_level": 4, "append2": 10, "append5": 6},
+        {"name": "mash", "np_level": 3, "append2": 2, "append5": 3},
+        {"name": "arash", "np_level": 5, "append5": 7},
+        {"name": "waver", "np_level": 1, "append2": 9, "append5": 4},
+    ]
+
+
+@pytest.mark.parametrize("answer", [None, {}, {"recommended": None}, {"recommended": {"name": "x"}}, recommended("??")])
+def test_backtrack_without_a_recommendation_uses_the_np_type(answer):
+    world, client = PartyWorld(), Recommender(answer)
+    assert party_nav(world, support={"auto_backtrack": True}, client=client).run().outcome == "done"
+    assert len(client.asked) == 1 and world.log == ["all:0", "back", "assassin:0", "battle", "close"]
+
+
+def test_bridge_is_not_asked_when_switched_off_or_the_support_is_unknown():
+    for slot, over in ((2, {"use_bridge_recommend": False}), (None, {})):
+        world, client = PartyWorld(support=slot), Recommender(recommended("rider"))
+        party_nav(world, support={"auto_backtrack": True, **over}, client=client).run()
+        assert not client.asked and "assassin:0" in world.log
+
+
+def test_backtrack_makes_its_own_client_and_survives_a_dead_bridge():
+    world = PartyWorld()
+    nav = party_nav(world, support={"auto_backtrack": True}, bridge={"url": "http://127.0.0.1:1", "timeout_s": 0.3})
+    assert isinstance(nav.client, BridgeClient) and nav.run().outcome == "done"
+    assert world.log == ["all:0", "back", "assassin:0", "battle", "close"]
+
+
 def test_backtrack_stays_when_the_first_pick_already_fits():
     world = PartyWorld()
     nav = party_nav(world, support={"auto_backtrack": True, "class_tab": "assassin"})
@@ -1938,7 +2048,7 @@ def test_backtrack_and_reading_together_get_the_real_supports_levels():
     assert (nav.cfg.np_levels[2], nav.cfg.append2[2], nav.cfg.append5[2]) == (5, 10, 10)
 
 
-@pytest.mark.parametrize("bad", [{"support": {"auto_backtrack": 1}}, {"read_party_on_confirm": "yes"},
+@pytest.mark.parametrize("bad", [{"support": {"auto_backtrack": 1}}, {"support": {"use_bridge_recommend": 1}}, {"read_party_on_confirm": "yes"},
                                  {"party_read": {"interval_s": 0}}, {"party_read": {"max_frames": 1}},
                                  {"party_read": {"typo": 1}}])
 def test_party_reading_config_is_validated(bad):

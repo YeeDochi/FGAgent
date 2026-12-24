@@ -20,7 +20,9 @@ from .device import Device
 from .executor import Executor, ScreenLost
 from .geometry import SCRIPT_TO_IMAGE
 from .loop import BattleLoop
-from .party_reader import PartySlotRead, choose_best_support_class, party_support_slot, read_party_from_frames
+from .party_reader import (
+    PartySlotRead, choose_best_support_class, party_support_slot, read_party_from_frames, support_tab,
+)
 from .recorder import FrameRecorder
 from .vision import MIN_SIMILARITY, Frame, is_apple, party_dot, screen_name
 
@@ -81,7 +83,8 @@ class Navigator:
     ) -> None:
         if mode not in ("farm", "story"):
             raise ValueError(f"Unknown mode: {mode}")
-        self.cfg, self.ex, self.mode, self.client, self.on_unknown = cfg, executor, mode, client, on_unknown
+        self.cfg, self.ex, self.mode, self.on_unknown = cfg, executor, mode, on_unknown
+        self.client = client or (BridgeClient(cfg.bridge) if cfg.bridge.enabled else None)
         self.root = Path(save_frames) if save_frames else None
         self.recorder = FrameRecorder(self.root) if self.root else None
         self.template = self._load_template() if cfg.support.mode == "template" else None
@@ -326,7 +329,8 @@ class Navigator:
     def _inspect_party(self, frame: Frame) -> bool:
         """Read the party behind the temporary support. True if another support has to be picked."""
         reads, support = self._read_party(frame), party_support_slot(frame, self.ex.loc)
-        tab = choose_best_support_class(self.cfg.party, support, resolve_choices(self.cfg))
+        tab = self._recommended_tab(reads, support) or choose_best_support_class(
+            self.cfg.party, support, resolve_choices(self.cfg))
         if tab == "all":  # nothing to go by
             tab = self.cfg.support.class_tab
         swap = tab != self._temporary_tab or self.template is not None
@@ -339,6 +343,47 @@ class Navigator:
         self.cfg = replace(self.cfg, support=replace(self.cfg.support, class_tab=tab))
         log.info("Support class for this party: %s (%s)", tab, "going back for it" if swap else "already picked")
         return swap
+
+    def _recommended_tab(self, reads: list[PartySlotRead], support: int | None) -> str | None:
+        """The class tab of the support that clears best with this party in the bridge's simulator, or None."""
+        if not self.cfg.support.use_bridge_recommend or self.client is None:
+            return None
+        if support is None:
+            log.warning("The support's slot is not recognisable, so the bridge cannot be asked about the own party")
+            return None
+        mine = self._own_servants(reads, support)
+        if not mine:
+            return None
+        log.info("Asking the bridge which support suits %s", ", ".join(s["name"] for s in mine))
+        answer = self.client.recommend_support(mine, use_lookahead=True)
+        best = answer.get("recommended") if isinstance(answer, dict) else None
+        tab = support_tab(best.get("class_name")) if isinstance(best, dict) else None
+        if tab is None:
+            log.warning("No usable recommendation from the bridge; choosing the support class by NP card type")
+            return None
+        rate, turns = best.get("three_turn_rate"), best.get("avg_turns")
+        log.info("Recommended support: %s (%s), 3-turn clear rate %s, average turns %s -> class tab %s",
+                 best.get("name"), best["class_name"], f"{rate:.0%}" if isinstance(rate, (int, float)) else "?",
+                 f"{turns:.1f}" if isinstance(turns, (int, float)) else "?", tab)
+        return tab
+
+    def _own_servants(self, reads: list[PartySlotRead], support: int) -> list[dict]:
+        """The party without the support, for the bridge. Levels that were not read keep their configured value."""
+        cfg, seen, out = self.cfg, {r.slot: r for r in reads}, []
+        for slot, name in enumerate(cfg.party):
+            if slot == support:
+                continue
+            spec, read = {"name": name}, seen.get(slot)
+            for key, configured in (("np_level", cfg.np_levels), ("append2", cfg.append2), ("append5", cfg.append5)):
+                level = getattr(read, key, None)
+                if level is None and configured:
+                    level = configured[slot]
+                if level is not None:
+                    spec[key] = level
+            if cfg.ces and cfg.ces[slot]:
+                spec["ce"] = cfg.ces[slot]
+            out.append(spec)
+        return out
 
     def _leave_party(self) -> None:
         for _ in range(MAX_BACK_TAPS):

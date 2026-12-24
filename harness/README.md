@@ -32,7 +32,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 시작하세요. 목록에서 시작하면 맨 위 퀘스트를 고릅니다. 편성은 게임에 저장된 파티를 그대로 쓰므로 설정의 `party`, `waves`와 맞춰 두세요.
 
 ```json
-"support": { "class_tab": "caster", "mode": "template", "template_path": "castoria.png", "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false },
+"support": { "class_tab": "caster", "mode": "template", "template_path": "castoria.png", "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false, "use_bridge_recommend": true },
 "read_party_on_confirm": false,
 "farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true }
 ```
@@ -43,6 +43,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 | `support.mode` | `first`: 첫 번째 서포트. `template`: `template_path` 그림과 같은 서포트를 스크롤과 목록 갱신으로 찾음 |
 | `support.template_path` | **같은 기기**에서 `harness capture`로 찍은 화면에서 서번트 얼굴이나 예장을 잘라 낸 그림. 설정 파일 기준 경로 |
 | `support.auto_backtrack` | `true`면 파티 확인 화면을 먼저 보고, 파티에 맞는 클래스의 서포트를 다시 고름. 아래 참고 |
+| `support.use_bridge_recommend` | `true`(기본)면 `auto_backtrack`이 브리지 서버의 시뮬레이션 추천으로 클래스를 정함. `false`면 보구 색으로만 정함 |
 | `read_party_on_confirm` | `true`면 퀘스트 개시 전에 파티 확인 화면에서 보구·어펜드 레벨을 읽어 설정값 대신 사용. 아래 참고 |
 | `farm.runs` | 전투 횟수. 0은 무제한. `--runs`가 우선 |
 | `farm.refill_apple` | `none`, `bronze`, `silver`, `gold`, `cobalt`(AP 40을 회복하는 파란 사과). **`max_refills`도 1 이상이어야** 사용함 |
@@ -67,13 +68,17 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 **`support.auto_backtrack: true`** (`farm`에서만, 실행당 한 번):
 
 1. `class_tab`의 첫 번째 서포트를 임시로 골라 파티 확인 화면으로 갑니다. 이때 AP는 쓰지 않습니다.
-2. 위와 같이 레벨을 읽고, 설정의 `party`에서 주력 딜러의 보구 색을 보고 클래스를 정합니다.
+2. 위와 같이 레벨을 읽고, 임시 서포트를 뺀 내 파티(이름, 예장, 보구·어펜드 레벨)를 브리지 서버의 `/v1/recommend-support`에 보내
+   3턴 클리어에 가장 좋은 서포트의 클래스를 고릅니다(최대 15초). 룰러·프리텐더 같은 엑스트라 클래스는 `extra` 탭입니다.
+   서버가 꺼져 있거나 오류가 나거나 `SUPPORT` 표시를 찾지 못하면, 설정의 `party`에서 주력 딜러의 보구 색을 보고 정합니다.
    Buster는 `assassin`(빛의 코얀스카야), Arts는 `caster`(캐스토리아), Quick은 `caster`(스카디)입니다.
 3. 임시 서포트의 클래스와 다르면 `돌아가기`를 누르고 그 클래스에서 다시 고릅니다. 같으면 그대로 출격합니다.
    돌아가지 못하면 잘못된 서포트로 출격하지 않고 멈춥니다.
 
 - 주력 딜러는 `SUPPORT` 표시가 있는 칸을 빼고 앞에서부터 공격 보구를 가진 서번트입니다. 빛의 코얀스카야, 오베론, 룰러 스카디, 아라쉬는
   다른 딜러가 없을 때만 고릅니다. 딜러를 찾지 못하면 `class_tab`을 그대로 씁니다.
+- 추천은 설정의 `waves`가 아니라 서버의 기본 3웨이브 파밍 퀘스트를 기준으로 합니다.
+- 서버를 `--api-key`로 켰다면 설정의 `bridge.api_key`에 같은 키를 넣으세요.
 - **클래스 탭만 고릅니다.** `mode: "first"`면 그 탭의 첫 번째 서포트이므로 코얀스카야나 캐스토리아가 아닐 수 있습니다.
   `template`이면 그림도 그 클래스의 서포트여야 합니다. 아니면 `support_not_found`로 멈춥니다.
 - 다시 고른 서포트의 레벨까지 읽으려면 `read_party_on_confirm`도 켜세요. 임시 서포트의 레벨은 버립니다.

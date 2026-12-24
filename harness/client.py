@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
 from .config import BridgeConfig
+
+log = logging.getLogger("harness")
 
 SCHEMA_VERSION = "1.0"
 MAX_RESPONSE = 1_000_000
@@ -102,12 +105,15 @@ class BridgeClient:
         # A system proxy must not intercept calls to the local server.
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def _call(self, path: str, body: dict | None = None) -> dict:
+    def _call(self, path: str, body: dict | None = None, timeout: float | None = None, versioned: bool = True) -> dict:
         self.last_response = None
         data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(self.cfg.url + path, data=data, headers={"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        if self.cfg.api_key:
+            headers["X-API-Key"] = self.cfg.api_key
+        req = urllib.request.Request(self.cfg.url + path, data=data, headers=headers)
         try:
-            with self._opener.open(req, timeout=self.cfg.timeout_s) as resp:
+            with self._opener.open(req, timeout=self.cfg.timeout_s if timeout is None else timeout) as resp:
                 parsed = json.loads(resp.read(MAX_RESPONSE).decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read(500).decode("utf-8", "replace")
@@ -117,12 +123,27 @@ class BridgeClient:
         self.last_response = parsed
         if not isinstance(parsed, dict):
             raise BridgeError("Response is not a JSON object")
-        if parsed.get("schema_version") != SCHEMA_VERSION:
+        if versioned and parsed.get("schema_version") != SCHEMA_VERSION:
             raise BridgeError(f"Unsupported schema_version {parsed.get('schema_version')!r}")
         return parsed
 
     def health(self) -> dict:
         return self._call("/v1/health")
+
+    def recommend_support(self, my_servants: list, candidates: list | None = None, use_lookahead: bool = True,
+                          timeout: float = 15.0) -> dict | None:
+        """Friend supports for this party, best first ("recommended", "rankings"). None if the bridge cannot tell.
+
+        Every candidate plays whole battles, so this takes seconds and has its own timeout.
+        """
+        body = {"my_servants": my_servants, "use_lookahead": use_lookahead}
+        if candidates:
+            body["candidates"] = candidates
+        try:
+            return self._call("/v1/recommend-support", body, timeout, versioned=False)  # the answer has no version
+        except BridgeError as exc:
+            log.warning("The bridge did not recommend a support: %s", exc)
+            return None
 
     def decide(self, state: dict) -> tuple[list[Action], list[str]]:
         resp = self._call("/v1/decide", state)
