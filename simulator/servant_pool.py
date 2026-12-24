@@ -3,6 +3,7 @@
 data/servants.json holds trimmed Atlas JP entries (fetched 2026-12): every skill and NP level,
 max-level stats without Fous/CEs, latest strengthened versions only.
 data/traits.json is the Atlas trait id -> name table.
+data/trigger_skills.json holds the skills run by triggered buffs, by id (see fetch_trigger_skills.py).
 """
 from __future__ import annotations
 
@@ -13,18 +14,29 @@ from pathlib import Path
 
 from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD
 from .models import (
-    CARD_BUFF, DEBUFF_STATE, DEBUFF_TRAITS, DEBUFFS, POSITIVE_TRAITS, TRACKED_STATES, CardType, Effect, EffectType as E,
+    ATTACK_TRAITS, CARD_BUFF, CARD_TRAIT, DEBUFF_STATE, DEBUFF_TRAITS, DEBUFFS, POSITIVE_TRAITS, TRACKED_STATES, CardType, Effect, EffectType as E,
     NoblePhantasm, Servant, Skill, TargetType as T, type_traits,
 )
 
 _CARDS = {"1": CardType.ARTS, "2": CardType.BUSTER, "3": CardType.QUICK, "4": CardType.EXTRA}
-_CARD_TRAITS = {"cardArts": CardType.ARTS, "cardBuster": CardType.BUSTER, "cardQuick": CardType.QUICK,
-                "cardExtra": CardType.EXTRA}
+_CARD_TRAITS = {trait: card for card, trait in CARD_TRAIT.items()}
 _TARGETS = {"self": T.SELF, "ptOne": T.ONE_ALLY, "ptAll": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
             "ptOneOther": T.NOT_ONE_ALLY, "enemy": T.ONE_ENEMY, "enemyAll": T.ALL_ENEMIES}
 _PASSIVE_TARGETS = {"self": T.SELF, "ptAll": T.ALL_ALLIES, "ptFull": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
                     "ptOtherFull": T.OTHER_ALLIES}
 _TRAIT_NAMES: dict[str, str] = json.loads(Path(__file__).with_name("data").joinpath("traits.json").read_text("utf-8"))
+_TRIGGER_SKILLS: dict[str, dict] = json.loads(
+    Path(__file__).with_name("data").joinpath("trigger_skills.json").read_text("utf-8"))
+# Atlas buff type -> trigger. Their "Value" / "Value2" are the id and level of a skill. Triggers at the start of a turn or
+# of the battle, counterattacks and damage reflection are not modelled.
+_TRIGGERS = {
+    "attackBeforeFunction": E.TRIGGER_BEFORE_ATTACK, "attackBeforeFunctionMainOnly": E.TRIGGER_BEFORE_ATTACK,
+    "commandattackBeforeFunction": E.TRIGGER_BEFORE_ATTACK, "commandattackBeforeFunctionMainOnly": E.TRIGGER_BEFORE_ATTACK,
+    "attackAfterFunction": E.TRIGGER_ON_ATTACK, "attackAfterFunctionMainOnly": E.TRIGGER_ON_ATTACK,
+    "commandattackAfterFunction": E.TRIGGER_ON_ATTACK, "commandattackAfterFunctionMainOnly": E.TRIGGER_ON_ATTACK,
+    "damageFunction": E.TRIGGER_ON_HIT, "gutsFunction": E.TRIGGER_ON_GUTS, "deadFunction": E.TRIGGER_ON_DEATH,
+    "selfturnendFunction": E.TRIGGER_TURN_END, "delayFunction": E.TRIGGER_DELAYED,
+}
 # Buff types whose "only against these traits" condition the engine checks
 _VERSUS_BUFFS = {"upDamage", "upAtk", "downAtk", "upDefence", "downDefence", "upCriticaldamage", "upNpdamage",
                  "downCriticaldamage", "downNpdamage",
@@ -97,17 +109,24 @@ def parse_identity(attribute: str | None, traits: list[dict]) -> dict:
     return dict(attribute=attribute if attribute in ATTRIBUTE_AFFINITY else None, traits=frozenset(_names(traits)))
 
 
-def parse_special(damage: dict | None, skipped: list[str]) -> tuple[float, tuple[str, ...]]:
-    """(multiplier, traits) of a special attack NP. Ones that count buffs or check HP, rarity or the user are reported as skipped."""
+def parse_special(damage: dict | None, skipped: list[str]) -> dict:
+    """The NoblePhantasm arguments of an NP that is stronger in some cases. Ones that check rarity or the user's states
+    are reported as skipped."""
     if damage is None or damage["funcType"] in ("damageNp", "damageNpPierce"):
-        return 1.0, ()
-    vals = damage["svals"][0]
+        return {}
+    vals, per_state, limit = damage["svals"][0], 0, 0
+    if damage["funcType"] == "damageNpHpratioLow":
+        return dict(hp_low_mult=vals["Target"] / 1000)
     by_state = damage["funcType"] == "damageNpStateIndividualFix"
     if by_state or damage["funcType"] == "damageNpIndividual":
         ids, mult = [vals["Target"]], vals["Correction"]
     elif damage["funcType"] == "damageNpIndividualSum" and vals["Target"] == 1 and (
             vals["Correction"] == 0 or len(vals["TargetList"]) == 1):
         ids, mult = vals["TargetList"], vals["Value2"] + vals["Correction"]
+        names = {_TRAIT_NAMES.get(str(i)) for i in ids}
+        # Buffs can be on the target several times, unlike its own traits
+        if vals["Correction"] and vals.get("ParamAddMaxCount") and TRACKED_STATES.issuperset(names):
+            by_state, mult, per_state, limit = True, vals["Value2"], vals["Correction"], vals["ParamAddMaxCount"]
     else:
         ids, mult = [], 0
     names = tuple(_TRAIT_NAMES.get(str(i), str(i)) for i in ids)
@@ -115,8 +134,8 @@ def parse_special(damage: dict | None, skipped: list[str]) -> tuple[float, tuple
     if not names or not (TRACKED_STATES.issuperset(names) if by_state
                          else all(not n.startswith("buff") and not n.isdigit() for n in names)):
         skipped.append(damage["funcType"])
-        return 1.0, ()
-    return mult / 1000, names
+        return {}
+    return dict(special_mult=mult / 1000, special_traits=names, special_per_state=per_state / 1000, special_state_limit=limit)
 
 
 def _parse_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | None:
@@ -159,6 +178,38 @@ def _parse_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | N
     return (special, _BUFFS[kind][1]) if special else _BUFFS[kind], card, versus
 
 
+def _parse_trigger(buff: dict, vals: dict, holder: str, skipped: list[str]) -> tuple[E, dict] | None:
+    """(effect type, Effect arguments) of a buff that runs a skill, or None if nothing of it is modelled.
+
+    `holder` is the side that carries the buff. Parts of the skill that are not modelled are reported as "buff > part".
+    """
+    kind, script = buff["type"], buff.get("script") or {}
+    trigger, own, other = _TRIGGERS[kind], _names(buff["ckSelfIndv"]), _names(buff["ckOpIndv"])
+    # As with Guts itself, a condition on Guts only says "unless it is blocked"
+    if any(t.get("negative") for t in buff["ckSelfIndv"] + buff["ckOpIndv"]) or (
+            trigger is not E.TRIGGER_ON_GUTS and not script.keys() <= _HARMLESS_SCRIPT):
+        return None
+    command = kind.startswith("commandattack")  # these ignore NPs
+    if trigger is E.TRIGGER_ON_HIT and not own and ATTACK_TRAITS.issuperset(other):
+        own, other = other, []
+    if not ATTACK_TRAITS.issuperset(own) or (command and len(own) > 1):
+        return None
+    if own and trigger not in (E.TRIGGER_BEFORE_ATTACK, E.TRIGGER_ON_ATTACK, E.TRIGGER_ON_HIT):
+        return None
+    if other and (trigger not in (E.TRIGGER_BEFORE_ATTACK, E.TRIGGER_ON_ATTACK) or any(
+            n.isdigit() or n.startswith("buff") and n not in TRACKED_STATES for n in other)):
+        return None
+    card = _CARD_TRAITS.get(own[0]) if len(own) == 1 else None
+    on = () if card else tuple(own)
+    skill, missing = _TRIGGER_SKILLS.get(str(vals.get("Value"))), []
+    effects = skill and parse_effects(at_level(skill["functions"], vals["Value2"]), _TARGETS, missing, holder)
+    if not effects:
+        return None
+    skipped += [f"{kind} > {label}" for label in missing]
+    return trigger, dict(card=card, on=on or (("faceCard",) if command else ()), versus=tuple(other),
+                         once=kind.endswith("MainOnly"), sub_effects=tuple(effects))
+
+
 def _extra_states(effect_type: E, buff: dict) -> tuple[str, ...]:
     """Known traits of a buff that its effect type does not already imply."""
     states = {t["name"] for t in buff.get("vals", ())} & (TRACKED_STATES | DEBUFF_TRAITS | POSITIVE_TRAITS)
@@ -193,11 +244,19 @@ def parse_effects(
         if f["funcTargetTeam"] == (caster if f["funcTargetType"].startswith("enemy") else foe):
             continue
         label = " ".join([f["funcType"], *(b["type"] for b in f["buffs"])])
-        found, card, versus, states, removes, limit = None, None, {}, (), (), None
+        found, card, versus, states, removes, limit, trigger = None, None, {}, (), (), None, {}
+        kind = f["buffs"][0]["type"] if f["buffs"] else None
+        # The use rate of a trigger is its chance to run. A negative rate means "if the effect before it worked".
+        conditions = _CONDITION_VALS - {"UseRate"} if kind in _TRIGGERS else _CONDITION_VALS
         needs, forbids = (tuple(_names([t for t in f["functvals"] if bool(t.get("negative")) is n])) for n in (False, True))
         state = any(n.startswith("buff") or n in _STATE_TRAITS for n in needs + forbids) or f.get("overWriteTvalsList")
-        if target and not state and not f["funcquestTvals"] and _CONDITION_VALS.isdisjoint(vals):
-            if f["funcType"] in ("addState", "addStateShort"):
+        if target and not state and not f["funcquestTvals"] and conditions.isdisjoint(vals) and vals.get("Rate", 0) >= 0:
+            if kind in _TRIGGERS:
+                holder = foe if target in (T.ONE_ENEMY, T.ALL_ENEMIES) else caster
+                if parsed := _parse_trigger(f["buffs"][0], vals, holder, skipped):
+                    found, trigger = (parsed[0], 0), parsed[1]
+                    states = _extra_states(found[0], f["buffs"][0])
+            elif f["funcType"] in ("addState", "addStateShort"):
                 found, card, versus = _parse_buff(f["buffs"][0]) or (None, None, {})
                 states = _extra_states(found[0], f["buffs"][0]) if found else ()
             elif f["funcType"] == "subState":
@@ -211,10 +270,15 @@ def parse_effects(
         value = round(vals.get("Value", 0) * found[1], 6)
         if found[0] is E.HP_LOSS_LETHAL and not value:  # Medb (Saber)'s NP: takes 0 HP at every level
             continue
-        times = vals.get("Count", -1)
-        effects.append(Effect(found[0], value, vals.get("Turn", 0), target, vals.get("Rate", 1000) / 1000,
-                              times if times > 0 else limit, card, **versus, needs=needs, forbids=forbids, states=states,
-                              removes=removes))
+        times, turns = vals.get("Count", -1), vals.get("Turn", 0)
+        if trigger:
+            value = vals.get("UseRate", 0) / 1000
+            if found[0] is E.TRIGGER_DELAYED and f["funcType"] == "addStateShort":
+                turns -= 0.5  # goes off at the end of the caster's own turn
+        effect = Effect(found[0], value, turns, target, vals.get("Rate", 1000) / 1000,
+                        times if times > 0 else limit, card, **versus, needs=needs, forbids=forbids, states=states,
+                        removes=removes, once=bool(vals.get("CheckDuplicate")) and target is not T.ONE_ENEMY)
+        effects.append(replace(effect, **trigger) if trigger else effect)
     return effects
 
 
@@ -229,7 +293,6 @@ def _parse_np(data: dict, np_gain: float | None, level: int, overcharge: int, sk
     functions = at_level([f | {"svals": f.get(key, f["svals"])} for f in data["functions"]], level)
     at = next((i for i, f in enumerate(functions) if f["funcType"].startswith("damageNp")), None)
     damage = None if at is None else functions[at]
-    special_mult, special_traits = parse_special(damage, skipped)
     return NoblePhantasm(
         data["name"], _CARDS[data["card"]],
         damage["svals"][0]["Value"] / 1000 if damage else 0.0,
@@ -238,7 +301,7 @@ def _parse_np(data: dict, np_gain: float | None, level: int, overcharge: int, sk
         effects=tuple(parse_effects(functions if at is None else functions[at + 1:], _TARGETS, skipped)),
         pre_effects=tuple(parse_effects(functions[:at or 0], _TARGETS, skipped)),
         ignore_def=bool(damage) and damage["funcType"] == "damageNpPierce",
-        special_mult=special_mult, special_traits=special_traits, np_gain=np_gain,
+        np_gain=np_gain, **parse_special(damage, skipped),
     )
 
 

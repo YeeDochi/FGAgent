@@ -12,7 +12,9 @@ import pytest
 
 from advisor import SAMPLE_STATE, PolicyRunner
 from bridge_server import BridgeContext, decide
+from harness.config import parse_config
 from scripts.replay_traces import compare_models_on_traces, print_report
+import web_advisor
 from web_advisor import create_server, describe_actions, flatten_actions
 
 MODEL = Path("models/fgo_sim_ppo_best.onnx")
@@ -53,7 +55,7 @@ def call(url, body=None):
     """(status, parsed JSON) of a GET, or of a POST when there is a body."""
     data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode("utf-8")
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=10) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=60) as r:
             return r.status, json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read().decode("utf-8"))
@@ -64,6 +66,7 @@ def test_index_page(base_url):
         assert r.status == 200 and r.headers["Content-Type"].startswith("text/html")
         page = r.read().decode("utf-8")
     assert "실시간 전황 추천" in page and "실전 로그 뷰어" in page and "Battle advisor" in page
+    assert "덱 편성 (Deck Builder)" in page and "최적 6인 덱 탐색" in page and "harness_config.json 복사" in page
     assert "http://" not in page and "https://" not in page  # works offline, loads nothing external
 
 
@@ -136,6 +139,78 @@ def test_steps_follow_order_change():
     assert skill["actor"] == swapped_card["actor"] == np_card["actor"] == "Altria Caster"
     assert swapped_card["card_replaced"] and swapped_card["card"] is None
     assert not kept_card["card_replaced"] and kept_card["card"] == "B"
+
+
+def _roster(*extra):
+    names = ("arcueid", "koyan", "waver", "castoria", "arash", "mash", "316", *extra)
+    return {"servants": [{"name": n, "np_level": 2, "skill_levels": [10, 8, 6], "level_scale": 0.9} for n in names],
+            "ce_pool": ["kaleidoscope_mlb", "golden_sumo", "black_grail_mlb"]}
+
+
+WAVES = [[{"class_name": "lancer", "max_hp": 15_000}] * 3,
+         [{"name": "Boss", "class_name": "lancer", "max_hp": 60_000, "break_bars": [30_000], "np_aoe": True}]]
+
+
+def test_deck_search_custom_waves(base_url, tmp_path, monkeypatch):
+    harness_config = tmp_path / "harness_config.json"
+    harness_config.write_text(json.dumps({"party": ["mash"], "adb_serial": "phone"}), encoding="utf-8")
+    monkeypatch.setattr(web_advisor, "HARNESS_CONFIG_PATH", harness_config)
+    request = {"roster": _roster("37"), "waves": WAVES, "budget": 6}  # 37 is a second copy of waver
+    code, body = call(base_url + "/api/deck-search", request)
+    assert code == 200 and body["budget"] == 6 and body["keeps_harness_settings"]
+
+    decks = body["decks"]
+    assert [d["rank"] for d in decks] == [1, 2, 3]
+    assert [d["score"] for d in decks] == sorted((d["score"] for d in decks), reverse=True)
+    assert decks[0]["win_rate"] > 0
+    for d in decks:
+        assert 0 <= d["win_rate"] <= 1
+        assert d["avg_turns"] >= len(WAVES) if d["win_rate"] else d["avg_turns"] is None
+        assert len(d["frontline"]) == len(d["reserve"]) == 3
+        members = d["frontline"] + d["reserve"]
+        assert d["party"] == [m["name"] for m in members] and len(set(d["party"])) == 6
+        assert all(m["np_level"] == 2 and m["skill_levels"] == [10, 8, 6] for m in members)
+        ces = [m["ce"] for m in members if m["ce"]]
+        assert len(ces) == len(set(ces)) and set(ces) <= set(request["roster"]["ce_pool"])
+        config = parse_config(d["harness_config"])
+        assert config.party == [m["key"] for m in members] and config.adb_serial == "phone"
+        assert [[e.max_hp for e in w] for w in config.waves] == [[15_000] * 3, [60_000]]
+    assert json.loads(harness_config.read_text(encoding="utf-8"))["party"] == ["mash"]  # only read, never written
+
+    again = call(base_url + "/api/deck-search", request)[1]
+    assert again["decks"] == decks
+
+
+def test_deck_search_random_roster_and_quest(base_url, tmp_path, monkeypatch):
+    monkeypatch.setattr(web_advisor, "HARNESS_CONFIG_PATH", tmp_path / "missing.json")
+    meta = call(base_url + "/api/meta")[1]
+    assert "shinjuku_moriarty" in [q["key"] for q in meta["quests"]] and len(meta["craft_essences"]) > 5
+    code, roster = call(base_url + "/api/random-roster?size=12&seed=3")
+    assert code == 200 and len(roster["servants"]) == 12
+    assert call(base_url + "/api/random-roster?size=0")[0] == 400
+
+    code, body = call(base_url + "/api/deck-search", {"roster": roster, "quest": "shinjuku_moriarty", "budget": 3})
+    assert code == 200 and len(body["decks"]) == 3 and not body["keeps_harness_settings"]
+    assert all(len(d["party"]) == 6 and 0 <= d["avg_progress"] <= 1 for d in body["decks"])
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"waves": None}, "quest"),
+    ({"quest": "shinjuku_moriarty"}, "either"),
+    ({"waves": None, "quest": "../secret"}, "unknown quest"),
+    ({"waves": []}, "1 to 3 waves"),
+    ({"waves": [[{"class_name": "lancer", "max_hp": 1}] * 4]}, "1 to 3 enemies"),
+    ({"waves": [[{"class_name": "lancer", "max_hp": 0}]]}, "max_hp"),
+    ({"waves": [[{"class_name": "knight", "max_hp": 1}]]}, "class_name"),
+    ({"budget": 10_000}, "budget"),
+    ({"roster": None}, "roster"),
+    ({"roster": {"servants": [{"name": "nobody"}]}}, "nobody"),
+    ({"roster": {"servants": [{"name": "waver"}] * 6}}, "6 different"),
+    ({"roster": {"servants": [{"name": "waver"}] * 501}}, "at most 500"),
+])
+def test_deck_search_rejects_bad_input(base_url, change, message):
+    code, body = call(base_url + "/api/deck-search", {"roster": _roster(), "waves": WAVES} | change)
+    assert code == 422 and message in body["detail"]
 
 
 def test_trace_list_and_detail(base_url):

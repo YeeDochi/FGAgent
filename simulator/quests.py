@@ -40,7 +40,6 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
     np_data = data["noblePhantasm"].get("noblePhantasm") or {"card": "1", "functions": []}
     functions = at_level(np_data["functions"], data["noblePhantasm"].get("noblePhantasmLv", 1))
     damage = next((f for f in functions if f["funcType"].startswith("damageNp")), None)
-    special_mult, special_traits = parse_special(damage, skipped)
     mods, passives = data["serverMod"], data.get("classPassive") or {}
     shift_ids = (data.get("enemyScript") or {}).get("shift") or ()
     break_bars = tuple(int(shifts[sid]["hp"]) for sid in shift_ids if shifts and sid in shifts)
@@ -54,7 +53,7 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
         max_actions=max(data["ai"]["maxActNum"], 1), cards=(CardType.BUSTER, CardType.ARTS, CardType.QUICK),
         np_card=_CARDS[np_data["card"]], np_mult=damage["svals"][0]["Value"] / 1000 if damage else 0.0,
         np_aoe=bool(damage) and damage["funcTargetType"] == "enemyAll",
-        np_special_mult=special_mult, np_special_traits=special_traits,
+        **{f"np_{name}": value for name, value in parse_special(damage, skipped).items()},
         np_effects=tuple(parse_effects([f for f in functions if f is not damage], _TARGETS, skipped, caster="enemy")),
         np_mod=mods["tdRate"] / 1000, def_np_mod=mods["tdAttackRate"] / 1000, star_mod=mods["starRate"] / 1000,
         break_bars=break_bars, skills=_parse_skills(data.get("skills"), skipped),

@@ -187,7 +187,14 @@ class FGOTrainingCallback(BaseCallback):
         if len(self.ep_wins) >= min(50, self.window_size) and avg_rew > self.best_score:
             self.best_score = avg_rew
             os.makedirs(os.path.dirname(self.save_path), exist_ok=True)
-            self.model.save(self.save_path)
+            tmp_path = f"{self.save_path}_tmp"
+            self.model.save(tmp_path)
+            for _ in range(5):
+                try:
+                    os.replace(f"{tmp_path}.zip", f"{self.save_path}.zip")
+                    break
+                except OSError:
+                    time.sleep(0.1)
 
         if self.pbar is not None:
             self.pbar.set_postfix(

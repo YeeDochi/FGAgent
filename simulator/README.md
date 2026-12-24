@@ -146,7 +146,7 @@ print(state["party"][0]["hp"], len(actions["cards"]), skill.shape)
 
 실제 게임 화면의 숫자와 대조한 적은 없습니다. 공식은 공개 자료(Chaldea 소스, Atlas Academy)를 따랐습니다.
 
-- 없는 것: 공격 시·턴 종료 시 발동하는 효과, 상태이상별 내성, 적의 AI 스크립트 등. **[빠진 것 전체 목록](docs/KNOWN_GAPS.md)**에 영향을 받는 서번트 수와 함께 정리했습니다
+- 없는 것: 조건이 붙은 효과, 상태이상별 내성, 적의 AI 스크립트 등. **[빠진 것 전체 목록](docs/KNOWN_GAPS.md)**에 영향을 받는 서번트 수와 함께 정리했습니다
 - 추정한 것: 적의 행동 순서와 카드 종류, 적이 스킬을 쓰는 확률
 - 서번트는 기본이 스킬 10레벨, 최대 레벨, 포우 없음입니다. `load_preset("artoria", skill_levels=(1, 6, 10), fou_atk=1000, fou_hp=1000, level_scale=0.8)`처럼 바꿀 수 있습니다
 
@@ -157,6 +157,7 @@ print(state["party"][0]["hp"], len(actions["cards"]), skill.shape)
 | `engine.py`, `formulas.py`, `models.py` | 전투 진행, 계산식, 자료형 |
 | `servant_pool.py`, `mystic_codes.py`, `quests.py` | 서번트, 마술예장, 퀘스트 |
 | `replay.py`, `features.py`, `benchmark.py` | 리플레이, 학습용 수치화, 점검 |
+| `fetch_trigger_skills.py` | 발동형 효과가 부르는 스킬 표(`data/trigger_skills.json`)를 다시 만드는 도구. 전투 중에는 쓰지 않음 |
 | `data/` | 서번트 데이터, 특성 이름, 한글 이름, 리플레이 화면 틀 |
 | `docs/` | [설계 문서](docs/DESIGN.md), [빠진 것 목록](docs/KNOWN_GAPS.md), [개선 기록](docs/ITERATION_LOG.md), 작업 프롬프트 |
 | `replay.html` | 마지막으로 돌린 예제 전투 |

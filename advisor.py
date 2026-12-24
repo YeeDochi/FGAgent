@@ -359,7 +359,14 @@ SAMPLE_STATE: dict[str, Any] = {
 def resolve_default_model(explicit: str | None) -> str:
     if explicit:
         return explicit
-    for cand in ("models/fgo_sim_ppo_best.onnx", "models/fgo_sim_ppo_best.zip"):
+    for cand in (
+        "models/fgo_sim_ppo_v3_best.onnx",
+        "models/fgo_sim_ppo_v2_best.onnx",
+        "models/fgo_sim_ppo_best.onnx",
+        "models/fgo_sim_ppo_v3_best.zip",
+        "models/fgo_sim_ppo_v2_best.zip",
+        "models/fgo_sim_ppo_best.zip",
+    ):
         if os.path.exists(cand):
             return cand
     raise FileNotFoundError("No ONNX or PPO model found in models/. Run export_onnx.py or train.py first.")

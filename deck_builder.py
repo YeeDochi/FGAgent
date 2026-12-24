@@ -3,7 +3,9 @@
 Every candidate deck is played by the battle model in the simulator, so the ranking says how well *our* policy
 clears the quest with it, not how good the deck is on paper. Party cost and support servants are not modelled.
 
-    python deck_builder.py --quest data/quest_shinjuku_moriarty.json --roster-size 15 --budget 25
+    python deck_builder.py --dump-roster-template my_roster.json      # then list your own servants and CEs in it
+    python deck_builder.py --roster my_roster.json --quest data/quest_shinjuku_moriarty.json
+    python deck_builder.py --roster-size 15 --budget 25               # a random box instead
 """
 from __future__ import annotations
 
@@ -13,8 +15,9 @@ import math
 import sys
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -22,10 +25,13 @@ import numpy as np
 
 from advisor import PolicyRunner, resolve_default_model
 from env.fgo_sim_env import FGOSimEnv
-from simulator import CRAFT_ESSENCES, Effect, EffectType as E, Enemy, Servant, TargetType as T, equip_ce, load_quest
+from servant_lookup import find_servant
+from simulator import (
+    CRAFT_ESSENCES, SERVANT_POOL, Effect, EffectType as E, Enemy, Servant, TargetType as T, equip_ce, load_preset, load_quest,
+)
 from simulator import formulas as F
 from simulator.models import CARD_BUFF
-from simulator.servant_pool import parse_servant
+from simulator.servant_pool import _PRESETS, parse_servant
 
 DATA_PATH = Path(__file__).with_name("data") / "atlas_servants_na.json"
 V2_MODEL = "models/fgo_sim_ppo_v2_best.onnx"
@@ -70,24 +76,121 @@ class DeckEval:
     avg_progress: float = 0.0  # share of the quest's enemy HP removed, 0..1
 
 
-def sample_random_roster(n: int = 15, seed: int = 0) -> list[RosterEntry]:
-    """`n` different servants with random growth, like the box of a half-raised account."""
+def default_model() -> str:
+    return V2_MODEL if Path(V2_MODEL).exists() else resolve_default_model(None)
+
+
+# --- Roster -----------------------------------------------------------------------------------------------------
+
+GROWTH_KEYS = {"np_level", "skill_levels", "level_scale", "fou_atk", "fou_hp"}  # arguments of parse_servant
+ROSTER_TEMPLATE: dict[str, Any] = {
+    "servants": [
+        {"name": "arcueid", "np_level": 1, "skill_levels": [10, 10, 10], "level_scale": 1.0, "fou_atk": 1000, "fou_hp": 1000},
+        {"name": "koyan", "np_level": 1, "skill_levels": [10, 8, 10], "level_scale": 0.9},
+        {"name": "waver", "np_level": 1, "skill_levels": [10, 10, 10]},
+        {"name": "castoria", "np_level": 1, "skill_levels": [10, 10, 10]},
+        {"name": "arash", "np_level": 5, "skill_levels": [4, 4, 10]},
+        {"name": "mash", "np_level": 1, "skill_levels": [6, 6, 6], "level_scale": 0.8},
+        {"name": "316", "np_level": 1, "skill_levels": [10, 10, 10]},
+    ],
+    "ce_pool": ["kaleidoscope_mlb", "black_grail_mlb", "golden_sumo", "aerial_drive", "fragment_of_2030_mlb"],
+}
+
+
+@lru_cache(maxsize=1)
+def _records() -> list[dict[str, Any]]:
+    return json.loads(DATA_PATH.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1024)
+def _source(spec: str | int) -> tuple[Callable[..., Servant], int]:
+    """(function building the servant from growth arguments, collection number) of what find_servant returns."""
+    plain = find_servant(spec)
+    for key, preset in SERVANT_POOL.items():
+        if preset == plain:
+            return partial(load_preset, key), _PRESETS[key]["collectionNo"]
+    for record in _records():
+        # Names are not unique (two BBs are Moon Cancers), so the record has to give the very same servant
+        if (record["name"], record["className"]) == (plain.name, plain.class_name) and parse_servant(record) == plain:
+            return partial(parse_servant, record), record["collectionNo"]
+    raise ValueError(f"no growth data for servant {spec!r}")
+
+
+def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry], list[str]]:
+    """(servants, CE inventory) of a roster JSON file or its content; ROSTER_TEMPLATE shows the format.
+
+    "name" is anything find_servant takes. Growth left out means NP1, skills 10/10/10, natural max level, no Fous.
+    List a servant or CE once per copy. Keys starting with "_" are comments; other unknown keys are errors, so that a
+    typo does not silently leave a servant at the defaults. Raises ValueError.
+    """
+    def checked(data: Any, known: set[str], where: str) -> dict[str, Any]:
+        if not isinstance(data, dict):
+            raise ValueError(f"{where} must be a JSON object")
+        data = {k: v for k, v in data.items() if not k.startswith("_")}
+        if unknown := sorted(data.keys() - known):
+            raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}; use {', '.join(sorted(known))}")
+        return data
+
+    data = source if isinstance(source, dict) else json.loads(Path(source).read_text(encoding="utf-8-sig"))
+    data = checked(data, {"servants", "ce_pool"}, "roster")
+    servants, ce_pool = data.get("servants"), data.get("ce_pool", [])
+    if not isinstance(servants, list) or not servants:
+        raise ValueError('roster: "servants" must be a list with at least one servant')
+    if not isinstance(ce_pool, list) or not all(isinstance(ce, str) for ce in ce_pool):
+        raise ValueError('roster: "ce_pool" must be a list of craft essence keys')
+    if unknown_ces := sorted(set(ce_pool) - CRAFT_ESSENCES.keys()):
+        raise ValueError(f"unknown craft essence(s): {', '.join(unknown_ces)}; choose from {', '.join(CRAFT_ESSENCES)}")
+
+    roster, keys = [], {}
+    for i, item in enumerate(servants, start=1):
+        growth = checked(item, GROWTH_KEYS | {"name"}, f"servant {i}")
+        name = growth.pop("name", None)
+        where = f"servant {i} ({name})"
+        if isinstance(name, bool) or not isinstance(name, (str, int)):
+            raise ValueError(f'servant {i}: "name" must be a name, nickname or collection number')
+        whole = [growth.get("np_level", 1), growth.get("fou_atk", 0), growth.get("fou_hp", 0)]
+        levels = growth.get("skill_levels", [])
+        if not isinstance(levels, list) or any(type(n) is not int for n in (*whole, *levels)):
+            raise ValueError(f"{where}: np_level, fou_atk, fou_hp and the three skill_levels must be whole numbers")
+        if type(growth.get("level_scale", 1.0)) not in (int, float):
+            raise ValueError(f"{where}: level_scale must be a number")
+        try:
+            build, number = _source(name)
+            if not number:
+                raise ValueError("this form cannot be owned")
+            servant = build(**growth)
+        except ValueError as exc:
+            raise ValueError(f"{where}: {exc}") from exc
+        # "waver" and "37" are copies of one servant, and a deck may only hold one of them
+        roster.append(RosterEntry(servant, keys.setdefault(number, str(name).strip())))
+    return roster, list(ce_pool)
+
+
+def _random_growth(n: int, seed: int) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """`n` different Atlas records, each with random arguments for parse_servant."""
     # Collection number 0 marks entries that players cannot own
-    records = list({d["collectionNo"]: d for d in json.loads(DATA_PATH.read_text(encoding="utf-8"))
+    records = list({d["collectionNo"]: d for d in _records()
                     if d["collectionNo"] > 0 and d["className"] in F.CLASS_ATK_MOD and d["noblePhantasms"]}.values())
     if not 1 <= n <= len(records):
         raise ValueError(f"n must be 1 to {len(records)}, not {n}")
     rng = np.random.default_rng(seed)
-    roster = []
-    for i in rng.choice(len(records), size=n, replace=False):
-        servant = parse_servant(
-            records[i], np_level=int(rng.integers(1, 6)),
-            skill_levels=tuple(int(lv) for lv in rng.integers(1, 11, size=3)),
-            fou_atk=int(rng.integers(0, 101)) * 10, fou_hp=int(rng.integers(0, 101)) * 10,
-            level_scale=float(rng.uniform(0.6, 1.0)),
-        )
-        roster.append(RosterEntry(servant, str(records[i]["collectionNo"])))  # names are not unique (three Medusas)
-    return roster
+    return [(records[i], dict(
+        np_level=int(rng.integers(1, 6)), skill_levels=[int(lv) for lv in rng.integers(1, 11, size=3)],
+        fou_atk=int(rng.integers(0, 101)) * 10, fou_hp=int(rng.integers(0, 101)) * 10,
+        level_scale=float(rng.uniform(0.6, 1.0)),
+    )) for i in rng.choice(len(records), size=n, replace=False)]
+
+
+def sample_random_roster(n: int = 15, seed: int = 0) -> list[RosterEntry]:
+    """`n` different servants with random growth, like the box of a half-raised account."""
+    # Keys are collection numbers because names are not unique (three Medusas)
+    return [RosterEntry(parse_servant(d, **growth), str(d["collectionNo"])) for d, growth in _random_growth(n, seed)]
+
+
+def random_roster_json(n: int = 15, seed: int = 0) -> dict[str, Any]:
+    """The servants of sample_random_roster and one of each CE, in the format of load_roster."""
+    return {"servants": [{"name": str(d["collectionNo"]), **growth} for d, growth in _random_growth(n, seed)],
+            "ce_pool": list(CRAFT_ESSENCES)}
 
 
 # --- Evaluation -------------------------------------------------------------------------------------------------
@@ -393,7 +496,7 @@ def _print_result(rank: int, result: DeckEval) -> None:
           f"생존 {result.avg_survivors:.1f}명 | 적 HP {result.avg_progress * 100:.0f}% 제거 | 점수 {result.score:.1f}")
     deck = result.candidate
     for i, (s, ce, key) in enumerate(zip(deck.party, deck.ce_keys, deck.keys, strict=True)):
-        print(f"  {'전열' if i < FRONT_SIZE else '후열'} {i % FRONT_SIZE + 1}. {s.name} ({s.class_name}, No.{key}) "
+        print(f"  {'전열' if i < FRONT_SIZE else '후열'} {i % FRONT_SIZE + 1}. {s.name} ({s.class_name}, {f'No.{key}' if key.isdigit() else key}) "
               f"NP{s.np_level} 스킬 {'/'.join(map(str, s.skill_levels))} ATK {s.atk:,} HP {s.max_hp:,} "
               f"| 예장: {CRAFT_ESSENCES[ce].name if ce else '없음'}")
 
@@ -401,14 +504,18 @@ def _print_result(rank: int, result: DeckEval) -> None:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="FGO automatic deck builder")
     parser.add_argument("--quest", default="data/quest_shinjuku_moriarty.json", help="Atlas Academy quest phase JSON")
-    parser.add_argument("--roster-size", type=int, default=15, help="Servants in the randomly generated box")
-    parser.add_argument("--ces", default=",".join(CRAFT_ESSENCES),
-                        help="Comma-separated CE inventory, repeat a key for more copies (default: one of each)")
+    parser.add_argument("--roster", default=None, metavar="JSON", help="Your own servants and CEs (default: a random box)")
+    parser.add_argument("--dump-roster-template", default=None, metavar="JSON",
+                        help="Write an example file for --roster and exit")
+    parser.add_argument("--roster-size", type=int, default=15, help="Servants in the random box; unused with --roster")
+    parser.add_argument("--ces", default=None,
+                        help="Comma-separated CE inventory, repeat a key for more copies "
+                             "(default: ce_pool of --roster, or one of each)")
     parser.add_argument("--budget", type=int, default=40, help="Number of decks to try")
     parser.add_argument("--eval-episodes", type=int, default=3, help="Battles per deck while searching")
     parser.add_argument("--final-episodes", type=int, default=6, help="Battles per finalist")
     parser.add_argument("--model", default=None, help=f"Battle model (default: {V2_MODEL} if present)")
-    parser.add_argument("--seed", type=int, default=0, help="Seed of the box and the search")
+    parser.add_argument("--seed", type=int, default=0, help="Seed of the random box and the search")
     parser.add_argument("--out", default=None,
                         help="Write the best deck as harness config; other settings of an existing file are kept")
     return parser.parse_args(argv)
@@ -418,12 +525,28 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")  # names such as "Mélusine" on a Korean console
+    if args.dump_roster_template:
+        try:
+            with open(args.dump_roster_template, "x", encoding="utf-8") as f:  # never over somebody's real roster
+                servants = ",\n".join("    " + json.dumps(s, ensure_ascii=False) for s in ROSTER_TEMPLATE["servants"])
+                f.write(f'{{\n  "servants": [\n{servants}\n  ],\n  "ce_pool": {json.dumps(ROSTER_TEMPLATE["ce_pool"])}\n}}\n')
+        except OSError as exc:
+            sys.exit(f"[오류] 템플릿을 저장할 수 없습니다: {exc}")
+        print(f"[저장] {args.dump_roster_template} (보유 서번트와 예장으로 고친 뒤 --roster 로 지정하세요)")
+        return
     out = Path(args.out) if args.out else None
     base = json.loads(out.read_text(encoding="utf-8-sig")) if out and out.exists() else None  # fail before the search
     waves = load_quest(args.quest)
-    roster = sample_random_roster(args.roster_size, args.seed)
-    ce_pool = [c.strip() for c in args.ces.split(",") if c.strip()]
-    model = args.model or (V2_MODEL if Path(V2_MODEL).exists() else resolve_default_model(None))
+    if args.roster:
+        try:
+            roster, ce_pool = load_roster(args.roster)
+        except (OSError, ValueError) as exc:
+            sys.exit(f"[오류] 로스터를 읽을 수 없습니다: {args.roster}: {exc}")
+    else:
+        roster, ce_pool = sample_random_roster(args.roster_size, args.seed), list(CRAFT_ESSENCES)
+    if args.ces is not None:
+        ce_pool = [c.strip() for c in args.ces.split(",") if c.strip()]
+    model = args.model or default_model()
     runner = PolicyRunner(model)
 
     print(f"[퀘스트] {args.quest} ({len(waves)} 웨이브, 총 적 HP {_total_hp(waves):,})")

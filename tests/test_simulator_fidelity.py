@@ -1,4 +1,4 @@
-"""Growth levels, told-apart status effects, status special attacks, enemy skills and skill costs."""
+"""Growth levels, told-apart status effects, status special attacks, enemy skills, skill costs and triggered effects."""
 import json
 from dataclasses import replace
 from functools import lru_cache
@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from simulator.engine import BattleEngine, CardChoice
+from simulator.engine import BattleEngine, CardChoice, TurnResult
 from simulator.features import effect_features
 from simulator.models import (
     DEBUFFS, Buff, CardType, Effect, EffectType as E, Enemy, NoblePhantasm, Servant, Skill, TargetType as T,
@@ -366,7 +366,7 @@ def test_quest_enemies_bring_their_skills():
     assert [[e.effect_type for e in k.effects] for k in enigma.skills] == [[E.NP_LOSS], [E.CHARGE_DOWN], [E.NP_LOSS]]
     party = [SERVANT_POOL[k] for k in ("artoria", "mash", "zhuge_liang")]
     log = []
-    eng = engine(party, [moriarty, enigma], seed=3)
+    eng = engine(party, [moriarty, enigma], seed=5)
     while eng.state == "ongoing" and eng.turn < 30:
         log += eng.execute_cards(pick(0, 1, 2)).log
     assert any(x.startswith("[Enemy Skill] Moriarty#0") for x in log)
@@ -770,6 +770,333 @@ def test_replay_page_has_a_label_for_every_effect():
     page = (Path(__file__).parents[1] / "simulator" / "data" / "replay_template.html").read_text(encoding="utf-8")
     table = page[page.index("const EFFECT = {"):page.index("const BAD")]
     assert [kind.value for kind in E if f" {kind.value}:[" not in table] == ["ORDER_CHANGE"]
+
+
+# ---------- triggered effects ----------
+
+def triggered(kind, *effects, turns=3, **kw):
+    return Buff(kind, 0, turns, sub_effects=effects, **kw)
+
+
+def hand_of(eng, card_type, crit=False):
+    """Every hand card becomes this card of the first servant, so the turn is predictable."""
+    eng.hand = [replace(c, servant_idx=0, card_type=card_type, stars=10 if crit else 0) for c in eng.hand]
+
+
+def lines(result, start):
+    return [x for x in result.log if x.startswith(start)]
+
+
+def count(unit, kind):
+    return sum(b.effect_type is kind for b in unit.buffs)
+
+
+def test_before_attack_trigger_already_helps_the_attack_that_ran_it():
+    up, idle = Effect(E.NP_DMG_UP, 1.0, 1), Effect(E.HEAL_UP, 1.0, 1)  # both draw the same random numbers
+    for kind, factor in ((E.TRIGGER_BEFORE_ATTACK, 2), (E.TRIGGER_ON_ATTACK, 1)):
+        plain, buffed = (np_hit(servant(), own_buffs=[triggered(kind, e)]).damage for e in (idle, up))
+        assert buffed == pytest.approx(factor * plain, abs=2)
+
+
+def test_after_attack_trigger_helps_the_next_attack():
+    eng = engine([servant()])
+    eng.party[0].buffs = [triggered(E.TRIGGER_ON_ATTACK, Effect(E.DEF_DOWN, 0.1, 3, T.ONE_ENEMY))]
+    hand_of(eng, B)
+    log = eng.execute_cards(pick(0, 1, 2)).log
+    order = [x.split()[0] for x in log if x.startswith(("[Card]", "[Trigger]"))]
+    assert order == ["[Card]", "[Trigger]"] * 4  # three cards and the Extra attack
+    assert eng.enemies[0].def_mod == pytest.approx(-0.4)
+
+
+def test_after_attack_buff_is_not_used_up_by_the_attack_that_gave_it():
+    eng = engine([servant()])
+    eng.party[0].buffs = [triggered(E.TRIGGER_ON_ATTACK, Effect(E.ATK_UP, 0.2, 5, times=1), times=1)]
+    eng.party[0].np = 100
+    hand_of(eng, B)
+    eng._use_np(0, TurnResult(1, 0, np_gained=[0.0], np_gained_defending=[0.0]), 0)
+    assert kinds(eng.party[0]) == [E.ATK_UP]
+
+
+@pytest.mark.parametrize("card, crit, limits, runs", [
+    (B, False, dict(card=B), 3), (Q, False, dict(card=B), 0),
+    (B, True, dict(on=("criticalHit",)), 3), (B, False, dict(on=("criticalHit",)), 0),
+    (B, False, dict(on=("faceCard",)), 4), (B, False, dict(on=("cardNP",)), 0),
+    (B, False, dict(on=("cardBuster", "cardArts")), 3), (B, False, dict(times=2), 2),
+    (B, False, dict(versus=("buffBurn",)), 0),
+])
+def test_attack_trigger_conditions(card, crit, limits, runs):
+    eng = engine([servant()])
+    eng.party[0].buffs = [triggered(E.TRIGGER_ON_ATTACK, Effect(E.NP_CHARGE, 1), **limits)]
+    hand_of(eng, card, crit)
+    assert len(lines(eng.execute_cards(pick(0, 1, 2)), "[Trigger]")) == runs
+
+
+def test_versus_trigger_runs_against_the_right_state():
+    eng = engine([servant()])
+    eng.enemies[0].buffs = [Buff(E.BURN, 100, 3)]
+    eng.party[0].buffs = [triggered(E.TRIGGER_ON_ATTACK, Effect(E.NP_CHARGE, 1), versus=("buffBurn",))]
+    hand_of(eng, B)
+    assert len(lines(eng.execute_cards(pick(0, 1, 2)), "[Trigger]")) == 4
+
+
+def test_np_triggers_run_once_per_enemy_but_cost_one_use():
+    aoe = NoblePhantasm("np", B, 0.1, True)
+    eng = engine([servant(noble_phantasm=aoe)], [enemy(name=n) for n in "abc"])
+    each = triggered(E.TRIGGER_ON_ATTACK, Effect(E.DEF_DOWN, 0.1, 3, T.ONE_ENEMY), Effect(E.ATK_UP, 0.1, 3, once=True), times=2)
+    single = triggered(E.TRIGGER_ON_ATTACK, Effect(E.CRIT_DMG_UP, 0.1, 3), once=True)
+    face_only = triggered(E.TRIGGER_ON_ATTACK, Effect(E.HEAL_UP, 1, 3), on=("faceCard",))
+    eng.party[0].buffs = [each, single, face_only]
+    eng.party[0].np = 100
+    eng._use_np(0, TurnResult(1, 0, np_gained=[0.0], np_gained_defending=[0.0]), 0)
+    assert [count(e, E.DEF_DOWN) for e in eng.enemies] == [1, 1, 1]
+    assert [count(eng.party[0], k) for k in (E.ATK_UP, E.CRIT_DMG_UP, E.HEAL_UP)] == [1, 1, 0]
+    assert each.times == 1
+
+
+def test_trigger_chance():
+    def runs(chance):
+        total = 0
+        for seed in range(50):
+            eng = engine([servant()], seed=seed)
+            eng.party[0].buffs = [Buff(E.TRIGGER_ON_ATTACK, chance, 3, sub_effects=(Effect(E.NP_CHARGE, 1),))]
+            hand_of(eng, B)
+            total += len(lines(eng.execute_cards(pick(0, 1, 2)), "[Trigger]"))
+        return total
+    assert runs(0) == runs(1.0) == 200 and 60 < runs(0.4) < 100
+
+
+@pytest.mark.parametrize("own", [[], [Buff(E.EVADE, 0, -1)]])
+def test_on_hit_trigger_runs_for_hits_and_dodged_attacks(own):
+    eng = engine([servant()])
+    eng.party[0].buffs = [triggered(E.TRIGGER_ON_HIT, Effect(E.CRIT_DMG_UP, 0.1, 3), Effect(E.DEF_DOWN, 0.1, 3, T.ONE_ENEMY)), *own]
+    log = eng.execute_cards(pick(0, 1, 2)).log
+    assert [i for i, x in enumerate(log) if x.startswith("[Trigger]")] == [next(i for i, x in enumerate(log) if x.startswith("[Enemy]")) + 1]
+    assert count(eng.party[0], E.CRIT_DMG_UP) == count(eng.enemies[0], E.DEF_DOWN) == 1
+
+
+def test_on_hit_trigger_needs_a_survivor():
+    for guts, runs in ((False, 0), (True, 1)):
+        eng = engine([servant(max_hp=10), servant("b")], [enemy(atk=10**6)])
+        eng.party[0].buffs = [triggered(E.TRIGGER_ON_HIT, Effect(E.STAR_GAIN, 10)), Buff(E.TAUNT, 0, 3)] + [Buff(E.GUTS, 5, 3, 1)] * guts
+        assert len(lines(eng.execute_cards(pick(0, 1, 2)), "[Trigger]")) == runs
+
+
+def test_buffs_from_the_enemy_turn_keep_every_player_turn():
+    """Three turns given while being hit are three player turns, although such buffs normally end half a turn early."""
+    eng = engine([servant()])
+    eng.party[0].buffs = [triggered(E.TRIGGER_ON_HIT, Effect(E.ATK_UP, 0.1, 3), times=1)]
+    active = []
+    for _ in range(5):
+        active.append(eng.party[0].atk_mod > 0)
+        eng.execute_cards(pick(0, 1, 2))
+    assert active == [False, True, True, True, False]
+
+
+def test_enemies_trigger_too():
+    eng = engine([servant()])
+    eng.enemies[0].buffs = [triggered(E.TRIGGER_ON_HIT, Effect(E.ATK_DOWN, 0.1, 5, T.ONE_ENEMY), times=1),
+                            triggered(E.TRIGGER_BEFORE_ATTACK, Effect(E.ATK_UP, 0.1, 5)),
+                            triggered(E.TRIGGER_ON_ATTACK, Effect(E.POISON, 100, 5, T.ONE_ENEMY))]
+    eng.execute_cards(pick(0, 1, 2))
+    assert (count(eng.party[0], E.ATK_DOWN), count(eng.party[0], E.POISON), count(eng.enemies[0], E.ATK_UP)) == (1, 1, 1)
+
+
+def test_guts_trigger_in_the_enemy_turn_and_from_a_demerit():
+    def ready(**kw):
+        eng = engine([servant(max_hp=1000, **kw)], [enemy(atk=10**6)])
+        eng.party[0].buffs = [Buff(E.GUTS, 500, 5, 1), triggered(E.TRIGGER_ON_GUTS, Effect(E.NP_CHARGE, 50), Effect(E.STAR_GAIN, 20))]
+        return eng
+    eng = ready()
+    log = eng.execute_cards(pick(0, 1, 2)).log
+    hit = next(i for i, x in enumerate(log) if "(GUTS)" in x)
+    assert log[hit + 1] == "[Trigger] s: TRIGGER_ON_GUTS"
+    assert eng.party[0].hp == 500 and eng.party[0].np >= 50 and held_stars(eng) >= 20
+    eng = ready(skills=(skill(Effect(E.HP_LOSS_LETHAL, 5000)),))
+    eng.use_skill(0, 0)
+    assert (eng.party[0].hp, eng.party[0].np, held_stars(eng)) == (500, 50, 20)
+
+
+def test_guts_trigger_stays_quiet_without_guts_and_works_for_enemies():
+    eng = engine([servant(max_hp=1000), servant("b")], [enemy(atk=10**6)])
+    eng.party[0].buffs = [Buff(E.TAUNT, 0, 3), triggered(E.TRIGGER_ON_GUTS, Effect(E.ATK_UP, 0.2, 3, T.ALL_ALLIES))]
+    assert not lines(eng.execute_cards(pick(0, 1, 2)), "[Trigger]")
+    eng = engine([servant()], [enemy(max_hp=10)])
+    eng.enemies[0].buffs = [Buff(E.GUTS, 10**8, 3, 1), triggered(E.TRIGGER_ON_GUTS, Effect(E.DEF_UP, 0.2, 5))]
+    eng.enemies[0].max_hp = 10**8
+    eng.execute_cards(pick(0, 1, 2))
+    assert eng.enemies[0].alive and count(eng.enemies[0], E.DEF_UP) == 1
+
+
+def test_death_trigger_runs_once():
+    eng = engine([servant(max_hp=1000), servant("b")], [enemy(atk=10**6)])
+    eng.party[0].buffs = [Buff(E.TAUNT, 0, 3), triggered(E.TRIGGER_ON_DEATH, Effect(E.HEAL_UP, 0.5, 5, T.ALL_ALLIES), Effect(E.STAR_GAIN, 20))]
+    assert len(lines(eng.execute_cards(pick(0, 1, 2)), "[Trigger]")) == 1
+    assert not eng.party[0].alive and count(eng.party[1], E.HEAL_UP) == 1 and held_stars(eng) >= 20
+    eng = engine([servant()], [enemy(name="a", max_hp=1), enemy(name="b")])
+    eng.enemies[0].buffs = [triggered(E.TRIGGER_ON_DEATH, Effect(E.DEF_DOWN, 0.2, 5, T.ALL_ALLIES))]
+    log = eng.execute_cards(pick(0, 1, 2)).log + eng.execute_cards(pick(0, 1, 2)).log
+    assert sum(x.startswith("[Trigger]") for x in log) == 1 and count(eng.enemies[1], E.DEF_DOWN) == 1
+
+
+def test_delayed_effect_goes_off_when_its_turns_run_out():
+    """Ishtar: attack up in the next turn, and only then."""
+    delayed = Effect(E.TRIGGER_DELAYED, 0, 1, sub_effects=(Effect(E.ATK_UP, 0.5, 1),))
+    eng = engine([servant(skills=(skill(delayed),))])
+    eng.use_skill(0, 0)
+    seen = []
+    for _ in range(3):
+        seen.append(eng.party[0].atk_mod)
+        eng.execute_cards(pick(0, 1, 2))
+    assert seen == [0, 0.5, 0] and eng.party[0].buffs == []
+
+
+def test_delayed_effect_waits_for_all_its_turns_and_can_be_removed():
+    eng = engine([servant()])
+    eng.party[0].buffs = [triggered(E.TRIGGER_DELAYED, Effect(E.STUN, 0, 1), turns=3)]
+    stunned = []
+    for _ in range(5):
+        stunned.append(eng.party[0].stunned)
+        eng.execute_cards(pick(0, 1, 2))
+    assert stunned == [False, False, False, True, False]
+    eng = engine([servant(skills=(skill(Effect(E.DEBUFF_CLEAR)),))])
+    eng.party[0].buffs = [triggered(E.TRIGGER_DELAYED, Effect(E.STUN, 0, 1), turns=1, states=("buffNegativeEffect",))]
+    eng.use_skill(0, 0)
+    assert not lines(eng.execute_cards(pick(0, 1, 2)), "[Trigger]")
+
+
+def test_delayed_death_can_end_the_battle_or_a_wave():
+    eng = engine([servant()])
+    eng.party[0].buffs = [triggered(E.TRIGGER_DELAYED, Effect(E.FORCE_DEATH, probability=5.0), turns=1)]
+    assert eng.execute_cards(pick(0, 1, 2)).state == "lose"
+    eng = engine([servant()])
+    eng.enemies[0].buffs = [triggered(E.TRIGGER_DELAYED, Effect(E.FORCE_DEATH, probability=5.0), turns=1)]
+    result = eng.execute_cards(pick(0, 1, 2))
+    assert result.wave_cleared and result.state == "win"
+    eng = engine([servant()], [enemy(break_bars=(5000,))])  # one bar of two
+    eng.enemies[0].buffs = [triggered(E.TRIGGER_DELAYED, Effect(E.HP_LOSS_LETHAL, 10**9), turns=1)]
+    result = eng.execute_cards(pick(0, 1, 2))
+    assert not result.wave_cleared and result.state == "ongoing" and eng.enemies[0].hp == 5000
+
+
+def test_turn_end_stun_costs_the_next_enemy_turn():
+    """Terror: rolled at the end of the enemy's turn, one stun at most."""
+    eng = engine([servant()])
+    eng.enemies[0].buffs = [triggered(E.TRIGGER_TURN_END, Effect(E.STUN, 0, 1), times=1)]
+    acted = [not lines(eng.execute_cards(pick(0, 1, 2)), "[Enemy] e#0 is stunned") for _ in range(3)]
+    assert acted == [True, False, True]
+
+
+def test_turn_end_trigger_runs_only_in_the_holders_own_turn():
+    eng = engine([servant()])
+    eng.party[0].buffs = [triggered(E.TRIGGER_TURN_END, Effect(E.STAR_GAIN, 10))]
+    assert [len(lines(eng.execute_cards(pick(0, 1, 2)), "[Trigger]")) for _ in range(4)] == [1, 1, 1, 0]
+
+
+def test_triggers_from_atlas_data():
+    def found(name):
+        return [e for e in all_effects(name) if e.sub_effects]
+    assert found("Ishtar") == [Effect(E.TRIGGER_DELAYED, 0, 1, probability=5, states=("buffAtkUp",), sub_effects=(Effect(E.ATK_UP, 0.5, 1),))]
+    assert found("Heracles") == [Effect(E.TRIGGER_ON_GUTS, 0, 5, sub_effects=(Effect(E.BUSTER_UP, 0.2, 5),))]
+    assert found("Senji Muramasa") == [Effect(E.TRIGGER_ON_ATTACK, 0, 3, on=("faceCard",), sub_effects=(Effect(E.NP_CHARGE, 10),))]
+    assert found("Gareth") == [Effect(E.TRIGGER_ON_HIT, 0, 3, sub_effects=(Effect(E.ATK_UP, 0.2, 5, times=1),))]
+    assert found("Okita Souji") == [Effect(E.TRIGGER_BEFORE_ATTACK, 0, 1, on=("faceCard",), states=("buffIncreaseDamage",),
+                                            sub_effects=(Effect(E.ATK_UP, 0.2, 1),))]
+    assert [e.on for e in found("Katsushika Hokusai (Saber)")] == [("criticalHit",)]
+    assert [e.versus for e in found("Kiyohime")] == [("buffBurn",)]
+    [terror] = found("Astolfo (Saber)")
+    assert (terror.effect_type, terror.value, terror.times, terror.target) == (E.TRIGGER_TURN_END, 0.4, 1, T.ALL_ENEMIES)
+    drain, sleep = found("Oberon")
+    assert drain.sub_effects == (Effect(E.NP_LOSS, 20),) and (E.STUN, -1) in [(e.effect_type, e.turns) for e in sleep.sub_effects]
+    # Level of the triggered skill follows the level of the skill that gives it
+    low = parse_servant(raw("Ishtar"), skill_levels=(1, 1, 1))
+    assert [e.sub_effects[0].value for s in low.skills for e in s.effects if e.sub_effects] == [0.3]
+
+
+def test_unread_parts_of_triggers_are_reported():
+    skipped = []
+    parse_servant(raw("Barghest"), skipped)  # "defence down if the removal worked" is a condition
+    assert "commandattackAfterFunction > addStateShort downDefence" in skipped
+    skipped = []
+    parse_servant(raw("Aŋra Mainiiu"), skipped)
+    assert "addStateShort reflectionFunction" in skipped and "addState delayFunction" not in skipped
+
+
+def test_most_na_triggers_are_read():
+    found, unread = [], []
+    for data in atlas():
+        skipped = []
+        s = parse_servant(data, skipped)
+        unread += [x for x in skipped if x.endswith(("Function", "MainOnly", "ExecuteSelf")) and ">" not in x]
+        found += [e for e in (*(e for k in s.skills for e in k.effects), *s.noble_phantasm.pre_effects,
+                              *s.noble_phantasm.effects, *s.passives) if e.sub_effects]
+    assert (len(found), len(unread)) == (139, 37)
+    assert all(e.effect_type.value.startswith("TRIGGER_") for e in found)
+
+
+# ---------- NPs with a variable multiplier ----------
+
+@pytest.mark.parametrize("hp, mult", [(10000, 6.0), (5000, 9.0), (100, 11.94)])
+def test_low_hp_np(hp, mult):
+    """6.0 at full HP, up to 6.0 more: 100%, 50% and 1% HP."""
+    def damage(np_, hp):
+        eng = engine([servant(max_hp=10000, noble_phantasm=np_)])
+        eng.party[0].hp = hp
+        eng.party[0].np = 100
+        eng._use_np(0, r := TurnResult(1, 0, np_gained=[0.0], np_gained_defending=[0.0]), 0)
+        return r.attacks[0].damage
+    assert damage(NoblePhantasm("np", B, 6.0, hp_low_mult=6.0), hp) == pytest.approx(damage(NoblePhantasm("np", B, mult), hp), abs=1)
+
+
+def test_low_hp_np_uses_the_current_max_hp():
+    s = servant(max_hp=10000, noble_phantasm=NoblePhantasm("np", B, 6.0, hp_low_mult=6.0))
+    eng = engine([s])
+    eng.party[0].buffs = [Buff(E.MAX_HP_UP, 10000, 3)]
+    assert eng._hp_low_bonus(eng.party[0], 6.0) == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("name, base, bonus", [
+    ("Anne Bonny & Mary Read (Archer)", 6, [6, 6, 6, 6, 6]), ("Aśvatthāman", 6, [6, 7, 8, 9, 10]),
+    ("Anne Bonny & Mary Read", 16, [12, 14, 16, 18, 20]), ("Hijikata Toshizo", 8, [8, 9, 10, 11, 12])])
+def test_real_low_hp_nps(name, base, bonus):
+    skipped = []
+    np_ = parse_servant(raw(name), skipped).noble_phantasm
+    assert np_.damage_mult == base and [np_.at_overcharge(n).hp_low_mult for n in range(1, 6)] == bonus
+    assert "damageNpHpratioLow" not in skipped
+
+
+@pytest.mark.parametrize("name, state, per_state", [
+    ("Baobhan Sith", E.CURSE, 0.1), ("Locusta", E.POISON, 0.15), ("Monte Cristo", E.BURN, 0.1)])
+def test_nps_that_count_states(name, state, per_state):
+    def hit(n):
+        attacker = replace(parse_servant(raw(name)), passives=())
+        attacker = replace(attacker, noble_phantasm=replace(attacker.noble_phantasm, pre_effects=()))
+        return np_hit(attacker, foe_buffs=[Buff(state, 1, 5) for _ in range(n)])
+    plain = hit(0)
+    assert not plain.special
+    for n in (1, 3, 10, 15):  # counts ten at most
+        assert hit(n).damage / plain.damage == pytest.approx(1 + per_state * min(n, 10), rel=1e-3) and hit(n).special
+
+
+def test_enemy_nps_use_the_same_variable_multipliers():
+    def damage(hp=None, own=(), **kw):
+        eng = engine([servant(max_hp=10**8)], [enemy(max_hp=1000, charge_max=1, charge=1, np_mult=2.0, **kw)])
+        eng.enemies[0].hp, eng.party[0].buffs = hp or 1000, list(own)
+        eng._enemy_hit(eng.enemies[0], 0, 0, True, A, False, r := TurnResult(1, 0, np_gained_defending=[0.0]))
+        return 10**8 - eng.party[0].hp
+    assert damage(500, np_hp_low_mult=2.0) == pytest.approx(damage() * 1.5, abs=2)
+    state = dict(np_special_traits=("buffCurse",), np_special_per_state=0.1, np_special_state_limit=10)
+    assert damage(own=[Buff(E.CURSE, 1, 3)] * 5, **state) == pytest.approx(damage() * 1.5, abs=2)
+
+
+# ---------- Jeanne d'Arc (Alter) preset ----------
+
+def test_jeanne_alter_preset_curse_matches_the_na_data():
+    def curse(np_):
+        return [e for e in np_.effects if e.effect_type in (E.CURSE, E.HP_DRAIN)]
+    preset, na = SERVANT_POOL["jeanne_alter"].noble_phantasm, parse_servant(raw("Jeanne d'Arc (Alter)")).noble_phantasm
+    for level in range(1, 6):
+        assert curse(preset.at_overcharge(level)) == curse(na.at_overcharge(level)) == [
+            Effect(E.CURSE, 500 * level, 5, T.ONE_ENEMY)]
 
 
 # ---------- everything together ----------

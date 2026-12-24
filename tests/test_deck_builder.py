@@ -59,6 +59,74 @@ def test_random_roster_is_reproducible():
         db.sample_random_roster(10_000)
 
 
+def test_load_roster_applies_growth_and_nicknames(tmp_path):
+    data = {"_comment": "main account", "servants": [
+        {"name": "arcueid", "np_level": 2, "skill_levels": [10, 9, 1], "level_scale": 1.0, "fou_atk": 1000, "fou_hp": 990},
+        {"name": "koyan", "np_level": 1, "skill_levels": [10, 8, 10], "level_scale": 0.9},
+        {"name": "waver", "np_level": 5, "skill_levels": [1, 10, 6], "level_scale": 0.8, "fou_atk": 500},  # a preset
+        {"name": 316},
+    ], "ce_pool": ["golden_sumo", "golden_sumo", "kaleidoscope_mlb"]}
+    path = tmp_path / "roster.json"
+    path.write_text(json.dumps(data), encoding="utf-8-sig")  # Windows editors add a BOM
+    roster, ce_pool = db.load_roster(path)
+    assert (roster, ce_pool) == db.load_roster(data)
+    assert ce_pool == data["ce_pool"]
+    assert [r.key for r in roster] == ["arcueid", "koyan", "waver", "316"]
+
+    arc, koyan, waver, oberon = (r.servant for r in roster)
+    full = {r.key: find_servant(r.key) for r in roster}
+    assert [s.name for s in (arc, koyan, waver, oberon)] == [s.name for s in full.values()]
+    assert [s.np_level for s in (arc, koyan, waver)] == [2, 1, 5]
+    assert [s.skill_levels for s in (arc, koyan, waver)] == [(10, 9, 1), (10, 8, 10), (1, 10, 6)]
+    assert (arc.atk, arc.max_hp) == (full["arcueid"].atk + 1000, full["arcueid"].max_hp + 990)
+    assert (koyan.atk, koyan.max_hp) == (round(full["koyan"].atk * 0.9), round(full["koyan"].max_hp * 0.9))
+    assert waver.atk == round(full["waver"].atk * 0.8) + 500
+    # The levels change the numbers, not just the labels
+    assert arc.noble_phantasm.damage_mult > full["arcueid"].noble_phantasm.damage_mult
+    assert waver.skills[0].cooldown == full["waver"].skills[0].cooldown + 2 and waver.skills[1] == full["waver"].skills[1]
+    assert oberon == full["316"]  # nothing given: NP1, 10/10/10, max level, no Fous
+
+
+def test_load_roster_knows_two_names_of_one_servant():
+    roster, ce_pool = db.load_roster({"servants": [{"name": n} for n in ("waver", "37", "zhuge_liang", "arcueid", "Archetype: Earth")]})
+    assert [r.key for r in roster] == ["waver"] * 3 + ["arcueid"] * 2 and ce_pool == []
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"servants": []}, "at least one"),
+    ({"servants": ["waver"]}, "servant 1 must be"),
+    ({"servants": [{"np_level": 1}]}, '"name"'),
+    ({"servants": [{"name": "waver"}, {"name": "nobody"}]}, r"servant 2 \(nobody\)"),
+    ({"servants": [{"name": "waver", "skill_level": [1, 1, 1]}]}, "unknown key.*skill_level;"),
+    ({"servants": [{"name": "waver", "skill_levels": [10, 10]}]}, "skill_levels"),
+    ({"servants": [{"name": "waver", "skill_levels": [10, 10, 11]}]}, "skill_levels"),
+    ({"servants": [{"name": "waver", "np_level": 6}]}, "np_level"),
+    ({"servants": [{"name": "waver", "np_level": "5"}]}, "whole numbers"),
+    ({"servants": [{"name": "waver", "level_scale": 90}]}, "level_scale"),
+    ({"servants": [{"name": "600710"}]}, "cannot be owned"),  # Hyde
+    ({"ce_pool": ["excalibur"]}, "excalibur"),
+    ({"ces": []}, "unknown key"),
+])
+def test_load_roster_rejects_mistakes(change, message):
+    with pytest.raises(ValueError, match=message):
+        db.load_roster({"servants": [{"name": "waver"}]} | change)
+
+
+def test_random_roster_json_is_the_random_roster():
+    data = json.loads(json.dumps(db.random_roster_json(12, seed=4)))
+    assert db.load_roster(data) == (db.sample_random_roster(12, seed=4), list(CRAFT_ESSENCES))
+
+
+def test_default_model_prefers_v2(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "models").mkdir()
+    with pytest.raises(FileNotFoundError):
+        db.default_model()
+    for name in ("models/fgo_sim_ppo_best.onnx", "models/fgo_sim_ppo_v2_best.onnx"):
+        (tmp_path / name).touch()
+        assert db.default_model() == name
+
+
 def test_score_prefers_wins_then_speed_then_survivors():
     perfect, slow = db.battle_score(True, 3, 6, 3, 1.0), db.battle_score(True, 20, 1, 3, 1.0)
     assert perfect > db.battle_score(True, 4, 6, 3, 1.0) > slow
@@ -167,3 +235,28 @@ def test_cli_prints_and_exports(tmp_path, capsys):
     assert all(f"#{n} " in printed for n in (1, 2, 3))
     assert len(parse_config(json.loads(out.read_text(encoding="utf-8"))).party) == 6
     assert set(CRAFT_ESSENCES) >= {m["craft_essence"] for m in json.loads(out.read_text("utf-8"))["_deck_builder"]["party"]} - {None}
+
+
+@needs_model
+def test_cli_with_own_roster(tmp_path, capsys):
+    roster = tmp_path / "roster.json"
+    db.main(["--dump-roster-template", str(roster)])
+    assert json.loads(roster.read_text(encoding="utf-8")) == db.ROSTER_TEMPLATE
+    with pytest.raises(SystemExit):
+        db.main(["--dump-roster-template", str(roster)])  # does not overwrite
+
+    root = db.DATA_PATH.parents[1]
+    args = ["--quest", str(root / "data/quest_shinjuku_moriarty.json"), "--model", str(root / MODEL), "--budget", "2",
+            "--eval-episodes", "1", "--final-episodes", "1", "--out", str(tmp_path / "deck.json")]
+    capsys.readouterr()
+    db.main(["--roster", str(roster), *args])
+    assert "보유 서번트 7기, 예장 5장" in capsys.readouterr().out
+    deck = json.loads((tmp_path / "deck.json").read_text(encoding="utf-8"))
+    assert set(deck["party"]) <= {s["name"] for s in db.ROSTER_TEMPLATE["servants"]}
+    assert {m["craft_essence"] for m in deck["_deck_builder"]["party"]} - {None} <= set(db.ROSTER_TEMPLATE["ce_pool"])
+    parse_config(deck)
+
+    db.main(["--roster", str(roster), "--ces", "golden_sumo", *args])  # --ces wins over the file
+    assert "예장 1장" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="missing.json"):
+        db.main(["--roster", str(tmp_path / "missing.json"), *args])

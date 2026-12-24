@@ -90,6 +90,15 @@ class EffectType(str, Enum):
     STAR_DROP_DOWN = "STAR_DROP_DOWN"
     HEAL_UP = "HEAL_UP"  # on the healed unit: scales HEAL and HP_REGEN
     HEAL_DOWN = "HEAL_DOWN"
+    # Buffs that run their `sub_effects` when something happens to the unit that carries them (the "holder"). `value` is
+    # the chance to run; 0 = always.
+    TRIGGER_BEFORE_ATTACK = "TRIGGER_BEFORE_ATTACK"
+    TRIGGER_ON_ATTACK = "TRIGGER_ON_ATTACK"  # after the damage
+    TRIGGER_ON_HIT = "TRIGGER_ON_HIT"  # survived an enemy attack, dodged ones included
+    TRIGGER_ON_GUTS = "TRIGGER_ON_GUTS"
+    TRIGGER_ON_DEATH = "TRIGGER_ON_DEATH"
+    TRIGGER_TURN_END = "TRIGGER_TURN_END"  # end of the holder's own turn
+    TRIGGER_DELAYED = "TRIGGER_DELAYED"  # once, when its turns run out
 
 
 class TargetType(str, Enum):
@@ -101,6 +110,11 @@ class TargetType(str, Enum):
     ONE_ENEMY = "ONE_ENEMY"
     ALL_ENEMIES = "ALL_ENEMIES"
 
+
+# Atlas traits of attacks that triggers can ask for, next to the card type itself
+ATTACK_TRAITS = frozenset({"cardArts", "cardBuster", "cardQuick", "cardExtra", "faceCard", "cardNP", "criticalHit"})
+CARD_TRAIT = {CardType.ARTS: "cardArts", CardType.BUSTER: "cardBuster", CardType.QUICK: "cardQuick",
+              CardType.EXTRA: "cardExtra"}
 
 CARD_BUFF = {
     CardType.BUSTER: EffectType.BUSTER_UP,
@@ -182,7 +196,7 @@ SHORT_BUFFS = frozenset({
 class Effect:
     effect_type: EffectType
     value: float = 0
-    turns: int = 0  # -1 = no turn limit
+    turns: float = 0  # -1 = no turn limit
     target: TargetType = TargetType.SELF
     probability: float = 1.0  # can exceed 1 to beat debuff resist (Gandr is 5.0)
     # Use count (EVADE, GUTS, "1 attack" buffs), or how many buffs a *_CLEAR takes, newest first; None = no limit
@@ -194,6 +208,10 @@ class Effect:
     forbids: tuple[str, ...] = ()  # ... and with none of these
     states: tuple[str, ...] = ()  # traits the buff has beyond those of its effect type
     removes: tuple[str, ...] = ()  # *_CLEAR: only takes buffs with one of these traits
+    # TRIGGER_*: what it runs. SELF is the holder and ONE_ENEMY the other side of the attack.
+    sub_effects: tuple[Effect, ...] = ()
+    on: tuple[str, ...] = ()  # attack and hit triggers: only for attacks with one of these ATTACK_TRAITS
+    once: bool = False  # trigger or sub-effect: once per attack, however many enemies it hits
 
     def reaches(self, unit: Combatant) -> bool:
         return (not self.needs or unit.matches(self.needs)) and not (self.forbids and unit.matches(self.forbids))
@@ -210,6 +228,9 @@ class Buff:
     versus: tuple[str, ...] = ()
     versus_all: bool = False
     states: tuple[str, ...] = ()
+    sub_effects: tuple[Effect, ...] = ()
+    on: tuple[str, ...] = ()
+    once: bool = False
 
     @property
     def traits(self) -> frozenset[str]:
@@ -250,6 +271,9 @@ class NoblePhantasm:
     ignore_def: bool = False
     special_mult: float = 1.0  # extra multiplier against targets with one of special_traits
     special_traits: tuple[str, ...] = ()
+    special_per_state: float = 0.0  # added to special_mult for every buff on the target with one of special_traits
+    special_state_limit: int = 0  # ... counting at most this many
+    hp_low_mult: float = 0.0  # added to damage_mult in proportion to the user's missing HP (all of it at 0 HP)
     np_gain: float | None = None  # % per hit; None = the servant's np_gain
     overcharged: tuple[NoblePhantasm, ...] = ()  # this NP at Overcharge 2-5; empty = the same at every level
 
@@ -414,6 +438,9 @@ class Enemy(Combatant):
     np_aoe: bool = False
     np_special_mult: float = 1.0  # extra multiplier against targets with one of np_special_traits
     np_special_traits: tuple[str, ...] = ()
+    np_special_per_state: float = 0.0  # these three work like the fields of NoblePhantasm
+    np_special_state_limit: int = 0
+    np_hp_low_mult: float = 0.0
     np_effects: tuple[Effect, ...] = ()  # applied after the damage
     cards: tuple[CardType, ...] = (CardType.ARTS,)  # one is picked at random for each normal attack
     crit_rate: float = 0.0

@@ -63,11 +63,11 @@ class RecordingEngine(BattleEngine):
         self._snap(self._new_lines(result), actor=("party", servant_idx),
                    hit=("enemies", target_idx, a.damage, a.crit, note, a.special))
 
-    def _enemy_hit(self, enemy, enemy_idx, servant_idx, is_np, result) -> None:
-        super()._enemy_hit(enemy, enemy_idx, servant_idx, is_np, result)
-        damage, crit, special, note = re.search(r": ([\d,]+) dmg( CRIT)?( SPECIAL)?(?: \((\w+)\))?, HP", result.log[-1]).groups()
+    def _enemy_hit(self, enemy, enemy_idx, servant_idx, is_np, card, crit, result) -> None:
+        super()._enemy_hit(enemy, enemy_idx, servant_idx, is_np, card, crit, result)
+        damage, _, special, note = re.search(r": ([\d,]+) dmg( CRIT)?( SPECIAL)?(?: \((\w+)\))?, HP", result.log[-1]).groups()
         self._snap(self._new_lines(result), actor=("enemies", enemy_idx),
-                   hit=("party", servant_idx, int(damage.replace(",", "")), bool(crit), note or "", bool(special)))
+                   hit=("party", servant_idx, int(damage.replace(",", "")), crit, note or "", bool(special)))
 
     def _process_breaks(self, log: list[str]) -> None:
         before = len(log)

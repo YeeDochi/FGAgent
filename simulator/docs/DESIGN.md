@@ -122,5 +122,5 @@ $$\text{NPGain} = \sum_{h=1}^{\text{Hits}} \text{BaseNPGain} \times \left(\text{
 ## 7. 1차 구현 범위 밖 (추후 확장)
 전체 목록과 영향을 받는 서번트 수는 [KNOWN_GAPS.md](KNOWN_GAPS.md)에 있습니다. 주요 항목:
 
-- 발동형 효과, 상태이상 종류 구분, 전투 중 특성 부여
+- 조건부 효과, 상태이상별 내성, 전투 중 특성 부여
 - 브레이크 게이지, 적 스킬과 AI 스크립트

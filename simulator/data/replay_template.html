@@ -137,7 +137,9 @@ const EFFECT = { ATK_UP:["공격력 증가","%"], DEF_UP:["방어력 증가","%"
   NP_CHARGE:["NP 충전","p"], NP_REGEN:["매턴 NP 획득","p"], NP_LOSS:["NP 감소","p"], HEAL:["HP 회복","n"], HP_REGEN:["매턴 HP 회복","n"], HP_LOSS:["HP 소모","n"], HP_LOSS_LETHAL:["HP 소모(쓰러질 수 있음)","n"], HEAL_UP:["HP 회복량 증가","%"], HEAL_DOWN:["HP 회복량 감소","%"], STAR_GAIN:["스타 획득","n"], STAR_REGEN:["매턴 스타 획득","n"], STAR_LOSS:["스타 소모","n"],
   ATK_DOWN:["공격력 감소","%"], DEF_DOWN:["방어력 감소","%"], NP_DMG_DOWN:["보구 위력 감소","%"], CRIT_DMG_DOWN:["크리티컬 위력 감소","%"], STAR_DROP_DOWN:["스타 발생률 감소","%"], CRIT_CHANCE_UP:["크리티컬 확률 증가","%"], CRIT_CHANCE_DOWN:["크리티컬 확률 감소","%"], HP_DRAIN:["매턴 HP 감소","n"], BURN:["화상","n"], POISON:["독","n"], CURSE:["저주","n"], BURN_AMP:["화상 피해 증가","%"], POISON_AMP:["독 피해 증가","%"], CURSE_AMP:["저주 피해 증가","%"], STUN:["스턴",""], CHARM:["매료",""], SKILL_SEAL:["스킬 봉인",""], NP_SEAL:["보구 봉인",""], CHARGE_DOWN:["차지 감소","n"],
   DEBUFF_RESIST:["약체 내성","%"], DEBUFF_CHANCE:["약체 부여율","%"], DEBUFF_IMMUNE:["약체 무효",""], DEBUFF_CLEAR:["약체 해제",""], BUFF_CLEAR:["강화 해제",""], BUFF_REMOVAL_RESIST:["강화 해제 내성","%"],
-  OVERCHARGE_UP:["오버차지 단계 상승","n"], CARD_RES_UP:["내성 증가","%"], CARD_RES_DOWN:["내성 감소","%"], COOLDOWN_DOWN:["스킬 쿨타임 감소","n"], MAX_HP_UP:["최대 HP 증가","n"], INSTANT_DEATH:["즉사",""], FORCE_DEATH:["자신을 희생해 쓰러짐",""], DEATH_RESIST:["즉사 내성 증가","%"], DEATH_CHANCE:["즉사 성공률 증가","%"], DEATH_IMMUNE:["즉사 무효",""] };
+  OVERCHARGE_UP:["오버차지 단계 상승","n"], CARD_RES_UP:["내성 증가","%"], CARD_RES_DOWN:["내성 감소","%"], COOLDOWN_DOWN:["스킬 쿨타임 감소","n"], MAX_HP_UP:["최대 HP 증가","n"], INSTANT_DEATH:["즉사",""], FORCE_DEATH:["자신을 희생해 쓰러짐",""],
+  TRIGGER_BEFORE_ATTACK:["공격 전 발동","%"], TRIGGER_ON_ATTACK:["공격 후 발동","%"], TRIGGER_ON_HIT:["피격 시 발동","%"], TRIGGER_ON_GUTS:["거츠 시 발동","%"], TRIGGER_ON_DEATH:["쓰러질 때 발동","%"], TRIGGER_TURN_END:["턴 종료 시 발동","%"], TRIGGER_DELAYED:["지연 발동","%"],
+  DEATH_RESIST:["즉사 내성 증가","%"], DEATH_CHANCE:["즉사 성공률 증가","%"], DEATH_IMMUNE:["즉사 무효",""] };
 const BAD = /DOWN|STUN|SEAL|DRAIN|BURN|POISON|CURSE|CHARM/;
 const NOTE = { EVADE:"회피", INVULN:"무적", SPECIAL_INVULN:"대숙정방어", GUTS:"거츠 발동", defeated:"쓰러짐" };
 const trait = t => TRAIT[t] ?? (t.startsWith("attribute") ? ATTR[t.slice(9).toLowerCase()] + " 속성" : t.startsWith("class") ? CLS[t[5].toLowerCase() + t.slice(6)] : null) ?? t;
@@ -174,6 +176,7 @@ function tell(f, i) {
     else if (m = line.match(/^\[Enemy\] (.+)#(\d+) GUTS, HP ([\d,]+)$/)) say(`${foeName(m[1], m[2], f)}, 거츠로 HP ${m[3]} 부활`);
     else if (m = line.match(/^\[Break\] (.+)#(\d+) bar broken! HP ([\d,]+) \((\d+) left\)$/)) { s.mark = "브레이크"; say(`${foeName(m[1], m[2], f)} 브레이크! 다음 게이지 HP ${m[3]}` + (+m[4] ? ` (잔여 ${m[4]}개)` : " (최종 게이지)")); }
     else if (m = line.match(/^\[Drain\] (.+): ([\d,]+) HP(?: \((\w+)\))?, HP/)) say(`${ko(m[1])}, 지속 피해 ${m[2]}` + (m[3] ? ` (${NOTE[m[3]]})` : ""));
+    else if (m = line.match(/^\[Trigger\] (.+): (\w+)$/)) { s.mark ||= "발동"; say(`${ko(m[1])}, ${effect(m[2], 0)}`); }
     else if (m = line.match(/^\[Wave\] (\d+)\/(\d+) cleared$/)) { s.mark = "돌파"; say(`웨이브 ${m[1]} 돌파`); }
     else if (m = line.match(/^\[Party\] (.+) enters for (.+)$/)) { s.mark ||= "교대"; say(`${ko(m[2])} 대신 ${ko(m[1])} 등장`); }
     else if (m = line.match(/^\s+(\w+) (missed|blocked by) (.+)$/)) s.notes.push(`${ko(m[3])}: ${effect(m[1], 0)} ${m[2] === "missed" ? "실패" : "무효"}`);

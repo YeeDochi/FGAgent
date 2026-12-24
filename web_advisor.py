@@ -1,4 +1,4 @@
-"""Local Web UI for the FGAgent Battle Advisor and the recorded battle trace viewer.
+"""Local Web UI for the FGAgent Battle Advisor, the recorded battle trace viewer and the Deck Builder.
 
 Python stdlib `http.server` plus one embedded HTML page; no extra dependencies.
   - GET  /                      Web UI (Korean / English)
@@ -8,6 +8,8 @@ Python stdlib `http.server` plus one embedded HTML page; no extra dependencies.
   - POST /api/recommend         turn plan with confidences and alternatives for a battle state
   - GET  /api/traces            list `bridge_server.py --record-dir` JSONL files
   - GET  /api/traces/<name>     recorded turns of one battle
+  - GET  /api/random-roster     random servants with random growth (?size=12&seed=0), as deck_builder.py --roster JSON
+  - POST /api/deck-search       the best 6-servant decks of a roster for a quest or custom waves
 
 Usage:
     python web_advisor.py --port 8766 --model models/fgo_sim_ppo_best.onnx --traces-dir traces
@@ -16,8 +18,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
+import threading
+import time
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,13 +33,24 @@ import numpy as np
 
 from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, recommend_turn, resolve_default_model
 from bridge_server import _normalize_request, decide
+from deck_builder import (
+    DeckEval, default_model as default_deck_model, load_roster, random_roster_json, search_best_deck, to_harness_config,
+)
 from servant_lookup import ALIASES, SERVANT_INDEX, find_servant
-from simulator import MYSTIC_CODES, TargetType as T
+from simulator import CRAFT_ESSENCES, MYSTIC_CODES, Enemy, TargetType as T, load_quest
 from simulator.formulas import CLASS_ATK_MOD
 
 MAX_BODY_BYTES = 1_000_000
 FRONT_SIZE = 3
 NUM_ALTERNATIVES = 3
+
+# Quests the deck builder offers: every downloaded quest phase in data/
+QUESTS = {p.stem.removeprefix("quest_"): p for p in sorted(Path(__file__).with_name("data").glob("quest_*.json"))}
+HARNESS_CONFIG_PATH = Path(__file__).with_name("harness_config.json")
+# Keep a search at a few seconds
+DECK_BUDGET, MAX_DECK_BUDGET = 20, 40
+DECK_EVAL_EPISODES, DECK_FINAL_EPISODES = 2, 6
+MAX_ROSTER_SIZE = 500
 
 
 # --------------------------------------------------------------------------- servants
@@ -245,6 +261,113 @@ def recommend(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
     }
 
 
+# --------------------------------------------------------------------------- deck builder
+
+
+def _whole(data: dict[str, Any], key: str, low: int, high: int, default: int | None = None) -> int:
+    value = data.get(key, default)
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{key} must be a whole number from {low} to {high}")
+    return value
+
+
+def parse_waves(data: Any) -> list[list[Enemy]]:
+    """1 to 3 waves of 1 to 3 enemies: class_name and max_hp, optionally name, atk, charge_max, break_bars, np_aoe."""
+    if not isinstance(data, list) or not 1 <= len(data) <= 3:
+        raise ValueError("waves must be a list of 1 to 3 waves")
+    waves = []
+    for w, wave in enumerate(data, 1):
+        if not isinstance(wave, list) or not 1 <= len(wave) <= 3:
+            raise ValueError(f"wave {w} must have 1 to 3 enemies")
+        enemies = []
+        for i, e in enumerate(wave, 1):
+            if not isinstance(e, dict):
+                raise ValueError(f"wave {w}, enemy {i} must be an object")
+            bars = e.get("break_bars", [])
+            try:
+                if e.get("class_name") not in CLASS_ATK_MOD:
+                    raise ValueError(f"class_name must be one of {', '.join(CLASS_ATK_MOD)}")
+                if not isinstance(bars, list) or len(bars) > 9:
+                    raise ValueError("break_bars must be a list of at most 9 HP values")
+                enemies.append(Enemy(
+                    name=str(e.get("name") or f"Enemy {i}"), class_name=e["class_name"],
+                    max_hp=_whole(e, "max_hp", 1, 99_999_999), atk=_whole(e, "atk", 0, 999_999, 10_000),
+                    charge_max=_whole(e, "charge_max", 0, 9, 3), np_aoe=bool(e.get("np_aoe", False)),
+                    break_bars=tuple(_whole({"break_bars": b}, "break_bars", 1, 99_999_999) for b in bars),
+                ))
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"wave {w}, enemy {i}: {exc}") from exc
+        waves.append(enemies)
+    return waves
+
+
+def _harness_base() -> dict[str, Any] | None:
+    """The current harness config, so that a copied deck keeps its device settings."""
+    try:
+        base = json.loads(HARNESS_CONFIG_PATH.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    return base if isinstance(base, dict) else None
+
+
+def _deck_view(rank: int, result: DeckEval, waves: list[list[Enemy]], base: dict[str, Any] | None) -> dict[str, Any]:
+    deck = result.candidate
+    members = [
+        {"key": key, "name": s.name, "class_name": s.class_name, "np_level": s.np_level,
+         "skill_levels": list(s.skill_levels), "ce": ce, "ce_name": CRAFT_ESSENCES[ce].name if ce else None}
+        for key, s, ce in zip(deck.keys, deck.party, deck.ce_keys, strict=True)
+    ]
+    return {
+        "rank": rank,
+        "party": [m["name"] for m in members],
+        "frontline": members[:FRONT_SIZE],
+        "reserve": members[FRONT_SIZE:],
+        "win_rate": result.win_rate,
+        "avg_turns": result.avg_turns if math.isfinite(result.avg_turns) else None,  # None without a win
+        "avg_survivors": result.avg_survivors,
+        "avg_progress": result.avg_progress,
+        "score": result.score,
+        "episodes": result.episodes,
+        "harness_config": to_harness_config(result, waves, base),
+    }
+
+
+def deck_search(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
+    """Top decks for {"roster": <deck_builder roster>, "quest": key} or {..., "waves": [[enemy, ...], ...]}.
+
+    Optional: "budget" (decks tried) and "seed". Raises ValueError for bad input.
+    """
+    quest = payload.get("quest")
+    if (quest is None) == (payload.get("waves") is None):
+        raise ValueError('give either "quest" or "waves"')
+    if quest is None:
+        waves = parse_waves(payload["waves"])
+    elif isinstance(quest, str) and quest in QUESTS:
+        waves = load_quest(QUESTS[quest])
+    else:
+        raise ValueError(f"unknown quest {quest!r}, choose from {', '.join(QUESTS)}")
+    budget = _whole(payload, "budget", 1, MAX_DECK_BUDGET, DECK_BUDGET)
+    seed = _whole(payload, "seed", 0, 2**31, 0)
+    roster_data = payload.get("roster")
+    if not isinstance(roster_data, dict):
+        raise ValueError('"roster" must be an object with "servants" and "ce_pool"')
+    if isinstance(roster_data.get("servants"), list) and len(roster_data["servants"]) > MAX_ROSTER_SIZE:
+        raise ValueError(f"the roster can hold at most {MAX_ROSTER_SIZE} servants")
+    roster, ce_pool = load_roster(roster_data)
+
+    start = time.perf_counter()
+    results = search_best_deck(roster, ce_pool, waves, runner, budget=budget, eval_episodes=DECK_EVAL_EPISODES,
+                               seed=seed, final_episodes=DECK_FINAL_EPISODES)
+    base = _harness_base()
+    return {
+        "decks": [_deck_view(rank, r, waves, base) for rank, r in enumerate(results, 1)],
+        "budget": budget,
+        "elapsed_s": round(time.perf_counter() - start, 2),
+        "model": str(runner.model_path),
+        "keeps_harness_settings": base is not None,
+    }
+
+
 # --------------------------------------------------------------------------- traces
 
 
@@ -314,7 +437,9 @@ class AdvisorServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
-def make_handler(runner: PolicyRunner, traces_dir: Path | None):
+def make_handler(runner: PolicyRunner, traces_dir: Path | None, deck_runner: PolicyRunner | None = None):
+    deck_runner = deck_runner or runner
+    deck_lock = threading.Lock()  # a search keeps a core busy, so further ones wait
     meta = {
         "model": str(runner.model_path),
         "backend": runner.backend,
@@ -325,7 +450,20 @@ def make_handler(runner: PolicyRunner, traces_dir: Path | None):
             {"key": k, "name": mc.name, "skills": [sk.name for sk in mc.skills]} for k, mc in MYSTIC_CODES.items()
         ],
         "sample": SAMPLE_STATE,
+        "quests": [
+            {"key": k, "name": k.replace("_", " ").title(),
+             "waves": [[{"name": e.name, "class_name": e.class_name, "max_hp": e.max_hp, "break_bars": list(e.break_bars)}
+                        for e in wave] for wave in load_quest(path)]}
+            for k, path in QUESTS.items()
+        ],
+        "craft_essences": [{"key": k, "name": ce.name} for k, ce in CRAFT_ESSENCES.items()],
     }
+
+    def run_deck_search(payload: dict[str, Any]) -> dict[str, Any]:
+        with deck_lock:
+            return deck_search(payload, deck_runner)
+
+    post_routes = {"/api/recommend": lambda payload: recommend(payload, runner), "/api/deck-search": run_deck_search}
 
     class AdvisorHandler(BaseHTTPRequestHandler):
         def _send(self, code: int, raw: bytes, content_type: str) -> None:
@@ -373,6 +511,14 @@ def make_handler(runner: PolicyRunner, traces_dir: Path | None):
                     self._send_json(200, servant_profile(unquote(route.removeprefix("/api/servants/"))))
                 except ValueError as exc:
                     self._error(404, "unknown_servant", exc)
+            elif route == "/api/random-roster":
+                qs = parse_qs(url.query)
+                try:
+                    roster = random_roster_json(int(qs.get("size", ["12"])[0]), int(qs.get("seed", ["0"])[0]))
+                except ValueError as exc:
+                    self._error(400, "invalid_request", exc)
+                    return
+                self._send_json(200, roster)
             elif route == "/api/traces":
                 self._send_json(200, {"traces_dir": meta["traces_dir"], "traces": list_traces(traces_dir)})
             elif route.startswith("/api/traces/"):
@@ -394,7 +540,8 @@ def make_handler(runner: PolicyRunner, traces_dir: Path | None):
                 self._error(500, "internal_error", exc)
 
         def _post(self) -> None:
-            if urlparse(self.path).path.rstrip("/") != "/api/recommend":
+            action = post_routes.get(urlparse(self.path).path.rstrip("/"))
+            if action is None:
                 self._error(404, "not_found", self.path)
                 return
             try:
@@ -410,7 +557,7 @@ def make_handler(runner: PolicyRunner, traces_dir: Path | None):
                 self._error(400, "invalid_json", exc)
                 return
             try:
-                result = recommend(payload, runner)
+                result = action(payload)
             except (KeyError, ValueError, TypeError, AttributeError) as exc:
                 self._error(422, "invalid_request", exc)
                 return
@@ -430,15 +577,17 @@ def create_server(
 ) -> ThreadingHTTPServer:
     """Bind (but do not start) the server. Use port 0 for any free port, then `server.server_address[1]`."""
     runner = PolicyRunner(resolve_default_model(str(model_path) if model_path else None))
+    # The deck builder has its own default model, but an explicit one is used for everything
+    deck_runner = runner if model_path else PolicyRunner(default_deck_model())
     decide(SAMPLE_STATE, runner)  # load the servant DB and warm up, so the first request is not slow
-    return AdvisorServer((host, port), make_handler(runner, Path(traces_dir) if traces_dir else None))
+    return AdvisorServer((host, port), make_handler(runner, Path(traces_dir) if traces_dir else None, deck_runner))
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="FGAgent Battle Advisor Web UI + trace viewer")
+    parser = argparse.ArgumentParser(description="FGAgent Battle Advisor Web UI + trace viewer + deck builder")
     parser.add_argument("--host", type=str, default="127.0.0.1", help="Bind host (0.0.0.0 for LAN/phone)")
     parser.add_argument("--port", type=int, default=8766)
-    parser.add_argument("--model", type=str, default=None, help="Path to .onnx or .zip model")
+    parser.add_argument("--model", type=str, default=None, help="Path to .onnx or .zip model (default: the usual one of the advisor and of the deck builder)")
     parser.add_argument("--traces-dir", type=str, default=None, help="Directory written by bridge_server.py --record-dir")
     return parser.parse_args()
 
@@ -583,6 +732,18 @@ summary { cursor: pointer; color: var(--soft); padding: 4px 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips li { padding: 2px 8px; border-radius: 4px; background: var(--unknown); color: #fff; font-size: 13px; }
 .chips .B { background: var(--B); } .chips .A { background: var(--A); } .chips .Q { background: var(--Q); }
+.box { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 16px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.wave { display: grid; gap: 8px; margin-top: 12px; }
+.wave h3 { font-size: 14px; }
+.deck { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid var(--line); }
+.deck h3 { font-size: 16px; }
+.deck h4 { margin: 4px 0 0; font-size: 13px; color: var(--soft); }
+.deck .members { display: grid; gap: 6px; }
+.deck .members b { display: block; line-height: 1.35; }
+.figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.figures dt { font-size: 12px; color: var(--soft); }
+.figures dd { margin: 0; font-weight: 700; }
 .blank { padding: 32px 0; max-width: 60ch; display: grid; gap: 8px; }
 code { padding: 2px 6px; border-radius: 4px; background: var(--field); border: 1px solid var(--line); font-size: 13px; }
 
@@ -602,6 +763,7 @@ dialog .bar { display: flex; justify-content: space-between; align-items: center
 @media (max-width: 720px) {
   header { padding: 8px 16px; } main { padding: 16px 16px 40px; }
   header > select { margin-left: auto; }
+  [role=tablist] { order: 8; width: 100%; } [role=tab] { padding: 0 8px; font-size: 14px; }
   #model { order: 9; width: 100%; margin: 0; }
   input, select { height: 44px; font-size: 16px; }
   .three, .turn { grid-template-columns: minmax(0, 1fr); }
@@ -617,6 +779,7 @@ dialog .bar { display: flex; justify-content: space-between; align-items: center
   <div role="tablist">
     <button role="tab" id="tab-advisor" aria-controls="advisor" data-t="tabAdvisor"></button>
     <button role="tab" id="tab-traces" aria-controls="traces" data-t="tabTraces"></button>
+    <button role="tab" id="tab-deck" aria-controls="deck" data-t="tabDeck"></button>
   </div>
   <span id="model" class="soft"></span>
   <select id="lang" aria-label="언어 / Language" style="width:auto"><option value="ko">한국어</option><option value="en">English</option></select>
@@ -631,6 +794,13 @@ dialog .bar { display: flex; justify-content: space-between; align-items: center
     </aside>
   </section>
   <section id="traces" role="tabpanel" aria-labelledby="tab-traces" hidden></section>
+  <section id="deck" role="tabpanel" aria-labelledby="tab-deck" class="split" hidden>
+    <div id="deckBoard" class="board"></div>
+    <aside class="side">
+      <button id="deckGo" class="btn primary" data-t="deckSearch"></button>
+      <div id="deckResult" aria-live="polite"></div>
+    </aside>
+  </section>
 </main>
 <dialog id="picker" aria-labelledby="pickerTitle"><div>
   <div class="bar"><h2 id="pickerTitle" data-t="pickTitle"></h2><button class="btn" id="pickerClose" data-t="close"></button></div>
@@ -667,6 +837,18 @@ const TEXT = {
     refresh: "목록 새로고침", battles: "전투 기록", turnsN: n => `${n}턴`, pickTrace: "왼쪽 목록에서 전투를 선택하세요.",
     turnHead: (t, w, n) => `턴 ${t}, 웨이브 ${w}/${n}`, state: "기록된 전황", decision: "모델의 결정", openState: "이 전황으로 추천받기",
     badLines: n => `읽지 못한 줄 ${n}개를 건너뛰었습니다.`, handFilled: "기록에 카드 5장이 없어 임의의 카드로 채웠습니다. 실제 카드로 바꿔 주세요.",
+    tabDeck: "덱 편성 (Deck Builder)", deckSearch: "최적 6인 덱 탐색", searching: "모의 전투 중… (보통 2~6초)", quest: "목표 퀘스트", custom: "직접 입력 (1~3웨이브)",
+    waveNo: n => `웨이브 ${n}`, addWave: "웨이브 추가", dropWave: "웨이브 빼기", chargeTurns: "차지 (0 = 보구 없음)", breakBars: "브레이크 HP (쉼표로 구분)", npAoe: "전체 공격 보구",
+    box: n => `보유 서번트 ${n}기`, addServant: "서번트 추가", randomBox: "랜덤 12기 불러오기", replaceBox: "지금 입력한 서번트를 지우고 랜덤 12기로 바꿀까요?", clearBox: "모두 빼기", clearAsk: "입력한 서번트를 모두 뺄까요?",
+    boxEmpty: "보유한 서번트를 추가하거나, 랜덤 12기로 먼저 시험해 보세요. 서로 다른 서번트가 6기 이상 필요합니다.", added: "추가됨",
+    skillLv: n => `S${n} 레벨`, statPct: "스탯 % (만렙 = 100)", fouAtk: "포우 ATK", fouHp: "포우 HP",
+    ces: (n, all) => `보유 예장 ${n}/${all}종`, allCes: "모두 선택", noCes: "모두 해제",
+    deckEmpty: "퀘스트, 보유 서번트, 예장을 정하고 '최적 6인 덱 탐색'을 누르면 상위 3개 편성이 나옵니다.", needSix: "보유 서번트가 6기 이상 있어야 합니다.",
+    deckStale: "입력이 바뀌었습니다. 다시 탐색하세요.", deckFailed: d => `덱을 찾지 못했습니다. 입력값을 확인하세요. (${d})`,
+    rank: n => `${n}위 편성`, winRate: "승률", avgTurns: "평균 턴", score: "점수", noWin: "클리어 없음", noCe: "예장 없음",
+    deckMeta: (r, n) => `후보 ${r.budget}덱, ${r.elapsed_s}초, 최종 평가 ${n}판씩, ${r.model.split(/[\\/]/).pop()}`, progress: p => `클리어하지 못했습니다. 적 HP를 평균 ${p} 깎았습니다.`,
+    copyConfig: "harness_config.json 복사", copied: "복사했습니다", copyFailed: "복사하지 못했습니다. 아래 내용을 직접 복사하세요.",
+    copyNote: keep => (keep ? "기존 harness_config.json의 기기 설정을 유지한 전체 파일 내용입니다." : "기존 harness_config.json이 없어 기기(adb) 설정은 빠져 있습니다.") + " 예장은 게임에서 직접 장착하세요.",
     model: (m, n) => `${m}, 서번트 ${n}명`, noDecision: "기록된 행동이 없습니다.",
     classes: { saber: "세이버", archer: "아처", lancer: "랜서", rider: "라이더", caster: "캐스터", assassin: "어새신", berserker: "버서커", ruler: "룰러", avenger: "어벤저", shielder: "실더", alterEgo: "얼터에고", moonCancer: "문캔서", foreigner: "포리너", pretender: "프리텐더" },
   },
@@ -696,6 +878,18 @@ const TEXT = {
     refresh: "Refresh list", battles: "Battles", turnsN: n => n === 1 ? "1 turn" : `${n} turns`, pickTrace: "Choose a battle from the list.",
     turnHead: (t, w, n) => `Turn ${t}, wave ${w}/${n}`, state: "Recorded battle", decision: "Model decision", openState: "Open in Battle advisor",
     badLines: n => `Skipped ${n} unreadable line(s).`, handFilled: "This record has no 5-card hand, so placeholder cards were filled in. Replace them with the real ones.",
+    tabDeck: "Deck builder", deckSearch: "Find the best 6-servant deck", searching: "Simulating battles… (usually 2 to 6 s)", quest: "Target quest", custom: "Custom (1 to 3 waves)",
+    waveNo: n => `Wave ${n}`, addWave: "Add wave", dropWave: "Remove wave", chargeTurns: "Charge (0 = no NP)", breakBars: "Break bar HP (comma separated)", npAoe: "NP hits everyone",
+    box: n => `Your servants (${n})`, addServant: "Add servants", randomBox: "Load 12 random servants", replaceBox: "Replace the servants you entered with 12 random ones?", clearBox: "Remove all", clearAsk: "Remove all the servants you entered?",
+    boxEmpty: "Add the servants you own, or try it with 12 random ones first. You need at least 6 different servants.", added: "Added",
+    skillLv: n => `S${n} level`, statPct: "Stats % (max level = 100)", fouAtk: "Fou ATK", fouHp: "Fou HP",
+    ces: (n, all) => `Your Craft Essences (${n}/${all})`, allCes: "Select all", noCes: "Clear all",
+    deckEmpty: "Set the quest, your servants and Craft Essences, then search to see the top 3 formations.", needSix: "You need at least 6 servants.",
+    deckStale: "The input has changed. Search again.", deckFailed: d => `Could not find a deck. Check the values you entered. (${d})`,
+    rank: n => `Formation #${n}`, winRate: "Win rate", avgTurns: "Avg. turns", score: "Score", noWin: "No clear", noCe: "No Craft Essence",
+    deckMeta: (r, n) => `${r.budget} decks tried in ${r.elapsed_s} s, ${n} final battles each, ${r.model.split(/[\\/]/).pop()}`, progress: p => `Never cleared. Removed ${p} of the enemy HP on average.`,
+    copyConfig: "Copy harness_config.json", copied: "Copied", copyFailed: "Could not copy. Copy the text below by hand.",
+    copyNote: keep => (keep ? "The whole file, with the device settings of your current harness_config.json." : "There is no harness_config.json yet, so device (adb) settings are missing.") + " Equip Craft Essences in the game yourself.",
     model: (m, n) => `${m}, ${n} servants`, noDecision: "No actions recorded.",
     classes: { alterEgo: "Alter Ego", moonCancer: "Moon Cancer" },
   },
@@ -785,14 +979,14 @@ function changed() {
 }
 
 /* ---------- advisor board ---------- */
-function numField(label, obj, key, lo, hi, cls, after) {
+function numField(label, obj, key, lo, hi, cls, after, notify = changed) {
   return h("label", { className: cls || "", title: label }, h("span", null, label), h("input", {
     type: "number", inputMode: "numeric", min: lo, max: hi, value: obj[key],
-    onchange(ev) { obj[key] = int(ev.target.value, lo, hi, obj[key]); ev.target.value = obj[key]; changed(); after && after(); },
+    onchange(ev) { obj[key] = int(ev.target.value, lo, hi, obj[key]); ev.target.value = obj[key]; notify(); after && after(); },
   }));
 }
-function choice(label, options, value, set, cls) {
-  return h("label", { className: cls || "" }, h("span", null, label), h("select", { onchange(ev) { set(ev.target.value); changed(); } },
+function choice(label, options, value, set, cls, notify = changed) {
+  return h("label", { className: cls || "" }, h("span", null, label), h("select", { onchange(ev) { set(ev.target.value); notify(); } },
     options.map(([v, text]) => h("option", { value: v, selected: String(v) === String(value) }, text))));
 }
 const mark = (el, on, cls) => el.classList.toggle(cls, on);
@@ -921,14 +1115,20 @@ $("go").onclick = async () => {
 $("cardsOnly").onchange = changed;
 
 /* ---------- servant picker ---------- */
-let onPick = null, searchNo = 0, timer;
-function openPicker(cb) { onPick = cb; $("q").value = ""; $("picker").showModal(); $("q").focus(); search(); }
+let onPick = null, keepOpen = false, searchNo = 0, timer;
+/* With `keep` the dialog stays open, to pick several servants in a row. */
+function openPicker(cb, keep = false) { onPick = cb; keepOpen = keep; $("q").value = ""; $("picker").showModal(); $("q").focus(); search(); }
 async function search() {
   const no = ++searchNo, q = $("q").value.trim();
   let kids;
   try {
     const { servants } = await api("/api/servants?limit=" + (q ? 50 : 500) + "&q=" + encodeURIComponent(q));
-    kids = servants.map(s => h("li", null, h("button", { onclick() { $("picker").close(); onPick(s.spec); } },
+    kids = servants.filter(s => !keepOpen || s.collection_no !== 0).map(s => h("li", null, h("button", { async onclick(ev) {
+      if (!keepOpen) { $("picker").close(); onPick(s.spec); return; }
+      const row = ev.currentTarget; row.disabled = true;
+      try { await onPick(s.spec); row.append(h("span", { className: "soft" }, t.added)); $("q").select(); }
+      catch (e) { row.append(h("span", { className: "error" }, e.message)); row.disabled = false; }
+    } },
       h("b", null, s.name), h("span", { className: "soft" }, s.collection_no ? "No. " + s.collection_no : ""),
       h("span", { className: "soft" }, className(s.class_name) + (s.rarity ? " " + "★".repeat(s.rarity) : "") + (s.nickname ? `, "${s.nickname}"` : "")))));
     if (!kids.length) kids = [h("li", { className: "soft" }, t.noHits(q))];
@@ -986,25 +1186,165 @@ function renderTraces() {
     h("div", null, !open ? h("p", { className: "blank soft" }, t.pickTrace) : [open.bad_lines > 0 && h("p", { className: "notice", style: "margin-bottom:12px" }, t.badLines(open.bad_lines)), open.turns.map(turnView)])));
 }
 
+/* ---------- deck builder ---------- */
+let D, deckResult = null, deckStale = false;
+const newEnemy = () => ({ name: "", class_name: "saber", max_hp: 50000, charge_max: 3, break_bars: [], np_aoe: false });
+/* A saved draft, checked field by field because it may come from an older version of this page. */
+async function loadDeck() {
+  const d = store.get("deck") || {}, keys = meta.craft_essences.map(c => c.key), list = v => Array.isArray(v) ? v : [];
+  const waves = list(d.waves).slice(0, 3).map(w => list(w).slice(0, 3).map(e => ({
+    name: String(e.name || ""), class_name: meta.classes.includes(e.class_name) ? e.class_name : "saber", max_hp: int(e.max_hp, 1, 99999999, 50000),
+    charge_max: int(e.charge_max, 0, 9, 3), break_bars: list(e.break_bars).map(Number).filter(n => n > 0).slice(0, 9), np_aoe: !!e.np_aoe,
+  }))).filter(w => w.length);
+  D = {
+    quest: d.quest === "" || meta.quests.some(q => q.key === d.quest) ? d.quest : meta.quests.length ? meta.quests[0].key : "",
+    waves: waves.length ? waves : [[newEnemy()]], box: list(d.box).filter(u => u && u.spec).map(boxEntry),
+    ces: d.ces ? list(d.ces).filter(k => keys.includes(k)) : keys, sample: !!d.sample,
+  };
+  await Promise.all(D.box.map(u => profile(u.spec)));
+}
+const boxEntry = u => ({ spec: String(u.spec), np_level: int(u.np_level, 1, 5, 1), skills: [0, 1, 2].map(k => int((u.skills || [])[k], 1, 10, 10)), stats: int(u.stats, 1, 125, 100), fou_atk: int(u.fou_atk, 0, 2000, 0), fou_hp: int(u.fou_hp, 0, 2000, 0) });
+function deckRequest() {
+  const servants = D.box.map(u => ({ name: u.spec, np_level: u.np_level, skill_levels: u.skills, level_scale: u.stats / 100, fou_atk: u.fou_atk, fou_hp: u.fou_hp }));
+  return { roster: { servants, ce_pool: D.ces }, ...(D.quest ? { quest: D.quest } : { waves: D.waves }) };
+}
+function deckChanged() {
+  store.set("deck", D);
+  if (deckResult && !deckStale) { deckStale = true; renderDecks(); }
+}
+const boxChanged = () => { D.sample = false; deckChanged(); };
+async function randomBox() {
+  if (D.box.length && !D.sample && !confirm(t.replaceBox)) return;
+  try {
+    const { servants } = await api("/api/random-roster?size=12&seed=" + Math.floor(Math.random() * 1e9));
+    const box = servants.map(s => boxEntry({ ...s, spec: s.name, skills: s.skill_levels, stats: s.level_scale * 100 }));
+    await Promise.all(box.map(u => profile(u.spec)));
+    D.box = box; D.sample = true; deckChanged();
+  } catch (e) { deckResult = { error: () => e.message }; deckStale = false; }
+  renderDeck();
+}
+const addServants = () => openPicker(async spec => { await profile(spec); D.box.push(boxEntry({ spec })); boxChanged(); renderDeck(); }, true);
+function boxCard(u, i) {
+  const info = profiles.get(u.spec), field = (label, obj, key, lo, hi, cls) => numField(label, obj, key, lo, hi, cls, null, boxChanged);
+  return h("li", { className: "unit" },
+    h("div", null, h("b", null, info.name), h("div", { className: "soft" }, className(info.class_name))),
+    h("div", { className: "fields" },
+      [0, 1, 2].map(k => { const f = field(t.skillLv(k + 1), u.skills, k, 1, 10); f.title = info.skills[k] ? info.skills[k].name : f.title; return f; }),
+      field(t.npLv, u, "np_level", 1, 5, "w3"), field(t.statPct, u, "stats", 1, 125, "w3"),
+      field(t.fouAtk, u, "fou_atk", 0, 2000, "w3"), field(t.fouHp, u, "fou_hp", 0, 2000, "w3")),
+    h("div", null, h("button", { className: "link", "aria-label": `${info.name}, ${t.remove}`, onclick() { D.box.splice(i, 1); boxChanged(); renderDeck(); } }, t.remove)));
+}
+function waveEnemy(wave, e, i) {
+  return h("div", { className: "unit" },
+    h("div", { className: "fields" },
+      h("label", { className: "w3" }, h("span", null, t.enemyName), h("input", { value: e.name, placeholder: `Enemy ${i + 1}`, onchange(ev) { e.name = ev.target.value.trim(); deckChanged(); } })),
+      choice(t.cls, meta.classes.map(c => [c, className(c)]), e.class_name, v => { e.class_name = v; }, "w3", deckChanged),
+      numField(t.maxHp, e, "max_hp", 1, 99999999, "w3", null, deckChanged), numField(t.chargeTurns, e, "charge_max", 0, 9, "w3", null, deckChanged),
+      h("label", { className: "w6" }, h("span", null, t.breakBars), h("input", { value: e.break_bars.join(", "), inputMode: "numeric", onchange(ev) {
+        e.break_bars = ev.target.value.split(/[\s,]+/).map(v => int(v, 0, 99999999, 0)).filter(n => n > 0).slice(0, 9); ev.target.value = e.break_bars.join(", "); deckChanged();
+      } }))),
+    h("div", { className: "toolbar" },
+      h("label", { className: "check" }, h("input", { type: "checkbox", checked: e.np_aoe, onchange(ev) { e.np_aoe = ev.target.checked; deckChanged(); } }), h("span", null, t.npAoe)),
+      wave.length > 1 && h("button", { className: "link", onclick() { wave.splice(i, 1); deckChanged(); renderDeck(); } }, t.remove)));
+}
+function questView() {
+  const quest = meta.quests.find(q => q.key === D.quest);
+  const redraw = () => { deckChanged(); renderDeck(); };
+  return h("section", null, h("h2", null, t.quest),
+    h("div", { className: "situation" }, choice(t.quest, [...meta.quests.map(q => [q.key, q.name]), ["", t.custom]], D.quest, v => { D.quest = v; }, "wide", redraw)),
+    quest && h("ul", { className: "rows", style: "margin-top:8px" }, quest.waves.map((wave, w) => h("li", null, h("span", null, `${t.waveNo(w + 1)}: ` +
+      wave.map(e => `${e.name} (${className(e.class_name)}, HP ${[e.max_hp, ...e.break_bars].map(num).join(" + ")})`).join(", "))))),
+    !quest && D.waves.map((wave, w) => h("div", { className: "wave" },
+      h("div", { className: "toolbar" }, h("h3", null, t.waveNo(w + 1)), D.waves.length > 1 && h("button", { className: "link", onclick() { D.waves.splice(w, 1); redraw(); } }, t.dropWave)),
+      h("div", { className: "three" }, wave.map((e, i) => waveEnemy(wave, e, i)),
+        wave.length < 3 && h("div", { className: "unit empty" }, h("button", { className: "btn", onclick() { wave.push(newEnemy()); redraw(); } }, t.addEnemy))))),
+    !quest && D.waves.length < 3 && h("button", { className: "btn", style: "margin-top:12px", onclick() { D.waves.push([newEnemy()]); redraw(); } }, t.addWave));
+}
+function renderDeck() {
+  if (!D) return;
+  const all = meta.craft_essences, title = h("h2", { style: "font-size:16px" }, t.ces(D.ces.length, all.length));
+  const setCes = keys => { D.ces = keys; deckChanged(); renderDeck(); };
+  const bar = (heading, ...buttons) => h("div", { className: "toolbar", style: "justify-content:space-between;margin-bottom:8px" }, heading, h("div", { className: "toolbar" }, buttons));
+  $("deckBoard").replaceChildren(
+    questView(),
+    h("section", null,
+      bar(h("h2", { style: "font-size:16px" }, t.box(D.box.length)),
+        D.box.length > 0 && h("button", { className: "link", onclick() { if (D.sample || confirm(t.clearAsk)) { D.box = []; boxChanged(); renderDeck(); } } }, t.clearBox),
+        h("button", { className: "btn", onclick: randomBox }, t.randomBox), h("button", { className: "btn", onclick: addServants }, t.addServant)),
+      D.box.length ? h("ul", { className: "box" }, D.box.map(boxCard)) : h("p", { className: "blank soft" }, t.boxEmpty)),
+    h("section", null,
+      bar(title, h("button", { className: "link", onclick: () => setCes(all.map(c => c.key)) }, t.allCes), h("button", { className: "link", onclick: () => setCes([]) }, t.noCes)),
+      h("div", { className: "checks" }, all.map(c => h("label", { className: "check" }, h("input", { type: "checkbox", checked: D.ces.includes(c.key), onchange(ev) {
+        D.ces = all.map(x => x.key).filter(k => k === c.key ? ev.target.checked : D.ces.includes(k)); title.textContent = t.ces(D.ces.length, all.length); deckChanged();
+      } }), h("span", null, c.name))))));
+  renderDecks();
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}  // only exists on localhost or https
+  const area = h("textarea", { value: text, style: "position:fixed;opacity:0" });
+  document.body.append(area); area.select();
+  try { return document.execCommand("copy"); } catch { return false; } finally { area.remove(); }
+}
+function deckView(d) {
+  const text = JSON.stringify(d.harness_config, null, 2) + "\n", status = h("span", { className: "soft", role: "status" });
+  const members = (label, list) => [h("h4", null, label), h("ol", { className: "members" }, list.map(m => h("li", null, h("b", null, m.name),
+    h("span", { className: "soft" }, `${className(m.class_name)}, NP${m.np_level}, ${m.skill_levels.join("/")}`), h("div", { className: "soft" }, m.ce_name || t.noCe))))];
+  const box = h("li", { className: "deck" }, h("h3", null, t.rank(d.rank)),
+    h("dl", { className: "figures" }, [[t.winRate, Math.round(d.win_rate * 100) + "%"], [t.avgTurns, d.avg_turns == null ? t.noWin : d.avg_turns.toFixed(1)], [t.score, d.score.toFixed(1)]].map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
+    d.win_rate === 0 && h("p", { className: "soft" }, t.progress(pct(d.avg_progress))),
+    members(t.front, d.frontline), members(t.reserve, d.reserve),
+    h("div", { className: "toolbar" }, h("button", { className: "btn", async onclick() {
+      const ok = await copyText(text);
+      status.textContent = ok ? t.copied : t.copyFailed;
+      if (!ok && !box.querySelector("textarea")) box.append(h("textarea", { value: text, readOnly: true, rows: 8, style: "width:100%", "aria-label": "harness_config.json" }));
+    } }, t.copyConfig), status));
+  return box;
+}
+function renderDecks() {
+  const box = $("deckResult"), r = deckResult;
+  if (!r) { box.replaceChildren(h("p", { className: "soft" }, t.deckEmpty)); return; }
+  if (r.error) { box.replaceChildren(h("p", { className: "error" }, r.error())); return; }
+  box.replaceChildren(...[
+    deckStale && h("p", { className: "notice", style: "margin-bottom:12px" }, t.deckStale),
+    h("p", { className: "soft" }, t.deckMeta(r, r.decks[0].episodes)),
+    h("ol", null, r.decks.map(deckView)), h("p", { className: "soft" }, t.copyNote(r.keeps_harness_settings)),
+  ].filter(Boolean));
+}
+$("deckGo").onclick = async () => {
+  if (!D) return;
+  if (D.box.length < 6) { deckResult = { error: () => t.needSix }; deckStale = false; renderDecks(); return; }
+  const go = $("deckGo"), asked = JSON.stringify(deckRequest());
+  go.disabled = true; go.textContent = t.searching;
+  try { deckResult = await api("/api/deck-search", JSON.parse(asked)); deckStale = asked !== JSON.stringify(deckRequest()); }
+  catch (e) { deckResult = { error: () => e.status ? t.deckFailed(e.message) : e.message }; deckStale = false; }
+  go.disabled = false; go.textContent = t.deckSearch;
+  renderDecks();
+};
+
 /* ---------- shell ---------- */
+const TABS = ["advisor", "traces", "deck"];
 function route() {
-  const traces = location.hash === "#traces";
-  for (const [id, on] of [["advisor", !traces], ["traces", traces]]) {
+  const open = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "advisor";
+  for (const id of TABS) {
+    const on = id === open;
     $(id).hidden = !on;
     $("tab-" + id).setAttribute("aria-selected", on); $("tab-" + id).tabIndex = on ? 0 : -1;
   }
-  if (traces) loadTraces();
+  if (open === "traces") loadTraces();
 }
-for (const id of ["advisor", "traces"]) {
+TABS.forEach((id, i) => {
   $("tab-" + id).onclick = () => { location.hash = id; };
-  $("tab-" + id).onkeydown = ev => { if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { const other = id === "advisor" ? "traces" : "advisor"; location.hash = other; $("tab-" + other).focus(); } };
-}
+  $("tab-" + id).onkeydown = ev => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+    if (step) { const other = TABS[(i + step + TABS.length) % TABS.length]; location.hash = other; $("tab-" + other).focus(); }
+  };
+});
 function applyLang() {
   t = TEXT[lang]; document.documentElement.lang = lang; $("lang").value = lang;
   document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t[el.dataset.t]; });
   $("model").textContent = t.model(meta.model.split(/[\\/]/).pop(), meta.servants_indexed);
 }
-$("lang").onchange = ev => { lang = ev.target.value; store.set("lang", lang); applyLang(); renderAdvisor(); renderTraces(); };
+$("lang").onchange = ev => { lang = ev.target.value; store.set("lang", lang); applyLang(); renderAdvisor(); renderTraces(); renderDeck(); };
 addEventListener("hashchange", route);
 (async () => {
   try {
@@ -1012,6 +1352,7 @@ addEventListener("hashchange", route);
     applyLang();
     const saved = store.get("state");
     try { await setState(saved || meta.sample); } catch (e) { if (!saved) throw e; await setState(meta.sample); }
+    await loadDeck(); renderDeck();
     route();
   } catch (e) { $("board").replaceChildren(h("p", { className: "error" }, e.message)); }
 })();
