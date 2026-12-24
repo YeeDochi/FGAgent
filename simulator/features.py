@@ -14,7 +14,7 @@ EFFECT_COLUMNS = ("strength", "turns", "allies", "enemies")
 _SCALE = {
     E.NP_CHARGE: 100, E.NP_REGEN: 100, E.NP_LOSS: 100, E.STAR_GAIN: 50, E.STAR_REGEN: 50, E.STAR_LOSS: 50, E.OVERCHARGE_UP: 4,
     E.COOLDOWN_DOWN: 3,
-    **dict.fromkeys((E.HEAL, E.GUTS, E.HP_DRAIN, E.HP_LOSS, E.HP_REGEN, E.MAX_HP_UP, E.DAMAGE_PLUS, E.DAMAGE_CUT,
+    **dict.fromkeys((E.HEAL, E.GUTS, E.HP_DRAIN, E.HP_LOSS, E.HP_LOSS_LETHAL, E.HP_REGEN, E.MAX_HP_UP, E.DAMAGE_PLUS, E.DAMAGE_CUT,
                      E.BURN, E.POISON, E.CURSE), 10000),
 }
 _REACH = {  # (allies, enemies)

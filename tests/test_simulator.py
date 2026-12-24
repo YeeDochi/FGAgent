@@ -1014,7 +1014,7 @@ def test_presets_come_from_atlas_data():
         (E.CRIT_DMG_UP, 0.1, T.SELF), (E.NP_REGEN, 4, T.SELF)]
     # charge down, 50% stun, curse 1000 x 6 turns, defence down
     assert [(e.effect_type, e.value, e.turns, e.probability) for e in z.noble_phantasm.effects] == [
-        (E.CHARGE_DOWN, 1, 0, 1), (E.STUN, 0, 1, 0.5), (E.HP_DRAIN, 1000, 6, 1.5), (E.DEF_DOWN, 0.3, 3, 1.5)]
+        (E.CHARGE_DOWN, 1, 0, 1), (E.STUN, 0, 1, 0.5), (E.CURSE, 1000, 6, 1.5), (E.DEF_DOWN, 0.3, 3, 1.5)]
     # Her NP strength up only reaches allies with one trait
     assert [e.needs for e in m.noble_phantasm.effects if e.effect_type is E.NP_DMG_UP] == [("threatToHumanity",)]
     assert SERVANT_POOL["emiya"].noble_phantasm.ignore_def

@@ -384,8 +384,8 @@ class BattleEngine:
         actor.spend({E.OVERCHARGE_UP}, np_.card_type, [])
         actor.np = 0.0
         result.log.append(f"[NP] {actor.name}: {np_.name}{f' (OC {overcharge})' if overcharge > 1 else ''}")
-        result.stars_gained += self._apply_effects(
-            np_.pre_effects, actor, self.party, self.enemies, actor, self.enemies[self.target_idx], result.log)
+        result.stars_gained = max(result.stars_gained + self._apply_effects(
+            np_.pre_effects, actor, self.party, self.enemies, actor, self.enemies[self.target_idx], result.log), 0)
         if np_.damage_mult:
             targets = [self.target_idx]
             if np_.is_aoe:
@@ -394,8 +394,8 @@ class BattleEngine:
                 self._attack(servant_idx, t, np_.card_type, 1, result, np_=np_)
             actor.spend({E.ATK_UP, E.POWER_UP, CARD_BUFF[np_.card_type], E.NP_DMG_UP}, np_.card_type,
                         [self.enemies[t] for t in targets])
-        result.stars_gained += self._apply_effects(
-            np_.effects, actor, self.party, self.enemies, actor, self.enemies[self.target_idx], result.log)
+        result.stars_gained = max(result.stars_gained + self._apply_effects(
+            np_.effects, actor, self.party, self.enemies, actor, self.enemies[self.target_idx], result.log), 0)
 
     def _attack(
         self, servant_idx: int, target_idx: int, card: CardType, pos: int, result: TurnResult, *,
@@ -411,13 +411,13 @@ class BattleEngine:
             base_np_gain = actor.np_gain if np_.np_gain is None else np_.np_gain
             special_np = np_.special_mult != 1 and target.matches(np_.special_traits)
             special = special or special_np
-            damage = F.np_damage(actor.atk, card, np_.damage_mult, np_dmg_mod=actor.total(E.NP_DMG_UP, foe=target),
+            damage = F.np_damage(actor.atk, card, np_.damage_mult, np_dmg_mod=actor.np_dmg_mod(target),
                                  special_mult=np_.special_mult if special_np else 1.0, **mods)
         else:
             hits = actor.hits[card]
             base_np_gain = actor.card_np_gain.get(card, actor.np_gain)
             damage = F.card_damage(actor.atk, card, pos, first_card=first, mighty=mighty, crit=crit,
-                                   crit_mod=actor.total(E.CRIT_DMG_UP, card, target), same_color=same_color,
+                                   crit_mod=actor.crit_mod(card, target), same_color=same_color,
                                    buster_chain=buster_chain, **mods)
         damage = 0 if self._blocked(actor, target) else int(damage)
 
@@ -425,7 +425,7 @@ class BattleEngine:
         np_gain_mod = actor.total(E.NP_GAIN_UP)
         np_mod = F.ENEMY_NP_MOD.get(target.class_name, 1.0) if target.np_mod is None else target.np_mod
         star_mod = F.ENEMY_STAR_MOD.get(target.class_name, 0.0) if target.star_mod is None else target.star_mod
-        star_mod += actor.total(E.STAR_DROP_UP)
+        star_mod += actor.total(E.STAR_DROP_UP) - actor.total(E.STAR_DROP_DOWN)
         np_gain, stars, overkill_hits = 0.0, 0, 0
         for hit in F.split_damage(damage, hits):
             target.hp -= hit
@@ -509,12 +509,12 @@ class BattleEngine:
         if is_np:
             special_np = enemy.np_special_mult != 1 and target.matches(enemy.np_special_traits)
             special = special or special_np
-            damage = F.np_damage(enemy.atk, card, enemy.np_mult, np_dmg_mod=enemy.total(E.NP_DMG_UP, foe=target),
+            damage = F.np_damage(enemy.atk, card, enemy.np_mult, np_dmg_mod=enemy.np_dmg_mod(target),
                                  special_mult=enemy.np_special_mult if special_np else 1.0, **mods)
         else:
             chance = enemy.crit_rate + enemy.total(E.CRIT_CHANCE_UP) - enemy.total(E.CRIT_CHANCE_DOWN)
             crit = self.rng.random() < round(chance, 6)
-            damage = F.card_damage(enemy.atk, card, 1, crit=crit, crit_mod=enemy.total(E.CRIT_DMG_UP, card, target), **mods)
+            damage = F.card_damage(enemy.atk, card, 1, crit=crit, crit_mod=enemy.crit_mod(card, target), **mods)
         blocked = self._blocked(enemy, target)
         damage = 0 if blocked else int(damage)
         target.hp = max(target.hp - damage, 0)
@@ -588,7 +588,7 @@ class BattleEngine:
         """HP regen, then curse, burn and poison at the end of the unit's own turn; they cannot kill once the wave is cleared."""
         if not unit.alive:
             return
-        unit.hp = min(unit.hp + int(unit.total(E.HP_REGEN)), unit.effective_max_hp)
+        unit.heal(unit.total(E.HP_REGEN))
         if not (drain := self._dot_damage(unit)):
             return
         unit.hp = max(unit.hp - drain, 1 if result.wave_cleared else 0)
@@ -691,6 +691,7 @@ class BattleEngine:
         stars = self._apply_effects(
             skill.effects, None if actor_idx is None else self.party[actor_idx], self.party, self.enemies,
             None if ally_idx is None else self.party[ally_idx], self.enemies[self.target_idx], log)
+        self._process_breaks(log)
         self._clear_corpses(log)
         if any(e.effect_type is E.STAR_WEIGHT_UP for e in skill.effects):
             self._reshare_stars()
@@ -735,8 +736,9 @@ class BattleEngine:
                         continue
                     chance = actor.total(E.DEATH_CHANCE, foe=unit) if actor else 0.0
                     rate *= unit.death_rate * (1 + chance - unit.total(E.DEATH_RESIST))
+                # A chance above 100% overcomes that much resistance
                 if e.effect_type is E.BUFF_CLEAR and (resist := unit.total(E.BUFF_REMOVAL_RESIST)) and (
-                        self.rng.random() < round(resist, 6)):
+                        self._removable(e, unit) and self.rng.random() < round(resist - max(rate - 1, 0), 6)):
                     unit.consume(E.BUFF_REMOVAL_RESIST)
                     log.append(f"    {e.effect_type.value} blocked by {unit.name}")
                     continue
@@ -752,17 +754,16 @@ class BattleEngine:
                     if isinstance(unit, Servant):
                         self._add_np(unit, e.value if e.effect_type is E.NP_CHARGE else -e.value)
                 elif e.effect_type is E.HEAL:
-                    unit.hp = min(unit.hp + int(e.value), unit.effective_max_hp)
-                elif e.effect_type is E.HP_LOSS:
-                    unit.hp = max(unit.hp - int(e.value), 1)
+                    unit.heal(e.value)
+                elif e.effect_type in (E.HP_LOSS, E.HP_LOSS_LETHAL):
+                    unit.hp = max(unit.hp - int(e.value), 1 if e.effect_type is E.HP_LOSS else 0)
                 elif e.effect_type is E.COOLDOWN_DOWN:
                     if isinstance(unit, Servant):
                         delta = int(e.value)
                         unit.cooldowns = [max(cd - delta, 0) if cd > 0 else 0 for cd in unit.cooldowns]
-                elif e.effect_type is E.DEBUFF_CLEAR:
-                    unit.buffs = [b for b in unit.buffs if b.passive or not is_debuff(b)]
-                elif e.effect_type is E.BUFF_CLEAR:
-                    unit.buffs = [b for b in unit.buffs if b.passive or is_debuff(b)]
+                elif e.effect_type in (E.DEBUFF_CLEAR, E.BUFF_CLEAR):
+                    gone = {id(b) for b in self._removable(e, unit)}
+                    unit.buffs = [b for b in unit.buffs if id(b) not in gone]
                     unit.hp = min(unit.hp, unit.effective_max_hp)
                 elif e.effect_type is E.CHARGE_DOWN:
                     if isinstance(unit, Enemy):  # a negative value fills the gauge
@@ -776,14 +777,23 @@ class BattleEngine:
                         else:
                             unit.hp = min(unit.hp, unit.effective_max_hp)
                 if self.enable_logging:
-                    versus = f"({'/'.join(e.versus)})" if e.versus else ""
+                    versus = f"({'/'.join(e.versus or e.removes)})" if e.versus or e.removes else ""
                     card = f"[{e.card.value}]" if e.card else ""
                     log.append(f"    {e.effect_type.value}{card}{versus} {e.value or ''} -> {unit.name}")
                 if e.effect_type in (E.INSTANT_DEATH, E.FORCE_DEATH):
-                    unit.hp = 0  # enemies get their Guts in _clear_corpses
-                    if isinstance(unit, Servant) and self._servant_fall(unit) == "GUTS":
-                        log.append(f"    GUTS {unit.hp} -> {unit.name}")
+                    unit.hp = 0
+                # Enemies get their Guts in _clear_corpses
+                if not unit.alive and isinstance(unit, Servant) and self._servant_fall(unit) == "GUTS":
+                    log.append(f"    GUTS {unit.hp} -> {unit.name}")
         return stars
+
+    @staticmethod
+    def _removable(e: Effect, unit: Combatant) -> list[Buff]:
+        """The buffs a BUFF_CLEAR / DEBUFF_CLEAR effect takes from the unit; never passives."""
+        debuffs = e.effect_type is E.DEBUFF_CLEAR
+        found = [b for b in unit.buffs if not b.passive and is_debuff(b) == debuffs
+                 and (not e.removes or not b.traits.isdisjoint(e.removes))]
+        return found[-e.times:] if e.times else found
 
     @staticmethod
     def _effect_targets(

@@ -125,15 +125,17 @@ const ATTR = { sky:"천", earth:"지", human:"인", star:"성", beast:"수" };
 const TRAIT = { genderMale:"남성", genderFemale:"여성", dragon:"용", divine:"신성", demonic:"마성", undead:"사령", demon:"악마", humanoid:"인간형", servant:"서번트",
   riding:"기승", king:"왕", arthur:"아서", saberface:"알트리아 얼굴", giant:"거인", superGiant:"초거대", wildbeast:"야수", roman:"로마", oni:"오니", threatToHumanity:"인류의 위협",
   alignmentLawful:"질서", alignmentChaotic:"혼돈", alignmentNeutral:"중립", alignmentGood:"선", alignmentEvil:"악", alignmentBalanced:"중용", weakToEnumaElish:"에누마 엘리시 특공 대상",
-  buffNegativeEffect:"약체 상태", buffBurn:"화상 상태", buffPoison:"독 상태", buffCurse:"저주 상태", buffCharm:"매료 상태", buffBound:"구속 상태", buffDefUp:"방어력 증가 상태", skillSeal:"스킬 봉인 상태" };
+  buffNegativeEffect:"약체 상태", buffBurn:"화상 상태", buffPoison:"독 상태", buffCurse:"저주 상태", buffCharm:"매료 상태", buffBound:"구속 상태", buffDefUp:"방어력 증가 상태", skillSeal:"스킬 봉인 상태",
+  buffIncreaseDamage:"공격 강화", buffIncreaseDefence:"방어 강화", buffEvade:"회피", buffInvincible:"무적", buffEvadeAndInvincible:"회피·무적", buffGuts:"거츠", buffSureHit:"필중", buffAtkUp:"공격력 증가", buffStun:"스턴",
+  buffImmobilize:"행동 불가", buffMentalEffect:"정신 이상", buffDecreaseDamage:"공격 약화", buffDecreaseDefence:"방어 약화", burnEffectivenessUp:"화상 피해 증가" };
 const CARD = { B:"버스터", A:"아츠", Q:"퀵", EX:"엑스트라" };
 // label, how to show the value ("%": fraction, "p": percent points, "n": plain number, "": none)
 const EFFECT = { ATK_UP:["공격력 증가","%"], DEF_UP:["방어력 증가","%"], BUSTER_UP:["버스터 강화","%"], ARTS_UP:["아츠 강화","%"], QUICK_UP:["퀵 강화","%"], EXTRA_UP:["엑스트라 강화","%"],
   NP_DMG_UP:["보구 위력 증가","%"], CRIT_DMG_UP:["크리티컬 위력 증가","%"], POWER_UP:["위력 증가","%"], NP_GAIN_UP:["NP 획득량 증가","%"], DEF_NP_GAIN_UP:["피격 NP 증가","%"],
   STAR_DROP_UP:["스타 발생률 증가","%"], STAR_WEIGHT_UP:["스타 집중도 증가","%"], DAMAGE_PLUS:["추가 대미지","n"], DAMAGE_CUT:["대미지 감소","n"],
   EVADE:["회피",""], INVULN:["무적",""], SPECIAL_INVULN:["대숙정방어",""], SURE_HIT:["필중",""], IGNORE_INVULN:["무적 관통",""], IGNORE_DEF:["방어 무시",""], TAUNT:["타겟 집중",""], GUTS:["거츠","n"],
-  NP_CHARGE:["NP 충전","p"], NP_REGEN:["매턴 NP 획득","p"], NP_LOSS:["NP 감소","p"], HEAL:["HP 회복","n"], HP_REGEN:["매턴 HP 회복","n"], HP_LOSS:["HP 소모","n"], STAR_GAIN:["스타 획득","n"], STAR_REGEN:["매턴 스타 획득","n"], STAR_LOSS:["스타 소모","n"],
-  ATK_DOWN:["공격력 감소","%"], DEF_DOWN:["방어력 감소","%"], CRIT_CHANCE_UP:["크리티컬 확률 증가","%"], CRIT_CHANCE_DOWN:["크리티컬 확률 감소","%"], HP_DRAIN:["매턴 HP 감소","n"], BURN:["화상","n"], POISON:["독","n"], CURSE:["저주","n"], BURN_AMP:["화상 피해 증가","%"], POISON_AMP:["독 피해 증가","%"], CURSE_AMP:["저주 피해 증가","%"], STUN:["스턴",""], CHARM:["매료",""], SKILL_SEAL:["스킬 봉인",""], NP_SEAL:["보구 봉인",""], CHARGE_DOWN:["차지 감소","n"],
+  NP_CHARGE:["NP 충전","p"], NP_REGEN:["매턴 NP 획득","p"], NP_LOSS:["NP 감소","p"], HEAL:["HP 회복","n"], HP_REGEN:["매턴 HP 회복","n"], HP_LOSS:["HP 소모","n"], HP_LOSS_LETHAL:["HP 소모(쓰러질 수 있음)","n"], HEAL_UP:["HP 회복량 증가","%"], HEAL_DOWN:["HP 회복량 감소","%"], STAR_GAIN:["스타 획득","n"], STAR_REGEN:["매턴 스타 획득","n"], STAR_LOSS:["스타 소모","n"],
+  ATK_DOWN:["공격력 감소","%"], DEF_DOWN:["방어력 감소","%"], NP_DMG_DOWN:["보구 위력 감소","%"], CRIT_DMG_DOWN:["크리티컬 위력 감소","%"], STAR_DROP_DOWN:["스타 발생률 감소","%"], CRIT_CHANCE_UP:["크리티컬 확률 증가","%"], CRIT_CHANCE_DOWN:["크리티컬 확률 감소","%"], HP_DRAIN:["매턴 HP 감소","n"], BURN:["화상","n"], POISON:["독","n"], CURSE:["저주","n"], BURN_AMP:["화상 피해 증가","%"], POISON_AMP:["독 피해 증가","%"], CURSE_AMP:["저주 피해 증가","%"], STUN:["스턴",""], CHARM:["매료",""], SKILL_SEAL:["스킬 봉인",""], NP_SEAL:["보구 봉인",""], CHARGE_DOWN:["차지 감소","n"],
   DEBUFF_RESIST:["약체 내성","%"], DEBUFF_CHANCE:["약체 부여율","%"], DEBUFF_IMMUNE:["약체 무효",""], DEBUFF_CLEAR:["약체 해제",""], BUFF_CLEAR:["강화 해제",""], BUFF_REMOVAL_RESIST:["강화 해제 내성","%"],
   OVERCHARGE_UP:["오버차지 단계 상승","n"], CARD_RES_UP:["내성 증가","%"], CARD_RES_DOWN:["내성 감소","%"], COOLDOWN_DOWN:["스킬 쿨타임 감소","n"], MAX_HP_UP:["최대 HP 증가","n"], INSTANT_DEATH:["즉사",""], FORCE_DEATH:["자신을 희생해 쓰러짐",""], DEATH_RESIST:["즉사 내성 증가","%"], DEATH_CHANCE:["즉사 성공률 증가","%"], DEATH_IMMUNE:["즉사 무효",""] };
 const BAD = /DOWN|STUN|SEAL|DRAIN|BURN|POISON|CURSE|CHARM/;

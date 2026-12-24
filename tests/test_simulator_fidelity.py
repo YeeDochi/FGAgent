@@ -446,11 +446,339 @@ def test_real_star_and_np_conditions():
     assert len(needs) == 11
 
 
+# ---------- 7. demerits and healing received ----------
+
+def all_effects(name):
+    s = parse_servant(raw(name))
+    return [e for k in s.skills for e in k.effects] + [*s.noble_phantasm.pre_effects, *s.noble_phantasm.effects, *s.passives]
+
+
+def cast(*effects, buffs=(), foe_buffs=(), seed=0, hp=None, party=None, **kw):
+    """Servant 0 uses one skill made of these effects."""
+    eng = engine([servant(skills=(skill(*effects),), **kw), *(party or [])], seed=seed)
+    eng.party[0].buffs, eng.enemies[0].buffs = list(buffs), list(foe_buffs)
+    eng.party[0].hp = hp or eng.party[0].hp
+    return eng, eng.use_skill(0, 0)
+
+
+def kinds(unit):
+    return [b.effect_type for b in unit.buffs]
+
+
+def test_lethal_hp_loss_can_defeat_but_the_safe_one_cannot():
+    for kind, left in ((E.HP_LOSS, 1), (E.HP_LOSS_LETHAL, 0)):
+        for hp in (999, 1000):
+            eng, _ = cast(Effect(kind, 1000), hp=hp)
+            assert eng.party[0].hp == left
+        eng, _ = cast(Effect(kind, 1000), hp=1001)
+        assert eng.party[0].hp == 1
+    eng, _ = cast(Effect(E.HP_LOSS_LETHAL, 1000), hp=500)
+    assert not eng.party[0].alive and eng.execute_cards(pick(0, 1, 2)).state == "lose"
+
+
+def test_lethal_hp_loss_triggers_guts():
+    eng, log = cast(Effect(E.HP_LOSS_LETHAL, 1000), Effect(E.ATK_UP, 0.2, 3), hp=500, buffs=[Buff(E.GUTS, 2000, 3, 1)])
+    assert eng.party[0].hp == 2000 and kinds(eng.party[0]) == [E.ATK_UP]
+    assert "    GUTS 2000 -> s" in log
+    # Without Guts the later effects have nobody to reach
+    eng, _ = cast(Effect(E.HP_LOSS_LETHAL, 1000), Effect(E.ATK_UP, 0.2, 3), hp=500)
+    assert eng.party[0].buffs == []
+
+
+def test_lethal_hp_loss_on_enemies():
+    hit = skill(Effect(E.HP_LOSS_LETHAL, 1000, target=T.ONE_ENEMY))
+    eng = engine([servant(skills=(hit,) * 2)], [enemy(max_hp=800), enemy(max_hp=5000)])
+    eng.use_skill(0, 0)
+    assert not eng.enemies[0].alive and eng.target_idx == 1
+    eng = engine([servant(skills=(hit,) * 2)], [enemy(max_hp=800, break_bars=(5000,))])
+    eng.use_skill(0, 0)  # breaks the bar at once
+    assert (eng.enemies[0].hp, eng.enemies[0].break_bars_remaining) == (5000, 0)
+    eng = engine([servant(skills=(hit,))], [enemy(max_hp=800)])
+    eng.enemies[0].buffs = [Buff(E.GUTS, 300, 3, 1)]
+    eng.use_skill(0, 0)
+    assert eng.enemies[0].hp == 300
+
+
+@pytest.mark.parametrize("name, loss", [
+    ("Nikola Tesla", 500), ("Don Quixote", 1000), ("Cleopatra", 1000), ("Jing Ke", 1000),
+    ("Hassan of the Shining Star", 1000), ("Eric Bloodaxe", 1000)])
+def test_real_lethal_np_demerits(name, loss):
+    assert [e.value for e in all_effects(name) if e.effect_type is E.HP_LOSS_LETHAL] == [loss]
+    for hp, alive in ((loss, False), (loss + 1, True)):
+        s = parse_servant(raw(name))
+        np_ = s.noble_phantasm
+        only_loss = tuple(e for e in np_.effects if e.effect_type is E.HP_LOSS_LETHAL)  # no healing, no Guts
+        s = replace(s, passives=(), noble_phantasm=replace(np_, pre_effects=(), effects=only_loss, overcharged=()))
+        eng = engine([s, servant()], [enemy(atk=0)])
+        eng.party[0].np, eng.party[0].hp = 100, hp
+        eng.execute_cards([CardChoice("np", 0), *pick(0, 1)])
+        assert eng.party[0].alive is alive
+
+
+def test_zero_hp_loss_is_neither_applied_nor_reported():
+    skipped = []
+    s = parse_servant(raw("Medb (Saber)"), skipped)
+    assert "lossHp" not in skipped and all(e.effect_type is not E.HP_LOSS_LETHAL for e in s.noble_phantasm.effects)
+
+
+@pytest.mark.parametrize("name, cost", [("Van Gogh (Miner)", 10), ("Semiramis", 8), ("Astraea", 5)])
+def test_real_star_loss(name, cost):
+    s = parse_servant(raw(name))
+    [(k, value)] = [(k, e.value) for k, sk in enumerate(s.skills) for e in sk.effects if e.effect_type is E.STAR_LOSS]
+    assert value == cost
+    s = replace(s, skills=(skill(Effect(E.STAR_LOSS, value)),))
+    for held, left in ((20, 20 - cost), (cost, 0), (3, 0)):  # never below 0
+        eng = engine([s])
+        give_stars(eng, held)
+        eng.use_skill(0, 0)
+        assert held_stars(eng) == left and all(c.stars >= 0 for c in eng.hand)
+
+
+def test_star_loss_in_an_np_takes_only_stars_already_made():
+    def stars(*effects):
+        s = servant(star_rate=0.0, deck=(Q,) * 5, noble_phantasm=NoblePhantasm("np", B, effects=effects))
+        eng = engine([s], seed=1)
+        eng.party[0].np = 100
+        return eng.execute_cards([CardChoice("np", 0), *pick(0, 1)]).stars_gained
+    plain = stars()
+    assert plain > 0 and stars(Effect(E.STAR_LOSS, 50)) == plain  # the cards come after it
+    assert stars(Effect(E.STAR_GAIN, 10), Effect(E.STAR_LOSS, 4)) == plain + 6
+
+
+def test_charge_increase_demerit():
+    assert Effect(E.CHARGE_DOWN, -1, target=T.ONE_ENEMY) in all_effects("Tamamo-no-Mae (Lancer)")
+    eng = engine([servant(skills=(skill(Effect(E.CHARGE_DOWN, -1, target=T.ONE_ENEMY)),) * 3)], [enemy(charge_max=2)])
+    charges = []
+    for k in range(3):
+        eng.use_skill(0, k)
+        charges.append(eng.enemies[0].charge)
+    assert charges == [1, 2, 2]  # full is full
+
+
+def test_np_damage_down():
+    s = servant()
+    plain, down, both = (np_hit(s, own_buffs=b).damage for b in (
+        [], [Buff(E.NP_DMG_DOWN, 0.3, 3)], [Buff(E.NP_DMG_DOWN, 0.3, 3), Buff(E.NP_DMG_UP, 0.5, 3)]))
+    assert down / plain == pytest.approx(0.7, rel=1e-3) and both / plain == pytest.approx(1.2, rel=1e-3)
+    assert np_hit(s, own_buffs=[Buff(E.NP_DMG_DOWN, 5.0, 3)]).damage >= 0
+
+    def taken(*buffs, charge=1):
+        eng = engine(foes=[enemy(charge_max=1, atk=5000)])
+        eng.enemies[0].charge, eng.enemies[0].buffs = charge, list(buffs)
+        eng.execute_cards(pick(0, 1, 2))
+        return 10**6 - eng.party[0].hp
+    assert taken(Buff(E.NP_DMG_DOWN, 0.5, 3)) / taken() == pytest.approx(0.5, rel=1e-3)
+    assert taken(Buff(E.NP_DMG_DOWN, 0.5, 3), charge=0) == taken(charge=0)  # not its normal attacks
+
+
+def test_critical_damage_down():
+    def hit(crit, *buffs):
+        eng = engine([servant(deck=(A,) * 5)])  # a Buster chain would add damage of its own
+        eng.party[0].buffs = list(buffs)
+        give_stars(eng, 50 if crit else 0)
+        a = eng.execute_cards(pick(0, 1, 2)).attacks[0]
+        assert a.crit is crit
+        return a.damage
+    down, up = Buff(E.CRIT_DMG_DOWN, 0.2, 3), Buff(E.CRIT_DMG_UP, 0.5, 3)
+    assert hit(True, down) / hit(True) == pytest.approx(0.8, rel=1e-3)
+    assert hit(True, down, up) / hit(True) == pytest.approx(1.3, rel=1e-3)
+    assert hit(False, down) == hit(False)
+
+    def taken(*buffs):
+        eng = engine(foes=[enemy(crit_rate=1.0, atk=5000)])
+        eng.enemies[0].buffs = list(buffs)
+        eng.execute_cards(pick(0, 1, 2))
+        return 10**6 - eng.party[0].hp
+    assert taken(Buff(E.CRIT_DMG_DOWN, 0.5, 3)) / taken() == pytest.approx(0.5, rel=1e-3)
+
+
+def test_star_drop_down():
+    def stars(*buffs):
+        eng = engine([servant(star_rate=1.0, deck=(A,) * 5)])  # one star per hit, plus nothing random
+        eng.enemies[0].star_mod = 0.0
+        eng.party[0].buffs = list(buffs)
+        return eng.execute_cards(pick(0, 1, 2)).attacks[0].stars
+    assert stars() == 2
+    assert stars(Buff(E.STAR_DROP_DOWN, 1.0, 3)) == 0 == stars(Buff(E.STAR_DROP_DOWN, 9.0, 3))
+    assert stars(Buff(E.STAR_DROP_DOWN, 1.0, 3), Buff(E.STAR_DROP_UP, 1.0, 3)) == 2
+
+
+@pytest.mark.parametrize("buffs, rate", [
+    ([], 1), ([(E.HEAL_UP, 0.5)], 1.5), ([(E.HEAL_DOWN, 0.3)], 0.7), ([(E.HEAL_UP, 1.0), (E.HEAL_UP, 0.5)], 2.5),
+    ([(E.HEAL_UP, 0.5), (E.HEAL_DOWN, 0.5)], 1), ([(E.HEAL_DOWN, 0.6), (E.HEAL_DOWN, 0.6)], 0)])
+def test_healing_received_scales_heals_and_regen(buffs, rate):
+    buffs = [Buff(kind, value, 3) for kind, value in buffs]
+    eng, _ = cast(Effect(E.HEAL, 1000), buffs=buffs, hp=5000)
+    assert eng.party[0].hp == 5000 + round(1000 * rate)
+    eng = engine([servant()], [enemy(atk=0)])
+    for unit in (eng.party[0], eng.enemies[0]):
+        unit.hp, unit.buffs = 5 * 10**5, [Buff(E.HP_REGEN, 1000, 3), *(replace(b) for b in buffs)]
+    result = eng.execute_cards(pick(0, 1, 2))
+    assert eng.party[0].hp == 5 * 10**5 + round(1000 * rate)
+    assert eng.enemies[0].hp == 5 * 10**5 - result.total_damage + round(1000 * rate)
+
+
+def test_healing_received_counts_on_the_healed_unit_only():
+    heal = Effect(E.HEAL, 1000, target=T.ALL_ALLIES)
+    eng = engine([servant(skills=(skill(heal, Effect(E.MAX_HP_UP, 2000, 3)),)), servant("b", max_hp=5000)])
+    eng.party[0].buffs = [Buff(E.HEAL_UP, 1.0, 3)]
+    eng.party[0].hp, eng.party[1].hp = 1000, 4500
+    eng.use_skill(0, 0)
+    assert eng.party[0].hp == 1000 + 2000 + 2000  # max HP up is not a heal
+    assert eng.party[1].hp == 5000  # and never above the maximum
+
+
+@pytest.mark.parametrize("name, effect", [
+    ("Meltryllis", Effect(E.NP_DMG_DOWN, 0.5, 1, T.ALL_ENEMIES)), ("Meltryllis", Effect(E.NP_DMG_DOWN, 0.5, 1, T.OTHER_ALLIES)),
+    ("Brynhild", Effect(E.NP_DMG_DOWN, 0.3, 1, T.ONE_ENEMY)), ("Gilgamesh (Child)", Effect(E.CRIT_DMG_DOWN, 0.5, 1, T.ALL_ENEMIES)),
+    ("Yan Qing", Effect(E.CRIT_DMG_DOWN, 0.2, 3, T.ONE_ENEMY)),
+    ("Antonio Salieri", Effect(E.STAR_DROP_DOWN, 0.2, 3, T.ALL_ALLIES, 5.0)),
+    ("Ibaraki-Douji (Lancer)", Effect(E.STAR_DROP_DOWN, 0.5, 3, T.SELF, 5.0)),
+    ("Asclepius", Effect(E.HEAL_UP, 1.0, 3, T.ALL_ALLIES)), ("Nero Claudius (Caster)", Effect(E.HEAL_UP, 0.1, -1)),
+    ("Louhi", Effect(E.HEAL_DOWN, 0.5, 5, T.ALL_ENEMIES)), ("Queen of Sheba", Effect(E.HEAL_DOWN, 0.3, 3, T.ONE_ENEMY))])
+def test_real_demerits_are_read(name, effect):
+    assert effect in all_effects(name)
+
+
+@pytest.mark.parametrize("kind", [E.NP_DMG_DOWN, E.CRIT_DMG_DOWN, E.STAR_DROP_DOWN, E.HEAL_DOWN])
+def test_new_downs_are_debuffs(kind):
+    down = Effect(kind, 0.2, 3, T.ONE_ENEMY)
+    eng, log = cast(down, foe_buffs=[Buff(E.DEBUFF_IMMUNE, 0, -1, 1)])
+    assert eng.enemies[0].buffs == [] and f"    {kind.value} blocked by e" in log
+    eng, _ = cast(down, foe_buffs=[Buff(E.DEBUFF_RESIST, 1.0, 3)])
+    assert not eng.enemies[0].has(kind)
+    eng, _ = cast(Effect(E.DEBUFF_CLEAR), buffs=[Buff(kind, 0.2, 3), Buff(E.HEAL_UP, 0.2, 3)])
+    assert kinds(eng.party[0]) == [E.HEAL_UP]
+
+
+# ---------- 8. partial removal ----------
+
+BUFFS = [E.ATK_UP, E.BUSTER_UP, E.NP_DMG_UP, E.CRIT_DMG_UP, E.POWER_UP, E.DAMAGE_PLUS, E.SURE_HIT, E.IGNORE_INVULN,
+         E.DEF_UP, E.DAMAGE_CUT, E.EVADE, E.INVULN, E.SPECIAL_INVULN, E.GUTS, E.TAUNT, E.NP_REGEN, E.DEBUFF_RESIST]
+ILLS = [E.BURN, E.POISON, E.CURSE, E.CHARM, E.STUN, E.ATK_DOWN, E.DEF_DOWN, E.NP_DMG_DOWN, E.SKILL_SEAL, E.NP_SEAL, E.BURN_AMP]
+OFFENSE, DEFENSE = BUFFS[:8], BUFFS[8:13]
+
+
+def sub_state(*names, team="playerAndEnemy", **vals):
+    """The effect Atlas data for "remove buffs with these traits" is read as."""
+    skipped = []
+    found = parse_effects([{"funcType": "subState", "funcTargetType": "enemy", "funcTargetTeam": team, "functvals": [],
+                            "funcquestTvals": [], "buffs": [], "traitVals": [{"name": n} for n in names],
+                            "svals": [{"Rate": 1000} | vals]}], {"enemy": T.ONE_ENEMY}, skipped)
+    assert len(found) + len(skipped) == 1
+    return found[0] if found else None
+
+
+@pytest.mark.parametrize("names, gone", [
+    (["buffBurn"], [E.BURN]), (["buffPoison"], [E.POISON]), (["buffCurse"], [E.CURSE]), (["buffCharm"], [E.CHARM]),
+    (["buffStun"], [E.STUN]), (["buffImmobilize"], [E.CHARM, E.STUN]), (["buffMentalEffect"], [E.CHARM]),
+    (["buffPoison", "buffCurse", "buffBurn"], [E.BURN, E.POISON, E.CURSE]), (["buffDecreaseDamage"], [E.ATK_DOWN, E.NP_DMG_DOWN]),
+    (["buffBurn", "burnEffectivenessUp"], [E.BURN, E.BURN_AMP]), (["skillSeal"], [E.SKILL_SEAL]),
+    (["buffAtkUp"], [E.ATK_UP]), (["buffDefUp"], [E.DEF_UP]), (["buffEvade"], [E.EVADE]), (["buffInvincible"], [E.INVULN]),
+    (["buffEvadeAndInvincible"], [E.EVADE, E.INVULN]), (["buffGuts"], [E.GUTS]), (["buffSureHit"], [E.SURE_HIT]),
+    (["buffIncreaseDamage"], OFFENSE), (["buffIncreaseDefence"], DEFENSE),
+    (["buffPositiveEffect"], BUFFS), (["buffNegativeEffect"], ILLS)], ids="+".join)
+def test_removal_by_trait(names, gone):
+    eng, log = cast(sub_state(*names), foe_buffs=[Buff(kind, 0.1, 3) for kind in BUFFS + ILLS])
+    assert kinds(eng.enemies[0]) == [kind for kind in BUFFS + ILLS if kind not in gone]
+    shown = "" if names[0] in ("buffPositiveEffect", "buffNegativeEffect") else f"({'/'.join(names)})"
+    assert any(f"_CLEAR{shown} " in line for line in log)
+
+
+def test_removal_leaves_passives_and_unknown_states_are_reported():
+    eng, _ = cast(sub_state("buffIncreaseDamage"), foe_buffs=[Buff(E.ATK_UP, 0.1, -1, passive=True), Buff(E.ATK_UP, 0.2, 3)])
+    assert [b.value for b in eng.enemies[0].buffs] == [0.1]
+    for names in (["manuscriptComplete"], ["buffBurn", "manuscriptComplete"], ["buffBurn", "buffAtkUp"], []):
+        assert sub_state(*names) is None
+    assert sub_state("magicBullet", Value=10, Value2=0) is None is sub_state("buffGuts", Value=1, Value2=0)
+
+
+def test_removal_with_a_limit_takes_the_newest():
+    foe_buffs = [Buff(E.GUTS, v, 3, 1) for v in (100, 200, 300)] + [Buff(E.ATK_UP, 0.1, 3)]
+    for limit, left in ((1, [100, 200]), (2, [100]), (0, []), (9, [])):
+        eng, _ = cast(sub_state("buffGuts", Value=0, Value2=limit), foe_buffs=[replace(b) for b in foe_buffs])
+        assert [b.value for b in eng.enemies[0].buffs] == [*left, 0.1]
+    eng, _ = cast(sub_state("buffPositiveEffect", Value=0, Value2=1), foe_buffs=[replace(b) for b in foe_buffs])
+    assert kinds(eng.enemies[0]) == [E.GUTS] * 3
+
+
+def test_partial_removal_respects_buff_removal_resist():
+    def left(effect, resist, seed=0, times=None, extra=(E.EVADE, E.CURSE)):
+        eng, _ = cast(effect, seed=seed, foe_buffs=[*(Buff(k, 0.1, 3) for k in extra), Buff(E.BUFF_REMOVAL_RESIST, resist, 3, times)])
+        return kinds(eng.enemies[0])
+    evade, curse = sub_state("buffEvade"), sub_state("buffCurse")
+    for seed in range(20):
+        assert left(evade, 1.0, seed) == [E.EVADE, E.CURSE, E.BUFF_REMOVAL_RESIST]
+        assert left(evade, 0.0, seed) == [E.CURSE, E.BUFF_REMOVAL_RESIST]
+        assert left(curse, 1.0, seed) == [E.EVADE, E.BUFF_REMOVAL_RESIST]  # only protects buffs
+    blocked = sum(E.EVADE in left(evade, 0.3, seed) for seed in range(600))
+    assert blocked / 600 == pytest.approx(0.3, abs=0.06)
+    assert left(evade, 1.0, times=1) == [E.EVADE, E.CURSE]
+    assert left(evade, 1.0, times=1, extra=[E.CURSE]) == [E.CURSE, E.BUFF_REMOVAL_RESIST]  # nothing to protect
+    assert left(sub_state("buffEvade", Rate=5000), 1.0) == [E.CURSE, E.BUFF_REMOVAL_RESIST]  # 500% - 100%
+
+
+def test_other_ways_to_stop_a_unit_are_not_stuns():
+    asleep = Buff(E.STUN, 0, 1, states=("buffMentalEffect", "buffSleep"))
+    bound, stun = Buff(E.STUN, 0, 1, states=("buffBound",)), Buff(E.STUN, 0, 1)
+    for name, gone in (("buffStun", [stun]), ("buffMentalEffect", [asleep]), ("buffBound", [bound]), ("buffImmobilize", [asleep, bound, stun])):
+        eng, _ = cast(sub_state(name), foe_buffs=[asleep, bound, stun])
+        assert eng.enemies[0].buffs == [b for b in (asleep, bound, stun) if b not in gone]
+
+
+def test_debuff_versions_of_buffs_do_not_count_as_buffs():
+    down = Buff(E.DEATH_RESIST, -0.5, 3, states=("buffDeathResistDown", "buffDecreaseDefence", "buffNegativeEffect"))
+    eng, _ = cast(sub_state("buffIncreaseDefence"), foe_buffs=[down, Buff(E.DEATH_RESIST, 0.5, 3)])
+    assert eng.enemies[0].buffs == [down]
+    eng, _ = cast(sub_state("buffDecreaseDefence"), foe_buffs=[down, Buff(E.DEATH_RESIST, 0.5, 3)])
+    assert [b.value for b in eng.enemies[0].buffs] == [0.5]
+
+
+@pytest.mark.parametrize("name, effect", [
+    ("Altera", Effect(E.BUFF_CLEAR, target=T.ALL_ENEMIES, removes=("buffIncreaseDefence",))),
+    ("Lakshmi Bai", Effect(E.BUFF_CLEAR, target=T.ALL_ENEMIES, removes=("buffIncreaseDamage",))),
+    ("Enkidu", Effect(E.BUFF_CLEAR, target=T.ONE_ENEMY, removes=("buffEvade",))),
+    ("Tenochtitlan", Effect(E.BUFF_CLEAR, target=T.ALL_ENEMIES, times=1, removes=("buffGuts",))),
+    ("Medea (Lily)", Effect(E.DEBUFF_CLEAR, target=T.ALL_ALLIES, removes=("buffPoison",))),
+    ("David", Effect(E.DEBUFF_CLEAR, target=T.ALL_ALLIES, removes=("buffMentalEffect",))),
+    ("Habetrot", Effect(E.DEBUFF_CLEAR, target=T.ONE_ALLY, needs=("genderFemale",), removes=("buffPoison", "buffCurse", "buffBurn"))),
+    ("Mecha Eli-chan", Effect(E.BUFF_CLEAR, probability=5.0, removes=("buffIncreaseDefence",)))])
+def test_real_partial_removals_are_read(name, effect):
+    assert effect in all_effects(name)
+
+
+def test_only_servant_mechanics_and_fields_are_left_unread():
+    left, lost = [], {"lossHp", "hastenNpturn"}
+    for data in atlas():
+        skipped = []
+        parse_servant(data, skipped)
+        left += [data["name"]] * skipped.count("subState")
+        assert lost.isdisjoint(skipped)
+        assert not any(x.split()[-1] in ("downNpdamage", "downCriticaldamage", "downCriticalpoint", "upGainHp", "downGainHp") for x in skipped)
+    assert sorted(set(left)) == ["Aozaki Aoko", "Chloe von Einzbern", "Elisabeth Báthory (Halloween)", "Kingprotea", "Lady Avalon",
+                                 "Mysterious Alter Ego Λ"] and len(left) == 7
+
+
+def test_zhuge_liang_preset_curse_matches_the_na_data():
+    def curse(s):
+        return [e for e in s.noble_phantasm.effects if e.effect_type in (E.CURSE, E.HP_DRAIN)]
+    preset, na = SERVANT_POOL["zhuge_liang"], parse_servant(raw("Zhuge Liang (Lord El-Melloi II)"))
+    assert curse(preset) == curse(na) == [Effect(E.CURSE, 1000, 6, T.ALL_ENEMIES, 1.5)]
+
+
+def test_replay_page_has_a_label_for_every_effect():
+    page = (Path(__file__).parents[1] / "simulator" / "data" / "replay_template.html").read_text(encoding="utf-8")
+    table = page[page.index("const EFFECT = {"):page.index("const BAD")]
+    assert [kind.value for kind in E if f" {kind.value}:[" not in table] == ["ORDER_CHANGE"]
+
+
 # ---------- everything together ----------
 
 def test_features_cover_the_new_effects():
-    for kind in (E.BURN, E.POISON, E.CURSE):
+    for kind in (E.BURN, E.POISON, E.CURSE, E.HP_LOSS_LETHAL):
         assert effect_features((Effect(kind, 1000, 3, T.ONE_ENEMY),)).max(axis=0)[0] == pytest.approx(0.1)
+    for kind in (E.NP_DMG_DOWN, E.CRIT_DMG_DOWN, E.STAR_DROP_DOWN, E.HEAL_UP, E.HEAL_DOWN):
+        assert effect_features((Effect(kind, 0.3, 3, T.ONE_ENEMY),)).max(axis=0)[0] == pytest.approx(0.3)
 
 
 def test_random_battles_with_real_servants_and_enemy_skills():

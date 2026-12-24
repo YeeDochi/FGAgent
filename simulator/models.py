@@ -1,6 +1,7 @@
 """Data models. Percentages are fractions (0.3 = 30%) except NP gauge/gain, which is in % points (100 = full)."""
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -83,6 +84,12 @@ class EffectType(str, Enum):
     CHARM = "CHARM"  # cannot act, like STUN
     BUFF_REMOVAL_RESIST = "BUFF_REMOVAL_RESIST"  # chance to block BUFF_CLEAR
     STAR_LOSS = "STAR_LOSS"  # takes critical stars that are already on the cards
+    HP_LOSS_LETHAL = "HP_LOSS_LETHAL"  # like HP_LOSS, but can take the last HP (Guts still works)
+    NP_DMG_DOWN = "NP_DMG_DOWN"
+    CRIT_DMG_DOWN = "CRIT_DMG_DOWN"
+    STAR_DROP_DOWN = "STAR_DROP_DOWN"
+    HEAL_UP = "HEAL_UP"  # on the healed unit: scales HEAL and HP_REGEN
+    HEAL_DOWN = "HEAL_DOWN"
 
 
 class TargetType(str, Enum):
@@ -108,6 +115,7 @@ DEBUFFS = frozenset({
     EffectType.SKILL_SEAL, EffectType.NP_SEAL, EffectType.CARD_RES_DOWN,
     EffectType.BURN, EffectType.POISON, EffectType.CURSE, EffectType.CHARM,
     EffectType.BURN_AMP, EffectType.POISON_AMP, EffectType.CURSE_AMP,
+    EffectType.NP_DMG_DOWN, EffectType.CRIT_DMG_DOWN, EffectType.STAR_DROP_DOWN, EffectType.HEAL_DOWN,
 })
 
 # Damage every turn -> the effect that raises it
@@ -116,14 +124,49 @@ DOT_AMP = {
     EffectType.CURSE: EffectType.CURSE_AMP,
 }
 
-# Atlas trait names a unit has for as long as it carries a buff. TYPE_STATES come with the effect type itself; the
-# other TRACKED_STATES only with buffs that list them in `states`.
+# Atlas trait names of buffs. A unit has them for as long as it carries the buff, and partial removal picks buffs by
+# them. BUFF_TRAITS come with the effect type itself; a buff lists any others in `states`.
 DEBUFF_STATE = "buffNegativeEffect"
-TYPE_STATES = {
-    EffectType.BURN: "buffBurn", EffectType.POISON: "buffPoison", EffectType.CURSE: "buffCurse",
-    EffectType.CHARM: "buffCharm", EffectType.SKILL_SEAL: "skillSeal", EffectType.DEF_UP: "buffDefUp",
-}
-TRACKED_STATES = frozenset({DEBUFF_STATE, "buffBound", *TYPE_STATES.values()})
+BUFF_TRAITS = {EffectType[kind]: frozenset(names.split()) for kind, names in {
+    "ATK_UP": "buffIncreaseDamage buffAtkUp", "NP_DMG_UP": "buffIncreaseDamage buffNpDamageUp",
+    "CRIT_DMG_UP": "buffIncreaseDamage buffCritDamageUp", "POWER_UP": "buffIncreaseDamage buffPowerModStrUp",
+    "BUSTER_UP": "buffIncreaseDamage busterBuff", "ARTS_UP": "buffIncreaseDamage artsBuff",
+    "QUICK_UP": "buffIncreaseDamage quickBuff", "EXTRA_UP": "buffIncreaseDamage extraBuff",
+    "DAMAGE_PLUS": "buffIncreaseDamage buffDamagePlus", "CRIT_CHANCE_UP": "buffIncreaseDamage buffCritRateUp",
+    "SURE_HIT": "buffIncreaseDamage buffSureHit", "IGNORE_INVULN": "buffIncreaseDamage buffInvinciblePierce",
+    "IGNORE_DEF": "buffIncreaseDamage",
+    "DEF_UP": "buffIncreaseDefence buffDefenceUp buffDefUp", "DAMAGE_CUT": "buffIncreaseDefence buffDefenceUp buffDamageCut",
+    "EVADE": "buffIncreaseDefence buffEvadeAndInvincible buffEvade",
+    "INVULN": "buffIncreaseDefence buffEvadeAndInvincible buffInvincible",
+    "SPECIAL_INVULN": "buffIncreaseDefence buffSpecialInvincible", "CARD_RES_UP": "buffIncreaseDefence buffSpecialResistUp",
+    "DEATH_RESIST": "buffIncreaseDefence buffDefenceUp",
+    "GUTS": "buffGuts", "TAUNT": "buffTargetFocus", "NP_REGEN": "buffNpPerTurn", "HP_REGEN": "buffHpRecoveryPerTurn",
+    "STAR_REGEN": "buffStarPerTurn", "DEBUFF_IMMUNE": "buffNegativeEffectImmunity", "MAX_HP_UP": "buffMaxHpUp",
+    "ATK_DOWN": "buffDecreaseDamage buffAtkDown", "NP_DMG_DOWN": "buffDecreaseDamage buffNpDamageDown",
+    "CRIT_DMG_DOWN": "buffDecreaseDamage buffCritDamageDown", "CRIT_CHANCE_DOWN": "buffDecreaseDamage buffCritRateDown",
+    "DEF_DOWN": "buffDecreaseDefence", "CARD_RES_DOWN": "buffDecreaseDefence",
+    "BURN": "buffBurn", "POISON": "buffPoison", "CURSE": "buffCurse",
+    "BURN_AMP": "burnEffectivenessUp", "POISON_AMP": "buffIncreasePoisonEffectiveness", "CURSE_AMP": "buffCurseEffectUp",
+    "STUN": "buffImmobilize buffStun", "CHARM": "buffImmobilize buffCharm buffMentalEffect",
+    "SKILL_SEAL": "skillSeal", "NP_SEAL": "buffNpSeal",
+}.items()}
+_OTHER_STUNS = frozenset({"buffBound", "buffSleep", "buffPetrify"})  # stop actions like STUN without being a "buffStun"
+DEBUFF_TRAITS = frozenset().union(*(BUFF_TRAITS.get(t, ()) for t in DEBUFFS), _OTHER_STUNS, {
+    "buffMentalEffect", "buffMaxHpDown", "buffDeathResistDown"})
+POSITIVE_TRAITS = frozenset().union(*BUFF_TRAITS.values()) - DEBUFF_TRAITS
+# The ones special attacks and other trait conditions can ask for
+TRACKED_STATES = frozenset({
+    DEBUFF_STATE, "buffBound", "buffBurn", "buffPoison", "buffCurse", "buffCharm", "skillSeal", "buffDefUp"})
+
+
+def type_traits(effect_type: EffectType, states: Collection[str]) -> frozenset[str]:
+    """BUFF_TRAITS of a buff that lists `states`: they tell stuns apart, and debuff versions of buffs (max HP down)."""
+    if effect_type is EffectType.STUN and not _OTHER_STUNS.isdisjoint(states):
+        return frozenset({"buffImmobilize"})
+    if DEBUFF_STATE in states and effect_type not in DEBUFFS:
+        return frozenset()
+    return BUFF_TRAITS.get(effect_type, frozenset())
+
 
 # Atlas "addStateShort" buffs: they end half a turn earlier, i.e. with the caster's own turn.
 SHORT_BUFFS = frozenset({
@@ -142,13 +185,15 @@ class Effect:
     turns: int = 0  # -1 = no turn limit
     target: TargetType = TargetType.SELF
     probability: float = 1.0  # can exceed 1 to beat debuff resist (Gandr is 5.0)
-    times: int | None = None  # use count (EVADE, GUTS, "1 attack" buffs); None = no use limit
+    # Use count (EVADE, GUTS, "1 attack" buffs), or how many buffs a *_CLEAR takes, newest first; None = no limit
+    times: int | None = None
     card: CardType | None = None  # counts for one card type only (critical strength, star weight, card resistance)
     versus: tuple[str, ...] = ()  # counts only against an opponent with one of these traits
     versus_all: bool = False  # ... with all of them
     needs: tuple[str, ...] = ()  # only reaches targets with one of these traits
     forbids: tuple[str, ...] = ()  # ... and with none of these
-    states: tuple[str, ...] = ()  # TRACKED_STATES the buff gives beyond those of its effect type
+    states: tuple[str, ...] = ()  # traits the buff has beyond those of its effect type
+    removes: tuple[str, ...] = ()  # *_CLEAR: only takes buffs with one of these traits
 
     def reaches(self, unit: Combatant) -> bool:
         return (not self.needs or unit.matches(self.needs)) and not (self.forbids and unit.matches(self.forbids))
@@ -165,6 +210,10 @@ class Buff:
     versus: tuple[str, ...] = ()
     versus_all: bool = False
     states: tuple[str, ...] = ()
+
+    @property
+    def traits(self) -> frozenset[str]:
+        return type_traits(self.effect_type, self.states).union(self.states)
 
 
 def is_debuff(b: Effect | Buff) -> bool:
@@ -243,12 +292,10 @@ class Combatant:
 
     @property
     def states(self) -> set[str]:
-        """TRACKED_STATES given by the current buffs."""
+        """Traits given by the current buffs."""
         found = set()
         for b in self.buffs:
-            found.update(b.states)
-            if b.effect_type in TYPE_STATES:
-                found.add(TYPE_STATES[b.effect_type])
+            found |= b.traits
             if b.effect_type in DEBUFFS:
                 found.add(DEBUFF_STATE)
         return found
@@ -260,6 +307,17 @@ class Combatant:
     @property
     def def_mod(self) -> float:
         return self.total(EffectType.DEF_UP) - self.total(EffectType.DEF_DOWN)
+
+    def np_dmg_mod(self, foe: Combatant) -> float:
+        return self.total(EffectType.NP_DMG_UP, foe=foe) - self.total(EffectType.NP_DMG_DOWN, foe=foe)
+
+    def crit_mod(self, card: CardType, foe: Combatant) -> float:
+        return self.total(EffectType.CRIT_DMG_UP, card, foe) - self.total(EffectType.CRIT_DMG_DOWN, card, foe)
+
+    def heal(self, amount: float) -> None:
+        """Restore HP, scaled by the unit's own healing received buffs."""
+        rate = max(1 + self.total(EffectType.HEAL_UP) - self.total(EffectType.HEAL_DOWN), 0)
+        self.hp = min(self.hp + int(round(amount * rate, 6)), self.effective_max_hp)
 
     def matches(self, required: tuple[str, ...], need_all: bool = False) -> bool:
         """Trait check. Class, attribute and buff states count too ("classSaber", "attributeSky", "buffPoison")."""

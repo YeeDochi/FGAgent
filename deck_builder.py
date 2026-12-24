@@ -1,0 +1,444 @@
+"""Stage 2 automatic deck builder: finds the best 6-servant formation and Craft Essences for a quest.
+
+Every candidate deck is played by the battle model in the simulator, so the ranking says how well *our* policy
+clears the quest with it, not how good the deck is on paper. Party cost and support servants are not modelled.
+
+    python deck_builder.py --quest data/quest_shinjuku_moriarty.json --roster-size 15 --budget 25
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from advisor import PolicyRunner, resolve_default_model
+from env.fgo_sim_env import FGOSimEnv
+from simulator import CRAFT_ESSENCES, Effect, EffectType as E, Enemy, Servant, TargetType as T, equip_ce, load_quest
+from simulator import formulas as F
+from simulator.models import CARD_BUFF
+from simulator.servant_pool import parse_servant
+
+DATA_PATH = Path(__file__).with_name("data") / "atlas_servants_na.json"
+V2_MODEL = "models/fgo_sim_ppo_v2_best.onnx"
+MYSTIC_CODE = "combat_uniform"
+DECK_SIZE = 6
+FRONT_SIZE = 3
+FINALISTS = 3
+FINAL_SEED_OFFSET = 1_000_000  # finals use battles the search has never seen, or lucky decks would keep their luck
+
+# Score of one battle. A win is worth 100 to 140, a loss at most 20.
+WIN_POINTS = 100.0
+SPEED_POINTS = 20.0  # x waves / turns
+PERFECT_POINTS = 10.0  # N waves in N turns
+SURVIVOR_POINTS = 10.0  # x share of the deck still alive
+LOSS_POINTS = 20.0  # x share of the quest's enemy HP removed; gives the search a slope while nothing wins yet
+
+
+@dataclass(frozen=True)
+class RosterEntry:
+    servant: Servant  # growth included, no CE
+    key: str  # anything servant_lookup.find_servant takes; the same key twice is a second copy of one servant
+
+
+@dataclass
+class DeckCandidate:
+    party: list[Servant]  # front line (3), then reserve (3); without CEs
+    ce_keys: list[str | None]
+    keys: list[str] = field(default_factory=list)  # roster keys, needed to export the deck
+
+    def equipped(self) -> list[Servant]:
+        return [equip_ce(s, ce) if ce else s for s, ce in zip(self.party, self.ce_keys, strict=True)]
+
+
+@dataclass
+class DeckEval:
+    candidate: DeckCandidate
+    win_rate: float  # 0..1
+    avg_turns: float  # of the battles won; inf without a win
+    avg_survivors: float  # of all battles
+    score: float
+    episodes: int
+    avg_progress: float = 0.0  # share of the quest's enemy HP removed, 0..1
+
+
+def sample_random_roster(n: int = 15, seed: int = 0) -> list[RosterEntry]:
+    """`n` different servants with random growth, like the box of a half-raised account."""
+    # Collection number 0 marks entries that players cannot own
+    records = list({d["collectionNo"]: d for d in json.loads(DATA_PATH.read_text(encoding="utf-8"))
+                    if d["collectionNo"] > 0 and d["className"] in F.CLASS_ATK_MOD and d["noblePhantasms"]}.values())
+    if not 1 <= n <= len(records):
+        raise ValueError(f"n must be 1 to {len(records)}, not {n}")
+    rng = np.random.default_rng(seed)
+    roster = []
+    for i in rng.choice(len(records), size=n, replace=False):
+        servant = parse_servant(
+            records[i], np_level=int(rng.integers(1, 6)),
+            skill_levels=tuple(int(lv) for lv in rng.integers(1, 11, size=3)),
+            fou_atk=int(rng.integers(0, 101)) * 10, fou_hp=int(rng.integers(0, 101)) * 10,
+            level_scale=float(rng.uniform(0.6, 1.0)),
+        )
+        roster.append(RosterEntry(servant, str(records[i]["collectionNo"])))  # names are not unique (three Medusas)
+    return roster
+
+
+# --- Evaluation -------------------------------------------------------------------------------------------------
+
+def _total_hp(waves: Sequence[Sequence[Enemy]]) -> int:
+    return sum(e.max_hp + sum(e.break_bars) for wave in waves for e in wave)
+
+
+def _progress(env: FGOSimEnv, total_hp: int) -> float:
+    eng = env.eng
+    if eng.state == "win":
+        return 1.0
+    left = sum(e.hp + sum(e.break_bars[e.bars_broken:]) for e in eng.enemies) + _total_hp(eng.waves[eng.wave_idx + 1:])
+    return min(max(1.0 - left / total_hp, 0.0), 1.0)
+
+
+def battle_score(win: bool, turns: int, survivors: int, n_waves: int, progress: float) -> float:
+    if not win:
+        return LOSS_POINTS * progress
+    return (WIN_POINTS + SPEED_POINTS * min(n_waves / turns, 1.0) + PERFECT_POINTS * (turns <= n_waves)
+            + SURVIVOR_POINTS * survivors / DECK_SIZE)
+
+
+def evaluate_deck(
+    candidate: DeckCandidate, waves: list[list[Enemy]], runner: PolicyRunner, episodes: int = 3, seed: int = 0,
+) -> DeckEval:
+    """Play `episodes` battles with seeds seed, seed + 1, ... Decks compared with each other should share them."""
+    if episodes < 1:
+        raise ValueError("episodes must be at least 1")
+    env = FGOSimEnv(custom_party=candidate.equipped(), custom_waves=waves, mystic_code_key=MYSTIC_CODE)
+    total_hp = _total_hp(waves)
+    scores, turns, survivors, progress = [], [], [], []
+    for i in range(episodes):
+        obs, info = env.reset(seed=seed + i)
+        done = False
+        while not done:
+            action = int(np.argmax(runner.action_probs(obs, info["action_mask"])))
+            obs, _, terminated, truncated, info = env.step(action)
+            done = terminated or truncated
+        progress.append(_progress(env, total_hp))
+        survivors.append(info["allies_alive"])
+        if info["win"]:
+            turns.append(info["turn"])
+        scores.append(battle_score(info["win"], info["turn"], info["allies_alive"], len(waves), progress[-1]))
+    return DeckEval(
+        candidate, win_rate=len(turns) / episodes, avg_turns=float(np.mean(turns)) if turns else math.inf,
+        avg_survivors=float(np.mean(survivors)), score=float(np.mean(scores)), episodes=episodes,
+        avg_progress=float(np.mean(progress)),
+    )
+
+
+# --- Stage 1: heuristics ----------------------------------------------------------------------------------------
+
+_SUPPORT_REACH = {T.ONE_ALLY: 1.0, T.OTHER_ALLIES: 1.3, T.NOT_ONE_ALLY: 1.0, T.ALL_ALLIES: 1.5,
+                  T.ONE_ENEMY: 0.8, T.ALL_ENEMIES: 1.0}
+# Worth of an effect given to others: per point of its value ...
+_SUPPORT_VALUE = {
+    E.NP_CHARGE: 1 / 25, E.NP_REGEN: 1 / 25, E.ATK_UP: 3.0, E.BUSTER_UP: 2.5, E.ARTS_UP: 2.5, E.QUICK_UP: 2.5,
+    E.NP_DMG_UP: 2.5, E.POWER_UP: 1.5, E.CRIT_DMG_UP: 1.0, E.NP_GAIN_UP: 1.5, E.DEF_UP: 1.5, E.COOLDOWN_DOWN: 0.7,
+    E.HEAL: 1 / 8000, E.DEF_DOWN: 3.0, E.ATK_DOWN: 1.5, E.CHARGE_DOWN: 0.5,
+}
+# ... or a fixed amount for effects that are simply on
+_SUPPORT_FLAT = {E.INVULN: 0.8, E.EVADE: 0.8, E.SPECIAL_INVULN: 0.8, E.GUTS: 0.5, E.STUN: 0.5, E.CHARM: 0.5}
+
+
+def _support_worth(effects: Sequence[Effect]) -> float:
+    return sum((_SUPPORT_VALUE.get(e.effect_type, 0) * e.value + _SUPPORT_FLAT.get(e.effect_type, 0))
+               * _SUPPORT_REACH.get(e.target, 0) * min(e.probability, 1.0) for e in effects)
+
+
+def _support_score(s: Servant) -> float:
+    np_ = s.noble_phantasm
+    return sum(_support_worth(sk.effects) for sk in s.skills) + 0.5 * _support_worth(np_.pre_effects + np_.effects)
+
+
+def _own_total(s: Servant, effect_type: E) -> float:
+    """What the servant's skills can put on itself."""
+    return sum(e.value * min(e.probability, 1.0) for sk in s.skills for e in sk.effects
+               if e.effect_type is effect_type and e.target in (T.SELF, T.ONE_ALLY, T.ALL_ALLIES))
+
+
+def _dps_score(s: Servant, waves: Sequence[Sequence[Enemy]]) -> float:
+    """Average share of a wave removed by one NP and a few cards, plus a little for staying alive."""
+    np_, score = s.noble_phantasm, 0.0
+    card_mod = _own_total(s, CARD_BUFF[np_.card_type])
+    atk_mod, np_mod = _own_total(s, E.ATK_UP), _own_total(s, E.NP_DMG_UP)
+    ready = 0.5 + 0.5 * min(_own_total(s, E.NP_CHARGE) / 100, 1.0)
+    for wave in waves:
+        wave_hp = _total_hp([wave])
+        np_hits, card_hits, threat = [], [], 0.0
+        for e in wave:
+            match = dict(atk_class=s.class_name, def_class=e.class_name, atk_attr=s.attribute, def_attr=e.attribute)
+            damage = F.np_damage(
+                s.atk, np_.card_type, np_.damage_mult, card_mod=card_mod, atk_mod=atk_mod, np_dmg_mod=np_mod,
+                special_mult=np_.special_mult if e.matches(np_.special_traits) else 1.0, **match)
+            np_hits.append(min(damage, e.max_hp))  # damage does not carry over to the next enemy or break bar
+            card_hits.append(sum(F.card_damage(s.atk, c, 2, atk_mod=atk_mod / 2, **match) for c in s.deck))
+            threat += F.class_advantage(e.class_name, s.class_name) / len(wave)
+        np_total = sum(np_hits) if np_.is_aoe else max(np_hits)
+        score += ready * np_total / wave_hp + min(max(card_hits) / wave_hp, 1.0) + 0.15 * s.max_hp / 12000 / threat
+    return score / len(waves)
+
+
+def _ce_fit(s: Servant, ce_key: str, dps: bool, burst: bool) -> float:
+    """How well a CE suits a role. `burst` prefers raw NP damage to a filled gauge."""
+    ce = CRAFT_ESSENCES[ce_key]
+    totals = Counter()
+    for e in ce.effects:
+        totals[e.effect_type] += e.value
+    if not dps:
+        return (ce.starting_np / 200 + ce.hp / 3000 + totals[E.NP_REGEN] / 10 + totals[E.STAR_REGEN] / 20
+                - totals[E.HP_DRAIN] / 500)
+    missing = max(100 - _own_total(s, E.NP_CHARGE), 0)
+    gauge = min(ce.starting_np, missing) + 0.3 * min(max(ce.starting_np - missing, 0), 100)
+    strength = totals[E.NP_DMG_UP] + totals[E.ATK_UP] + totals[E.BUSTER_UP]
+    return gauge / 100 * (0.3 if burst else 3.0) + 1.5 * strength + ce.atk / 4000 + totals[E.NP_REGEN] / 50
+
+
+# A deck while searching: roster indices and CE keys, both in formation order
+Genome = tuple[tuple[int, ...], tuple[str | None, ...]]
+
+
+def _assign_ces(members: Sequence[int], dps: Sequence[int], roster: Sequence[RosterEntry], ce_pool: Sequence[str],
+                burst: bool = False) -> tuple[str | None, ...]:
+    """Best fitting CE for each servant; damage dealers choose first, in the order of `dps`."""
+    left, given = list(ce_pool), {}
+    for i in (*(i for i in dps if i in members), *(i for i in members if i not in dps)):
+        if left:
+            given[i] = max(left, key=lambda ce: _ce_fit(roster[i].servant, ce, i in dps, burst))
+            left.remove(given[i])
+    return tuple(given.get(i) for i in members)
+
+
+def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_scores: Sequence[float],
+                  support_scores: Sequence[float]) -> list[Genome]:
+    def ranked(scores: Sequence[float]) -> list[int]:
+        order, keys = [], set()
+        for i in sorted(range(len(roster)), key=lambda i: -scores[i]):
+            if roster[i].key not in keys:  # of two copies only the better one is used
+                keys.add(roster[i].key)
+                order.append(i)
+        return order
+
+    dps, support = ranked(dps_scores), ranked(support_scores)
+    aoe = [i for i in dps if roster[i].servant.noble_phantasm.is_aoe]
+    single = [i for i in dps if not roster[i].servant.noble_phantasm.is_aoe]
+    # Wanted servants, most important first, and how many of the front line are damage dealers
+    plans = [([dps[0]], support), (dps[:2], support), (dps[:3], support), ([dps[1]], support),
+             ([*aoe[:1], *single[:1]], support), (dps[:3], dps)]
+    genomes = []
+    for carries, helpers in plans:
+        members, keys = [], set()
+
+        def add(candidates: Sequence[int], limit: int) -> None:
+            for i in candidates:
+                if len(members) >= limit:
+                    return
+                if roster[i].key not in keys:
+                    keys.add(roster[i].key)
+                    members.append(i)
+
+        add(carries, FRONT_SIZE)
+        add(helpers, FRONT_SIZE)
+        add(dps, DECK_SIZE - 1)  # the reserve replaces fallen damage dealers ...
+        add(helpers, DECK_SIZE)  # ... and holds one more helper for Order Change
+        fighters = [*carries, *(i for i in members[FRONT_SIZE:DECK_SIZE - 1] if i not in carries)]
+        for burst in (False, True):
+            genomes.append((tuple(members), _assign_ces(members, fighters, roster, ce_pool, burst)))
+    # All plans with NP-charging CEs come before their burst versions, so that a small budget sees every plan
+    return list(dict.fromkeys(genomes[0::2] + genomes[1::2]))
+
+
+# --- Stage 2: local mutation ------------------------------------------------------------------------------------
+
+def _mutate(genome: Genome, roster: Sequence[RosterEntry], ce_pool: Sequence[str], weights: np.ndarray,
+            rng: np.random.Generator) -> Genome:
+    members, ces = list(genome[0]), list(genome[1])
+    roll = rng.random()
+    if roll < 0.25:  # front line <-> reserve; the CE stays with its servant
+        a, b = int(rng.integers(FRONT_SIZE)), int(rng.integers(FRONT_SIZE, DECK_SIZE))
+        members[a], members[b] = members[b], members[a]
+        ces[a], ces[b] = ces[b], ces[a]
+    elif roll < 0.65:  # another servant takes over a slot and its CE
+        slot = int(rng.integers(DECK_SIZE))
+        used = {roster[m].key for i, m in enumerate(members) if i != slot}
+        bench = [i for i, r in enumerate(roster) if i != members[slot] and r.key not in used]
+        if bench:
+            p = weights[bench]
+            members[slot] = int(rng.choice(bench, p=p / p.sum()))
+    else:  # an unused CE, or one from another slot
+        slot = int(rng.integers(DECK_SIZE))
+        spare = list((Counter(ce_pool) - Counter(c for c in ces if c)).elements())
+        if spare and rng.random() < 0.6:
+            ces[slot] = spare[int(rng.integers(len(spare)))]
+        else:
+            other = int(rng.integers(DECK_SIZE))
+            ces[slot], ces[other] = ces[other], ces[slot]
+    return tuple(members), tuple(ces)
+
+
+def _to_candidate(genome: Genome, roster: Sequence[RosterEntry]) -> DeckCandidate:
+    return DeckCandidate([roster[i].servant for i in genome[0]], list(genome[1]), [roster[i].key for i in genome[0]])
+
+
+def _check_inputs(roster: Sequence[RosterEntry], ce_pool: Sequence[str]) -> None:
+    if len({r.key for r in roster}) < DECK_SIZE:
+        raise ValueError(f"the roster needs at least {DECK_SIZE} different servants")
+    if unknown := sorted(set(ce_pool) - CRAFT_ESSENCES.keys()):
+        raise ValueError(f"unknown craft essence(s): {', '.join(unknown)}")
+
+
+def random_deck(roster: Sequence[RosterEntry], ce_pool: Sequence[str], rng: np.random.Generator) -> DeckCandidate:
+    """Six random servants with random CEs from the inventory: the baseline a search has to beat."""
+    _check_inputs(roster, ce_pool)
+    members, keys = [], set()
+    for i in rng.permutation(len(roster)):
+        if roster[i].key not in keys and len(members) < DECK_SIZE:
+            keys.add(roster[i].key)
+            members.append(int(i))
+    ces = [ce_pool[i] for i in rng.permutation(len(ce_pool))[:DECK_SIZE]]
+    return _to_candidate((tuple(members), (*ces, *[None] * (DECK_SIZE - len(ces)))), roster)
+
+
+def search_best_deck(
+    roster: Sequence[RosterEntry], ce_pool: Sequence[str], waves: list[list[Enemy]], runner: PolicyRunner,
+    budget: int = 40, eval_episodes: int = 3, seed: int = 0, final_episodes: int = 6,
+) -> list[DeckEval]:
+    """The best decks found (at most three), best first.
+
+    `ce_pool` is the inventory: every entry is one copy. `budget` counts the decks tried, each over `eval_episodes`
+    battles that are the same for all of them. The three best then play `final_episodes` new battles, and the
+    returned numbers come from those alone.
+    """
+    _check_inputs(roster, ce_pool)
+    if budget < 1:
+        raise ValueError("budget must be at least 1")
+    rng = np.random.default_rng(seed)
+    dps_scores = np.array([_dps_score(r.servant, waves) for r in roster])
+    support_scores = np.array([_support_score(r.servant) for r in roster])
+    # Substitutes: good ones more often, but everybody has a chance
+    weights = 0.2 + dps_scores / max(dps_scores.max(), 1e-9) + support_scores / max(support_scores.max(), 1e-9)
+
+    found: dict[Genome, DeckEval] = {}
+
+    def try_deck(genome: Genome) -> None:
+        found[genome] = evaluate_deck(_to_candidate(genome, roster), waves, runner, eval_episodes, seed)
+
+    def ranking() -> list[Genome]:
+        return sorted(found, key=lambda g: -found[g].score)
+
+    for genome in _seed_genomes(roster, ce_pool, dps_scores, support_scores)[:max(budget // 2, 1)]:
+        try_deck(genome)
+
+    while len(found) < budget:
+        ranked = ranking()
+        for _ in range(100):
+            child = ranked[min(int(rng.geometric(0.35)) - 1, len(ranked) - 1)]
+            for _ in range(1 + (rng.random() < 0.35)):
+                child = _mutate(child, roster, ce_pool, weights, rng)
+            if child not in found:
+                try_deck(child)
+                break
+        else:
+            break  # a tiny roster has nothing new to offer
+
+    finals = [evaluate_deck(found[g].candidate, waves, runner, final_episodes, seed + FINAL_SEED_OFFSET)
+              for g in ranking()[:FINALISTS]]
+    return sorted(finals, key=lambda e: -e.score)
+
+
+# --- Export and CLI ---------------------------------------------------------------------------------------------
+
+def to_harness_config(result: DeckEval, waves: Sequence[Sequence[Enemy]], base: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The deck as harness_config.json content. `base` is an existing config whose other settings are kept.
+
+    The harness has no CE setting, so CEs go into a "_" key, which it ignores: equip them in the game by hand.
+    """
+    deck = result.candidate
+    if len(deck.keys) != len(deck.party):
+        raise ValueError("this deck has no roster keys to export")
+    config = {k: v for k, v in (base or {}).items() if k != "choice_skills"}
+    if choices := {k: v for k, v in (base or {}).get("choice_skills", {}).items() if k in deck.keys}:
+        config["choice_skills"] = choices  # the harness rejects entries for servants outside the party
+    return config | {
+        "party": list(deck.keys),
+        "np_levels": [s.np_level for s in deck.party],
+        "mystic_code": MYSTIC_CODE,
+        "waves": [[{"name": e.name, "class_name": e.class_name, "max_hp": e.max_hp, "charge_max": e.charge_max,
+                    "break_bars": list(e.break_bars), "np_aoe": e.np_aoe} for e in wave] for wave in waves],
+        "_deck_builder": {
+            "party": [{"name": s.name, "class_name": s.class_name, "craft_essence": ce}
+                      for s, ce in zip(deck.party, deck.ce_keys, strict=True)],
+            "win_rate": result.win_rate,
+            "avg_turns": result.avg_turns if result.win_rate else None,
+            "episodes": result.episodes,
+        },
+    }
+
+
+def _print_result(rank: int, result: DeckEval) -> None:
+    turns = f"평균 {result.avg_turns:.1f}턴 클리어" if result.win_rate else "클리어 없음"
+    print(f"\n#{rank} 예상 승률 {result.win_rate * 100:.0f}% ({result.episodes}판) | {turns} | "
+          f"생존 {result.avg_survivors:.1f}명 | 적 HP {result.avg_progress * 100:.0f}% 제거 | 점수 {result.score:.1f}")
+    deck = result.candidate
+    for i, (s, ce, key) in enumerate(zip(deck.party, deck.ce_keys, deck.keys, strict=True)):
+        print(f"  {'전열' if i < FRONT_SIZE else '후열'} {i % FRONT_SIZE + 1}. {s.name} ({s.class_name}, No.{key}) "
+              f"NP{s.np_level} 스킬 {'/'.join(map(str, s.skill_levels))} ATK {s.atk:,} HP {s.max_hp:,} "
+              f"| 예장: {CRAFT_ESSENCES[ce].name if ce else '없음'}")
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="FGO automatic deck builder")
+    parser.add_argument("--quest", default="data/quest_shinjuku_moriarty.json", help="Atlas Academy quest phase JSON")
+    parser.add_argument("--roster-size", type=int, default=15, help="Servants in the randomly generated box")
+    parser.add_argument("--ces", default=",".join(CRAFT_ESSENCES),
+                        help="Comma-separated CE inventory, repeat a key for more copies (default: one of each)")
+    parser.add_argument("--budget", type=int, default=40, help="Number of decks to try")
+    parser.add_argument("--eval-episodes", type=int, default=3, help="Battles per deck while searching")
+    parser.add_argument("--final-episodes", type=int, default=6, help="Battles per finalist")
+    parser.add_argument("--model", default=None, help=f"Battle model (default: {V2_MODEL} if present)")
+    parser.add_argument("--seed", type=int, default=0, help="Seed of the box and the search")
+    parser.add_argument("--out", default=None,
+                        help="Write the best deck as harness config; other settings of an existing file are kept")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # names such as "Mélusine" on a Korean console
+    out = Path(args.out) if args.out else None
+    base = json.loads(out.read_text(encoding="utf-8-sig")) if out and out.exists() else None  # fail before the search
+    waves = load_quest(args.quest)
+    roster = sample_random_roster(args.roster_size, args.seed)
+    ce_pool = [c.strip() for c in args.ces.split(",") if c.strip()]
+    model = args.model or (V2_MODEL if Path(V2_MODEL).exists() else resolve_default_model(None))
+    runner = PolicyRunner(model)
+
+    print(f"[퀘스트] {args.quest} ({len(waves)} 웨이브, 총 적 HP {_total_hp(waves):,})")
+    print(f"[탐색] 보유 서번트 {len(roster)}기, 예장 {len(ce_pool)}장, 후보 {args.budget}덱, 모델 {model}")
+    start = time.perf_counter()
+    results = search_best_deck(roster, ce_pool, waves, runner, budget=args.budget, eval_episodes=args.eval_episodes,
+                               seed=args.seed, final_episodes=args.final_episodes)
+    print(f"[완료] {time.perf_counter() - start:.1f}초")
+    for rank, result in enumerate(results, start=1):
+        _print_result(rank, result)
+    if out:
+        out.write_text(json.dumps(to_harness_config(results[0], waves, base), ensure_ascii=False, indent=2) + "\n",
+                       encoding="utf-8")
+        print(f"\n[저장] {out} (예장은 게임에서 직접 장착해야 합니다)")
+
+
+if __name__ == "__main__":
+    main()

@@ -13,8 +13,8 @@ from pathlib import Path
 
 from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD
 from .models import (
-    CARD_BUFF, DEBUFF_STATE, DEBUFFS, TRACKED_STATES, TYPE_STATES, CardType, Effect, EffectType as E, NoblePhantasm,
-    Servant, Skill, TargetType as T,
+    CARD_BUFF, DEBUFF_STATE, DEBUFF_TRAITS, DEBUFFS, POSITIVE_TRAITS, TRACKED_STATES, CardType, Effect, EffectType as E,
+    NoblePhantasm, Servant, Skill, TargetType as T, type_traits,
 )
 
 _CARDS = {"1": CardType.ARTS, "2": CardType.BUSTER, "3": CardType.QUICK, "4": CardType.EXTRA}
@@ -27,6 +27,7 @@ _PASSIVE_TARGETS = {"self": T.SELF, "ptAll": T.ALL_ALLIES, "ptFull": T.ALL_ALLIE
 _TRAIT_NAMES: dict[str, str] = json.loads(Path(__file__).with_name("data").joinpath("traits.json").read_text("utf-8"))
 # Buff types whose "only against these traits" condition the engine checks
 _VERSUS_BUFFS = {"upDamage", "upAtk", "downAtk", "upDefence", "downDefence", "upCriticaldamage", "upNpdamage",
+                 "downCriticaldamage", "downNpdamage",
                  "upGrantInstantdeath", "upDamageIndividuality", "upDamageIndividualityActiveonly"}
 # Special attack against buff states instead of traits
 _STATE_VERSUS_BUFFS = {"upDamageIndividuality", "upDamageIndividualityActiveonly"}
@@ -65,6 +66,9 @@ _BUFFS = {
     "addMaxhp": (E.MAX_HP_UP, 1), "subMaxhp": (E.MAX_HP_UP, -1),
     "upDamageIndividuality": (E.POWER_UP, 1e-3), "upDamageIndividualityActiveonly": (E.POWER_UP, 1e-3),
     "upToleranceSubstate": (E.BUFF_REMOVAL_RESIST, 1e-3),
+    "downNpdamage": (E.NP_DMG_DOWN, 1e-3), "downCriticaldamage": (E.CRIT_DMG_DOWN, 1e-3),
+    "downCriticalpoint": (E.STAR_DROP_DOWN, 1e-3),
+    "upGainHp": (E.HEAL_UP, 1e-3), "downGainHp": (E.HEAL_DOWN, 1e-3),
 }
 # Buff types that stand for several states: the buff's own traits ("vals") tell which. Data without them keeps the
 # general effect type.
@@ -75,6 +79,7 @@ _AMPLIFIERS = {"buffBurn": E.BURN_AMP, "buffPoison": E.POISON_AMP, "buffCurse": 
 # Atlas function type -> (effect type, factor on Value)
 _FUNCTIONS = {
     "gainNp": (E.NP_CHARGE, 1e-2), "gainStar": (E.STAR_GAIN, 1), "gainHp": (E.HEAL, 1), "lossHpSafe": (E.HP_LOSS, 1),
+    "lossHp": (E.HP_LOSS_LETHAL, 1),
     "delayNpturn": (E.CHARGE_DOWN, 1), "hastenNpturn": (E.CHARGE_DOWN, -1), "lossNp": (E.NP_LOSS, 1e-2),
     "lossStar": (E.STAR_LOSS, 1),
     "shortenSkill": (E.COOLDOWN_DOWN, 1), "extendSkill": (E.COOLDOWN_DOWN, -1),
@@ -134,7 +139,7 @@ def _parse_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | N
     if kind in ("upDefencecommandall", "downDefencecommandall"):
         card = _CARD_TRAITS.get(other[0]) if len(other) == 1 else None
         return (_BUFFS[kind], card, {}) if card and not own else None
-    if kind in ("upCriticaldamage", "upStarweight", "downStarweight") and card:
+    if kind in ("upCriticaldamage", "downCriticaldamage", "upStarweight", "downStarweight") and card:
         own = []
     if kind in _VERSUS_BUFFS and other and script.get("checkIndvType", 0) in (0, 1, 2, 3):
         versus = dict(versus=tuple(other), versus_all=script.get("checkIndvType") in (1, 3))
@@ -155,9 +160,26 @@ def _parse_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | N
 
 
 def _extra_states(effect_type: E, buff: dict) -> tuple[str, ...]:
-    """Tracked states a buff gives that its effect type does not already imply."""
-    implied = {TYPE_STATES.get(effect_type), DEBUFF_STATE if effect_type in DEBUFFS else None}
-    return tuple(sorted({t["name"] for t in buff.get("vals", ())} & TRACKED_STATES - implied))
+    """Known traits of a buff that its effect type does not already imply."""
+    states = {t["name"] for t in buff.get("vals", ())} & (TRACKED_STATES | DEBUFF_TRAITS | POSITIVE_TRAITS)
+    if effect_type in DEBUFFS:
+        states.discard(DEBUFF_STATE)
+    return tuple(sorted(states - type_traits(effect_type, states)))
+
+
+def _parse_removal(function: dict) -> tuple[E, tuple[str, ...], int | None] | None:
+    """(effect type, traits of the removed buffs, most buffs removed), or None if it is after a state that is not modelled."""
+    names, vals = _names(function["traitVals"]), function["svals"][-1]
+    # "Value" above 0 counts from the oldest buff, which only servants' own counters use
+    if not names or vals.get("Value", 0) > 0 or any(t.get("negative") for t in function["traitVals"]):
+        return None
+    limit = vals.get("Value2", 0) or None
+    if names in ([DEBUFF_STATE], ["buffPositiveEffect"]):
+        return E.DEBUFF_CLEAR if names == [DEBUFF_STATE] else E.BUFF_CLEAR, (), limit
+    for kind, known in ((E.DEBUFF_CLEAR, DEBUFF_TRAITS), (E.BUFF_CLEAR, POSITIVE_TRAITS)):
+        if known.issuperset(names):
+            return kind, tuple(names), limit
+    return None
 
 
 def parse_effects(
@@ -171,7 +193,7 @@ def parse_effects(
         if f["funcTargetTeam"] == (caster if f["funcTargetType"].startswith("enemy") else foe):
             continue
         label = " ".join([f["funcType"], *(b["type"] for b in f["buffs"])])
-        found, card, versus, states = None, None, {}, ()
+        found, card, versus, states, removes, limit = None, None, {}, (), (), None
         needs, forbids = (tuple(_names([t for t in f["functvals"] if bool(t.get("negative")) is n])) for n in (False, True))
         state = any(n.startswith("buff") or n in _STATE_TRAITS for n in needs + forbids) or f.get("overWriteTvalsList")
         if target and not state and not f["funcquestTvals"] and _CONDITION_VALS.isdisjoint(vals):
@@ -179,17 +201,20 @@ def parse_effects(
                 found, card, versus = _parse_buff(f["buffs"][0]) or (None, None, {})
                 states = _extra_states(found[0], f["buffs"][0]) if found else ()
             elif f["funcType"] == "subState":
-                found = {DEBUFF_STATE: (E.DEBUFF_CLEAR, 0), "buffPositiveEffect": (E.BUFF_CLEAR, 0)}.get(
-                    " ".join(_names(f["traitVals"])))
+                if removal := _parse_removal(f):
+                    found, removes, limit = (removal[0], 0), *removal[1:]
             else:
                 found = _FUNCTIONS.get(f["funcType"])
         if not found:
             skipped.append(label)
             continue
         value = round(vals.get("Value", 0) * found[1], 6)
+        if found[0] is E.HP_LOSS_LETHAL and not value:  # Medb (Saber)'s NP: takes 0 HP at every level
+            continue
         times = vals.get("Count", -1)
         effects.append(Effect(found[0], value, vals.get("Turn", 0), target, vals.get("Rate", 1000) / 1000,
-                              times if times > 0 else None, card, **versus, needs=needs, forbids=forbids, states=states))
+                              times if times > 0 else limit, card, **versus, needs=needs, forbids=forbids, states=states,
+                              removes=removes))
     return effects
 
 
