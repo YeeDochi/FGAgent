@@ -1,7 +1,7 @@
 # FGAgent 하네스
 
 PC에서 ADB로 FGO 화면을 읽고 `/v1/decide`에 판단을 맡긴 뒤 탭하는 하네스입니다. 전투뿐 아니라 반복 파밍(`farm`), 스토리 진행(`story`),
-자유 조작(`tap`, `swipe`, `back`, `screen`)도 지원합니다. 좌표, 템플릿, 시전 순서는
+메뉴 이동과 파티 전환(`menu`, `formation`), 자유 조작(`tap`, `swipe`, `back`, `screen`)도 지원합니다. 좌표, 템플릿, 시전 순서는
 [Fate-Grand-Automata](https://github.com/Fate-Grand-Automata/FGA)(MIT, `assets/LICENSE-FGA.txt`)에서 가져왔습니다.
 PC가 서버를 직접 호출하므로 `adb reverse`는 필요 없습니다.
 
@@ -124,6 +124,51 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 - 반복 퀘스트가 두 번 연속 나오면 맨 위가 스토리 퀘스트가 아니라고 보고 멈춥니다. AP 설정은 `farm`과 같이 씁니다.
 - 적 구성은 설정의 `waves`를 그대로 서버에 보내므로 스토리 전투에서는 판단이 덜 정확합니다.
 - 지도에서 다음 지점을 고르는 화면처럼 모르는 화면에서는 임의로 누르지 않습니다. `screen_timeout_s` 뒤에 멈추거나 아래 훅에 맡깁니다.
+
+## 메뉴와 편성: `menu`, `formation`
+
+```powershell
+.\.venv\Scripts\python.exe -m harness menu formation --sub party_setup             # 누를 위치만 출력(1920x1080 기준), 탭 안 함
+.\.venv\Scripts\python.exe -m harness menu enhance --sub servant_level --execute    # 실제로 탭
+.\.venv\Scripts\python.exe -m harness formation --party-index 2 --execute           # 파티 3으로 전환(0부터 셈)
+.\.venv\Scripts\python.exe -m harness formation --party-index 2 --mc-from 0 --mc-to 2 --execute   # 마술예장도 변경
+```
+
+정해진 위치를 순서대로 누르기만 하고 화면은 확인하지 않습니다. `menu`는 **터미널 화면**에서, `formation`은 **파티 편성 화면**이나
+퀘스트 직전의 **파티 확인 화면**에서 시작하세요. `--execute`가 없으면 기기에 연결하지 않습니다.
+
+| 메뉴 | `--sub` |
+|---|---|
+| `formation` | `party_setup`, `support_setup`, `master_equip`, `spirit_origin_list` |
+| `enhance` | `servant_level`, `servant_ascension`, `servant_skill`, `np_upgrade`, `ce_enhance` |
+| `summon`, `shop`, `friend`, `my_room`, `terminal` | 없음 |
+
+- **`[!]`가 붙은 위치는 추정입니다.** 편성·강화 메뉴의 목록, `terminal` 아이콘, 마술예장 선택은 확인할 실제 화면이 없었습니다. 그 화면을
+  `harness inspect grid.png`로 저장해 좌표를 읽고 `locations.py`의 `MENU_ICON_X`, `FORMATION_CARD_Y`, `ENHANCE_CARD_Y`, `mystic_code_*`를 고친 뒤 `ESTIMATED`에서 빼세요.
+- `--mc-from`은 지금 장착한 마술예장, `--mc-to`는 바꿀 마술예장이 목록에서 몇 번째인지입니다(0부터).
+- `--confirm`은 마지막에 결정 버튼도 누릅니다. **파티 확인 화면에서는 같은 자리가 `퀘스트 개시`라서 AP를 씁니다.**
+
+코드에서는 한 줄로 부릅니다. 모두 `dry_run=True`를 받고, 누른 순서를 `MenuStep(action, point, label)` 목록으로 돌려줍니다.
+
+```python
+from harness.device import open_device
+from harness.formation import apply_formation_preset, open_party_slot, plan_from_orchestrator
+from harness.menus import enhance_servant_auto_embers, go_to_menu, roll_fp_summon
+from harness.vision import Frame, locations_for
+
+device = open_device()
+loc = locations_for(Frame(device.screenshot(), "Kr"))
+
+go_to_menu(device, loc, "enhance", "servant_level")
+enhance_servant_auto_embers(device, loc, rounds=3)   # 강화할 서번트를 고른 화면에서. 게임에 저장된 추천 조건의 종화와 QP를 씀
+roll_fp_summon(device, loc, multis=5)                # 친구 포인트 소환 화면에서
+open_party_slot(device, loc, 1, ce=True)             # 두 번째 칸의 예장 목록
+apply_formation_preset(device, loc, plan_from_orchestrator(result, party_index=2))
+```
+
+- `roll_fp_summon`은 **성정석을 쓰지 않습니다.** 소환과 확인 버튼을 누르기 전마다 화면을 찍어 확인하고, 친구 포인트 소환이 아니거나 소지품이 가득 차면 `ScreenLost`로 멈춥니다.
+- `apply_formation_preset`은 파티와 마술예장만 바꿉니다. 서번트와 예장은 게임 목록에서 찾아야 하므로 놓지 않고 이름만 로그에 남깁니다.
+- `clear_party=True`는 `파티 편집` 창을 여는 데까지만 합니다. 해제는 직접 하세요.
 
 ## 멈추는 경우
 
@@ -340,6 +385,8 @@ print(Navigator(cfg, Executor(open_device(), cfg), "story", on_unknown=ask_vlm).
 - 파티 확인 화면의 스킬·보구 레벨과 `SUPPORT` 표시는 한국 서버 1920x1080 실제 화면 한 장으로 확인했습니다. **어펜드 화면(하늘색 아이콘)은
   실제 자료가 없어 합성 화면으로만 시험했습니다.** `돌아가기` 버튼도 실제로 눌러 보지는 않았고, 18:9보다 넓은 화면에서의 위치는 추정입니다.
   `--save-frames`를 켜면 `nav_XXX_party.png`, `nav_XXX_party2.png`에 두 화면이 저장되니 로그에 나온 값과 비교해 보세요.
+- `menu`, `formation`, 강화, 친구 포인트 소환은 **실제 기기에서 눌러 보지 않았습니다.** 메뉴 버튼, 파티 화면, 서번트 강화, 친구 포인트 소환의 위치는
+  실제 스크린샷(한국 서버 16:9, 일부는 영문 서버 넓은 화면)에서 쟀습니다. 18:9보다 넓은 화면의 파티 화면과 메뉴 아이콘은 추정입니다.
 - 적 게이지와 선택 창은 FGA의 실제 스크린샷으로 맞췄습니다. 다만 브레이크가 2개 이상 남은 화면과 차지가 가득 찬 화면은
   실제 자료가 없어 합성 화면으로만 시험했습니다.
 - 웨이브당 적 3명까지, 마술예장은 서버가 아는 `chaldea`, `combat_uniform`만 지원합니다.

@@ -12,10 +12,26 @@ STORY_TAB_SCALE = 0.9  # size of their icons compared to the usual ten
 MINI_CARDS = ((-289, -110, -64.8), (-213, -215, -41.1), (-113, -267, -18.2), (7, -275, 7.6), (127, -241, 28.3))
 MINI_CARD_SCALE = 0.5  # compared to the card screen
 
+# Menus outside battle. x of the icons relative to the middle, for the bar as the Terminal shows it, measured on a
+# Japanese screenshot. The Terminal has no icon for itself there, so the last place is a guess.
+MENU_ICON_X = {"formation": -929, "enhance": -566, "summon": -205, "shop": 159, "friend": 522, "my_room": 886,
+               "terminal": -1110}
+# y of the entries of the Formation and Enhance lists. No screenshot of either was available: the rows are those of the
+# list in My Room, the order is that of the official guide. A fifth row would start below the screen, so CE enhancement
+# most likely needs scrolling first.
+FORMATION_CARD_Y = {"party_setup": 341, "support_setup": 640, "master_equip": 939, "spirit_origin_list": 1238}
+ENHANCE_CARD_Y = {"servant_level": 341, "servant_ascension": 640, "servant_skill": 939, "np_upgrade": 1238,
+                  "ce_enhance": 1390}
+PARTY_COUNT = 15  # dots on the party screen
+# Tap points that no screenshot confirms. `menus` warns before it taps one of them.
+ESTIMATED = frozenset({"terminal", *FORMATION_CARD_Y, *ENHANCE_CARD_Y, "mystic_code_next", "mystic_code_prev",
+                       "mystic_code_equip"})
+
 
 class Locations:
     def __init__(self, geo: Geometry, server: str = "Kr") -> None:
         self.geo = geo
+        self.server = server
         self.wide = geo.is_wide
         self._card_dy = -42 if (server == "Cn" and self.wide) else 0
         # Centre x of the battle menu button; Vision refines it because the UI is right-aligned per device.
@@ -473,3 +489,161 @@ class Locations:
     def dialogue_choices(self) -> tuple[Point, ...]:
         """Heights where answer buttons may be; not in FGA. A miss only advances the text."""
         return tuple(self._pc(0, y) for y in (440, 540, 650))
+
+    # -- menus outside battle ------------------------------------------------------------------
+    # Not in FGA unless noted. Measured on Korean 16:9 screenshots; "wide" values on English ones where they exist.
+    @property
+    def menu_button(self) -> Point:
+        """MENU at the bottom right. It opens the icon bar and is replaced by CLOSE while the bar is open."""
+        return self._pr(-360 if self.wide else -191, 1303)
+
+    @property
+    def back_button(self) -> Point:
+        """Close / Back at the top left of every menu screen."""
+        return self.back
+
+    def menu_icon(self, name: str) -> Point:
+        """An icon of the bar that MENU opens. Not checked on a wide screen."""
+        return self._pc(MENU_ICON_X[name], 1299)
+
+    def _menu_row(self, y: float) -> Point:
+        return self._pr(-851 if self.wide else -661, y)
+
+    def formation_card(self, name: str) -> Point:
+        return self._menu_row(FORMATION_CARD_Y[name])
+
+    def enhance_card(self, name: str) -> Point:
+        return self._menu_row(ENHANCE_CARD_Y[name])
+
+    # Party Setup, and the party screen before a quest, which has the same layout. Not checked on a wide screen.
+    def party_slot(self, slot: int) -> Point:
+        """Portrait of a servant."""
+        return self._party_card(slot, 4, 490, 372, 240).center
+
+    def ce_slot(self, slot: int) -> Point:
+        return self._party_card(slot, 4, 880, 372, 150).center
+
+    def party_dot(self, idx: int) -> Point:
+        """Dot that switches to a party; from FGA. The eighth of the fifteen is in the middle."""
+        return self._pc(50 * (idx - PARTY_COUNT // 2), 100)
+
+    @property
+    def party_left_arrow(self) -> Point:
+        return self._pc(-1224, 720)
+
+    @property
+    def party_right_arrow(self) -> Point:
+        return self._pc(1227, 720)
+
+    def _party_tool(self, x: float) -> Point:
+        """A button of the row at the bottom left. The wide-screen place is a guess from the Start Quest button."""
+        return Point(x + self._header_x, 1287 if self.wide else 1357)
+
+    @property
+    def master_equip_button(self) -> Point:
+        return self._party_tool(200)
+
+    @property
+    def smart_sort_button(self) -> Point:
+        """Auto Formation, which fills the party by itself."""
+        return self._party_tool(596)
+
+    @property
+    def party_clear_button(self) -> Point:
+        """Edit Party, the red button that leads to clearing the party."""
+        return self._party_tool(749)
+
+    @property
+    def party_confirm_button(self) -> Point:
+        """OK of Party Setup. Before a quest the same place holds Start Quest, which spends AP!"""
+        return self.start_quest
+
+    # Master Equipment; measured on an English screenshot of an account with a single Mystic Code
+    def mystic_code_swipe(self, forward: bool) -> tuple[Point, Point]:
+        """Swipe over the description, to the next or the previous Mystic Code."""
+        right, left = self._pc(800, 600), self._pc(170, 600)
+        return (right, left) if forward else (left, right)
+
+    @property
+    def mystic_code_equip(self) -> Point:
+        """Icon at the bottom; tapping it equips the Mystic Code."""
+        return self._pc(484, 1304)
+
+    # Servant enhancement; the buttons are from FGA and agree with the screenshots
+    @property
+    def enhance_target_slot(self) -> Point:
+        return self._pc(-888, 800)
+
+    @property
+    def enhance_material_select(self) -> Point:
+        """First material slot. It opens the list for picking cards by hand."""
+        return self._pc(-414, 430 if self.wide else 470)
+
+    @property
+    def enhance_auto_select(self) -> Point:
+        """Opens the dialog that picks the recommended embers."""
+        return self._pc(898, 300 if self.wide else 340)
+
+    @property
+    def enhance_ok_button(self) -> Point:
+        """Execute / OK of that dialog."""
+        return self._pc(400, 1262)
+
+    @property
+    def enhance_execute_button(self) -> Point:
+        """The Enhance button."""
+        return self._pr(-396, 1284) if self.wide else self._pr(-281, 1343)
+
+    @property
+    def enhance_confirm_modal_ok(self) -> Point:
+        return self._pc(406, 1175)
+
+    @property
+    def enhance_skip(self) -> Point:
+        """Speeds up the level-up animation; nothing reacts here on the enhancement screen."""
+        return self._pc(0, 1400)
+
+    # Friend Point summon. Quartz banners have their buttons at almost the same height, so check
+    # `vision.fp_summon_screen` before tapping anything here.
+    @property
+    def summon_prev_banner(self) -> Point:
+        return self._pc(-655, 1305)
+
+    @property
+    def summon_next_banner(self) -> Point:
+        return self._pc(655, 1305)
+
+    @property
+    def summon_fp_10_roll(self) -> Point:
+        """The 10x button between 1x and 100x, or the free daily one, which stands alone at the same place."""
+        return self._pc(0, 1040)
+
+    @property
+    def summon_confirm_ok(self) -> Point:
+        """In the part of OK that is below the 100x button, in case the dialog has not opened."""
+        return self._pc(390, 1150)
+
+    @property
+    def summon_continue(self) -> Point:
+        """Summon again, on the result screen; from FGA."""
+        return self._pc(320, 1325)
+
+    @property
+    def summon_skip(self) -> Point:
+        """From FGA."""
+        return self._pc(1240, 1400)
+
+    @property
+    def summon_fp_icon(self) -> Region:
+        """Around the Friend Point icon in the price under `summon_fp_10_roll`; from FGA."""
+        return self._rc(-305, 1121, 240, 183)
+
+    @property
+    def summon_fp_counter(self) -> Region:
+        """Friend Point icon at the top. It is dark while the banner takes another currency."""
+        return self._rc(250, 45, 80, 80)
+
+    @property
+    def summon_ok_face(self) -> tuple[Region, Region]:
+        """White parts of the OK button left and right of its text."""
+        return self._rc(200, 1130, 60, 40), self._rc(530, 1130, 60, 40)

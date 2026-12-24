@@ -401,6 +401,21 @@ def party_dot(frame: Frame, loc: Locations) -> int | None:
     return index + 7 if abs(index) <= 7 and abs(x - 50 * index) <= 12 and abs(y - 100) <= 14 else None
 
 
+def fp_summon_screen(frame: Frame, loc: Locations) -> str | None:
+    """'banner' or 'result' of the Friend Point summon, 'dialog' for its confirmation, or None.
+
+    'banner' and 'result' are never returned for a summon that takes Saint Quartz: they need the lit Friend Point
+    counter, and 'banner' also the Friend Point icon in the price. A 'dialog' looks the same for every currency, so it
+    only means something right after tapping a button of one of the other two.
+    """
+    h, s, v = cv2.split(frame.crop_hsv(loc.summon_fp_counter))
+    if ((h >= 28) & (h <= 50) & (s > 120) & (v > 150)).mean() >= 0.15:  # 0.28 to 0.34 on screenshots, 0 if dark
+        # The template reaches 0.82 to 0.88, and other icons 0.52
+        return "banner" if frame.has("friend_summon", loc.summon_fp_icon, 0.70) else "result"
+    faces = [np.median(frame.crop_hsv(r).reshape(-1, 3), axis=0) for r in loc.summon_ok_face]
+    return "dialog" if all(sat < 40 and val > 190 for _, sat, val in faces) else None
+
+
 def is_apple(frame: Frame, loc: Locations, kind: str) -> bool:
     """Whether the AP list shows this apple at its usual place. Never true for Saint Quartz."""
     p = loc.apple(kind)

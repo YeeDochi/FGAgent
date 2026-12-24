@@ -1,4 +1,4 @@
-"""CLI: python -m harness {check,plan,run,farm,story,tap,swipe,back,screen,capture,inspect,teach,roster}"""
+"""CLI: python -m harness {check,plan,run,farm,story,menu,formation,tap,swipe,back,screen,capture,inspect,teach,roster}"""
 from __future__ import annotations
 
 import argparse
@@ -16,9 +16,12 @@ from .choices import resolve_choices
 from .config import LOG_LEVELS, OCR_FIELDS, Config, ConfigError, load_config
 from .device import Device, DeviceError, ImageDevice, find_adb, list_devices, open_device
 from .executor import Executor, ScreenLost
-from .geometry import NORM, Point, Region, norm_to_screen
+from .formation import PARTIES, FormationAction, apply_formation_preset
+from .geometry import NORM, Geometry, Point, Region, norm_to_screen
+from .locations import ESTIMATED, Locations
 from .logging_fmt import emit, emit_plan, emit_turn, output
 from .loop import BattleLoop
+from .menus import SECTIONS, MenuStep, go_to_menu
 from .navigator import NavResult, Navigator
 from .recorder import FrameRecorder
 from .roster_scanner import (
@@ -229,6 +232,42 @@ def cmd_story(cfg: Config, args) -> int:
     return 0 if result is None or result.outcome in ("max_steps", "out_of_ap") else 1
 
 
+# -- menus -------------------------------------------------------------------------------------
+def _menu_device(cfg: Config, args) -> tuple[Device | None, Locations]:
+    """A dry run opens no device: it shows the points for --screenshot, or for a 1920x1080 screen."""
+    device, w, h = None, 1920, 1080
+    if args.execute or args.screenshot:
+        device = _device(cfg, args, still=not args.execute)
+        h, w = device.screenshot().shape[:2]
+    return device, Locations(Geometry(w, h), cfg.server)
+
+
+def _show_steps(steps: list[MenuStep], loc: Locations, args) -> int:
+    for i, step in enumerate(steps, start=1):
+        end = "" if step.end is None else " -> ({}, {})".format(*loc.geo.to_screen(step.end))
+        print("{}. {} ({}, {}){} {}{}".format(i, step.action, *loc.geo.to_screen(step.point), end, step.label,
+                                              " [!] 실제 화면으로 확인하지 않은 위치" if step.label in ESTIMATED else ""))
+    if not steps:
+        print("Nothing to do.")
+    elif not args.execute:
+        print(f"Dry run for {loc.geo.screen_w}x{loc.geo.screen_h}: nothing was tapped. Add --execute to start.")
+    return 0
+
+
+def cmd_menu(cfg: Config, args) -> int:
+    device, loc = _menu_device(cfg, args)
+    return _show_steps(go_to_menu(device, loc, args.section, args.sub, dry_run=not args.execute), loc, args)
+
+
+def cmd_formation(cfg: Config, args) -> int:
+    if (args.mc_from is None) != (args.mc_to is None):
+        raise ValueError("--mc-from (equipped now) and --mc-to (wanted) have to be given together")
+    device, loc = _menu_device(cfg, args)
+    steps = apply_formation_preset(device, loc, FormationAction(args.party_index, args.mc_to),
+                                   current_mystic_code=args.mc_from or 0, confirm=args.confirm, dry_run=not args.execute)
+    return _show_steps(steps, loc, args)
+
+
 # -- freeform control --------------------------------------------------------------------------
 def _pixels(device: Device, values: list[float], norm: bool) -> list[int]:
     """Turn x, y, x, y, ... into device pixels, checking that every point is on the screen."""
@@ -424,6 +463,25 @@ def main(argv: list[str] | None = None) -> int:
         else:
             p.add_argument("--no-skip", action="store_true", help="Tap through the dialogue instead of skipping it")
         p.set_defaults(func=func)
+    p = sub.add_parser("menu", help="Open a menu from the Terminal")
+    p.add_argument("section", help=", ".join(SECTIONS))
+    p.add_argument("--sub", metavar="ITEM",
+                   help="; ".join(f"{name}: {', '.join(items)}" for name, items in SECTIONS.items() if items))
+    p.set_defaults(func=cmd_menu)
+    p = sub.add_parser("formation", help="Switch the party and the Mystic Code on a party screen")
+    p.add_argument("--party-index", type=int, required=True, help=f"0 to {PARTIES - 1}, 0 = party 1")
+    p.add_argument("--mc-from", type=int, metavar="N", help="Place of the equipped Mystic Code in the list, from 0")
+    p.add_argument("--mc-to", type=int, metavar="N", help="Place of the wanted Mystic Code")
+    p.add_argument("--confirm", action="store_true",
+                   help="Also press OK. Before a quest that button is Start Quest, which spends AP!")
+    p.set_defaults(func=cmd_formation)
+    for name in ("menu", "formation"):
+        p = sub.choices[name]
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument("--execute", action="store_true", help="Actually tap the device")
+        mode.add_argument("--dry-run", action="store_true", help="Only show the taps (default)")
+        p.add_argument("--screenshot", help="Show the taps for the size of this image")
+        p.add_argument("--auto-connect", **auto)
     for name, func, text, points in (("tap", cmd_tap, "Tap a point", ("x", "y")),
                                      ("swipe", cmd_swipe, "Swipe between two points", ("x1", "y1", "x2", "y2")),
                                      ("back", cmd_back, "Press the Android Back button", ())):
