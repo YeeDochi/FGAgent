@@ -62,7 +62,13 @@ class TurnResult:
 
 def _buff(e: Effect, turns: float, passive: bool = False) -> Buff:
     return Buff(e.effect_type, e.value, turns, e.times, e.card, passive, e.versus, e.versus_all, e.states, e.sub_effects,
-                e.on, e.once, e.grants, e.while_field, e.while_has, e.while_hp, e.hp_scale, e.per_state, e.affinity)
+                e.on, e.once, e.grants, e.while_field, e.while_has, e.while_hp, e.hp_scale, e.per_state, e.affinity,
+                e.use_rate)
+
+
+def _converted(e: Effect, unit: Combatant) -> Effect:
+    """The effect as `unit` gets it: some servants turn Invincible into something stronger."""
+    return replace(e, effect_type=E.SPECIAL_INVULN) if e.effect_type is E.INVULN and unit.has(E.CONVERT_INVULN) else e
 
 
 class BattleEngine:
@@ -143,7 +149,7 @@ class BattleEngine:
                 timed = e.turns > 0
                 if self._field_fits(e):
                     for unit in self._passive_targets(e, source, members):
-                        unit.buffs.append(_buff(e, self._buff_turns(e) if timed else -1, passive=not timed))
+                        unit.buffs.append(_buff(_converted(e, unit), self._buff_turns(e) if timed else -1, passive=not timed))
 
     # ---------- field ----------
 
@@ -265,11 +271,32 @@ class BattleEngine:
         changes = s.np_variants and any(e.effect_type is E.NP_CHANGE for e in s.skills[skill_idx].effects)
         return [s.own_np, *s.np_variants] if changes else []
 
+    def get_skill_choices(self, servant_idx: int, skill_idx: int) -> list[int]:
+        """The options that a skill asks its user to pick from and that can be paid for now; empty for other skills."""
+        effects = self.party[servant_idx].skills[skill_idx].effects
+        last = max((e.choice for e in effects if e.choice is not None), default=-1)
+        return [i for i in range(last + 1) if self._choice_cost(effects, i) <= self._held_stars()]
+
+    @staticmethod
+    def _choice_cost(effects: Sequence[Effect], choice: int) -> int:
+        """Critical stars that an option takes."""
+        return sum(int(e.value) for e in effects if e.choice == choice and e.effect_type is E.STAR_LOSS)
+
+    def _default_choice(self, effects: Sequence[Effect], foe: Combatant, stars: int) -> int | None:
+        """The option that is taken when nobody says which: the first one that does something, can be paid for and is not
+        aimed at another kind of enemy than the target. None if no option can be paid for."""
+        options = [i for i in sorted({e.choice for e in effects if e.choice is not None})
+                   if self._choice_cost(effects, i) <= stars]
+        fitting = (i for i in options if all(
+            foe.matches(e.versus, e.versus_all) for e in effects if e.choice == i and e.versus))
+        return next(fitting, options[0] if options else None)
+
     def use_skill(
         self, servant_idx: int, skill_idx: int, ally_target_idx: int | None = None, np_choice: int | None = None,
+        choice: int | None = None,
     ) -> list[str]:
         """`np_choice` is an index into get_np_choices. Without it the skill takes the first NP of another card type, or
-        leaves the NP alone if there is none."""
+        leaves the NP alone if there is none. `choice` is one of get_skill_choices, see _default_choice without it."""
         if (servant_idx, skill_idx) not in self.get_valid_skills():
             raise ValueError(f"skill {skill_idx} of servant {servant_idx} is not usable")
         actor = self.party[servant_idx]
@@ -279,8 +306,10 @@ class BattleEngine:
                 raise ValueError(f"{skill.name} has no NP choice {np_choice}")
             skill = replace(skill, effects=tuple(
                 replace(e, value=np_choice) if e.effect_type is E.NP_CHANGE else e for e in skill.effects))
+        if choice is not None and choice not in self.get_skill_choices(servant_idx, skill_idx):
+            raise ValueError(f"{skill.name} cannot take option {choice} now")
         np_before, stars_before = actor.np, self._held_stars()
-        log = self._run_skill(skill, servant_idx, ally_target_idx, actor.name)
+        log = self._run_skill(skill, servant_idx, ally_target_idx, actor.name, choice)
         # A skill without cooldown can be repeated only if it used up some of what it needs. Otherwise nothing
         # would ever stop it, so it rests until the next turn.
         paid = (skill.min_np > 0 and actor.np < np_before) or (skill.min_stars > 0 and self._held_stars() < stars_before)
@@ -348,6 +377,7 @@ class BattleEngine:
         self._process_breaks(result.log)
         result.wave_cleared = not any(e.alive for e in self.enemies)
         for i, s in enumerate(self.party):
+            self._roll_uses(s)
             if s.alive and (regen := s.total(E.NP_REGEN)):
                 result.np_gained[i] += self._add_np(s, regen)
             if s.alive:
@@ -363,6 +393,7 @@ class BattleEngine:
         if not result.wave_cleared:
             self._enemy_turn(result)
             for e in self.enemies:
+                self._roll_uses(e)
                 self._turn_end_hp(e, result)
             self._process_breaks(result.log)
             self._clear_corpses(result.log)
@@ -499,6 +530,8 @@ class BattleEngine:
         same_color: bool = False, np_: NoblePhantasm | None = None,
     ) -> None:
         actor, target, is_np = self.party[servant_idx], self.enemies[target_idx], np_ is not None
+        self._roll_uses(actor)
+        self._roll_uses(target)
         attack = self._attack_traits(card, crit, is_np)
         mods = self._battle_mods(actor, target, card, attack, is_np and np_.ignore_def)
         card_mod = mods["card_mod"]
@@ -514,6 +547,8 @@ class BattleEngine:
                                  np_dmg_mod=actor.np_dmg_mod(target), special_mult=special_mult, **mods)
         else:
             hits = actor.hits[card]
+            if (repeats := int(actor.total(E.MULTI_HIT, card, target, attack))) > 1:
+                hits = tuple(h for h in hits for _ in range(repeats))
             base_np_gain = actor.card_np_gain.get(card, actor.np_gain)
             damage = F.card_damage(actor.atk, card, pos, first_card=first, mighty=mighty, crit=crit,
                                    crit_mod=actor.crit_mod(card, target), same_color=same_color,
@@ -579,6 +614,7 @@ class BattleEngine:
             pool = [k for k in living if self.party[k].has(E.TAUNT)] or living
             main = pool[self.rng.integers(len(pool))]
             card = enemy.np_card if is_np else enemy.cards[self.rng.integers(len(enemy.cards))]
+            self._roll_uses(enemy)
             chance = (enemy.crit_rate + enemy.total(E.CRIT_CHANCE_UP) - enemy.total(E.CRIT_CHANCE_DOWN)
                       - self.party[main].total(E.CRIT_CHANCE_RESIST))
             crit = not is_np and self.rng.random() < round(chance, 6)
@@ -597,7 +633,9 @@ class BattleEngine:
             self._hit_triggers(hit, enemy, card, crit, is_np, result.log)
         for i, enemy in enumerate(self.enemies):
             if i not in used_np and not enemy.has(E.NP_SEAL):
-                enemy.charge = min(enemy.charge + 1, enemy.charge_max)
+                # A use is only spent on a tick that there is to hold back
+                slow = enemy.consume(E.CHARGE_SLOW) if enemy.charge < enemy.charge_max else None
+                enemy.charge = min(enemy.charge + (max(1 - int(slow.value), 0) if slow else 1), enemy.charge_max)
 
     def _enemy_skill(self, enemy: Enemy, enemy_idx: int, living: list[int], result: TurnResult) -> None:
         skill = enemy.skills[self.rng.integers(len(enemy.skills))]
@@ -612,6 +650,7 @@ class BattleEngine:
         self, enemy: Enemy, enemy_idx: int, servant_idx: int, is_np: bool, card: CardType, crit: bool, result: TurnResult,
     ) -> None:
         target = self.party[servant_idx]
+        self._roll_uses(target)
         mods = self._battle_mods(enemy, target, card, self._attack_traits(card, crit, is_np))
         special = self._special_buff(enemy, target)
         if is_np:
@@ -646,9 +685,13 @@ class BattleEngine:
     def _blocked(attacker: Combatant, target: Combatant) -> Buff | None:
         """The buff that stops this attack. One use is spent even when the attacker pierces it."""
         buff = target.consume(E.SPECIAL_INVULN) or target.consume(E.INVULN) or target.consume(E.EVADE)
-        if buff is None or buff.effect_type is E.SPECIAL_INVULN:
-            return buff
-        pierced = attacker.has(E.IGNORE_INVULN) or (buff.effect_type is E.EVADE and attacker.has(E.SURE_HIT))
+        if buff is None:
+            return None
+        if buff.effect_type is E.SPECIAL_INVULN:
+            pierced = attacker.has(E.IGNORE_SPECIAL_INVULN)
+        else:
+            pierced = attacker.has(E.IGNORE_INVULN) or attacker.has(
+                E.SURE_HIT if buff.effect_type is E.EVADE else E.IGNORE_SPECIAL_INVULN)
         return None if pierced else buff
 
     @staticmethod
@@ -691,19 +734,29 @@ class BattleEngine:
         """Damage inputs shared by both sides. Ignoring defence still profits from defence downs."""
         ignore_def = ignore_def or attacker.has(E.IGNORE_DEF)
         def_up = 0 if ignore_def else target.total(E.DEF_UP, foe=attacker)
+        cut = 0 if attacker.has(E.IGNORE_DAMAGE_CUT) else target.total(E.DAMAGE_CUT, card, attack=attack)
         return dict(atk_class=attacker.class_name, def_class=target.class_name,
                     class_mod=self._class_mod(attacker, target), atk_attr=attacker.attribute, def_attr=target.attribute,
                     atk_mod=attacker.total(E.ATK_UP, foe=target) - attacker.total(E.ATK_DOWN, foe=target),
                     def_mod=def_up - target.total(E.DEF_DOWN, foe=attacker), card_mod=attacker.card_mod(card, target, attack),
                     power_mod=attacker.total(E.POWER_UP, card, target, attack),
-                    flat_damage=attacker.total(E.DAMAGE_PLUS) - target.total(E.DAMAGE_CUT, card, attack=attack),
+                    flat_damage=attacker.total(E.DAMAGE_PLUS) - cut + target.total(E.DAMAGE_TAKEN_PLUS),
                     rand=F.damage_roll(self.rng))
 
-    @staticmethod
-    def _try_guts(unit: Combatant) -> bool:
-        if unit.alive or (isinstance(unit, Enemy) and unit.break_bars_remaining > 0) or not (guts := unit.consume(E.GUTS)):
+    def _roll_uses(self, unit: Combatant) -> None:
+        """Decide which of the buffs that only work some of the time do now."""
+        for b in unit.buffs:
+            if b.use_rate < 1:
+                b.idle = self.rng.random() >= b.use_rate
+
+    def _try_guts(self, unit: Combatant) -> bool:
+        if unit.alive or (isinstance(unit, Enemy) and unit.break_bars_remaining > 0):
             return False
-        unit.hp = min(int(guts.value), unit.effective_max_hp)
+        self._roll_uses(unit)
+        if not (guts := unit.consume(E.GUTS, E.GUTS_RATE)):
+            return False
+        share = unit.effective_max_hp if guts.effect_type is E.GUTS_RATE else 1
+        unit.hp = min(max(int(round(guts.value * share, 6)), 1), unit.effective_max_hp)
         return True
 
     def _servant_fall(self, servant: Servant) -> str:
@@ -950,14 +1003,16 @@ class BattleEngine:
     def _needs_ally(skill: Skill) -> bool:
         return any(e.target in (T.ONE_ALLY, T.NOT_ONE_ALLY) for e in skill.effects)
 
-    def _run_skill(self, skill: Skill, actor_idx: int | None, ally_idx: int | None, who: str) -> list[str]:
+    def _run_skill(
+        self, skill: Skill, actor_idx: int | None, ally_idx: int | None, who: str, choice: int | None = None,
+    ) -> list[str]:
         if self._needs_ally(skill) and (
                 ally_idx is None or not 0 <= ally_idx < len(self.party) or not self.party[ally_idx].alive):
             raise ValueError(f"{skill.name} needs a living ally target")
         log = [f"[Skill] {who}: {skill.name}"]
         stars = self._apply_effects(
             skill.effects, None if actor_idx is None else self.party[actor_idx], self.party, self.enemies,
-            None if ally_idx is None else self.party[ally_idx], self.enemies[self.target_idx], log)
+            None if ally_idx is None else self.party[ally_idx], self.enemies[self.target_idx], log, choice=choice)
         self._process_breaks(log)
         self._clear_corpses(log)
         stars += self._trigger_stars
@@ -988,20 +1043,29 @@ class BattleEngine:
     def _apply_effects(
         self, effects: Sequence[Effect], actor: Combatant | None, allies: Sequence[Combatant],
         foes: Sequence[Combatant], ally: Combatant | None, foe: Combatant, log: list[str],
-        outcomes: list[tuple[list[Combatant], list[int]]] | None = None, repeat: bool = False,
+        outcomes: list[tuple[list[Combatant], list[int]]] | None = None, repeat: bool = False, choice: int | None = None,
     ) -> int:
         """Apply skill / NP effects and return the stars they generate, minus the ones they take.
 
         `outcomes` holds, for every effect, its targets and the ids of those it worked on. `repeat`: these effects ran
         before in the same attack, so the ones marked `once` are passed over and keep the outcome in `outcomes`.
+        `choice`: the option of a skill that has some, None = _default_choice.
         """
-        stars = 0
+        stars, roll = 0, None
+        if choice is None and any(e.choice is not None for e in effects):
+            choice = self._default_choice(effects, foe, self._held_stars() if allies is self.party else 0)
         outcomes = [] if outcomes is None else outcomes
         outcomes += [([], []) for _ in range(len(effects) - len(outcomes))]
         for i, e in enumerate(effects):
             if repeat and e.once:
                 continue
             outcomes[i] = [], (worked := [])  # nobody so far, which also counts as a failure
+            if e.choice is not None and e.choice != choice:
+                continue
+            if e.roll:
+                roll = self.rng.random() if roll is None else roll
+                if not e.roll[0] <= roll < e.roll[1]:
+                    continue
             if e.min_stars or e.max_stars is not None:
                 held = self._held_stars() + stars
                 if held < e.min_stars or (e.max_stars is not None and held > e.max_stars):
@@ -1069,11 +1133,25 @@ class BattleEngine:
                         log.append(f"    {e.effect_type.value} missed {unit.name}")
                         continue
                     value *= count
-                if e.effect_type in (E.NP_CHARGE, E.NP_LOSS):
+                if e.effect_type in (E.NP_ABSORB, E.HP_ABSORB, E.CHARGE_ABSORB):
+                    givers = [u for t in e.among for u in self._effect_targets(t, actor, allies, foes, ally, foe)]
+                    if not (value := self._absorb(e, unit, givers)):
+                        log.append(f"    {e.effect_type.value} missed {unit.name}")
+                        continue
+                elif e.effect_type is E.NP_MULTIPLY:
+                    if isinstance(unit, Servant):
+                        self._add_np(unit, unit.np * value)
+                elif e.effect_type is E.EXTEND_BUFFS:
+                    if not (longer := [b for b in unit.buffs if b.turns > 0 and not b.passive
+                                       and not b.traits.isdisjoint(e.removes)]):
+                        continue
+                    for b in longer:
+                        b.turns += e.value
+                elif e.effect_type in (E.NP_CHARGE, E.NP_LOSS):
                     if isinstance(unit, Servant):
                         self._add_np(unit, value if e.effect_type is E.NP_CHARGE else -value)
                 elif e.effect_type is E.HEAL:
-                    unit.heal(e.value)
+                    unit.heal(e.value * (1 + actor.total(E.HEAL_GIVEN_UP)) if actor else e.value)
                 elif e.effect_type in (E.HP_LOSS, E.HP_LOSS_LETHAL):
                     unit.hp = max(unit.hp - int(e.value), 1 if e.effect_type is E.HP_LOSS else 0)
                 elif e.effect_type is E.COOLDOWN_DOWN:
@@ -1097,7 +1175,7 @@ class BattleEngine:
                     continue
                 elif e.effect_type not in (E.INSTANT_DEATH, E.FORCE_DEATH):
                     own_turn = actor is None or (allies is self.enemies) == self._enemy_phase
-                    unit.buffs.append(_buff(e, self._buff_turns(e, own_turn)))
+                    unit.buffs.append(_buff(_converted(e, unit), self._buff_turns(e, own_turn)))
                     if e.effect_type is E.MAX_HP_UP:
                         if e.value > 0:
                             unit.hp = min(unit.hp + int(e.value), unit.effective_max_hp)
@@ -1120,6 +1198,26 @@ class BattleEngine:
             self._sync_field()
             self._fall_triggers(log)
         return stars
+
+    def _absorb(self, e: Effect, unit: Combatant, givers: Sequence[Combatant]) -> float:
+        """Take NP, HP or charge from `givers` and hand it to `unit`. Returns how much that was."""
+        taken = 0
+        for giver in givers:
+            if e.effect_type is E.HP_ABSORB:
+                loss = min(int(e.value), giver.hp - 1)
+                giver.hp -= loss
+            elif e.effect_type is E.NP_ABSORB:
+                loss = -self._add_np(giver, -e.value) if isinstance(giver, Servant) else 0
+            else:
+                ticks = min(e.times or 0, giver.charge) if isinstance(giver, Enemy) else 0
+                giver.charge -= ticks
+                loss = ticks * e.value
+            taken += loss
+        if e.effect_type is E.HP_ABSORB:
+            unit.heal(taken)
+        elif isinstance(unit, Servant):
+            self._add_np(unit, taken)
+        return taken
 
     @staticmethod
     def _after_fits(e: Effect, outcomes: Sequence[tuple[list[Combatant], list[int]]]) -> bool:

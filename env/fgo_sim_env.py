@@ -250,10 +250,15 @@ def _encode_effects(
     if field_traits is not None:
         effects = _effects_on_field(effects, field_traits)
     v = np.zeros(SKILL_FEAT_DIM, dtype=np.float32)
+    options = [ef.choice for ef in effects if ef.choice is not None]
     for ef in effects:
+        if ef.choice is not None and ef.choice != min(options):  # the engine takes one option, usually the first
+            continue
         et = ef.effect_type
         val = float(ef.value)
         prob = min(float(ef.probability), 1.0)
+        if ef.roll:  # a random branch
+            prob *= ef.roll[1] - ef.roll[0]
         if et in (E.ATK_UP, E.NP_DMG_UP) or et.name == "POWER_UP":
             v[0] += val * prob
         elif et in (E.DEF_UP, E.DAMAGE_CUT):

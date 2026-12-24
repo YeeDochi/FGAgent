@@ -1036,7 +1036,7 @@ def test_most_na_triggers_are_read():
         unread += [x for x in skipped if x.endswith(("Function", "MainOnly", "ExecuteSelf")) and ">" not in x]
         found += [e for e in (*(e for k in s.skills for e in k.effects), *s.noble_phantasm.pre_effects,
                               *s.noble_phantasm.effects, *s.passives) if e.sub_effects]
-    assert (len(found), len(unread)) == (154, 22)
+    assert (len(found), len(unread)) == (158, 18)
     assert all(e.effect_type.value.startswith("TRIGGER_") for e in found)
 
 
@@ -2599,3 +2599,242 @@ def test_new_mechanics_survive_random_battles_and_replays(tmp_path):
     eng.reset(party, [[enemy()]], 0)
     eng.use_skill(1, 2, np_choice=0)
     assert eng.frames[-1]["party"][1]["np_card"] == "B"
+
+
+# ---------- branches, absorbed gauges and other effects of Pass 8 ----------
+
+def chosen_and_random(name, k=2):
+    return [e for e in parse_servant(raw(name)).skills[k].effects if e.choice is not None or e.roll]
+
+
+def test_na_coverage_and_the_branches_that_are_read():
+    from simulator import audit
+    skipped = [f for data in atlas() for _, f in audit.skipped_functions(data)]
+    assert len(skipped) == 46 and not any(audit.categorize(f) == 3 for f in skipped)
+    assert [e.roll for e in chosen_and_random("Elisabeth Báthory (Brave)")] == [
+        pytest.approx((i / 5, (i + 1) / 5)) for i in range(5)]
+    assert [(e.roll, e.card) for e in parse_servant(by_number(346)).skills[2].effects if e.roll] == [((0, 0.5), A), ((0.5, 1), B)]
+    assert [(e.choice, e.versus) for e in chosen_and_random("Kishinami Hakuno")] == [
+        (0, ("attributeSky",)), (1, ("attributeEarth",)), (2, ("attributeHuman",))]
+    assert [e.choice for e in chosen_and_random("Kukulcan")] == [1, 1]
+
+
+def test_random_branches_take_exactly_one_side():
+    enkidu, seen = parse_servant(raw("Enkidu")), []
+    for seed in range(200):
+        eng = engine([enkidu], seed=seed)
+        eng.use_skill(0, 0)
+        s = eng.party[0]
+        assert s.total(E.BUSTER_UP) == 0.5 and s.total(E.QUICK_UP) + s.total(E.ARTS_UP) == 0.5
+        seen.append(s.total(E.QUICK_UP) > 0)
+    assert 70 < sum(seen) < 130
+    # Effects of the same branch come together, and unequal weights are kept
+    fs = [{"funcType": "gainStar", "funcTargetType": "self", "funcTargetTeam": "player", "functvals": [], "funcquestTvals": [],
+           "traitVals": [], "buffs": [], "svals": [{"Rate": 1000, "Value": v} | vals]}
+          for v, vals in ((1, dict(ActSet=1, ActSetWeight=90)), (2, dict(ActSet=2, ActSetWeight=10)), (4, dict(ActSet=2)))]
+    effects = parse_effects(fs, {"self": T.SELF}, [], live_conditions=True)
+    assert [e.roll for e in effects] == [(0, 0.9), (0.9, 1), (0.9, 1)]
+    eng = engine()
+    stars = [eng._apply_effects(effects, eng.party[0], eng.party, eng.enemies, None, eng.enemies[0], []) for _ in range(500)]
+    assert set(stars) == {1, 6} and 25 < stars.count(6) < 80
+
+
+def test_skill_options_can_be_chosen_and_have_a_default():
+    corday = parse_servant(raw("Charlotte Corday"))
+
+    def bonus(choice):
+        eng = engine([corday])
+        assert eng.get_skill_choices(0, 2) == [0, 1, 2] and eng.get_skill_choices(0, 0) == []
+        eng.use_skill(0, 2, choice=choice)
+        return [eng.party[0].total(k) for k in (E.ARTS_UP, E.CRIT_DMG_UP, E.NP_DMG_UP)]
+
+    assert [bonus(c) for c in (None, 0, 1, 2)] == [[0.3, 0, 0], [0.3, 0, 0], [0, 0.5, 0], [0, 0, 0.5]]
+    for k, choice in ((2, 3), (0, 0)):
+        with pytest.raises(ValueError, match="option"):
+            engine([corday]).use_skill(0, k, choice=choice)
+    # Without a choice Hakuno takes the option that is about the target, and the first one if none is
+    for attribute, versus in (("sky", "attributeSky"), ("earth", "attributeEarth"), ("human", "attributeHuman"), ("star", "attributeSky")):
+        eng = engine([parse_servant(raw("Kishinami Hakuno"))], [enemy(attribute=attribute)])
+        eng.use_skill(0, 2)
+        assert [b.versus for b in eng.party[0].buffs if b.effect_type is E.POWER_UP and not b.passive] == [(versus,)]
+
+
+def test_kukulcan_pays_stars_for_her_bonus_if_there_are_enough():
+    for stars, choice, options, bonus, left in ((25, None, [0, 1], 0.5, 15), (25, 0, [0, 1], 0.2, 25), (9, None, [0], 0.2, 9)):
+        eng = engine([parse_servant(raw("Kukulcan"))])
+        give_stars(eng, stars)
+        assert eng.get_skill_choices(0, 0) == options
+        eng.use_skill(0, 0, choice=choice)
+        assert sum(b.value for b in eng.party[0].buffs if b.effect_type is E.ATK_UP and not b.passive) == pytest.approx(bonus)
+        assert held_stars(eng) == left
+    with pytest.raises(ValueError, match="option 1"):
+        engine([parse_servant(raw("Kukulcan"))]).use_skill(0, 0, choice=1)
+
+
+def test_soujuurou_changes_his_cards_a_turn_later():
+    eng = engine([parse_servant(raw("Sizuki Soujyuro"))], [enemy(atk=0)])
+    eng.use_skill(0, 2, choice=1)
+    assert {c.card_type for c in eng.hand} != {A}
+    eng.execute_cards(pick(0, 1, 2))
+    assert {c.card_type for c in eng.hand} == {A} and eng.party[0].total(E.ARTS_UP) == pytest.approx(0.3)
+
+
+def test_absorbing_takes_only_what_is_there():
+    eng = engine([parse_servant(raw("Mysterious Alter Ego Λ")), servant("a"), servant("b")])
+    eng.party[1].np, eng.party[2].np = 50, 10
+    eng.use_skill(0, 2)
+    assert [s.np for s in eng.party] == [40, 20, 0]
+    eng = engine([parse_servant(raw("Yang Guifei"))], [enemy(charge_max=5), enemy(charge_max=5), enemy(charge_max=5)])
+    for e, charge in zip(eng.enemies, (3, 1, 0)):
+        e.charge = charge
+    eng.use_skill(0, 1)
+    assert eng.party[0].np == 40 and [e.charge for e in eng.enemies] == [2, 0, 0]
+    eng = engine([parse_servant(raw("Carmilla (Rider)"))], [enemy(), enemy(max_hp=500)])
+    eng.party[0].hp = 1
+    eng.use_skill(0, 2)
+    assert eng.party[0].hp == 1 + 2000 + 499 and [e.hp for e in eng.enemies] == [10**8 - 2000, 1]
+    eng = engine([parse_servant(raw("Sizuki Soujyuro"), np_level=2)])
+    eng.party[0].np = 60
+    eng.use_skill(0, 1)
+    assert eng.party[0].np == 120
+
+
+def test_oberon_doubles_np_damage_buffs_only():
+    eng = engine([parse_servant(raw("Oberon")), servant("dps")])
+    eng.use_skill(0, 0)
+    dps, foe = eng.party[1], eng.enemies[0]
+    before = dps.np_dmg_mod(foe)
+    dps.buffs.append(Buff(E.NP_DMG_DOWN, 0.1, 3))
+    eng.use_skill(0, 2, 1)
+    assert before == pytest.approx(0.3) and dps.np_dmg_mod(foe) == pytest.approx(0.5)
+
+
+def test_invincible_becomes_special_and_what_goes_through_it():
+    eng = engine([parse_servant(raw("Kukulcan")), servant("b")])
+    eng.use_skill(0, 2)
+    s, foe = eng.party[0], eng.enemies[0]
+    assert s.has(E.SPECIAL_INVULN) and not s.has(E.INVULN)
+    foe.buffs = [Buff(E.IGNORE_INVULN, 0, 3)]
+    assert eng._blocked(foe, s)
+    foe.buffs = [Buff(E.IGNORE_SPECIAL_INVULN, 0, 3)]
+    assert not eng._blocked(foe, s)
+    for kind, stopped in ((E.INVULN, False), (E.EVADE, True)):
+        eng.party[1].buffs = [Buff(kind, 0, 3)]
+        assert bool(eng._blocked(foe, eng.party[1])) is stopped
+    assert [e.effect_type for e in parse_servant(raw("Kishinami Hakuno")).noble_phantasm.pre_effects] == [E.IGNORE_SPECIAL_INVULN]
+
+
+def test_double_hits_gain_more_for_the_same_damage():
+    def first(*buffs):
+        eng = engine([servant(star_rate=1.0)])
+        eng.party[0].buffs += buffs
+        return eng.execute_cards(pick(0, 1, 2)).attacks[0]
+
+    once, twice = first(), first(Buff(E.MULTI_HIT, 2, 3, on=("faceCard",)))
+    assert twice.damage == once.damage and twice.np_gain == pytest.approx(2 * once.np_gain) and twice.stars == 2 * once.stars
+    musashi = parse_servant(raw("Miyamoto Musashi"))
+    assert [e.value for e in musashi.skills[0].effects if e.effect_type is E.MULTI_HIT] == [2]
+    assert np_hit(servant()).np_gain == np_hit(servant(), own_buffs=[Buff(E.MULTI_HIT, 2, 3, on=("faceCard",))]).np_gain
+
+
+def test_use_rates_are_rolled_every_time():
+    astolfo = parse_servant(raw("Astolfo"))
+    eng, stars, crits = engine([astolfo]), [], []
+    eng.use_skill(0, 2)
+    s = eng.party[0]
+    assert {b.effect_type for b in s.buffs if b.use_rate == 0.65} == {E.STAR_REGEN, E.STAR_DROP_UP, E.CRIT_DMG_UP}
+    for _ in range(400):
+        eng._roll_uses(s)
+        stars.append(s.total(E.STAR_REGEN))
+        crits.append(s.crit_mod(Q, eng.enemies[0]))
+    assert set(stars) == {0, 10} and 0.55 < stars.count(10) / 400 < 0.75
+    assert any(bool(a) != (c > 0.1) for a, c in zip(stars, crits))  # each buff on its own
+    # Kirei: one sure Guts and one that works 80% of the time, which is used first and does not run out
+    kirei, saved = parse_servant(raw("Kotomine Kirei")), 0
+    for seed in range(100):
+        eng = engine([kirei], seed=seed)
+        eng.use_skill(0, 2)
+        for _ in range(2):
+            eng.party[0].hp = 0
+            eng._try_guts(eng.party[0])
+        saved += eng.party[0].alive
+    assert 85 < saved < 100  # falls only if the roll fails twice: 4%
+
+
+def test_guts_with_a_share_of_max_hp():
+    eng = engine([parse_servant(raw("Aŋra Mainiiu"))])
+    eng.use_skill(0, 2)
+    s = eng.party[0]
+    s.hp = 0
+    assert eng._try_guts(s) and s.hp == s.max_hp // 2 and not eng._try_guts(s)
+
+
+def test_healing_charge_and_flat_damage_effects():
+    eng = engine([servant()])
+    s, foe = eng.party[0], eng.enemies[0]
+    s.hp, s.buffs = 1, [Buff(E.HEAL_GIVEN_UP, 1.0, 3)]
+    eng._apply_effects([Effect(E.HEAL, 1000)], s, eng.party, eng.enemies, s, foe, [])
+    assert s.hp == 2001
+    # No healing at all, whatever raises it
+    eng = engine([parse_servant(raw("Larva/Tiamat"))])
+    foe = eng.enemies[0]
+    foe.hp, foe.buffs = 1, [Buff(E.HEAL_UP, 5.0, 3)]
+    eng.use_skill(0, 0)
+    foe.heal(1000)
+    assert foe.hp == 1
+    # Lady Avalon: the next charge does not come, the one after does
+    eng = engine([parse_servant(raw("Lady Avalon"))], [enemy(charge_max=5, atk=0)])
+    eng.use_skill(0, 2)
+    charges = []
+    for _ in range(2):
+        eng.execute_cards(pick(0, 1, 2))
+        charges.append(eng.enemies[0].charge)
+    assert charges == [0, 1]
+    eng = engine([servant()], [enemy(charge_max=0, atk=0)])  # no gauge, so nothing to hold back
+    eng.enemies[0].buffs = [Buff(E.CHARGE_SLOW, 1, -1, 1)]
+    eng.execute_cards(pick(0, 1, 2))
+    assert eng.enemies[0].has(E.CHARGE_SLOW)
+    plain = np_hit(servant()).damage
+    assert np_hit(servant(), [Buff(E.DAMAGE_TAKEN_PLUS, 2000, 5)]).damage == plain + 2000
+    cut = Buff(E.DAMAGE_CUT, 1000, 5)
+    assert np_hit(servant(), [cut]).damage == plain - 1000
+    assert np_hit(servant(), [cut], [Buff(E.IGNORE_DAMAGE_CUT, 0, 1)]).damage == plain
+
+
+def test_cait_cu_extends_only_the_listed_buffs():
+    eng = engine([parse_servant(raw("Cait Cú MikoCer"))])
+    s, foe = eng.party[0], eng.enemies[0]
+    s.buffs = [Buff(E.NP_REGEN, 10, 2), Buff(E.STAR_REGEN, 5, -1), Buff(E.CRIT_DMG_UP, 0.1, 2)]
+    foe.buffs = [Buff(E.CURSE, 100, 1), Buff(E.DEF_DOWN, 0.1, 1)]
+    eng.use_skill(0, 0)
+    assert [b.turns for b in s.buffs[:3]] == [5, -1, 2] and [b.turns for b in foe.buffs] == [4, 1]
+
+
+def test_gilgamesh_helps_servants_that_are_sky_only():
+    eng = engine([servant("sky", attribute="sky", traits=frozenset({"servant"})), parse_servant(raw("Gilgamesh")),
+                  servant("earth", attribute="earth", traits=frozenset({"servant"}))])
+    eng.use_skill(1, 0)
+    assert [s.total(E.NP_DMG_UP) for s in (eng.party[0], eng.party[2])] == [0.2, 0]
+
+
+def test_the_observation_counts_one_branch():
+    three = [Effect(E.NP_DMG_UP, 0.5, 3, choice=i) for i in range(3)]
+    assert _encode_effects(three)[0] == pytest.approx(0.5) and _encode_effects([replace(three[0], choice=1)])[0] == 0.5
+    assert _encode_effects([Effect(E.NP_DMG_UP, 0.5, 3, roll=(0, 0.2))])[0] == pytest.approx(0.1)
+
+
+def test_pass_8_servants_survive_random_battles_and_replays(tmp_path):
+    from simulator.benchmark import play_random
+    from simulator.replay import RecordingEngine, write_html
+    names = ("Elisabeth Báthory (Brave)", "Enkidu", "Van Gogh (Miner)", "Charlotte Corday", "Sizuki Soujyuro",
+             "Leonardo da Vinci (Ruler)", "Kukulcan", "Oberon", "Astolfo", "Kotomine Kirei", "Yang Guifei", "Miyamoto Musashi",
+             "Cait Cú MikoCer", "Amor (Caren)", "Baobhan Sith", "Aŋra Mainiiu", "Lancelot")
+    everyone = [parse_servant(raw(n), np_level=2) for n in names]
+    for seed in range(12):
+        party = [equip_ce(everyone[i], "kaleidoscope_mlb") for i in np.random.default_rng(seed).permutation(len(everyone))[:6]]
+        eng, quiet = RecordingEngine(), BattleEngine(enable_logging=False)
+        for e in (eng, quiet):
+            e.reset(party, [[enemy(max_hp=300000, atk=4000, charge_max=3)] * 2] * 2, seed)
+            play_random(e, seed)
+        assert eng.get_state_snapshot() == quiet.get_state_snapshot()
+    write_html(eng.frames, tmp_path / "r.html")

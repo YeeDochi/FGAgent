@@ -144,8 +144,10 @@ const EFFECT = { ATK_UP:["공격력 증가","%"], DEF_UP:["방어력 증가","%"
   OVERCHARGE_UP:["오버차지 단계 상승","n"], CARD_RES_UP:["내성 증가","%"], CARD_RES_DOWN:["내성 감소","%"], COOLDOWN_DOWN:["스킬 쿨타임 감소","n"], MAX_HP_UP:["최대 HP 증가","n"], INSTANT_DEATH:["즉사",""], FORCE_DEATH:["희생되어 쓰러짐",""],
   CARD_CHANGE:["카드로 변경",""], NP_CHANGE:["보구 변경",""], CARD_SHUFFLE:["커맨드 카드 다시 배분",""], CARD_LOCK:["커맨드 카드 고정",""], NO_CARDS:["커맨드 카드 배분 제외",""],
   TRIGGER_BEFORE_ATTACK:["공격 전 발동","%"], TRIGGER_ON_ATTACK:["공격 후 발동","%"], TRIGGER_ON_HIT:["피격 시 발동","%"], TRIGGER_ON_GUTS:["거츠 시 발동","%"], TRIGGER_ON_DEATH:["쓰러질 때 발동","%"], TRIGGER_TURN_END:["턴 종료 시 발동","%"], TRIGGER_DELAYED:["지연 발동","%"],
-  DEATH_RESIST:["즉사 내성 증가","%"], DEATH_CHANCE:["즉사 성공률 증가","%"], DEATH_IMMUNE:["즉사 무효",""] };
-const BAD = /^BUFF_BLOCK|DOWN|STUN|SEAL|DRAIN|BURN|POISON|CURSE|CHARM/;
+  DEATH_RESIST:["즉사 내성 증가","%"], DEATH_CHANCE:["즉사 성공률 증가","%"], DEATH_IMMUNE:["즉사 무효",""],
+  NP_ABSORB:["NP 흡수","p"], HP_ABSORB:["HP 흡수","n"], CHARGE_ABSORB:["차지 흡수","p"], NP_MULTIPLY:["NP 배수 충전","%"], EXTEND_BUFFS:["상태 지속 턴 연장","n"], CHARGE_SLOW:["턴 종료 차지 증가 감소","n"], NP_DMG_BOOST:["보구 위력 증가 효과 강화","%"], HEAL_GIVEN_UP:["주는 HP 회복량 증가","%"],
+  GUTS_RATE:["거츠(최대 HP 비율)","%"], MULTI_HIT:["히트 수 배율","n"], IGNORE_DAMAGE_CUT:["대미지 감소 무시",""], IGNORE_SPECIAL_INVULN:["대숙정방어 관통",""], DAMAGE_TAKEN_PLUS:["받는 대미지 추가","n"], CONVERT_INVULN:["무적을 대숙정방어로 변환",""] };
+const BAD = /^BUFF_BLOCK|DOWN|SLOW|TAKEN|STUN|SEAL|DRAIN|BURN|POISON|CURSE|CHARM/;
 const NOTE = { EVADE:"회피", INVULN:"무적", SPECIAL_INVULN:"대숙정방어", GUTS:"거츠 발동", defeated:"쓰러짐" };
 const trait = t => TRAIT[t] ?? (t.startsWith("attribute") ? ATTR[t.slice(9).toLowerCase()] + " 속성" : t.startsWith("class") ? CLS[t[5].toLowerCase() + t.slice(6)] : null) ?? t;
 const effect = (type, v, versus = [], card) => { let [label, unit] = EFFECT[type] ?? [type, "n"]; v = +v;

@@ -12,7 +12,7 @@ from env.fgo_sim_env import OBS_DIM, FGOSimEnv
 from simulator import formulas as F
 from simulator import quests
 from simulator.engine import BattleEngine
-from simulator.models import EffectType as E, Enemy
+from simulator.models import Effect, EffectType as E, Enemy, TargetType as T
 from simulator.mystic_codes import MYSTIC_CODES
 from simulator.servant_pool import FIELD_TRAITS, load_preset
 from simulator.story_quests import STORY_QUESTS, StoryQuestSpec, get_story_quest, list_story_quests, sample_story_quest
@@ -215,6 +215,46 @@ def test_gawain_is_stronger_in_the_sun():
         eng._apply_effects(numeral.effects, boss, eng.enemies, eng.party, boss, eng.party[0], [])
         gains[field] = boss.total(E.BUSTER_UP)
     assert gains == {("fieldSunlight",): pytest.approx(0.3), (): 0}
+
+
+def test_gawain_loses_his_blessing_without_the_sun():
+    spec = get_story_quest("camelot_gawain")
+    for night in (False, True):
+        eng = start(spec)
+        if night:
+            eng._apply_effects([Effect(E.FIELD_REMOVE, 0, 3, grants=("fieldSunlight",))], eng.party[0], eng.party, eng.enemies,
+                               None, eng.enemies[0], [])
+        assert (eng.enemies[0].def_mod, eng.enemies[0].atk_mod) == ((0, 0) if night else (0.3, 0.2))
+
+
+def layers(eng):
+    return eng.enemies[0].count_states(("layeredCurse",))
+
+
+def test_cernunnos_sheds_curse_layers_on_his_attackers():
+    eng = start(get_story_quest("lb6_cernunnos"), hp=10**7)
+    boss = eng.enemies[0]
+    boss.atk, boss.skills, boss.charge_max, boss.hp = 0, (), 0, 10**7
+    assert layers(eng) == 5 and boss.def_mod == pytest.approx(0.5)
+    eng._apply_effects([Effect(E.BUFF_CLEAR, target=T.ONE_ENEMY)], eng.party[0], eng.party, eng.enemies, None, boss, [])
+    assert layers(eng) == 5  # cannot be dispelled
+    result = play_turn(eng)
+    assert layers(eng) == 5 - len(result.attacks) and sum(s.count_states(("buffCurse",)) for s in eng.party) == len(result.attacks)
+    play_turn(eng)
+    assert layers(eng) == 0 and boss.def_mod == 0
+    cursed = sum(s.count_states(("buffCurse",)) for s in eng.party)
+    play_turn(eng)
+    assert sum(s.count_states(("buffCurse",)) for s in eng.party) <= cursed  # nothing left to shed
+
+
+def test_cernunnos_grows_layers_back_on_a_break_but_never_beyond_five():
+    eng = start(get_story_quest("lb6_cernunnos"), hp=10**7)
+    boss = eng.enemies[0]
+    regrow = boss.break_effects[2]
+    boss.buffs = []
+    for expected in (1, 2, 3, 4, 5, 5):
+        eng._apply_effects(regrow, boss, eng.enemies, eng.party, boss, eng.party[0], [])
+        assert layers(eng) == expected
 
 
 # ---------- training env ----------

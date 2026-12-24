@@ -12,13 +12,15 @@ Different from the game, besides what quests.py lists:
   the ones that matter after "Not simulated:".
 - An enemy keeps the ATK of its first bar (only Ivan's rises, by 9% and 14%).
 - The 30% special defence of Gawain and Arjuna is a DEF_UP, so it adds up with other DEF and ATK changes.
+- Two passives are our own reading of what the boss is known for, with numbers that are not in the quest data: Gawain's
+  sunlight (his 30% defence is always on there) and the size of Cernunnos' Layered Curse.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from .models import SHORT_BUFFS, CardType, Effect, EffectType as E, Enemy, Skill, TargetType as T
+from .models import SHORT_BUFFS, Buff, CardType, Effect, EffectType as E, Enemy, Skill, TargetType as T
 
 FOE, FOES, ALLY, ALLIES = T.ONE_ENEMY, T.ALL_ENEMIES, T.ONE_ALLY, T.ALL_ALLIES  # as the boss sees it: a foe is a servant
 _NEUTRAL = ("neutral",)
@@ -45,7 +47,7 @@ class StoryQuestSpec:
 
     def build_waves(self) -> list[list[Enemy]]:
         """Fresh enemies for BattleEngine.reset; changing them does not touch the quest."""
-        return [[replace(e, buffs=[]) for e in wave] for wave in self.waves]
+        return [[replace(e, buffs=[replace(b) for b in e.buffs]) for e in wave] for wave in self.waves]
 
 
 def _boss(
@@ -68,6 +70,17 @@ def _on_break(*effects: Effect) -> tuple[Effect, ...]:
     return tuple(e if e.turns <= 0 or e.effect_type in SHORT_BUFFS else replace(e, turns=e.turns + 0.5) for e in effects)
 
 
+# Cernunnos' Layered Curse. Every layer takes 10% off the damage. An attack that he survives tears one off, which curses the
+# attacker. The game stacks up to 10; with half of that, 1 back per break and this curse the trained policy wins as often as
+# without layers (17 and 14 of 300 battles). Layers are ordinary buffs, because passives cannot be removed, but NEUTRAL, so
+# removing his buffs does not get rid of them.
+_LAYER, _MAX_LAYERS = ("layeredCurse", "neutral"), 5
+_NEW_LAYER = Effect(E.DEF_UP, 0.1, -1, states=_LAYER, stack_limit=_MAX_LAYERS)  # on a break
+_LAYER_BURST = Effect(E.TRIGGER_ON_HIT, 0, -1, states=_NEUTRAL, sub_effects=(
+    Effect(E.STATE_CLEAR, removes=_LAYER[:1], times=1),
+    Effect(E.CURSE, 100, 3, FOE, after_func=1),
+))
+
 _SPECS = (
     # The Replica (4/5), quest 1000631 phase 2
     StoryQuestSpec(
@@ -81,7 +94,12 @@ _SPECS = (
                 "knightsOfTheRound riding saberClassServant servant skyOrEarthExceptPseudoAndDemiServant skyOrEarthServant "
                 "standardClassServant weakToEnumaElish",
                 def_np_mod=2.0,
-                passives=(Effect(E.DEF_UP, 0.3, -1), Effect(E.DEBUFF_RESIST, 0.175, -1), Effect(E.QUICK_UP, 0.08, -1)),
+                passives=(
+                    # Numeral of the Saint: untouchable while the sun is up
+                    Effect(E.DEF_UP, 0.3, -1, while_field=("fieldSunlight",)),
+                    Effect(E.ATK_UP, 0.2, -1, while_field=("fieldSunlight",)),
+                    Effect(E.DEBUFF_RESIST, 0.175, -1), Effect(E.QUICK_UP, 0.08, -1),
+                ),
                 np_effects=(Effect(E.SKILL_SEAL, 0, 1, FOES), Effect(E.BURN, 1000, 5, FOES)),
                 skills=(
                     Skill("Numeral of the Saint EX", 5, (
@@ -96,8 +114,9 @@ _SPECS = (
             ),
         ),),
         field_traits=("fieldSunlight",),
-        gimmicks_summary="Nightless: takes 30% less damage all battle. Numeral of the Saint adds Buster power only while the "
-                         "field is sunlit. AoE Buster NP seals skills for 1 turn and burns for 5; Belt of Bertilak gives Guts.",
+        gimmicks_summary="Numeral of the Saint: while the field is sunlit he takes 30% less damage, has 20% more ATK and his "
+                         "skill adds Buster power; taking the sunlight away ends all three. AoE Buster NP seals skills for 1 "
+                         "turn and burns for 5; Belt of Bertilak gives Guts.",
         recommended_classes=("archer",),
     ),
     # The Replica (5/5), quest 1000632 phase 1
@@ -452,11 +471,14 @@ _SPECS = (
                 "demonic divine divineOrDemonOrUndead divineSpirit notBasedOnServant superGiant threatToHumanity",
                 break_bars=(244_620, 342_468, 538_164),
                 break_effects=(
-                    _on_break(Effect(E.NP_SEAL, 0, 1, FOES), Effect(E.SKILL_SEAL, 0, 1, FOES)),
-                    _on_break(Effect(E.CRIT_CHANCE_UP, 0.2, -1)),
-                    (),  # lowers the NP gauge gain of the party, which the engine cannot do
+                    _on_break(Effect(E.NP_SEAL, 0, 1, FOES), Effect(E.SKILL_SEAL, 0, 1, FOES), _NEW_LAYER),
+                    _on_break(Effect(E.CRIT_CHANCE_UP, 0.2, -1), _NEW_LAYER),
+                    # Also lowers the NP gauge gain of the party, which the engine cannot do
+                    _on_break(_NEW_LAYER),
                 ),
+                buffs=[Buff(E.DEF_UP, 0.1, -1, states=_LAYER) for _ in range(_MAX_LAYERS)],
                 passives=(
+                    _LAYER_BURST,
                     Effect(E.DEBUFF_CHANCE, 0.3, -1, versus=("fae",)),
                     Effect(E.DEBUFF_IMMUNE, 0, -1, versus=("buffStun", "buffCharm", "buffPetrify", "buffImmobilize"),
                            states=_NEUTRAL),
@@ -476,8 +498,9 @@ _SPECS = (
         field_traits=("fieldSunlight",),
         gimmicks_summary="Three breaks, 1.3 million HP in all, each bar bigger than the last. AoE Arts NP and Curse Consolidation "
                          "stack curses, and the NP doubles their damage. The first break seals NPs and skills for 1 turn, the "
-                         "second raises crit chance for good. Immune to stun and charm. Not simulated: Layered Curse, up to 10 "
-                         "stacks that cut 10% damage each and burst onto the party; so he is easier here than in the game.",
+                         "second raises crit chance for good. Immune to stun and charm. Layered Curse: starts with 5 layers that "
+                         "cut 10% damage each; every attack he survives tears one off and curses the attacker, and each "
+                         "break adds 1 back. The game goes up to 10, so he is still easier here.",
         recommended_classes=("saber", "archer", "lancer", "rider", "caster", "assassin"),
     ),
     # A Midsummer Night's Dream, quest 3001008 phase 3

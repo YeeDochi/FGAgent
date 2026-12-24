@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import advisor
 from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict
 from bridge_server import DEFAULT_LOOKAHEAD_CANDIDATES, BridgeContext, decide
 from harness.config import parse_config
@@ -233,6 +234,31 @@ def test_deck_search_random_roster_and_quest(base_url, tmp_path, monkeypatch):
     code, body = call(base_url + "/api/deck-search", {"roster": roster, "quest": "shinjuku_moriarty", "budget": 3})
     assert code == 200 and len(body["decks"]) == 3 and not body["keeps_harness_settings"]
     assert all(len(d["party"]) == 6 and 0 <= d["avg_progress"] <= 1 for d in body["decks"])
+
+
+def test_deck_search_plays_by_the_rules_of_the_quest(runner, monkeypatch):
+    seen = []
+    search = web_advisor.search_best_deck
+    monkeypatch.setattr(web_advisor, "search_best_deck", lambda *args, **kw: seen.append(kw) or search(*args, **kw))
+    rules = {"field_traits": ("fieldCity",), "disable_order_change": False}
+    web_advisor.deck_search({"roster": _roster(), "quest": "shinjuku_moriarty", "budget": 1}, runner)
+    assert {k: seen[0][k] for k in rules} == rules
+    web_advisor.deck_search({"roster": _roster(), "waves": WAVES, "budget": 1}, runner)
+    assert not rules.keys() & seen[1].keys()
+
+
+@pytest.mark.parametrize("quest, field, no_order_change", [
+    ("data/quest_shinjuku_moriarty.json", ("fieldCity",), False), ("lb1_ivan", ("fieldAir",), True)])
+def test_advisor_quest_plays_by_the_rules_of_the_quest(quest, field, no_order_change, monkeypatch, capsys):
+    envs = []
+    make = advisor.FGOSimEnv
+    monkeypatch.setattr(advisor, "FGOSimEnv", lambda **kw: envs.append(make(**kw)) or envs[-1])
+    monkeypatch.setattr("sys.argv", ["advisor.py", "--quest", quest, "--model", str(MODEL)])
+    advisor.main()
+    [env] = envs
+    assert env.custom_field_traits == field
+    assert env.action_masks()[36:45].any() != no_order_change
+    assert "AI 추천" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("change, message", [

@@ -120,6 +120,22 @@ class EffectType(str, Enum):
     STATE_MOVE = "STATE_MOVE"  # takes the buffs with one of `removes` from the units in `among` and carries them on
     CLASS_AFFINITY = "CLASS_AFFINITY"  # replaces class advantages, see `Effect.affinity`
     NP_NEEDS_ALLY = "NP_NEEDS_ALLY"  # the NP takes the life of an ally, so there has to be one left to take
+    # Take something from every unit in `among` and give the sum to the target: up to `value` NP % each, up to `value` HP
+    # each (never the last one), or up to `times` ticks of enemy charge for `value` NP % per tick
+    NP_ABSORB = "NP_ABSORB"
+    HP_ABSORB = "HP_ABSORB"
+    CHARGE_ABSORB = "CHARGE_ABSORB"
+    NP_MULTIPLY = "NP_MULTIPLY"  # adds `value` times the NP the unit has
+    EXTEND_BUFFS = "EXTEND_BUFFS"  # `value` more turns for buffs with one of `removes`, if they have a turn limit
+    CHARGE_SLOW = "CHARGE_SLOW"  # enemies only: `value` ticks less at the end of their turn
+    NP_DMG_BOOST = "NP_DMG_BOOST"  # scales the unit's NP_DMG_UP (1.0 = twice as strong)
+    HEAL_GIVEN_UP = "HEAL_GIVEN_UP"  # on the healer: scales its HEAL effects
+    GUTS_RATE = "GUTS_RATE"  # GUTS that restores a share of max HP
+    MULTI_HIT = "MULTI_HIT"  # face cards hit `value` times as often for the same damage, so NP and stars multiply
+    IGNORE_DAMAGE_CUT = "IGNORE_DAMAGE_CUT"
+    IGNORE_SPECIAL_INVULN = "IGNORE_SPECIAL_INVULN"  # goes through INVULN too, but not through EVADE
+    DAMAGE_TAKEN_PLUS = "DAMAGE_TAKEN_PLUS"  # flat damage added to every attack on the unit
+    CONVERT_INVULN = "CONVERT_INVULN"  # INVULN put on the unit turns into SPECIAL_INVULN
 
 
 class TargetType(str, Enum):
@@ -151,7 +167,7 @@ DEBUFFS = frozenset({
     EffectType.BURN, EffectType.POISON, EffectType.CURSE, EffectType.CHARM,
     EffectType.BURN_AMP, EffectType.POISON_AMP, EffectType.CURSE_AMP,
     EffectType.NP_DMG_DOWN, EffectType.CRIT_DMG_DOWN, EffectType.STAR_DROP_DOWN, EffectType.HEAL_DOWN,
-    EffectType.BUFF_BLOCK,
+    EffectType.BUFF_BLOCK, EffectType.CHARGE_SLOW, EffectType.DAMAGE_TAKEN_PLUS,
 })
 
 # Done at once, so nothing that blocks or resists buffs matters to them
@@ -160,6 +176,7 @@ INSTANT = frozenset({
     EffectType.STAR_GAIN, EffectType.STAR_LOSS, EffectType.COOLDOWN_DOWN, EffectType.CHARGE_DOWN, EffectType.DEBUFF_CLEAR,
     EffectType.BUFF_CLEAR, EffectType.INSTANT_DEATH, EffectType.FORCE_DEATH, EffectType.ORDER_CHANGE,
     EffectType.CARD_SHUFFLE, EffectType.CHECK, EffectType.STATE_CLEAR, EffectType.STATE_MOVE,
+    EffectType.NP_ABSORB, EffectType.HP_ABSORB, EffectType.CHARGE_ABSORB, EffectType.NP_MULTIPLY, EffectType.EXTEND_BUFFS,
 })
 FIELD_EFFECTS = frozenset({EffectType.FIELD_ADD, EffectType.FIELD_REMOVE})
 
@@ -180,17 +197,18 @@ BUFF_TRAITS = {EffectType[kind]: frozenset(names.split()) for kind, names in {
     "QUICK_UP": "buffIncreaseDamage quickBuff", "EXTRA_UP": "buffIncreaseDamage extraBuff",
     "DAMAGE_PLUS": "buffIncreaseDamage buffDamagePlus", "CRIT_CHANCE_UP": "buffIncreaseDamage buffCritRateUp",
     "SURE_HIT": "buffIncreaseDamage buffSureHit", "IGNORE_INVULN": "buffIncreaseDamage buffInvinciblePierce",
-    "IGNORE_DEF": "buffIncreaseDamage",
+    "IGNORE_DEF": "buffIncreaseDamage", "IGNORE_DAMAGE_CUT": "buffIncreaseDamage", "MULTI_HIT": "buffIncreaseDamage",
+    "IGNORE_SPECIAL_INVULN": "buffIncreaseDamage buffSpecialInvinciblePierce", "NP_DMG_BOOST": "buffIncreaseDamage",
     "DEF_UP": "buffIncreaseDefence buffDefenceUp buffDefUp", "DAMAGE_CUT": "buffIncreaseDefence buffDefenceUp buffDamageCut",
     "EVADE": "buffIncreaseDefence buffEvadeAndInvincible buffEvade",
     "INVULN": "buffIncreaseDefence buffEvadeAndInvincible buffInvincible",
     "SPECIAL_INVULN": "buffIncreaseDefence buffSpecialInvincible", "CARD_RES_UP": "buffIncreaseDefence buffSpecialResistUp",
     "DEATH_RESIST": "buffIncreaseDefence buffDefenceUp",
-    "GUTS": "buffGuts", "TAUNT": "buffTargetFocus", "NP_REGEN": "buffNpPerTurn", "HP_REGEN": "buffHpRecoveryPerTurn",
+    "GUTS": "buffGuts", "GUTS_RATE": "buffGuts", "TAUNT": "buffTargetFocus", "NP_REGEN": "buffNpPerTurn", "HP_REGEN": "buffHpRecoveryPerTurn",
     "STAR_REGEN": "buffStarPerTurn", "DEBUFF_IMMUNE": "buffNegativeEffectImmunity", "MAX_HP_UP": "buffMaxHpUp",
     "ATK_DOWN": "buffDecreaseDamage buffAtkDown", "NP_DMG_DOWN": "buffDecreaseDamage buffNpDamageDown",
     "CRIT_DMG_DOWN": "buffDecreaseDamage buffCritDamageDown", "CRIT_CHANCE_DOWN": "buffDecreaseDamage buffCritRateDown",
-    "DEF_DOWN": "buffDecreaseDefence", "CARD_RES_DOWN": "buffDecreaseDefence",
+    "DEF_DOWN": "buffDecreaseDefence", "CARD_RES_DOWN": "buffDecreaseDefence", "DAMAGE_TAKEN_PLUS": "buffDecreaseDefence",
     "BURN": "buffBurn", "POISON": "buffPoison", "CURSE": "buffCurse",
     "BURN_AMP": "burnEffectivenessUp", "POISON_AMP": "buffIncreasePoisonEffectiveness", "CURSE_AMP": "buffCurseEffectUp",
     "STUN": "buffImmobilize buffStun", "CHARM": "buffImmobilize buffCharm buffMentalEffect",
@@ -204,11 +222,11 @@ DEBUFF_TRAITS = frozenset().union(*(BUFF_TRAITS.get(t, ()) for t in DEBUFFS), _O
     "buffCharmFemale", "buffPigify", "3077", "buffTerrorStunChanceAfterTurn", "buffConfusion"})
 POSITIVE_TRAITS = frozenset().union(*BUFF_TRAITS.values()) - DEBUFF_TRAITS
 # The ones special attacks and other trait conditions can ask for. The ones listed by name belong to single servants
-# (Kingprotea, Cnoc na Riabh, Elisabeth (Halloween)) or keep Chen Gong from sacrificing a unit; others like them are left
+# (Kingprotea, Cnoc na Riabh, Elisabeth (Halloween), and 2941: Kirei's second Guts) or keep Chen Gong from sacrificing a unit; others like them are left
 # out until something in the simulator gives them.
 TRACKED_STATES = DEBUFF_TRAITS | POSITIVE_TRAITS | {
     DEBUFF_STATE, BUFF_STATE, "kingproteaProliferation", "kingproteaInfiniteProliferation", "myFairSoldier",
-    "happyHalloween", "cantBeSacrificed"}
+    "happyHalloween", "cantBeSacrificed", "2941"}
 # Counters that NPs and skills of the same servant count or use up. All but the first three are given by TRAIT_ADD.
 COUNTERS = frozenset({
     "kingproteaProliferation", "kingproteaInfiniteProliferation", "happyHalloween", "happyHalloweenCounter", "exaltation",
@@ -240,7 +258,8 @@ SHORT_BUFFS = frozenset({
     EffectType.EXTRA_UP, EffectType.STAR_WEIGHT_UP, EffectType.DAMAGE_PLUS, EffectType.NP_REGEN, EffectType.IGNORE_DEF,
     EffectType.IGNORE_INVULN, EffectType.CRIT_CHANCE_UP, EffectType.HP_REGEN, EffectType.STAR_REGEN,
     EffectType.OVERCHARGE_UP, EffectType.CARD_RES_DOWN, EffectType.CARD_CHANGE, EffectType.NP_CHANGE,
-    EffectType.BUFF_CHANCE,
+    EffectType.BUFF_CHANCE, EffectType.NP_DMG_BOOST, EffectType.MULTI_HIT, EffectType.IGNORE_DAMAGE_CUT,
+    EffectType.IGNORE_SPECIAL_INVULN,
 })
 
 
@@ -283,6 +302,7 @@ class Effect:
     hp_scale: tuple[float, float, float, float] = ()
     # `value` counts once for every buff of the carrier with one of these traits. NP_CHARGE: for every such buff of the
     # units in `among`, seen from the unit that gets the NP, and with `per_trait` also for every such trait of their own.
+    # *_ABSORB: `among` is whom it takes from, seen from the user.
     per_state: tuple[str, ...] = ()
     per_trait: bool = False
     among: tuple[TargetType, ...] = (TargetType.SELF,)
@@ -297,11 +317,19 @@ class Effect:
     # Only one of the units in `target`: the "first" or "last" in formation order, one at "random", or the one with the
     # "lowest_hp" share. Units that `needs` and `forbids` rule out are passed over.
     pick: str = ""
+    # Part of this option (from 0) of a skill whose user picks one; an option without effects does nothing extra.
+    choice: int | None = None
+    # Random branch of a skill or NP: one number from 0 to 1 is rolled for the whole skill, and the effect only works if it
+    # falls into this range (from, up to but without). Effects of the same branch share their range.
+    roll: tuple[float, float] = ()
+    use_rate: float = 1.0  # chance that the buff works, rolled anew for every attack, Guts and end of turn
+    needs_any: tuple[tuple[str, ...], ...] = ()  # only reaches targets with every trait of at least one of these groups
 
     def reaches(self, unit: Combatant) -> bool:
         return (not self.needs or unit.matches(self.needs, passives=self.sees_passives)) and not (
             self.forbids and unit.matches(self.forbids, passives=self.sees_passives)) and (
-            not self.needs_hp or self.needs_hp[0] <= unit.hp_rate <= self.needs_hp[1])
+            not self.needs_hp or self.needs_hp[0] <= unit.hp_rate <= self.needs_hp[1]) and (
+            not self.needs_any or any(unit.matches(group, need_all=True) for group in self.needs_any))
 
 
 @dataclass
@@ -325,6 +353,8 @@ class Buff:
     hp_scale: tuple[float, float, float, float] = ()
     per_state: tuple[str, ...] = ()
     affinity: tuple[tuple[str, str, str, float, str], ...] = ()
+    use_rate: float = 1.0
+    idle: bool = False  # lost its last use_rate roll
 
     @property
     def marks(self) -> frozenset[str]:
@@ -439,7 +469,8 @@ class Combatant:
         return self.total(EffectType.DEF_UP) - self.total(EffectType.DEF_DOWN)
 
     def np_dmg_mod(self, foe: Combatant) -> float:
-        return self.total(EffectType.NP_DMG_UP, foe=foe) - self.total(EffectType.NP_DMG_DOWN, foe=foe)
+        boost = 1 + self.total(EffectType.NP_DMG_BOOST)
+        return self.total(EffectType.NP_DMG_UP, foe=foe) * boost - self.total(EffectType.NP_DMG_DOWN, foe=foe)
 
     def crit_mod(self, card: CardType, foe: Combatant) -> float:
         return self.total(EffectType.CRIT_DMG_UP, card, foe) - self.total(EffectType.CRIT_DMG_DOWN, card, foe)
@@ -478,7 +509,7 @@ class Combatant:
 
     def active(self, b: Buff) -> bool:
         """Whether a buff of this unit counts here and now."""
-        return (not b.while_field or not self.field_traits.isdisjoint(b.while_field)) and (
+        return not b.idle and (not b.while_field or not self.field_traits.isdisjoint(b.while_field)) and (
             not b.while_has or self.matches(b.while_has)) and (
             not b.while_hp or b.while_hp[0] <= self.hp_rate <= b.while_hp[1])
 
