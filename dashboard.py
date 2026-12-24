@@ -171,7 +171,7 @@ def _reload_model(bridge_url: str, name: Any) -> tuple[int, dict[str, Any]]:
         return 502, {"ok": False, "error": f"브릿지 서버에 연결할 수 없습니다: {exc}"}
 
 
-def _read_training_history(limit: int = 80) -> dict[str, Any]:
+def _read_training_history(limit: int = 300) -> dict[str, Any]:
     csv_path = ROOT / "logs" / "training_history.csv"
     if not csv_path.exists():
         return {"exists": False, "rows": []}
@@ -351,6 +351,7 @@ HTML_PAGE = """<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>FGAgent Mission Control</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <style>
   :root {
     color-scheme: dark;
@@ -410,6 +411,12 @@ HTML_PAGE = """<!doctype html>
   .msg { min-height: 18px; margin: 10px 0 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   .msg.ok { color: var(--green); }
   .msg.err { color: var(--red); }
+  .chart-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+  @media (max-width: 1100px) { .chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 680px) { .chart-grid { grid-template-columns: 1fr; } }
+  .chart-box { background: #0e1420; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; height: 210px; display: flex; flex-direction: column; }
+  .chart-box .ctitle { font-size: 11px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+  .chart-box canvas { flex: 1; min-height: 0; }
   .log {
     margin: 0; height: 280px; overflow: auto; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
     background: #070a10; font: 12px/1.5 Consolas, 'D2Coding', monospace; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -465,7 +472,14 @@ HTML_PAGE = """<!doctype html>
       <div class="kpi"><div class="lbl">Entropy</div><div class="val" id="kEnt">-</div></div>
       <div class="kpi"><div class="lbl">평균 클리어 턴</div><div class="val amber" id="kTurn">-</div></div>
     </div>
-    <img id="curveImg" class="preview" src="/img/training_curve.png" alt="Training curve" onerror="this.style.display='none'" />
+    <div class="chart-grid">
+      <div class="chart-box"><div class="ctitle">RL Skill Rating (ELO, Random≈1000)</div><canvas id="cElo"></canvas></div>
+      <div class="chart-box"><div class="ctitle">Value Loss (Critic ↓)</div><canvas id="cVloss"></canvas></div>
+      <div class="chart-box"><div class="ctitle">Policy Loss &amp; Approx KL</div><canvas id="cPloss"></canvas></div>
+      <div class="chart-box"><div class="ctitle">Explained Variance (→ 1.0)</div><canvas id="cEvar"></canvas></div>
+      <div class="chart-box"><div class="ctitle">Policy Entropy (탐색 → 수렴)</div><canvas id="cEnt"></canvas></div>
+      <div class="chart-box"><div class="ctitle">Avg Reward &amp; Clear Turns</div><canvas id="cRew"></canvas></div>
+    </div>
   </div>
 
   <div class="card">
@@ -605,6 +619,72 @@ $('reloadBtn').addEventListener('click', async () => {
   refresh();
 });
 
+const charts = {};
+function makeChart(id, datasets, yOpts) {
+  if (typeof Chart === 'undefined') return null;
+  const ctx = document.getElementById(id);
+  if (!ctx) return null;
+  return new Chart(ctx, {
+    type: 'line',
+    data: { labels: [], datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: datasets.length > 1, labels: { color: '#94a3b8', boxWidth: 10, font: { size: 10 } } },
+        tooltip: { backgroundColor: '#0b0f17', borderColor: '#233047', borderWidth: 1 }
+      },
+      elements: { point: { radius: 0, hoverRadius: 4 }, line: { tension: 0.2, borderWidth: 2 } },
+      scales: {
+        x: { ticks: { color: '#64748b', maxTicksLimit: 5, font: { size: 10 } }, grid: { color: '#1b2436' } },
+        y: Object.assign({ ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#1b2436' } }, yOpts || {}),
+      }
+    }
+  });
+}
+
+function updateCharts(rows) {
+  if (typeof Chart === 'undefined' || !rows || !rows.length) return;
+  if (!charts.elo) {
+    charts.elo = makeChart('cElo', [{ label: 'ELO', data: [], borderColor: '#38bdf8', backgroundColor: '#38bdf822', fill: true }]);
+    charts.vloss = makeChart('cVloss', [{ label: 'Value Loss', data: [], borderColor: '#f97316', backgroundColor: '#f9731622', fill: true }]);
+    charts.ploss = makeChart('cPloss', [
+      { label: 'Policy Loss', data: [], borderColor: '#a855f7' },
+      { label: 'Approx KL', data: [], borderColor: '#facc15' }
+    ]);
+    charts.evar = makeChart('cEvar', [{ label: 'Explained Var', data: [], borderColor: '#22c55e', backgroundColor: '#22c55e22', fill: true }], { min: -0.2, max: 1.05 });
+    charts.ent = makeChart('cEnt', [{ label: 'Entropy', data: [], borderColor: '#ec4899', backgroundColor: '#ec489922', fill: true }]);
+    charts.rew = makeChart('cRew', [
+      { label: 'Reward', data: [], borderColor: '#14b8a6' },
+      { label: 'Turns', data: [], borderColor: '#fbbf24', borderDash: [4, 3] }
+    ]);
+  }
+  const n = v => (v !== undefined && v !== null && v !== '' && !Number.isNaN(Number(v))) ? Number(v) : null;
+  const labels = rows.map(r => {
+    const s = n(r.step ?? r.timesteps);
+    return s != null ? (s >= 1000 ? Math.round(s / 1000) + 'k' : String(s)) : '';
+  });
+  const setData = (ch, arrs) => {
+    if (!ch) return;
+    ch.data.labels = labels;
+    arrs.forEach((a, i) => { ch.data.datasets[i].data = a; });
+    ch.update('none');
+  };
+  setData(charts.elo, [rows.map(r => {
+    const e = n(r.rl_rating);
+    if (e != null) return e;
+    const rw = n(r.avg_reward), tn = n(r.avg_clear_turn), wn = n(r.win_rate_pct);
+    return (rw != null && tn != null && wn != null) ? Math.round(1000 + (rw - 12) * 22 + Math.max(0, (12 - tn) * 18) + (wn - 65) * 3) : null;
+  })]);
+  setData(charts.vloss, [rows.map(r => n(r.value_loss))]);
+  setData(charts.ploss, [rows.map(r => n(r.policy_loss)), rows.map(r => n(r.approx_kl))]);
+  setData(charts.evar, [rows.map(r => n(r.explained_variance))]);
+  setData(charts.ent, [rows.map(r => n(r.entropy))]);
+  setData(charts.rew, [rows.map(r => n(r.avg_reward)), rows.map(r => n(r.avg_clear_turn))]);
+}
+
 function fmtParams(n) {
   if (n == null) return '-';
   if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
@@ -667,6 +747,7 @@ async function refresh() {
     document.getElementById('trainAgo').textContent = t.exists
       ? `${stepVal ? stepVal.toLocaleString() + ' steps · ' : ''}${t.updated_ago_s}s 전 갱신`
       : '기록 없음';
+    updateCharts(t.rows || []);
 
     // Models
     const mHtml = (d.models || []).slice(0, 8).map(m =>
@@ -688,9 +769,6 @@ async function refresh() {
 
     // Images cache-bust every tick
     const bust = Date.now();
-    const curve = document.getElementById('curveImg');
-    curve.style.display = 'block';
-    curve.src = '/img/training_curve.png?t=' + bust;
     document.getElementById('overlayImg').src = '/img/latest_overlay.png?t=' + bust;
     document.getElementById('overlayName').textContent = d.overlay_name || '';
   } catch (e) {
