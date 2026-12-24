@@ -22,6 +22,9 @@ debug_frames*/
 debug_run*/
 debug_farm*/
 traces_live/
+# Large generated training datasets
+data/bc_demos*.npz
+data/deck_dataset*.npz
 unknown_screens/
 
 # OS / IDE
