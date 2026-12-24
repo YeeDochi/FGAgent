@@ -54,21 +54,20 @@ start simulator\replay.html
 ```
 
 ### 3. 강화학습(`MaskablePPO`) 학습하기
-실제 FGO 시뮬레이터(`--env sim`, 6인 랜덤 파티 + 칼데아 전투복 + 오더체인지)에서 학습합니다.
-로컬 PC CPU만으로도 약 4~5분이면 30만 스텝 학습이 끝납니다.
+실제 FGO 시뮬레이터(`--env sim`, Atlas Academy 실제 서번트 45명 랜덤 6인 파티 + 칼데아 전투복 + 오더체인지)에서 학습합니다.
 
 ```powershell
-# 본 학습 (30만 스텝, 실시간 프로그레스 바 + logs_sim/training_curve.png 자동 저장)
-.\.venv\Scripts\python.exe train.py --env sim --timesteps 300000 --n-envs 8 --device cpu
+# 본 학습 (45명 실제 서번트 풀, 실시간 프로그레스 바 + logs_atlas/training_curve.png 자동 저장)
+.\.venv\Scripts\python.exe train.py --env sim --pool atlas_train --timesteps 350000 --n-envs 8 --device cpu --log-dir logs_atlas
 ```
 
 ### 4. 랜덤 vs 학습된 PPO 100판 비교 & AI 전투 웹 리플레이 보기
 ```powershell
-# 100판 동일 시드 비교 + 3웨이브 전투 로그 + ppo_replay.html 자동 생성
-.\.venv\Scripts\python.exe eval.py --env sim --episodes 100 --demo-waves 3
+# 학습 때 한 번도 못 본 서번트 15명(atlas_unseen) 제로샷 100판 비교 + 웹 리플레이 생성
+.\.venv\Scripts\python.exe eval.py --env sim --pool atlas_unseen --episodes 100 --demo-waves 3 --replay-out ppo_replay_unseen.html
 
-# 학습된 AI가 직접 오첸·스킬·보구 쓰는 전투를 브라우저로 구경하기
-start ppo_replay.html
+# 학습된 AI가 처음 보는 서번트들로 오첸·스킬·보구 쓰는 전투를 브라우저로 구경하기
+start ppo_replay_unseen.html
 ```
 
 > **참고:** 경량 MVP 환경(`env/fgo_env.py`)을 쓰고 싶을 때는 `--env mvp` 옵션을 주면 됩니다.

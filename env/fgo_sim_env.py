@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import gymnasium as gym
@@ -18,9 +19,37 @@ from simulator import (
     SERVANT_POOL,
     Servant,
     TargetType as T,
+    load_servants,
 )
 from simulator import formulas as F
 from simulator.replay import RecordingEngine
+
+
+_ATLAS_CACHE: list[Servant] | None = None
+ATLAS_DEFAULT_PATH = Path("data/atlas_servants_60.json")
+ATLAS_TRAIN_SPLIT = 45
+
+
+def get_servant_pool(pool_mode: str = "atlas_train", atlas_path: str | Path = ATLAS_DEFAULT_PATH) -> list[Servant]:
+    """Return a list of Servant templates for the requested pool mode."""
+    global _ATLAS_CACHE
+    if pool_mode == "preset":
+        return list(SERVANT_POOL.values())
+
+    path = Path(atlas_path)
+    if not path.exists():
+        return list(SERVANT_POOL.values())
+
+    if _ATLAS_CACHE is None:
+        _ATLAS_CACHE = load_servants(path)
+
+    if pool_mode == "atlas_train":
+        return _ATLAS_CACHE[:ATLAS_TRAIN_SPLIT]
+    if pool_mode == "atlas_unseen":
+        return _ATLAS_CACHE[ATLAS_TRAIN_SPLIT:]
+    if pool_mode == "atlas_all":
+        return list(_ATLAS_CACHE)
+    raise ValueError(f"Unknown pool_mode: {pool_mode}")
 
 
 CARD_TO_IDX = {CardType.BUSTER: 0, CardType.ARTS: 1, CardType.QUICK: 2}
@@ -133,6 +162,7 @@ class FGOSimEnv(gym.Env):
         record_replay: bool = False,
         fixed_total_waves: int | None = None,
         fixed_party_keys: tuple[str, ...] | None = None,
+        pool_mode: str = "atlas_train",
         mystic_code_key: str = "combat_uniform",
         party_size: int = 6,
     ) -> None:
@@ -142,10 +172,11 @@ class FGOSimEnv(gym.Env):
         self.record_replay = record_replay
         self.fixed_total_waves = fixed_total_waves
         self.fixed_party_keys = fixed_party_keys
+        self.pool_mode = pool_mode
         self.mystic_code_key = mystic_code_key
         self.party_size = int(np.clip(party_size, 3, 6))
 
-        self.pool_keys: list[str] = list(SERVANT_POOL.keys())
+        self.servant_pool: list[Servant] = get_servant_pool(pool_mode)
         self.action_space = spaces.Discrete(NUM_ACTIONS)
         self.observation_space = spaces.Box(
             low=0.0, high=1.0, shape=(OBS_DIM,), dtype=np.float32
@@ -166,12 +197,10 @@ class FGOSimEnv(gym.Env):
 
     def _sample_party(self) -> list[Servant]:
         if self.fixed_party_keys is not None:
-            keys = list(self.fixed_party_keys)
-        else:
-            k = min(self.party_size, len(self.pool_keys))
-            idxs = self.np_random.choice(len(self.pool_keys), size=k, replace=False)
-            keys = [self.pool_keys[int(i)] for i in idxs]
-        return [SERVANT_POOL[k] for k in keys]
+            return [SERVANT_POOL[k] for k in self.fixed_party_keys]
+        k = min(self.party_size, len(self.servant_pool))
+        idxs = self.np_random.choice(len(self.servant_pool), size=k, replace=False)
+        return [self.servant_pool[int(i)] for i in idxs]
 
     def _make_enemy(self, kind: str, idx: int, cls: str) -> Enemy:
         attr = ENEMY_ATTRS[int(self.np_random.integers(len(ENEMY_ATTRS)))]

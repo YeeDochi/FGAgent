@@ -23,9 +23,13 @@ def mask_fn(env: gym.Env) -> np.ndarray:
     return env.unwrapped.action_masks()
 
 
-def make_env(seed: int, env_mode: str):
+def make_env(seed: int, env_mode: str, pool_mode: str = "atlas_train"):
     def _init() -> gym.Env:
-        env = FGOSimEnv(enable_logging=False) if env_mode == "sim" else FGOCombatEnv(enable_logging=False)
+        env = (
+            FGOSimEnv(enable_logging=False, pool_mode=pool_mode)
+            if env_mode == "sim"
+            else FGOCombatEnv(enable_logging=False)
+        )
         env = Monitor(env)
         env = ActionMasker(env, mask_fn)
         env.reset(seed=seed)
@@ -192,6 +196,12 @@ class FGOTrainingCallback(BaseCallback):
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train MaskablePPO on FGO environment")
     parser.add_argument("--env", choices=("sim", "mvp"), default="sim", help="sim=real simulator, mvp=lightweight")
+    parser.add_argument(
+        "--pool",
+        choices=("atlas_train", "atlas_all", "preset"),
+        default="atlas_train",
+        help="Servant pool for sim mode (atlas_train=45 servants, preset=9 servants)",
+    )
     parser.add_argument("--timesteps", type=int, default=400_000, help="Total training timesteps")
     parser.add_argument("--n-envs", type=int, default=8, help="Number of parallel environments")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
@@ -211,11 +221,11 @@ def main() -> None:
     final_model_path = os.path.join(args.save_dir, f"{prefix}_final")
 
     print(
-        f"Starting MaskablePPO training | env={args.env} | timesteps={args.timesteps:,} | "
+        f"Starting MaskablePPO training | env={args.env} | pool={args.pool} | timesteps={args.timesteps:,} | "
         f"n_envs={args.n_envs} | device={args.device} | seed={args.seed}"
     )
 
-    vec_env = DummyVecEnv([make_env(args.seed + i, args.env) for i in range(args.n_envs)])
+    vec_env = DummyVecEnv([make_env(args.seed + i, args.env, args.pool) for i in range(args.n_envs)])
 
     model = MaskablePPO(
         policy="MlpPolicy",

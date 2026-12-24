@@ -47,10 +47,15 @@ class EvalStats:
 def evaluate_policy(
     policy_fn,
     env_mode: str = "sim",
+    pool_mode: str = "atlas_train",
     n_episodes: int = 100,
     seed_start: int = 1000,
 ) -> EvalStats:
-    env = FGOSimEnv(enable_logging=False) if env_mode == "sim" else FGOCombatEnv(enable_logging=False)
+    env = (
+        FGOSimEnv(enable_logging=False, pool_mode=pool_mode)
+        if env_mode == "sim"
+        else FGOCombatEnv(enable_logging=False)
+    )
     stats = EvalStats()
 
     for i in range(n_episodes):
@@ -146,6 +151,7 @@ def run_demo_battle(
     policy_fn,
     label: str,
     env_mode: str,
+    pool_mode: str,
     demo_waves: int | None,
     seed: int,
     replay_out: str | None,
@@ -155,6 +161,7 @@ def run_demo_battle(
             enable_logging=True,
             record_replay=bool(replay_out),
             fixed_total_waves=demo_waves,
+            pool_mode=pool_mode,
         )
     else:
         env = FGOCombatEnv(enable_logging=True, fixed_total_waves=demo_waves)
@@ -194,6 +201,12 @@ def resolve_model_path(explicit_path: str | None, env_mode: str) -> str | None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate Random vs MaskablePPO on FGO environment")
     parser.add_argument("--env", choices=("sim", "mvp"), default="sim", help="sim=real simulator, mvp=lightweight")
+    parser.add_argument(
+        "--pool",
+        choices=("atlas_train", "atlas_unseen", "atlas_all", "preset"),
+        default="atlas_unseen",
+        help="Servant pool to evaluate on (atlas_unseen = 15 held-out zero-shot servants!)",
+    )
     parser.add_argument("--model", type=str, default=None, help="Path to trained MaskablePPO .zip model")
     parser.add_argument("--episodes", type=int, default=100, help="Number of evaluation episodes")
     parser.add_argument("--seed-start", type=int, default=1000, help="Starting seed for evaluation")
@@ -212,13 +225,13 @@ def main() -> None:
         return int(rng.choice(np.flatnonzero(mask)))
 
     rand_stats = evaluate_policy(
-        random_policy, env_mode=args.env, n_episodes=args.episodes, seed_start=args.seed_start
+        random_policy, env_mode=args.env, pool_mode=args.pool, n_episodes=args.episodes, seed_start=args.seed_start
     )
 
     if args.random_only:
         print_comparison(rand_stats, None, args.env)
         run_demo_battle(
-            random_policy, "랜덤 에이전트", args.env, args.demo_waves, args.demo_seed, args.replay_out
+            random_policy, "랜덤 에이전트", args.env, args.pool, args.demo_waves, args.demo_seed, args.replay_out
         )
         return
 
@@ -231,7 +244,7 @@ def main() -> None:
 
     from sb3_contrib import MaskablePPO
 
-    print(f"Loading MaskablePPO model from: {model_path}")
+    print(f"Loading MaskablePPO model from: {model_path} (pool={args.pool})")
     model = MaskablePPO.load(model_path)
 
     def ppo_policy(obs: np.ndarray, mask: np.ndarray) -> int:
@@ -239,13 +252,14 @@ def main() -> None:
         return int(action)
 
     ppo_stats = evaluate_policy(
-        ppo_policy, env_mode=args.env, n_episodes=args.episodes, seed_start=args.seed_start
+        ppo_policy, env_mode=args.env, pool_mode=args.pool, n_episodes=args.episodes, seed_start=args.seed_start
     )
     print_comparison(rand_stats, ppo_stats, args.env)
     run_demo_battle(
         ppo_policy,
-        "학습된 MaskablePPO 에이전트",
+        f"학습된 MaskablePPO 에이전트 ({args.pool})",
         args.env,
+        args.pool,
         args.demo_waves,
         args.demo_seed,
         args.replay_out,

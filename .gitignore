@@ -10,7 +10,7 @@ __pycache__/
 .pytest_cache/
 
 # Generated HTML replays (can be regenerated anytime via eval.py / -m simulator)
-ppo_replay.html
+ppo_replay*.html
 simulator/replay.html
 
 # Temp test folders
