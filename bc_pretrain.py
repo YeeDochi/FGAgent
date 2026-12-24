@@ -1,0 +1,294 @@
+"""Behavioral cloning warm start: teach a fresh policy the turns the lookahead planner plays, before PPO refines it.
+
+The planner (`lookahead.plan_turn_with_lookahead`) plays Quick, Arts and Buster system parties through farming quests.
+Battles it wins fast enough become a dataset of (observation, action mask, action), and a new MaskablePPO policy is
+trained to imitate them. The checkpoint works like any other: `train.py --resume`, `export_onnx.py`, `advisor.py`.
+
+    python bc_pretrain.py --episodes 2000 --save-dataset data/bc_demos.npz --save models/fgo_sim_bc_init
+    python bc_pretrain.py --load-dataset data/bc_demos.npz --epochs 50 --device cuda
+    python train.py --resume models/fgo_sim_bc_init.zip --pool atlas_na_train --meta-prob 1.0 --farming-prob 1.0 \
+        --append-prob 0.8 --ce-prob 0.9 --field-prob 0.3 --speed-clear --save-prefix fgo_sim_ppo_bc
+
+Only the actor learns here. The critic is still untrained when PPO takes over.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from sb3_contrib import MaskablePPO
+from tqdm import tqdm
+
+from advisor import PolicyRunner, resolve_default_model
+from env.fgo_sim_env import NUM_ACTIONS, OBS_DIM, FGOSimEnv
+from lookahead import MAX_HORIZON, plan_turn_with_lookahead
+from train import new_model
+
+# What the demonstrations are played on
+DEMO_ENV = dict(
+    pool_mode="atlas_na_train", meta_prob=1.0, farming_prob=1.0, append_prob=0.8, ce_prob=0.9, field_prob=0.3,
+    speed_clear_mode=True,
+)
+
+
+# --- Demonstrations ---------------------------------------------------------------------------------------------
+
+class Demos(NamedTuple):
+    """One row per action, in the order they were played."""
+    obs: np.ndarray  # float32 [N, OBS_DIM]
+    masks: np.ndarray  # bool [N, NUM_ACTIONS]
+    actions: np.ndarray  # int64 [N]
+    episodes: np.ndarray  # int64 [N], which battle the row is from
+
+
+def _play_episode(env: FGOSimEnv, runner: PolicyRunner, seed: int, extra_turns: int | None, num_candidates: int,
+                  horizon_turns: int) -> tuple[str, list[tuple[np.ndarray, np.ndarray, int]]]:
+    """Let the planner play one battle. Returns "win", "loss" or "slow", and every (obs, mask, action) of it.
+
+    "slow" battles went past the turn limit and are not played to the end; without a limit there are none.
+    """
+    obs, info = env.reset(seed=seed)
+    limit = None if extra_turns is None else info["total_waves"] + extra_turns
+    steps = []
+    done = False
+    while not done:
+        if limit is not None and env.eng.turn > limit:
+            return "slow", steps
+        for action in plan_turn_with_lookahead(
+                env, runner, num_candidates=num_candidates, horizon_turns=horizon_turns, seed=seed):
+            mask = info["action_mask"]
+            if done or not mask[action]:
+                break  # a skill effect went differently than planned: plan the rest of the turn again
+            steps.append((obs, mask, action))
+            obs, _, terminated, truncated, info = env.step(action)
+            done = terminated or truncated
+    return ("win" if info["win"] else "loss"), steps
+
+
+def collect_demos(runner: PolicyRunner, episodes: int, *, max_extra_turns: int = 1, keep_all_wins: bool = False,
+                  num_candidates: int = 16, horizon_turns: int = 2, seed: int = 0) -> tuple[Demos, Counter[str]]:
+    """Play battles with seeds seed, seed + 1, ... and keep the wins of at most `total_waves + max_extra_turns` turns.
+
+    `keep_all_wins` keeps the slower wins too. Also returns how many battles were a "win" (kept), "loss" or "slow".
+    """
+    env = FGOSimEnv(enable_logging=False, **DEMO_ENV)
+    kept: list[tuple[np.ndarray, np.ndarray, int]] = []
+    origin: list[int] = []
+    results: Counter[str] = Counter()
+    with tqdm(range(episodes), desc="Lookahead demos", unit="ep", dynamic_ncols=True) as bar:
+        for i in bar:
+            result, steps = _play_episode(env, runner, seed + i, None if keep_all_wins else max_extra_turns,
+                                          num_candidates, horizon_turns)
+            results[result] += 1
+            if result == "win":
+                kept.extend(steps)
+                origin.extend([i] * len(steps))
+            bar.set_postfix(kept=results["win"], transitions=len(kept))
+    obs, masks, actions = zip(*kept) if kept else ((), (), ())
+    demos = Demos(
+        np.array(obs, dtype=np.float32).reshape(-1, OBS_DIM), np.array(masks, dtype=bool).reshape(-1, NUM_ACTIONS),
+        np.array(actions, dtype=np.int64), np.array(origin, dtype=np.int64),
+    )
+    return demos, results
+
+
+def save_demos(path: str | Path, demos: Demos) -> Path:
+    path = _with_suffix(path, ".npz")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, **demos._asdict())
+    return path
+
+
+def load_demos(path: str | Path) -> Demos:
+    with np.load(path) as data:
+        missing = set(Demos._fields) - set(data.files)
+        if missing:
+            raise ValueError(f"{path} is not a demonstration dataset: no {', '.join(sorted(missing))}")
+        demos = Demos(*(data[name] for name in Demos._fields))
+    n = len(demos.actions)
+    if (demos.obs.shape, demos.masks.shape, demos.episodes.shape) != ((n, OBS_DIM), (n, NUM_ACTIONS), (n,)):
+        raise ValueError(f"{path} does not fit the environment: obs {demos.obs.shape}, masks {demos.masks.shape}, "
+                         f"expected {OBS_DIM} and {NUM_ACTIONS} columns for {n} actions")
+    if not demos.masks[np.arange(n), demos.actions].all():
+        raise ValueError(f"{path} has actions that their own mask forbids")
+    return demos
+
+
+# --- Training ---------------------------------------------------------------------------------------------------
+
+class EpochStats(NamedTuple):
+    """Measured after the epoch; epoch 0 is the untrained policy. Validation is NaN without validation data."""
+    epoch: int
+    train_loss: float
+    train_acc: float
+    val_loss: float
+    val_acc: float
+
+
+def _split(demos: Demos, val_fraction: float, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """Row indices for training and validation. Battles stay whole: neighbouring rows are almost the same."""
+    battles = rng.permutation(np.unique(demos.episodes))
+    n_val = 0 if val_fraction <= 0 else min(max(round(len(battles) * val_fraction), 1), len(battles) - 1)
+    is_val = np.isin(demos.episodes, battles[:n_val])
+    return np.flatnonzero(~is_val), np.flatnonzero(is_val)
+
+
+def _masked_logits(model: MaskablePPO, obs: torch.Tensor, masks: torch.Tensor) -> torch.Tensor:
+    policy = model.policy
+    features = policy.extract_features(obs, policy.pi_features_extractor)
+    return policy.action_net(policy.mlp_extractor.forward_actor(features)).masked_fill(~masks, -1e9)
+
+
+def train_bc(model: MaskablePPO, demos: Demos, *, epochs: int = 30, batch_size: int = 256, lr: float = 1e-3,
+             val_fraction: float = 0.1, seed: int = 0) -> tuple[list[EpochStats], EpochStats]:
+    """Train the actor of `model` in place with masked cross-entropy.
+
+    Returns the stats of every epoch and those of the one whose weights the model ends up with: the lowest validation
+    loss, or the last epoch if there is no validation data.
+    """
+    if not len(demos.actions):
+        raise ValueError("no demonstrations to train on")
+    rng = np.random.default_rng(seed)
+    policy, device = model.policy, model.device
+    obs = torch.as_tensor(demos.obs, device=device)
+    masks = torch.as_tensor(demos.masks, device=device)
+    actions = torch.as_tensor(demos.actions, device=device)
+    train_rows, val_rows = _split(demos, val_fraction, rng)
+    # Not the policy's own optimizer, so that PPO starts with a clean one
+    optimizer = torch.optim.Adam([*policy.mlp_extractor.policy_net.parameters(), *policy.action_net.parameters()], lr=lr)
+
+    @torch.no_grad()
+    def evaluate(rows: np.ndarray) -> tuple[float, float]:
+        if not len(rows):
+            return float("nan"), float("nan")
+        loss = hits = 0.0
+        for start in range(0, len(rows), 8192):
+            batch = torch.as_tensor(rows[start:start + 8192], device=device)
+            logits = _masked_logits(model, obs[batch], masks[batch])
+            loss += F.cross_entropy(logits, actions[batch], reduction="sum").item()
+            hits += (logits.argmax(dim=1) == actions[batch]).sum().item()
+        return loss / len(rows), hits / len(rows)
+
+    history: list[EpochStats] = []
+    best: EpochStats | None = None
+    best_weights: dict[str, torch.Tensor] = {}
+    for epoch in range(epochs + 1):
+        if epoch:
+            policy.set_training_mode(True)
+            order = rng.permutation(train_rows)
+            for start in range(0, len(order), batch_size):
+                batch = torch.as_tensor(order[start:start + batch_size], device=device)
+                loss = F.cross_entropy(_masked_logits(model, obs[batch], masks[batch]), actions[batch])
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+        policy.set_training_mode(False)
+        stats = EpochStats(epoch, *evaluate(train_rows), *evaluate(val_rows))
+        history.append(stats)
+        if best is None or not len(val_rows) or stats.val_loss < best.val_loss:
+            best = stats
+            best_weights = {name: value.clone() for name, value in policy.state_dict().items()}
+        print(f"  epoch {epoch:>3}/{epochs} | {_describe(stats)}")
+    policy.load_state_dict(best_weights)
+    return history, best
+
+
+def _describe(s: EpochStats) -> str:
+    text = f"train loss {s.train_loss:.4f} acc {s.train_acc:6.2%}"
+    return text if np.isnan(s.val_loss) else f"{text} | val loss {s.val_loss:.4f} acc {s.val_acc:6.2%}"
+
+
+# --- Command line -----------------------------------------------------------------------------------------------
+
+def _with_suffix(path: str | Path, suffix: str) -> Path:
+    """`path` ending with `suffix`; unlike Path.with_suffix, "bc_v1.5" keeps its ".5"."""
+    return Path(path) if str(path).endswith(suffix) else Path(f"{path}{suffix}")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Behavioral cloning of the lookahead planner into a new MaskablePPO")
+    demos = parser.add_argument_group("demonstrations")
+    demos.add_argument("--episodes", type=int, default=2000, help="Battles the lookahead planner plays")
+    demos.add_argument("--max-extra-turns", type=int, default=1,
+                       help="Keep wins of at most this many turns more than the quest has waves")
+    demos.add_argument("--keep-all-wins", action="store_true", help="Keep every win, however slow")
+    demos.add_argument("--model", type=str, default=None,
+                       help="Policy that guides the planner, .onnx or .zip (default: fgo_sim_ppo_v5_best.onnx, "
+                            "or else the latest one in models/)")
+    demos.add_argument("--candidates", type=int, default=16, help="Turns the planner compares per decision")
+    demos.add_argument("--horizon", type=int, default=2, choices=range(1, MAX_HORIZON + 1),
+                       help="Turns each candidate is played out")
+    demos.add_argument("--save-dataset", type=str, default=None, help="Write the demonstrations to this .npz")
+    demos.add_argument("--load-dataset", type=str, default=None, help="Use this .npz instead of playing battles")
+    training = parser.add_argument_group("training")
+    training.add_argument("--epochs", type=int, default=30)
+    training.add_argument("--batch-size", type=int, default=256)
+    training.add_argument("--lr", type=float, default=1e-3, help="Learning rate of the cloning, not of PPO later")
+    training.add_argument("--val-fraction", type=float, default=0.1, help="Share of the battles held out for validation")
+    training.add_argument("--device", type=str, default="auto", help="Torch device (auto/cuda/cpu)")
+    parser.add_argument("--save", type=str, default="models/fgo_sim_bc_init", help="Checkpoint to write (.zip)")
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args(argv)
+    if args.load_dataset is None and args.episodes < 1:
+        parser.error("--episodes must be at least 1")
+    if args.max_extra_turns < 0:
+        parser.error("--max-extra-turns must not be negative")
+    if args.candidates < 1:
+        parser.error("--candidates must be at least 1")
+    if args.epochs < 1 or args.batch_size < 1:
+        parser.error("--epochs and --batch-size must be at least 1")
+    if not 0 <= args.val_fraction < 1:
+        parser.error("--val-fraction must be at least 0 and less than 1")
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.device.startswith("cuda") and not torch.cuda.is_available():
+        # SB3 would quietly use the CPU
+        raise SystemExit(f"--device {args.device}: this PyTorch ({torch.__version__}) cannot use CUDA. "
+                         "Install a CUDA build of torch, or use --device cpu.")
+
+    if args.load_dataset:
+        demos = load_demos(args.load_dataset)
+        source = f"loaded from {args.load_dataset}"
+    else:
+        model_path = resolve_default_model(args.model)
+        rule = "all wins" if args.keep_all_wins else f"wins within waves + {args.max_extra_turns} turns"
+        print(f"Collecting demonstrations | guide={model_path} | episodes={args.episodes:,} | keep={rule} | "
+              f"candidates={args.candidates} | horizon={args.horizon} | seed={args.seed}")
+        demos, results = collect_demos(
+            PolicyRunner(model_path), args.episodes, max_extra_turns=args.max_extra_turns,
+            keep_all_wins=args.keep_all_wins, num_candidates=args.candidates, horizon_turns=args.horizon, seed=args.seed)
+        source = (f"{args.episodes:,} attempted, {results['win']:,} kept ({results['win'] / args.episodes:.1%}; {rule}), "
+                  f"{results['slow']:,} too slow, {results['loss']:,} lost")
+    if not len(demos.actions):
+        raise SystemExit(f"No demonstrations to train on ({source}). "
+                         "Try more --episodes, a higher --max-extra-turns or --keep-all-wins.")
+    if args.save_dataset:
+        print(f"Dataset saved: {save_demos(args.save_dataset, demos)}")
+
+    model = new_model(FGOSimEnv(enable_logging=False, **DEMO_ENV), seed=args.seed, device=args.device)
+    print(f"Training | transitions={len(demos.actions):,} | epochs={args.epochs} | batch_size={args.batch_size} | "
+          f"lr={args.lr} | device={model.device}")
+    _, best = train_bc(model, demos, epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
+                       val_fraction=args.val_fraction, seed=args.seed)
+    save_path = _with_suffix(args.save, ".zip")
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    model.save(save_path)
+
+    print("\n[Behavioral Cloning Complete]")
+    print(f"  Episodes    : {source}")
+    print(f"  Transitions : {len(demos.actions):,} from {len(np.unique(demos.episodes)):,} battles")
+    print(f"  Kept epoch  : {best.epoch} | {_describe(best)}")
+    print(f"  Checkpoint  : {save_path}")
+    print(f"  Next        : python train.py --resume {save_path} ...")
+
+
+if __name__ == "__main__":
+    main()

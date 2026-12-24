@@ -12,7 +12,7 @@ from sb3_contrib import MaskablePPO
 from sb3_contrib.common.wrappers import ActionMasker
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 from tqdm import tqdm
 
 from env.fgo_env import FGOCombatEnv
@@ -66,6 +66,45 @@ def linear_schedule(initial_value: float, final_value: float = 5e-5):
         return final_value + progress_remaining * (initial_value - final_value)
 
     return _schedule
+
+
+def new_model(env: gym.Env | VecEnv, lr: float = 3e-4, ent_coef: float = 0.015, seed: int = 42,
+              device: str = "auto") -> MaskablePPO:
+    """Untrained model. The network layout has to stay as it is for export_onnx.py and bridge_server.py."""
+    return MaskablePPO(
+        policy="MlpPolicy",
+        env=env,
+        learning_rate=linear_schedule(lr, final_value=5e-5),
+        n_steps=512,
+        batch_size=256,
+        n_epochs=10,
+        gamma=0.99,
+        gae_lambda=0.95,
+        clip_range=0.2,
+        ent_coef=ent_coef,
+        policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256])),
+        seed=seed,
+        device=device,
+        verbose=0,
+    )
+
+
+def resume_model(checkpoint: str, env: VecEnv, lr: float = 3e-4, ent_coef: float = 0.015, seed: int = 42,
+                 device: str = "auto") -> MaskablePPO:
+    """Model from a .zip checkpoint, ready to train on `env` with a new learning rate schedule."""
+    # The env goes through load() and not set_env(), which refuses any other number of envs than the checkpoint had
+    return MaskablePPO.load(
+        checkpoint,
+        env=env,
+        device=device,
+        custom_objects={
+            "learning_rate": linear_schedule(lr, final_value=5e-5),
+            "lr_schedule": None,  # rebuilt from learning_rate
+            "clip_range": 0.2,
+            "ent_coef": ent_coef,
+        },
+        seed=seed,  # otherwise the checkpoint's, for the envs as well
+    )
 
 
 def save_training_artifacts(
@@ -232,6 +271,8 @@ def parse_args() -> argparse.Namespace:
         default="atlas_train",
         help="Servant pool for sim mode (atlas_na_train=360 NA servants, atlas_train=45 servants)",
     )
+    parser.add_argument("--resume", type=str, default=None,
+                        help="Continue from this MaskablePPO .zip (e.g. from bc_pretrain.py) instead of a new model")
     parser.add_argument("--timesteps", type=int, default=400_000, help="Total training timesteps")
     parser.add_argument("--n-envs", type=int, default=8, help="Number of parallel environments")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
@@ -263,11 +304,21 @@ def main() -> None:
     best_model_path = os.path.join(args.save_dir, f"{prefix}_best")
     final_model_path = os.path.join(args.save_dir, f"{prefix}_final")
 
+    if args.resume:
+        if not args.resume.endswith(".zip"):
+            args.resume += ".zip"  # may be left out, as in SB3
+        if not os.path.isfile(args.resume):
+            raise SystemExit(f"--resume: no such checkpoint: {args.resume}")
+        if os.path.abspath(args.resume) in (os.path.abspath(f"{p}.zip") for p in (best_model_path, final_model_path)):
+            print(f"[Warning] This run will overwrite {args.resume}, the checkpoint it resumes. "
+                  "Use another --save-prefix to keep it.")
+
     print(
-        f"Starting MaskablePPO training | env={args.env} | pool={args.pool} | timesteps={args.timesteps:,} | "
-        f"n_envs={args.n_envs} | break_prob={args.break_bar_prob} | ce_prob={args.ce_prob} | "
+        f"{'Resuming' if args.resume else 'Starting'} MaskablePPO training | env={args.env} | pool={args.pool} | "
+        f"timesteps={args.timesteps:,} | n_envs={args.n_envs} | break_prob={args.break_bar_prob} | ce_prob={args.ce_prob} | "
         f"append_prob={args.append_prob} | farming_prob={args.farming_prob} | meta_prob={args.meta_prob} | "
         f"field_prob={args.field_prob} | speed_clear={args.speed_clear} | device={args.device} | seed={args.seed}"
+        + (f" | resume={args.resume}" if args.resume else "")
     )
 
     vec_env = DummyVecEnv(
@@ -289,22 +340,12 @@ def main() -> None:
         ]
     )
 
-    model = MaskablePPO(
-        policy="MlpPolicy",
-        env=vec_env,
-        learning_rate=linear_schedule(args.lr, final_value=5e-5),
-        n_steps=512,
-        batch_size=256,
-        n_epochs=10,
-        gamma=0.99,
-        gae_lambda=0.95,
-        clip_range=0.2,
-        ent_coef=args.ent_coef,
-        policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256])),
-        seed=args.seed,
-        device=args.device,
-        verbose=0,
-    )
+    if args.resume:
+        model = resume_model(args.resume, vec_env, args.lr, args.ent_coef, args.seed, args.device)
+        print(f"  Resumed {args.resume} ({model.num_timesteps:,} steps so far) | new stage of {args.timesteps:,} steps, "
+              f"lr {args.lr:g} -> 5e-05, ent_coef={args.ent_coef}")
+    else:
+        model = new_model(vec_env, args.lr, args.ent_coef, args.seed, args.device)
 
     callback = FGOTrainingCallback(
         total_timesteps=args.timesteps,
@@ -313,7 +354,7 @@ def main() -> None:
         window_size=100,
     )
 
-    model.learn(total_timesteps=args.timesteps, callback=callback)
+    model.learn(total_timesteps=args.timesteps, callback=callback, reset_num_timesteps=True)
     model.save(final_model_path)
     vec_env.close()
 
