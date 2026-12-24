@@ -23,3 +23,7 @@ logs_test/
 Thumbs.db
 .vscode/
 .idea/
+
+# Harness: personal config and digit samples
+harness_config.json
+harness_digits/

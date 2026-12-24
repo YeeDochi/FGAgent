@@ -18,7 +18,8 @@ from typing import Any
 
 import numpy as np
 
-from env.fgo_sim_env import FGOSimEnv, get_servant_pool
+from env.fgo_sim_env import FGOSimEnv
+from servant_lookup import find_servant
 from simulator import (
     CardChoice,
     CardType,
@@ -89,15 +90,8 @@ class PolicyRunner:
         return probs
 
 
-def _find_servant(spec: str, np_level: int = 1) -> Servant:
-    key = spec.strip()
-    if key in SERVANT_POOL:
-        return load_preset(key, np_level=np_level)
-    low = key.lower()
-    for s in get_servant_pool("atlas_all"):
-        if s.name.lower() == low:
-            return s
-    raise ValueError(f"Unknown servant '{spec}'. Use a preset key ({sorted(SERVANT_POOL)}) or Atlas servant name.")
+def _find_servant(spec: str | int, np_level: int = 1) -> Servant:
+    return find_servant(spec, np_level=np_level)
 
 
 def describe_action(env: FGOSimEnv, action: int) -> str:
@@ -230,7 +224,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     party_specs = data["party"]
     reserve_specs = data.get("reserve", [])
     all_servants = [
-        _find_servant(p["name"], np_level=int(p.get("np_level", 1)))
+        _find_servant(p.get("servant_id") or p.get("collection_no") or p["name"], np_level=int(p.get("np_level", 1)))
         for p in (*party_specs, *reserve_specs)
     ]
 

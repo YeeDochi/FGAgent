@@ -1,0 +1,23 @@
+{
+  "_comment": "Copy to harness_config.json. party: front line (3) then back line (3), in formation order.",
+  "server": "Kr",
+  "party": ["artoria", "zhuge_liang", "cu_chulainn", "altria_caster", "heracles", "mash"],
+  "np_levels": [1, 1, 1, 1, 1, 1],
+  "mystic_code": "combat_uniform",
+  "waves": [
+    [
+      {
+        "name": "Moriarty", "class_name": "archer", "max_hp": 218960, "charge_max": 3,
+        "break_bars": [177905, 128550]
+      },
+      {
+        "name": "Enigma", "class_name": "assassin", "max_hp": 126537, "charge_max": 3,
+        "break_bars": [173988], "np_aoe": true
+      }
+    ]
+  ],
+  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 2.0 },
+  "read_cards_first": true,
+  "adb_serial": "",
+  "ocr": {}
+}

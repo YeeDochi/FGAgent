@@ -118,7 +118,26 @@ def test_bridge_server_http_loopback_and_noisy_ocr_fallback():
         assert resp["actions"][-1]["type"] == "card_chain"
         assert len(resp["actions"][-1]["cards"]) == 3
         assert len(resp["warnings"]) >= 3  # unknown servant, unknown class, retarget, missing hand
+
+        # 3. GET /v1/servants?q=oberon
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/servants?q=oberon", timeout=3) as r:
+            svt_resp = json.loads(r.read().decode("utf-8"))
+        assert svt_resp["count"] >= 1
+        assert any(s["name"] == "Oberon" for s in svt_resp["servants"])
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_full_na_servant_lookup_aliases_and_collection_no():
+    from servant_lookup import SERVANT_INDEX, find_servant
+
+    assert SERVANT_INDEX.count >= 400
+    assert find_servant("oberon").class_name == "pretender"
+    assert find_servant("koyan").name == "Koyanskaya of Light"
+    assert find_servant("junao").class_name == "berserker"
+    assert find_servant("castoria").class_name == "caster"
+    assert find_servant(284).name == "Altria Caster"
+    assert find_servant("2").name == "Altria Pendragon"
+
 

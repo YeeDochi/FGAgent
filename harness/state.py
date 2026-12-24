@@ -1,0 +1,303 @@
+"""Battle state: what the screen shows, plus what has to be tracked because it is not shown."""
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass
+
+import numpy as np
+
+from .client import SCHEMA_VERSION
+from .config import Config
+from .locations import Locations
+from .vision import DigitReader, Frame
+
+log = logging.getLogger("harness")
+
+STUN_TEMPLATES = ("stun", "immobilized", "stun_buster", "stun_arts", "stun_quick")
+CARD_TEMPLATES = (("buster", "B"), ("art", "A"), ("quick", "Q"))
+PRESENT_SIMILARITY = 0.70
+STAGE_SIMILARITY = 0.85
+NP_FACE_SIMILARITY = 0.80
+FACE_SIMILARITY = 0.50
+
+
+@dataclass
+class HandCard:
+    index: int
+    card: str | None  # "B" | "A" | "Q"; None if stunned or unrecognised
+    slot: int | None  # field slot of the owner
+    affinity: int = 0  # 1 = weak, -1 = resist
+    stunned: bool = False
+    crit_pct: int | None = None
+
+
+@dataclass
+class Hand:
+    cards: list[HandCard]
+    np_ready: list[bool]
+
+    @property
+    def complete(self) -> bool:
+        """The server cannot represent stunned or unidentified cards."""
+        return all(c.card is not None and c.slot is not None for c in self.cards)
+
+
+def skill_cooldowns(name: str) -> list[int] | None:
+    """Max-level cooldowns from the simulator's data, or None if the servant is unknown there."""
+    from advisor import _find_servant
+
+    try:
+        return [s.cooldown for s in _find_servant(name).skills]
+    except ValueError:
+        return None
+
+
+def master_skill_cooldowns(key: str) -> list[int]:
+    from simulator import MYSTIC_CODES
+
+    return [s.cooldown for s in MYSTIC_CODES[key].skills] if key in MYSTIC_CODES else []
+
+
+class BattleState:
+    """Port of FGA's ServantTracker + StageTracker, extended with cooldown and enemy tracking."""
+
+    def __init__(self, cfg: Config) -> None:
+        self.cfg = cfg
+        self.battle_id = str(uuid.uuid4())
+        self.reader = DigitReader(cfg.digits_dir)
+        n = len(cfg.party)
+        self.turn = 0
+        self.wave = -1  # 0-based once the first turn starts
+        self.wave_turn = 0
+        self.target = 0
+        self.field: list[int | None] = [i if i < n else None for i in range(3)]  # slot -> party index
+        self.queue: list[int] = list(range(3, n))
+        self.last_seen: list[int | None] = list(self.field)
+        self.portraits: dict[int, np.ndarray] = {}
+        self.icons: dict[int, list[np.ndarray]] = {}
+        self.faces: dict[int, np.ndarray] = {}
+        self.support: int | None = None
+        self.cooldowns = {i: [0, 0, 0] for i in range(n)}
+        self.max_cooldowns = {i: skill_cooldowns(name) for i, name in enumerate(cfg.party)}
+        self.master_max = master_skill_cooldowns(cfg.mystic_code)
+        self.master_cd = [0] * 3
+        self.hp: dict[int, int] = {}
+        self.np: dict[int, float] = {}
+        self.np_ready: list[bool] | None = None
+        self.stars: int | None = None
+        self.enemy_hp: list[int | None] = [None] * 3
+        self.enemy_seen = [False] * 3
+        self.enemy_alive = [True] * 3
+        self._stage: np.ndarray | None = None
+
+    # -- turn / wave ---------------------------------------------------------------------------
+    def begin_turn(self, frame: Frame, loc: Locations) -> None:
+        self.turn += 1
+        self.wave_turn += 1
+        self.np_ready = None
+        if self._stage is None or frame.score(self._stage, loc.stage_count)[0] < STAGE_SIMILARITY:
+            self.wave += 1
+            self.wave_turn = 0
+            self.target = 0
+            self.enemy_hp, self.enemy_seen, self.enemy_alive = [None] * 3, [False] * 3, [True] * 3
+            self._stage = frame.crop(loc.stage_count)
+            if self.wave >= len(self.cfg.waves):
+                log.warning("Wave %d is not in the config; reusing the last configured wave", self.wave + 1)
+        if self.turn > 1:
+            self.master_cd = [max(c - 1, 0) for c in self.master_cd]
+            for i in (p for p in self.field if p is not None):
+                self.cooldowns[i] = [max(c - 1, 0) for c in self.cooldowns[i]]
+
+    @property
+    def wave_enemies(self):
+        return self.cfg.waves[min(max(self.wave, 0), len(self.cfg.waves) - 1)]
+
+    # -- servants ------------------------------------------------------------------------------
+    @property
+    def alive(self) -> list[bool]:
+        return [p is not None for p in self.field]
+
+    def check_slot(self, slot: int, frame: Frame, loc: Locations) -> bool:
+        """Update who stands in `slot`. Returns True if their face card still has to be captured."""
+        if not frame.has("servant_exist", loc.servant_present(slot), PRESENT_SIMILARITY):
+            # An empty slot means nobody is left in the back line.
+            self.field[slot] = None
+            self.queue.clear()
+            return False
+        member = self.field[slot]
+        if member is None:
+            return False
+        is_support = not self.cfg.treat_support_like_own and frame.has(
+            "servant_check_support", loc.servant_support_check(slot)
+        )
+        if member in self.portraits:
+            same = frame.score(self.portraits[member], loc.servant_change_check(slot))[0] >= 0.80
+            if same and (self.support == member) == is_support:
+                return False
+            if not self.queue:
+                log.warning("Slot %d shows an unexpected servant; keeping %s", slot + 1, self.cfg.party[member])
+                return False
+            member = self.queue.pop(0)
+            self.field[slot] = self.last_seen[slot] = member
+            log.info("%s entered slot %d", self.cfg.party[member], slot + 1)
+            if member in self.portraits:
+                return member not in self.faces
+        self._capture(member, slot, frame, loc)
+        if is_support and self.support is None:
+            self.support = member
+        return member not in self.faces
+
+    def _capture(self, member: int, slot: int, frame: Frame, loc: Locations) -> None:
+        self.portraits[member] = frame.crop(loc.servant_change_check(slot))
+        # Servants enter with every skill ready, so this is the "ready" look of each icon.
+        self.icons[member] = [frame.crop(loc.skill_icon(slot, k)) for k in range(3)]
+
+    def order_changed(self, front: int, back: int) -> None:
+        out, into = self.field[front], self.queue[back]
+        self.field[front] = self.last_seen[front] = into
+        self.queue[back] = out
+
+    # -- reading -------------------------------------------------------------------------------
+    def _ocr(self, name: str, i: int, frame: Frame, top: int) -> int | None:
+        regions = self.cfg.ocr.get(name)
+        if not regions:
+            return None
+        value = self.reader.read(name, frame.crop_full(regions[i]))
+        return value if value is not None and 0 <= value <= top else None
+
+    def read_battle(self, frame: Frame, loc: Locations) -> None:
+        for slot, member in enumerate(self.field):
+            if member is None:
+                continue
+            hp = self._ocr("party_hp", slot, frame, 1_000_000)
+            np_ = self._ocr("party_np", slot, frame, 300)
+            if hp is not None:
+                self.hp[member] = hp
+            if np_ is not None:
+                self.np[member] = float(np_)
+            else:
+                self.np.pop(member, None)  # stale NP is worse than none
+            for k, icon in enumerate(self.icons.get(member, [])):
+                ready = frame.score(icon, loc.skill_icon(slot, k))[0] >= 0.80
+                self.cooldowns[member][k] = 0 if ready else max(self.cooldowns[member][k], 1)
+        self.stars = self._ocr("stars", 0, frame, 99)
+
+        reads = [self._ocr("enemy_hp", i, frame, 100_000_000) for i in range(len(self.wave_enemies))]
+        if any(r is not None for r in reads):  # otherwise the whole read failed; keep the last known values
+            for i, hp in enumerate(reads):
+                if hp is not None:
+                    self.enemy_hp[i], self.enemy_seen[i], self.enemy_alive[i] = hp, True, hp > 0
+                elif self.enemy_seen[i]:
+                    self.enemy_alive[i] = False  # was readable before and is gone now
+        if not self.enemy_alive[self.target]:
+            self.target = next((i for i in range(len(reads)) if self.enemy_alive[i]), 0)
+
+    def read_hand(self, frame: Frame, loc: Locations) -> Hand:
+        slots = {m: s for s, m in enumerate(self.field) if m is not None}
+        support_cards = (
+            {i for i in range(5) if frame.has("support", loc.card_support(i))} if self.support in slots else set()
+        )
+        # If no card shows the support label it may be hidden by buffs, so match the support by face too.
+        candidates = {m: f for m, f in self.faces.items() if m in slots and not (support_cards and m == self.support)}
+        cards = []
+        for i in range(5):
+            stunned = frame.has(STUN_TEMPLATES, loc.card_stun(i))
+            kind = None if stunned else next((c for t, c in CARD_TEMPLATES if frame.has(t, loc.card_type(i))), None)
+            if i in support_cards:
+                owner = self.support
+            else:
+                scores = {m: frame.score(f, loc.card_face(i))[0] for m, f in candidates.items()}
+                owner = max(scores, key=scores.get) if scores else None
+                if owner is not None and scores[owner] < FACE_SIMILARITY:
+                    owner = None
+            region = loc.card_affinity(i)
+            affinity = 0
+            if kind:
+                affinity = 1 if frame.has("weak", region) else -1 if frame.has("resist", region) else 0
+            crit = self._ocr("crit", i, frame, 100)
+            if crit is not None and crit % 10:
+                crit = None  # crit chance only comes in steps of 10
+            cards.append(HandCard(i, kind, slots.get(owner), affinity, stunned, crit))
+        self.np_ready = [
+            m is not None and m in self.faces and frame.score(self.faces[m], loc.np_face(s))[0] >= NP_FACE_SIMILARITY
+            for s, m in enumerate(self.field)
+        ]
+        return Hand(cards, self.np_ready)
+
+    # -- bookkeeping after taps ----------------------------------------------------------------
+    def skill_used(self, slot: int, skill: int) -> None:
+        member = self.field[slot]
+        known = self.max_cooldowns[member]
+        self.cooldowns[member][skill] = known[skill] if known and skill < len(known) else 5
+        self.np_ready = None  # the skill may have changed NP
+
+    def master_skill_used(self, skill: int) -> None:
+        self.master_cd[skill] = self.master_max[skill] if skill < len(self.master_max) else 13
+        self.np_ready = None
+
+    # -- request -------------------------------------------------------------------------------
+    def _member(self, member: int, slot: int) -> dict:
+        out = {
+            "slot": slot,
+            "name": self.cfg.party[member],
+            "np_level": self.cfg.np_levels[member],
+            "np": self.np.get(member, 0.0),
+            "cooldowns": list(self.cooldowns[member]),
+        }
+        if member in self.hp:
+            out["hp"] = self.hp[member]
+        return out
+
+    def request(self, hand: Hand | None = None, cards_only: bool = False) -> dict:
+        party = []
+        for slot, member in enumerate(self.field):
+            if member is not None:
+                entry = {**self._member(member, slot), "alive": True}
+                if self.np_ready and self.np_ready[slot]:
+                    entry["np"] = max(entry["np"], 100.0)
+                party.append(entry)
+            elif self.last_seen[slot] is not None:  # keep the slot so that indices still line up
+                party.append({**self._member(self.last_seen[slot], slot), "alive": False, "hp": 0, "np": 0.0})
+        enemies = []
+        for i, e in enumerate(self.wave_enemies):
+            alive = self.enemy_alive[i]
+            hp = self.enemy_hp[i] if self.enemy_hp[i] is not None else e.max_hp
+            enemies.append(
+                {
+                    "slot": i,
+                    "name": e.name,
+                    "class_name": e.class_name,
+                    "alive": alive,
+                    "hp": hp if alive else 0,
+                    "max_hp": max(e.max_hp, hp),
+                    # Estimate: gauges fill by one per enemy turn and empty after the NP.
+                    "charge": self.wave_turn % (e.charge_max + 1) if e.charge_max > 0 else 0,
+                    "charge_max": e.charge_max,
+                    "break_bars": e.break_bars,
+                    "np_aoe": e.np_aoe,
+                }
+            )
+        req = {
+            "schema_version": SCHEMA_VERSION,
+            "battle_id": self.battle_id,
+            "mode": "turn_plan",
+            "cards_only": cards_only,
+            "turn": self.turn,
+            "wave": min(self.wave + 1, len(self.cfg.waves)),
+            "total_waves": len(self.cfg.waves),
+            "stars": self.stars or 0,
+            "target_idx": self.target,
+            "mystic_code": self.cfg.mystic_code,
+            "master_cooldowns": list(self.master_cd),
+            "party": party,
+            "reserve": [self._member(m, i) for i, m in enumerate(self.queue)],
+            "enemies": enemies,
+        }
+        if hand is not None and hand.complete:
+            req["hand"] = [
+                {"index": c.index, "servant_idx": c.slot, "card": c.card, "crit_pct": c.crit_pct or 0}
+                for c in hand.cards
+            ]
+        return req
+

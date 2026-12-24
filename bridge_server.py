@@ -16,14 +16,17 @@ import json
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
 from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
 from env.fgo_sim_env import FGOSimEnv
+from servant_lookup import SERVANT_INDEX
 from simulator import TargetType as T
 
 SCHEMA_VERSION = "1.0"
+DEFAULT_ENEMY_HP = 100_000
 
 
 def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -41,8 +44,9 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
     # Normalize party & reserve names/HP/NP
     for section in ("party", "reserve"):
         for idx, p in enumerate(data.get(section, [])):
+            has_id = p.get("servant_id") is not None or p.get("collection_no") is not None
             name = str(p.get("name") or "").strip()
-            if not name or name.lower() == "unknown":
+            if not has_id and (not name or name.lower() == "unknown"):
                 p["name"] = "mash"
                 warnings.append(f"{section}[{idx}].name unknown; fallback to 'mash'")
             if p.get("alive") is False:
@@ -59,6 +63,12 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
         if cls not in CLASS_ATK_MOD:
             e["class_name"] = "shielder"
             warnings.append(f"enemies[{idx}].class_name '{cls}' unsupported; fallback to 'shielder'")
+        if e.get("name") is None:
+            e["name"] = f"Enemy{idx}"
+        if e.get("hp") is None:
+            e["hp"] = e.get("max_hp") or DEFAULT_ENEMY_HP
+            if e.get("alive") is not False:
+                warnings.append(f"enemies[{idx}].hp omitted; assuming {e['hp']}")
         if e.get("alive") is False:
             e["hp"] = 0
         else:
@@ -233,7 +243,9 @@ def make_handler(runner: PolicyRunner):
             self.wfile.write(raw)
 
         def do_GET(self) -> None:
-            if self.path.rstrip("/") == "/v1/health":
+            parsed = urlparse(self.path)
+            route = parsed.path.rstrip("/")
+            if route == "/v1/health":
                 self._send_json(
                     200,
                     {
@@ -243,8 +255,15 @@ def make_handler(runner: PolicyRunner):
                         "model": str(runner.model_path),
                         "obs_dim": 338,
                         "num_actions": 56,
+                        "servants_indexed": SERVANT_INDEX.count,
                     },
                 )
+            elif route == "/v1/servants":
+                qs = parse_qs(parsed.query)
+                q = qs.get("q", [""])[0]
+                limit = int(qs.get("limit", ["15"])[0])
+                results = SERVANT_INDEX.search(q, limit=max(1, min(limit, 50)))
+                self._send_json(200, {"query": q, "count": len(results), "servants": results})
             else:
                 self._send_json(404, {"error": "not_found", "detail": self.path})
 

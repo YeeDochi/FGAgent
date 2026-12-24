@@ -23,9 +23,13 @@ Fate-Grand-Automata (FGA, Android/Kotlin) 하네스와 **FGAgent** 정책 엔진
   "backend": "onnx",
   "model": "models/fgo_sim_ppo_best.onnx",
   "obs_dim": 338,
-  "num_actions": 56
+  "num_actions": 56,
+  "servants_indexed": 423
 }
 ```
+
+### `GET /v1/servants?q=<query>&limit=15`
+Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도감번호(`collectionNo`)로 서번트를 검색합니다. `party[].name` 대신 `party[].collection_no` 또는 `party[].servant_id`, 또는 별명(`castoria`, `koyan`, `oberon`, `junao`, `waver` 등)을 그대로 보내도 자동 매핑됩니다.
 
 ---
 
@@ -122,6 +126,7 @@ Fate-Grand-Automata (FGA, Android/Kotlin) 하네스와 **FGAgent** 정책 엔진
 | `party[].cooldowns` | `int[3]` | 선택 | `0` = 사용 가능, `>0` = 남은 쿨타임. FGA에서 스킬 아이콘 활성 여부만 읽을 때는 `[0, 1, 0]`처럼 0/1로 넘겨도 동작 |
 | `party[].np` | `float` | 선택 (기본 `0`) | `0.0 ~ 300.0` (100 이상이면 보구 활성화) |
 | `enemies[].class_name` | `string` | 필수 | `"saber"`, `"archer"`, `"lancer"`, `"rider"`, `"caster"`, `"assassin"`, `"berserker"`, `"ruler"`, `"avenger"`, `"shielder"`, `"alterEgo"`, `"moonCancer"`, `"foreigner"`, `"pretender"` |
+| `enemies[].hp`, `name` | `int`, `string` | 선택 | 화면에서 못 읽으면 생략 가능. `hp`는 `max_hp`(없으면 100,000)로 가정하고 `warnings`에 표시 |
 | `enemies[].break_bars` | `int[]` | 선택 | 남은 브레이크 게이지 HP 목록 (정확한 수치를 모르면 `[100000]`처럼 개수만 맞춰도 됨) |
 | `hand[]` | `object[5]` | 필수 | `servant_idx`(`0..2`), `card`(`"B"`\|`"A"`\|`"Q"`), `stars`(`0..10`) 또는 `crit_pct`(`0..100`, 10 단위) 중 하나 |
 
