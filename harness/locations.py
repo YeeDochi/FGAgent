@@ -72,6 +72,26 @@ class Locations:
     def enemy(self, idx: int) -> Point:
         return Point((90, 570, 1050)[idx] + (183 if self.wide else 0), 80)
 
+    # Enemy gauges are not in FGA; measured on its reference screenshots (`docs/reference-images`).
+    def _enemy_region(self, slot: int, x: float, y: float, w: float, h: float) -> Region:
+        return Region(500 * slot + (156 if self.wide else 0) + x, y, w, h)
+
+    def enemy_icon(self, slot: int) -> Region:
+        """Square around the class icon; its diamond-shaped outline glows on the targeted enemy."""
+        return self._enemy_region(slot, 8, 6, 160, 160)
+
+    def enemy_hp_bar(self, slot: int) -> Region:
+        """Left end of the HP bar, the last part to empty."""
+        return self._enemy_region(slot, 174, 78, 20, 8)
+
+    def enemy_breaks(self, slot: int) -> Region:
+        """Strip under the HP bar that holds one diamond per remaining break."""
+        return self._enemy_region(slot, 150, 106, 170, 38)
+
+    def enemy_charge_pip(self, slot: int, pip: int) -> Region:
+        """Inside of one arrow of the charge gauge; the gauge grows to the right."""
+        return self._enemy_region(slot, 342 + 33.2 * pip, 148, 12, 16)
+
     def skill_target(self, slot: int, alive: list[bool]) -> Point:
         """Target portrait position; the dialog re-centres when fewer than three servants are up."""
         n = sum(alive)
@@ -83,6 +103,23 @@ class Locations:
         else:
             x = (-580, 0, 660)[slot]
         return self._pc(x, 880)
+
+    # -- dialogs opened by a skill --
+    @property
+    def dialog_close_search(self) -> Region:
+        return self._rc(820, 200, 220, 260)
+
+    def dialog_close(self, buttons: bool) -> Point:
+        return self._pc(938, 360) if buttons else self._pc(916, 302)
+
+    def skill_choice(self, kind: str, option: int) -> Point:
+        x = {"np2": (-290, 330), "np3": (-580, 0, 660), "choice2": (0, 470), "choice3": (-200, 300, 670)}[kind]
+        return self._pc(x[option], 880)
+
+    @property
+    def first_button(self) -> Point:
+        """Lies on the first option of both the 2-button and the 3-button dialog."""
+        return self._pc(-150, 880)
 
     def order_change_member(self, idx: int, reserve: bool) -> Point:
         return self._pc((200 if reserve else -1000) + 400 * idx, 700)

@@ -1,9 +1,10 @@
 """Template matching (same method as FGA: grayscale, 720p, TM_CCOEFF_NORMED) and digit reading."""
 from __future__ import annotations
 
-from functools import lru_cache
+from dataclasses import dataclass
+from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, NamedTuple
 
 import cv2
 import numpy as np
@@ -36,11 +37,20 @@ class Frame:
         self.geo = Geometry(w, h)
         self.server = server
         g = self.geo
-        area = bgr[g.offset_y : g.offset_y + g.area_h, g.offset_x : g.offset_x + g.area_w]
-        self.full = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
-        size = (round(g.right * SCRIPT_TO_IMAGE), round(g.bottom * SCRIPT_TO_IMAGE))
-        interp = cv2.INTER_AREA if size[0] <= self.full.shape[1] else cv2.INTER_CUBIC
-        self.gray = cv2.resize(self.full, size, interpolation=interp)
+        self.bgr = bgr
+        self._area = bgr[g.offset_y : g.offset_y + g.area_h, g.offset_x : g.offset_x + g.area_w]
+        self.full = cv2.cvtColor(self._area, cv2.COLOR_BGR2GRAY)
+        self.gray = self._to_image_space(self.full)
+
+    def _to_image_space(self, img: np.ndarray) -> np.ndarray:
+        size = (round(self.geo.right * SCRIPT_TO_IMAGE), round(self.geo.bottom * SCRIPT_TO_IMAGE))
+        interp = cv2.INTER_AREA if size[0] <= img.shape[1] else cv2.INTER_CUBIC
+        return cv2.resize(img, size, interpolation=interp)
+
+    @cached_property
+    def hsv(self) -> np.ndarray:
+        """Colour version of `gray` (H 0-179), for gauges whose state is a colour."""
+        return cv2.cvtColor(self._to_image_space(self._area), cv2.COLOR_BGR2HSV)
 
     @staticmethod
     def _crop(img: np.ndarray, r: Region, scale: float) -> np.ndarray:
@@ -50,6 +60,9 @@ class Frame:
 
     def crop(self, r: Region) -> np.ndarray:
         return self._crop(self.gray, r, SCRIPT_TO_IMAGE).copy()
+
+    def crop_hsv(self, r: Region) -> np.ndarray:
+        return self._crop(self.hsv, r, SCRIPT_TO_IMAGE)
 
     def crop_full(self, r: Region) -> np.ndarray:
         """Crop at native resolution, for reading small digits."""
@@ -83,6 +96,160 @@ def locations_for(frame: Frame) -> Locations:
     return loc
 
 
+# -- dialogs -----------------------------------------------------------------------------------
+def dialog_kind(frame: Frame, loc: Locations) -> str | None:
+    """'portraits' (allies or NP cards), 'buttons' (text options) or None.
+
+    The Attack button can stay visible behind these dialogs, so it does not prove that a skill has finished.
+    """
+    close = frame.find("dialog_close", loc.dialog_close_search)
+    if close is None:
+        return None
+    return "portraits" if close.y < 331 else "buttons"  # the close button sits at y=302 or y=360
+
+
+# -- enemy gauges ------------------------------------------------------------------------------
+MAX_PIPS = 6
+MAX_BREAKS = 4
+
+
+@dataclass(frozen=True)
+class EnemyGauge:
+    """What one enemy slot shows. None means "could not tell" and must not be read as zero."""
+
+    present: bool = False
+    targeted: bool = False
+    breaks: int | None = None
+    charge: int | None = None
+    charge_max: int | None = None
+
+
+def _is_purple(h):
+    return (h >= 122) & (h <= 160)
+
+
+def _is_red(h):
+    return (h >= 165) | (h <= 6)
+
+
+def _bar_colour(frame: Frame, r: Region) -> str | None:
+    h, s, v = np.median(frame.crop_hsv(r).reshape(-1, 3), axis=0)
+    if s < 150 or v < 110:
+        return None
+    # The bar has a dark frame; without this check, a red or purple background would look like an enemy.
+    for y in (68, 100):
+        edge = np.median(frame.crop_hsv(Region(r.x, y, r.w, 12))[..., 2], axis=1)
+        if edge.min() > 0.5 * v:
+            return None
+    return "purple" if _is_purple(h) else "red" if _is_red(h) else None
+
+
+def _count_breaks(frame: Frame, r: Region) -> int | None:
+    """Count lit diamonds. They must start at the left and be evenly spaced; dark ones are already broken."""
+    h, s, v = cv2.split(frame.crop_hsv(r))
+    lit = ((_is_purple(h) | _is_red(h)) & (s > 140) & (v > 80)).astype(np.uint8)
+    n, _, stats, centres = cv2.connectedComponentsWithStats(lit, connectivity=4)
+    xs = []
+    for i in range(1, n):
+        _, _, w, h_, area = stats[i]
+        if area < 15:
+            continue
+        diamond = 8 <= w <= 18 and 8 <= h_ <= 17 and 0.35 <= area / (w * h_) <= 0.8
+        if not diamond or abs(centres[i][1] - 9) > 3:
+            return None  # something covers the row; a wrong count is worse than none
+        xs.append(centres[i][0])
+    xs.sort()
+    if not xs or len(xs) > MAX_BREAKS or abs(xs[0] - 10.5) > 3:
+        return None
+    gaps = np.diff(xs)
+    if len(gaps) and (gaps.max() - gaps.min() > 3 or gaps.max() > 26):
+        return None
+    return len(xs)
+
+
+def _pip_state(frame: Frame, r: Region) -> str | None:
+    """'empty' (grey), 'filled' (yellow/orange), 'full' (red, the whole gauge is charged) or None."""
+    # Every arrow has a black outline: to its right, above and below. Grey scenery does not.
+    right = frame.crop_hsv(Region(r.x + 17, r.y + 6, 10, 4))[..., 2].min(axis=1)
+    above = frame.crop_hsv(Region(r.x + 2, r.y - 12, 8, 8))[..., 2].min(axis=0)
+    below = frame.crop_hsv(Region(r.x + 2, r.y + 18, 8, 8))[..., 2].min(axis=0)
+    if max(right.max(), above.max(), below.max()) > 60:
+        return None
+    h, s, v = np.median(frame.crop_hsv(r).reshape(-1, 3), axis=0)
+    if s < 70:
+        return "empty" if 70 <= v <= 135 else None
+    if s < 110 or v < 150:
+        return None
+    return "filled" if 8 <= h <= 38 else "full" if _is_red(h) else None
+
+
+def _read_charge(frame: Frame, loc: Locations, slot: int) -> tuple[int | None, int | None]:
+    pips = []
+    for i in range(MAX_PIPS):
+        pip = _pip_state(frame, loc.enemy_charge_pip(slot, i))
+        if pip is None:
+            break
+        pips.append(pip)
+    if len(pips) < 2:
+        return None, None  # a single match may be background
+    if set(pips) == {"full"}:
+        return len(pips), len(pips)
+    filled = pips.count("filled")
+    if pips != ["filled"] * filled + ["empty"] * (len(pips) - filled):
+        return None, None
+    return filled, len(pips)
+
+
+def _is_targeted(frame: Frame, r: Region) -> bool:
+    """The class icon of the current target has a bright blue outline."""
+    c = r.center
+    cx, cy, radius = c.x * SCRIPT_TO_IMAGE, c.y * SCRIPT_TO_IMAGE, 40
+    ring = [
+        frame.hsv[round(cy + sy * radius * (1 - u)), round(cx + sx * radius * u)]
+        for u in np.linspace(0.15, 0.85, 9)
+        for sx in (-1, 1)
+        for sy in (-1, 1)
+    ]
+    h, s, v = np.array(ring).T
+    return bool(np.mean((h > 92) & (h < 115) & (s > 120) & (v > 170)) > 0.4)
+
+
+def read_enemy_gauge(frame: Frame, loc: Locations, slot: int) -> EnemyGauge:
+    bar = _bar_colour(frame, loc.enemy_hp_bar(slot))
+    charge, charge_max = _read_charge(frame, loc, slot)
+    breaks = None
+    if bar is not None:
+        diamonds = _count_breaks(frame, loc.enemy_breaks(slot))
+        # The bar is purple while breaks remain and red on the last bar, so both signs have to agree.
+        if bar == "purple":
+            breaks = diamonds
+        elif diamonds is None:
+            breaks = 0
+    return EnemyGauge(
+        bar is not None or charge is not None, _is_targeted(frame, loc.enemy_icon(slot)), breaks, charge, charge_max
+    )
+
+
+# -- overlays ----------------------------------------------------------------------------------
+class Box(NamedTuple):
+    region: Region
+    label: str
+    color: tuple[int, int, int]  # BGR
+
+
+def draw_boxes(img: np.ndarray, geo: Geometry, boxes: Iterable[Box]) -> None:
+    """Draw labelled regions onto a screenshot, in place."""
+    for r, label, color in boxes:
+        a = geo.to_screen(Point(r.x, r.y))
+        b = geo.to_screen(Point(r.x + r.w, r.y + r.h))
+        text = label.encode("ascii", "replace").decode()  # OpenCV fonts are ASCII only
+        cv2.rectangle(img, a, b, color, 2)
+        org = (a[0], max(a[1] - 4, 12))
+        cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+        cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+
+
+# -- digits ------------------------------------------------------------------------------------
 class DigitReader:
     """Reads numbers by comparing glyphs with samples taught from the user's own screenshots.
 

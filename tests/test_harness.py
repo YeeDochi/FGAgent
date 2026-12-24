@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -11,16 +13,20 @@ import pytest
 
 from advisor import PolicyRunner, resolve_default_model
 from bridge_server import decide, make_handler
+from harness import device
+from harness.__main__ import main
+from harness.choices import resolve_choices
 from harness.client import BridgeClient, BridgeError, CardChain, CardPick, OrderChange, ServantSkill, parse_action
-from harness.config import BridgeConfig, ConfigError, load_config, parse_config
-from harness.device import DeviceError, ImageDevice
+from harness.config import BridgeConfig, ChoiceSkill, ConfigError, load_config, parse_config
+from harness.device import AdbDevice, DeviceError, ImageDevice, find_adb, pick_serial
 from harness.executor import Executor, ScreenLost
 from harness.fallback import choose_cards
 from harness.geometry import Geometry, Point
 from harness.locations import Locations
 from harness.loop import BattleLoop
+from harness.recorder import FrameRecorder
 from harness.state import Hand, HandCard
-from harness.vision import DigitReader, Frame, load_template
+from harness.vision import ASSETS, DigitReader, Frame, dialog_kind, load_template, read_enemy_gauge
 
 PARTY = ["artoria", "zhuge_liang", "cu_chulainn", "altria_caster", "heracles", "mash"]
 ENEMY = {"name": "Moriarty", "class_name": "archer", "max_hp": 218960, "break_bars": [177905]}
@@ -52,6 +58,11 @@ class FakeGame:
         self.oc: list = []
         self.details = 0
         self.taps = 0
+        self.dialogs: dict = {}  # (slot, skill) -> [(kind, option points), ...], answered one after another
+        self.pending: list = []
+        self.greyed: set[int] = set()  # button options that do not react
+        self.answers: list = []
+        self.cancelled = 0
         rng = np.random.default_rng(7)
         self.bg = cv2.GaussianBlur(rng.integers(60, 110, (720, round(self.geo.right / 2)), np.uint8), (0, 0), 3)
 
@@ -78,7 +89,11 @@ class FakeGame:
         if self.busy > 0:
             self.busy -= 1
             mode = "busy"
-        if mode == "battle":
+        if mode == "dialog":  # Attack stays visible behind the dialog, as in the real game
+            close = loc.dialog_close(self.pending[0][0] == "buttons")
+            t = load_template("dialog_close", self.server)
+            self._paste(img, t, close.x - t.shape[1], close.y - t.shape[0])
+        if mode in ("battle", "dialog"):
             self._center(img, "battle", loc.screen_check)
             self._paste(img, self.stage, loc.stage_count.x, loc.stage_count.y)
             for s, m in enumerate(self.field):
@@ -131,9 +146,28 @@ class FakeGame:
                 for k in range(3):
                     if hit(loc.skill(s, k)):
                         assert (self.field[s], k) not in self.used, "tapped a skill on cooldown"
+                        if (s, k) in self.dialogs:
+                            self.mode, self.pending, self.casting = "dialog", list(self.dialogs[s, k]), (s, k)
+                            return
                         self.used.add((self.field[s], k))
                         self.skills.append((s, k))
                         self.busy = 2
+        elif self.mode == "dialog":
+            kind, points = self.pending[0]
+            option = next((i for i, p in enumerate(points) if hit(p)), None)
+            if kind == "buttons" and hit(loc.first_button):
+                option = 0
+            if hit(loc.dialog_close(kind == "buttons")):
+                self.cancelled += 1
+                self.mode = "battle"
+            elif option is not None and not (kind == "buttons" and option in self.greyed):
+                self.answers.append((kind, option))
+                self.pending.pop(0)
+                if not self.pending:
+                    s, k = self.casting
+                    self.used.add((self.field[s], k))
+                    self.skills.append((s, k))
+                    self.mode, self.busy = "battle", 2
         elif self.mode == "details" and hit(loc.close_info):
             self.mode = "battle"
         elif self.mode == "master":
@@ -445,3 +479,453 @@ def test_dead_servant_and_dead_target_are_reported():
     assert [p["alive"] for p in req["party"]] == [True, False, True] and req["party"][1]["name"] == "zhuge_liang"
     assert req["target_idx"] == 1 and req["enemies"][0]["hp"] == 0
     decide(req, PolicyRunner(resolve_default_model(None)))
+
+
+# -- adb discovery -----------------------------------------------------------------------------
+@pytest.fixture
+def no_adb(monkeypatch, tmp_path):
+    """A PC without any adb; `tmp_path` stands in for the drives."""
+    for var in ("ANDROID_HOME", "ANDROID_SDK_ROOT", "LOCALAPPDATA"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(device.shutil, "which", lambda name: None)
+    monkeypatch.setattr(device, "_install_roots", lambda: [tmp_path])
+    return tmp_path
+
+
+def touch(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+    return path
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows install paths")
+@pytest.mark.parametrize(
+    "location",
+    ["Netease/MuMuPlayer/nx_main/adb.exe", "Netease/MuMuPlayer-12.0/shell/adb.exe",
+     "Netease/MuMuPlayer/nx_device/12.0/shell/adb.exe", "LDPlayer/LDPlayer9/adb.exe",
+     "BlueStacks_nxt/HD-Adb.exe", "Nox/bin/nox_adb.exe", "platform-tools/adb.exe"],
+)
+def test_adb_is_found_in_emulator_folders(no_adb, location):
+    adb = touch(no_adb / location)
+    assert find_adb() == str(adb)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows install paths")
+def test_official_adb_is_preferred_and_explicit_path_wins(no_adb, monkeypatch):
+    emulator = touch(no_adb / "LDPlayer/LDPlayer9/adb.exe")
+    sdk = touch(no_adb / "local/Android/Sdk/platform-tools/adb.exe")
+    monkeypatch.setenv("LOCALAPPDATA", str(no_adb / "local"))
+    assert find_adb() == str(sdk)
+    assert find_adb(str(emulator)) == find_adb(str(emulator.parent)) == str(emulator)
+    with pytest.raises(DeviceError, match="adb_path"):
+        find_adb(str(no_adb / "missing.exe"))
+
+
+def test_missing_adb_explains_what_to_do(no_adb):
+    with pytest.raises(DeviceError, match="adb_path"):
+        find_adb()
+
+
+class FakeAdb:
+    """`adb` with a device table. `ports` maps a listening emulator port to the system behind it."""
+
+    def __init__(self, devices=None, ports=None):
+        self.devices, self.ports = dict(devices or {}), dict(ports or {})
+        self.boot = {s: s for s in self.devices}
+        self.calls = []
+
+    def __call__(self, adb, *args, timeout=20.0):
+        self.calls.append(args)
+        if args[0] == "devices":
+            rows = "".join(f"{s}\t{state}\r\n" for s, state in self.devices.items())
+            return f"* daemon started successfully\r\nList of devices attached\r\n{rows}\r\n"
+        if args[0] == "connect":
+            port = int(args[1].rsplit(":", 1)[1])
+            if port not in self.ports:
+                return f"cannot connect to {args[1]}: refused"
+            self.devices[args[1]], self.boot[args[1]] = "device", self.ports[port]
+            return f"connected to {args[1]}"
+        if args[0] == "disconnect":
+            del self.devices[args[1]]
+            return ""
+        assert args[0] == "-s"
+        return self.boot[args[1]].ljust(36, "0")
+
+    def install(self, monkeypatch):
+        monkeypatch.setattr(device, "_adb", self)
+        monkeypatch.setattr(device, "_port_open", self.ports.__contains__)
+        return self
+
+
+def test_emulator_is_connected_when_nothing_is_listed(monkeypatch):
+    adb = FakeAdb(ports={16384: "mumu"}).install(monkeypatch)
+    assert pick_serial("adb") == "127.0.0.1:16384"
+    assert [c for c in adb.calls if c[0] == "connect"] == [("connect", "127.0.0.1:16384")]  # closed ports are skipped
+
+
+def test_existing_device_is_used_without_probing(monkeypatch):
+    adb = FakeAdb({"PHONE": "device"}, {5555: "ld"}).install(monkeypatch)
+    assert pick_serial("adb") == "PHONE" and adb.calls == [("devices",)]
+    assert pick_serial("adb", auto_connect=True) == "127.0.0.1:5555"  # the flag asks for the emulator
+
+
+def test_one_emulator_on_many_ports_counts_once(monkeypatch):
+    adb = FakeAdb({"emulator-5554": "device"}, {16384: "mumu", 5555: "mumu", 7555: "mumu"})
+    adb.boot["emulator-5554"] = "mumu"
+    adb.install(monkeypatch)
+    assert pick_serial("adb", auto_connect=True) == "emulator-5554"
+    assert list(adb.devices) == ["emulator-5554"]  # the duplicates were disconnected again
+
+
+def test_ambiguous_or_unusable_devices_are_explained(monkeypatch):
+    cases = [
+        (FakeAdb({"A": "device", "B": "device"}), "", "adb_serial"),
+        (FakeAdb({"PHONE": "unauthorized"}, {5555: "ld"}), "", "허용"),  # not silently replaced by the emulator
+        (FakeAdb({"PHONE": "device"}), "OTHER", "PHONE"),
+        (FakeAdb(), "", "ADB"),
+        (FakeAdb(ports={5555: "ld", 62001: "nox"}), "", "여러 대"),
+    ]
+    for adb, serial, hint in cases:
+        adb.install(monkeypatch)
+        with pytest.raises(DeviceError, match=hint):
+            pick_serial("adb", serial)
+
+
+def test_configured_or_stale_emulator_is_reconnected(monkeypatch):
+    adb = FakeAdb({"127.0.0.1:7000": "offline"}, {7000: "custom"}).install(monkeypatch)
+    assert pick_serial("adb", "127.0.0.1:7000") == "127.0.0.1:7000"
+    assert ("disconnect", "127.0.0.1:7000") in adb.calls
+
+
+def test_adb_device_survives_warnings_and_dropped_connections(monkeypatch, tmp_path):
+    png = cv2.imencode(".png", np.zeros((72, 128, 3), np.uint8))[1].tobytes()
+    replies = [(1, b"", b"error: device offline"), (0, b"[Warning] Multiple displays were found\n" + png, b"")]
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, *replies.pop(0))
+
+    monkeypatch.setattr(device.subprocess, "run", run)
+    monkeypatch.setattr(device.time, "sleep", lambda s: None)
+    dev = AdbDevice("PHONE", str(touch(tmp_path / "adb.exe")))
+    assert dev.screenshot().shape == (72, 128, 3)
+    replies += [(1, b"", b"error: device offline"), (0, b"", b"")]
+    dev.tap(3, 4)
+    assert calls[-1][-2:] == ["3", "4"] and not replies
+    replies.append((1, b"", b"Killed"))  # may have landed, so it is not repeated
+    with pytest.raises(DeviceError):
+        dev.tap(3, 4)
+
+
+# -- enemy gauges ------------------------------------------------------------------------------
+PURPLE, CRIMSON, AMBER, FULL_RED, EMPTY = (218, 21, 176), (40, 0, 214), (30, 200, 255), (90, 75, 255), (95, 97, 100)
+
+
+def draw_enemy(img, slot, breaks=0, charge=0, pips=3, targeted=False):
+    """Draw one enemy the way the game does (positions in 720p pixels, colours in BGR)."""
+    h, w = img.shape[:2]
+    geo = Geometry(w, h)
+    left = 250 * slot + (78 if geo.is_wide else 0)
+
+    def poly(points, color):
+        pts = [geo.to_screen(Point((left + x) * 2, y * 2)) for x, y in points]
+        cv2.fillPoly(img, [np.array(pts, np.int32)], color, cv2.LINE_AA)
+
+    def diamond(x, y, r, color):
+        poly([(x - r, y), (x, y - r), (x + r, y), (x, y + r)], color)
+
+    if targeted:
+        diamond(44, 43, 44, (255, 180, 40))
+    diamond(44, 43, 36, (60, 90, 120))
+    poly([(80, 34), (232, 34), (232, 54), (80, 54)], (25, 35, 45))
+    poly([(85, 38), (225, 38), (225, 51), (85, 51)], PURPLE if breaks else CRIMSON)
+    for i in range(breaks):
+        diamond(85.5 + 16 * i, 62, 9, (30, 30, 45))
+        diamond(85.5 + 16 * i, 62, 6, PURPLE)
+    for i in range(pips):
+        color = FULL_RED if charge == pips else AMBER if i < charge else EMPTY
+        for grow, c in ((3, (0, 0, 0)), (0, color)):
+            x, y0, y1 = 166.5 + 16.6 * i, 72 - grow, 84 + grow
+            a, b = x - grow, x + 10 + grow
+            poly([(a, y0), (b, y0), (b + 5, 78), (b, y1), (a, y1), (a + 4, 78)], c)
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2400, 1080), (2560, 1600)])
+def test_break_bars_and_charge_are_read_from_the_screen(size):
+    img = FakeGame(size).screenshot()
+    draw_enemy(img, 0, breaks=2, charge=1, pips=3)
+    draw_enemy(img, 1, breaks=0, charge=0, pips=5)
+    draw_enemy(img, 2, breaks=1, charge=4, pips=4, targeted=True)
+    frame = Frame(img, "Kr")
+    gauges = [read_enemy_gauge(frame, Locations(frame.geo, "Kr"), s) for s in range(3)]
+    assert [(g.breaks, g.charge, g.charge_max) for g in gauges] == [(2, 1, 3), (0, 0, 5), (1, 4, 4)]
+    assert [g.targeted for g in gauges] == [False, False, True] and all(g.present for g in gauges)
+
+
+@pytest.mark.parametrize(
+    "sample,size,expected",
+    [
+        ("break1_charge0of4_wide", (1521, 720), [None, (1, 0, 4, True), None]),
+        ("break0_charge1of5_16x9", (1280, 720), [(0, 1, 5, True), (0, 1, 5, False)]),  # 3rd is behind an effect
+    ],
+)
+def test_gauges_on_real_screenshots(sample, size, expected):
+    crop = cv2.imdecode(np.frombuffer((ASSETS / "samples" / f"{sample}.png").read_bytes(), np.uint8), 1)
+    img = np.zeros((size[1], size[0], 3), np.uint8)
+    img[: crop.shape[0], : crop.shape[1]] = crop
+    frame = Frame(img, "Jp")
+    for slot, want in enumerate(expected):
+        g = read_enemy_gauge(frame, Locations(frame.geo, "Jp"), slot)
+        assert ((g.breaks, g.charge, g.charge_max, g.targeted) if g.present else None) == want
+
+
+def test_unclear_gauges_read_as_unknown():
+    loc = Locations(Geometry(1280, 720))
+    rng = np.random.default_rng(3)
+    for img in (FakeGame((1280, 720)).screenshot(), np.full((720, 1280, 3), (20, 20, 220), np.uint8),
+                np.full((720, 1280, 3), 100, np.uint8), rng.integers(0, 256, (720, 1280, 3), np.uint8)):
+        for slot in range(3):
+            g = read_enemy_gauge(Frame(img, "Kr"), loc, slot)
+            assert (g.present, g.breaks, g.charge) == (False, None, None)
+    img = FakeGame((1280, 720)).screenshot()
+    draw_enemy(img, 0, breaks=2)
+    img[62:72, 94:112] = 0  # half of one diamond is hidden: do not report a smaller count
+    assert read_enemy_gauge(Frame(img, "Kr"), loc, 0).breaks is None
+    img = FakeGame((1280, 720)).screenshot()
+    draw_enemy(img, 0, breaks=1, charge=1)
+    img[55:90, 60:225] = 255  # a skill effect covers the diamonds and the arrows
+    g = read_enemy_gauge(Frame(img, "Kr"), loc, 0)
+    assert g.present and g.breaks is None and g.charge is None
+
+
+def test_request_follows_the_screen_and_falls_back_to_estimates():
+    boss = {**ENEMY, "break_bars": [177905, 128550]}
+    game = FakeGame()
+    loop = make_loop(game, StubClient(), waves=[[boss]])
+    s, loc = loop.state, Locations(game.geo, "Kr")
+    clean = game.screenshot()
+
+    def see(**enemy):
+        img = clean.copy()
+        if enemy:
+            draw_enemy(img, 2, **enemy)  # a lone enemy is drawn in the last slot
+        s.read_battle(Frame(img, "Kr"), loc)
+        e = s.request()["enemies"][0]
+        return e["max_hp"], e["hp"], e["break_bars"], e["charge"], e["charge_max"]
+
+    s.begin_turn(Frame(clean, "Kr"), loc)
+    assert see(breaks=2, charge=0, targeted=True) == (218960, 218960, [177905, 128550], 0, 3)
+    assert s.enemy_slots[0] == 2 and s.target == 0
+    assert see(breaks=1, charge=2) == (177905, 177905, [128550], 2, 3)
+    s.wave_turn += 1
+    assert see() == (177905, 177905, [128550], 3, 3)  # nothing readable: last bars, estimated charge
+    s.wave_turn += 1
+    assert see()[3] == 0  # the NP was used
+    assert see(breaks=0, charge=1, pips=4) == (128550, 128550, [], 1, 4)
+    assert see(breaks=3)[2] == [177905, 128550, 218960]  # more bars than configured
+    decide(s.request(), PolicyRunner(resolve_default_model(None)))
+
+    off = make_loop(game, StubClient(), waves=[[boss]], visual_gauges=False).state
+    off.begin_turn(Frame(clean, "Kr"), loc)
+    img = clean.copy()
+    draw_enemy(img, 0, breaks=1, charge=2)
+    off.read_battle(Frame(img, "Kr"), loc)
+    assert off.request()["enemies"][0]["break_bars"] == [177905, 128550]
+
+
+# -- choice skills -----------------------------------------------------------------------------
+CHAIN = CardChain((CardPick("card", 0), CardPick("card", 1), CardPick("card", 2)))
+
+
+def play_choice(front, skill, dialogs, target=None, greyed=(), **over):
+    game = FakeGame(turns=1)
+    loc = game.loc
+    points = {
+        "np2": ("portraits", [loc.skill_choice("np2", i) for i in range(2)]),
+        "np3": ("portraits", [loc.skill_choice("np3", i) for i in range(3)]),
+        "choice2": ("buttons", [loc.skill_choice("choice2", i) for i in range(2)]),
+        "choice3": ("buttons", [loc.skill_choice("choice3", i) for i in range(3)]),
+        "allies": ("portraits", [loc.skill_target(i, [True] * 3) for i in range(3)]),
+    }
+    game.dialogs = {(0, skill): [points[d] for d in dialogs]} if dialogs else {}
+    game.greyed = set(greyed)
+    client = StubClient([ServantSkill(0, skill, target), CHAIN], [CHAIN])
+    loop = make_loop(game, client, party=[front, *PARTY[1:]], **over)
+    assert loop.run() == "won"
+    return game, loop
+
+
+@pytest.mark.parametrize(
+    "front,skill,dialogs,over,answers",
+    [
+        ("Emiya", 2, ["np2"], {}, [("portraits", 0)]),
+        ("Emiya", 2, ["np2"], {"choice_skills": {"Emiya": {"s3": 1}}}, [("portraits", 1)]),
+        ("Space Ishtar", 1, ["np3"], {}, [("portraits", 1)]),  # Arts is in the middle
+        ("Sizuki Soujyuro", 2, ["choice3"], {"choice_skills": {"Sizuki Soujyuro": {"s3": 2}}}, [("buttons", 2)]),
+        ("heracles", 0, ["choice2"], {"choice_skills": {"heracles": {"s1": {"kind": "choice2", "option": 1}}}},
+         [("buttons", 1)]),
+        ("heracles", 0, ["choice3"], {}, [("buttons", 0)]),  # not configured: first button
+    ],
+)
+def test_choice_dialog_is_answered(front, skill, dialogs, over, answers):
+    game, _ = play_choice(front, skill, dialogs, **over)
+    assert game.answers == answers and game.skills == [(0, skill)] and not game.cancelled
+
+
+def test_choice_followed_by_ally_target():
+    game, _ = play_choice("Kukulcan", 1, ["choice2", "allies"], target=2)
+    assert game.answers == [("buttons", 0), ("portraits", 2)]
+    # "Spend 10 stars" is greyed out without stars: take the free option instead of getting stuck.
+    game, _ = play_choice("Kukulcan", 1, ["choice2", "allies"], target=1, greyed={1},
+                          choice_skills={"Kukulcan": {"s2": 1}})
+    assert game.answers == [("buttons", 0), ("portraits", 1)]
+
+
+def test_skill_without_its_dialog_still_casts():
+    game, _ = play_choice("Emiya", 2, [])  # S3 before its upgrade
+    assert game.skills == [(0, 2)] and not game.answers
+
+
+def test_unknown_portrait_dialog_is_cancelled_and_not_retried():
+    game, loop = play_choice("heracles", 1, ["np2"])
+    assert game.cancelled == 1 and not game.skills and len(game.plays) == 1
+    loop.state.read_battle(Frame(FakeGame().screenshot(), "Kr"), loop.ex.loc)
+    assert loop.state.cooldowns[0][1] > 0
+
+
+def test_transformed_servant_is_captured_again():
+    class Transforming(FakeGame):
+        def tap(self, x, y):
+            before = len(self.skills)
+            super().tap(x, y)
+            if len(self.skills) > before:
+                self.portrait[0], self.face[0] = self.portrait[5].copy(), self.face[5].copy()
+
+    game = Transforming(turns=2)
+    client = StubClient([ServantSkill(0, 2, None), CHAIN], [CHAIN], [CHAIN], [CHAIN])
+    loop = make_loop(game, client, party=["Mélusine", *PARTY[1:]])
+    assert loop.run() == "won"
+    assert loop.state.field == [0, 1, 2] and loop.state.queue == [3, 4, 5]  # not mistaken for a new servant
+    assert [c["servant_idx"] for c in client.requests[1]["hand"]] == [0, 2, 2, 1, 0]
+    assert loop.fallback_turns == 0
+
+
+def test_choice_config_is_validated():
+    assert resolve_choices(make_config(party=["11", "melusine"])) == {
+        (0, 2): ChoiceSkill("np2", 0), (1, 2): ChoiceSkill("transform")}  # collectionNo and nickname work too
+    off = make_config(party=["Emiya"], choice_skills={"Emiya": {"s3": {"kind": "none"}}})
+    assert resolve_choices(off) == {}
+    for bad in ({"Nobody": {"s1": 0}}, {"artoria": {"4": 0}}, {"artoria": {"s1": "arts"}},
+                {"artoria": {"s1": {"kind": "np2", "option": 2}}}, {"artoria": {"s1": {"kind": "np9"}}}):
+        with pytest.raises(ConfigError):
+            make_config(choice_skills=bad)
+    with pytest.raises(ConfigError):
+        resolve_choices(make_config(choice_skills={"artoria": {"s1": 0}}))  # layout unknown
+    with pytest.raises(ConfigError):
+        resolve_choices(make_config(party=["Emiya"], choice_skills={"Emiya": {"s3": 2}}))
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (2400, 1080)])
+def test_dialog_kinds_are_told_apart(size):
+    game = FakeGame(size)
+    seen = lambda: dialog_kind(Frame(game.screenshot(), "Kr"), game.loc)  # noqa: E731
+    assert seen() is None
+    game.mode = "dialog"
+    for kind in ("portraits", "buttons"):
+        game.pending = [(kind, [])]
+        assert seen() == kind
+
+
+# -- debug recorder ----------------------------------------------------------------------------
+def save_png(path, img):
+    path.write_bytes(cv2.imencode(".png", img)[1].tobytes())
+    return str(path)
+
+
+def test_recorder_saves_every_turn(tmp_path):
+    game = FakeGame(turns=2, np_slots=(1,))
+    plan = [ServantSkill(0, 0, None), CHAIN]
+    loop = make_loop(game, StubClient(plan, [CHAIN]), ocr={"stars": [[2000, 1300, 60, 40]]})
+    loop.recorder = FrameRecorder(tmp_path / "debug")
+    assert loop.run() == "won"
+    names = {p.name for p in (tmp_path / "debug").iterdir()}
+    for turn in ("01", "02"):
+        assert f"turn_{turn}.json" in names
+        for tag in ("battle", "peek", "cards"):
+            if turn == "01" or tag != "peek" or f"turn_{turn}_peek.png" in names:
+                assert {f"turn_{turn}_{tag}.png", f"turn_{turn}_{tag}_overlay.png"} <= names
+    first = json.loads((tmp_path / "debug" / "turn_01.json").read_text(encoding="utf-8"))
+    assert [e["phase"] for e in first["exchanges"]] == ["skills", "cards"]
+    assert first["exchanges"][0]["request"] == loop.client.requests[0]
+    assert len(first["actions"]) == 2 and first["battle_id"] == loop.state.battle_id
+    second = json.loads((tmp_path / "debug" / "turn_02.json").read_text(encoding="utf-8"))
+    assert "script exhausted" in second["exchanges"][-1]["error"]
+    raw, overlay = (cv2.imread(str(tmp_path / "debug" / f"turn_01_cards{s}.png")) for s in ("", "_overlay"))
+    assert raw.shape == overlay.shape == (1080, 1920, 3) and (raw != overlay).any()
+
+
+def test_recorder_keeps_the_screen_that_stopped_the_battle(tmp_path):
+    game = FakeGame()
+    game.mode = "unknown"
+    loop = make_loop(game, StubClient(), screen_timeout_s=3)
+    loop.recorder = FrameRecorder(tmp_path)
+    with pytest.raises(ScreenLost):
+        loop.run()
+    assert (tmp_path / "turn_00_lost.png").exists() and (tmp_path / "turn_00.json").exists()
+
+
+def test_recorder_write_errors_do_not_stop_the_battle(tmp_path):
+    loop = make_loop(FakeGame(turns=1), StubClient([CHAIN], [CHAIN]))
+    loop.recorder = FrameRecorder(tmp_path / "gone")
+    (tmp_path / "gone").rmdir()
+    assert loop.run() == "won"
+
+
+# -- command line ------------------------------------------------------------------------------
+@pytest.fixture
+def cli(tmp_path, http_server):
+    class Quiet(make_handler(PolicyRunner(resolve_default_model(None)))):
+        def log_message(self, *a):
+            pass
+
+    cfg = {"party": PARTY, "waves": [[ENEMY]], "bridge": {"url": http_server(Quiet), "timeout_s": 20}}
+    (tmp_path / "cfg.json").write_text(json.dumps(cfg), encoding="utf-8")
+    return lambda *args: main(["--config", str(tmp_path / "cfg.json"), *args])
+
+
+def test_plan_saves_frames_and_exact_bridge_traffic(cli, tmp_path):
+    img = FakeGame().screenshot()
+    draw_enemy(img, 2, breaks=1, charge=2)
+    shot = save_png(tmp_path / "s.png", img)
+    assert cli("plan", "--screenshot", shot, "--save-frames", str(tmp_path / "out")) == 0
+    assert {p.name for p in (tmp_path / "out").iterdir()} == {
+        "turn_01.json", "turn_01_battle.png", "turn_01_battle_overlay.png"}
+    data = json.loads((tmp_path / "out" / "turn_01.json").read_text(encoding="utf-8"))
+    exchange = data["exchanges"][0]
+    assert exchange["request"]["enemies"][0]["charge"] == 2 and exchange["error"] is None
+    assert exchange["response"]["battle_id"] == exchange["request"]["battle_id"] and exchange["response"]["actions"]
+
+
+def test_check_reports_in_korean(cli, tmp_path, capsys, monkeypatch):
+    img = FakeGame().screenshot()
+    draw_enemy(img, 2, breaks=1, charge=2)
+    assert cli("check", "--screenshot", save_png(tmp_path / "s.png", img)) == 0
+    out = capsys.readouterr().out
+    assert "전투 화면 인식됨" in out and "남은 브레이크 1, 차지 2/3" in out
+
+    assert cli("check", "--screenshot", save_png(tmp_path / "p.png", np.zeros((1280, 720, 3), np.uint8))) == 1
+    assert "세로 화면" in capsys.readouterr().out
+
+    FakeAdb().install(monkeypatch)
+    monkeypatch.setattr("harness.__main__.find_adb", lambda path: "adb")
+    monkeypatch.setattr(device, "find_adb", lambda path="": "adb")
+    assert cli("check", "--auto-connect") == 1
+    assert "연결된 기기가 없습니다" in capsys.readouterr().out
+
+
+def test_inspect_reads_gauges_from_the_clean_screen(cli, tmp_path, capsys):
+    img = FakeGame().screenshot()
+    draw_enemy(img, 1, breaks=1, charge=2)
+    assert cli("inspect", str(tmp_path / "grid.png"), "--screenshot", save_png(tmp_path / "s.png", img)) == 0
+    assert "breaks=1, charge=2, charge_max=3" in capsys.readouterr().out

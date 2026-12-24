@@ -6,14 +6,16 @@ import time
 from typing import Callable
 
 from .client import CardChain, MasterSkill, OrderChange, ServantSkill, SetTarget
-from .config import Config
+from .config import ChoiceSkill, Config
 from .device import Device
 from .geometry import Point
 from .locations import Locations
 from .state import BattleState
-from .vision import Frame, locations_for
+from .vision import Frame, dialog_kind, locations_for
 
 log = logging.getLogger("harness")
+
+ANIMATION_TIMEOUT = 20.0  # transformations and slow emulators need far longer than a normal skill
 
 
 class ScreenLost(RuntimeError):
@@ -31,12 +33,14 @@ class Executor:
         self.device, self.cfg, self.sleep, self.clock = device, cfg, sleep, clock
         self.loc: Locations | None = None
         self._confirm: bool | None = None
+        self.last_frame: Frame | None = None
 
     # -- primitives ----------------------------------------------------------------------------
     def frame(self) -> Frame:
         f = Frame(self.device.screenshot(), self.cfg.server)
         if self.loc is None or (self.loc.geo.screen_w, self.loc.geo.screen_h) != (f.geo.screen_w, f.geo.screen_h):
             self.loc = Locations(f.geo, self.cfg.server)
+        self.last_frame = f
         return f
 
     def calibrate(self, frame: Frame) -> None:
@@ -111,25 +115,94 @@ class Executor:
         if self._confirm:
             self.tap(self.loc.skill_ok)
 
-    def _cast(self, button: Point, target: int | None, alive: list[bool]) -> bool:
+    def _wait_dialog(self, kind: str, timeout: float = 2.0) -> bool:
+        end = self.clock() + timeout
+        while dialog_kind(self.frame(), self.loc) != kind:
+            if self.clock() >= end:
+                return False
+            self.sleep(self.cfg.delays.poll)
+        return True
+
+    def _choose(self, choice: ChoiceSkill) -> Point | None:
+        """Answer a choice dialog. Returns the tapped option, or None if no dialog opened."""
+        # The dialog is optional: Emiya's, for example, needs the fully upgraded skill.
+        if not self._wait_dialog("portraits" if choice.kind.startswith("np") else "buttons"):
+            log.info("No choice dialog appeared; the skill has no options here")
+            return None
+        self.sleep(self.cfg.delays.poll)  # let the dialog finish opening
+        option = self.loc.skill_choice(choice.kind, choice.option)
+        self.tap(option)
+        return option
+
+    def _await_cast(self) -> str:
+        """Wait after a cast: 'idle', the kind of a dialog that stays open, or 'lost'."""
+        self.wait_idle(False, 2.0)
+        end, seen, since = self.clock() + ANIMATION_TIMEOUT, None, 0.0
+        while True:
+            frame = self.frame()
+            kind = dialog_kind(frame, self.loc)
+            if kind is None and self.is_idle(frame):
+                return "idle"
+            if kind != seen:
+                seen, since = kind, self.clock()
+            elif kind is not None and self.clock() - since >= 0.7:  # not just fading out
+                return kind
+            if self.clock() >= end:
+                return "lost"
+            self.sleep(self.cfg.delays.poll)
+
+    def _cast(self, button: Point, target: int | None, alive: list[bool], choice: ChoiceSkill | None = None) -> bool:
+        """Tap a skill and answer its dialogs. False means that it was cancelled."""
         self.tap(button)
         self._confirm_use()
+        answer = None  # what to tap if a portrait dialog stays open
+        chosen = self._choose(choice) if choice and choice.kind != "transform" else None
+        if chosen is not None and choice.kind.startswith("np"):
+            answer = chosen
         if target is not None:
-            self.sleep(self.cfg.delays.skill_target)
-            self.tap(self.loc.skill_target(target, alive))
+            answer = self.loc.skill_target(target, alive)
+            # After a choice the target dialog follows, unless the option was greyed out (handled below).
+            if chosen is None or self._wait_dialog("portraits"):
+                self.sleep(self.cfg.delays.skill_target)
+                self.tap(answer)
         self.tap(self.loc.close_info)  # closes the cooldown notice, and speeds up the animation
-        return self._finish_animation(5.0)
+
+        retried = set()
+        while True:
+            state = self._await_cast()
+            if state == "idle":
+                return True
+            if state == "lost":
+                raise ScreenLost("The battle screen did not return after a skill")
+            if state in retried or (state == "portraits" and answer is None):
+                break
+            retried.add(state)
+            if state == "buttons":
+                log.warning("Choice dialog still open; taking the first option")
+                self.tap(self.loc.first_button)
+            else:
+                self.tap(answer)
+        log.warning("Cancelling a skill whose dialog is unknown. If it offers a choice, add it to choice_skills")
+        self.tap(self.loc.dialog_close(buttons=state == "buttons"))
+        if self._await_cast() != "idle":
+            raise ScreenLost("A skill dialog could not be closed")
+        return False
 
     def perform(self, action, state: BattleState) -> None:
         """Run one skill-phase action and record it in `state`. Raises ScreenLost if the UI is stuck."""
         d, ok = self.cfg.delays, True
         if isinstance(action, ServantSkill):
-            ok = self._cast(self.loc.skill(action.servant, action.skill), action.target, state.alive)
+            choice = state.choices.get((state.field[action.servant], action.skill))
+            cast = self._cast(self.loc.skill(action.servant, action.skill), action.target, state.alive, choice)
             state.skill_used(action.servant, action.skill)
+            if not cast:
+                state.skill_refused(action.servant, action.skill)
+            elif choice and choice.kind == "transform":
+                state.transformed(action.servant)
         elif isinstance(action, MasterSkill):
             self.tap(self.loc.master_open)
             self.sleep(d.master_menu)
-            ok = self._cast(self.loc.master_skill(action.skill), action.target, state.alive)
+            self._cast(self.loc.master_skill(action.skill), action.target, state.alive)
             state.master_skill_used(action.skill)
         elif isinstance(action, OrderChange):
             self.tap(self.loc.master_open)
@@ -143,12 +216,12 @@ class Executor:
             self.tap(self.loc.order_change_ok)
             self.sleep(0.3)
             self.tap(self.loc.close_info)
-            ok = self._finish_animation(15.0)
+            ok = self._finish_animation(ANIMATION_TIMEOUT)
             self.sleep(d.after_order_change)
             state.master_skill_used(2)
             state.order_changed(action.front, action.back)
         elif isinstance(action, SetTarget):
-            self.tap(self.loc.enemy(action.enemy))
+            self.tap(self.loc.enemy(state.enemy_slots[action.enemy]))
             self.sleep(0.5)
             self.tap(self.loc.close_info)
             ok = self.wait_idle(True, 5.0)

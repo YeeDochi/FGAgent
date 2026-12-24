@@ -7,6 +7,7 @@ from .client import BridgeClient, BridgeError, CardChain, MasterSkill, OrderChan
 from .config import Config
 from .executor import Executor, ScreenLost
 from .fallback import choose_cards
+from .recorder import FrameRecorder
 from .state import BattleState, Hand
 
 log = logging.getLogger("harness")
@@ -15,17 +16,29 @@ MAX_REPLANS = 3
 
 
 class BattleLoop:
-    def __init__(self, cfg: Config, executor: Executor, client: BridgeClient | None = None) -> None:
+    def __init__(self, cfg: Config, executor: Executor, client: BridgeClient | None = None,
+                 recorder: FrameRecorder | None = None) -> None:
         self.cfg, self.ex = cfg, executor
         self.client = client or (BridgeClient(cfg.bridge) if cfg.bridge.enabled else None)
         self.state = BattleState(cfg)
+        self.recorder = recorder
         self.fallback_turns = 0
 
     # -- bridge --------------------------------------------------------------------------------
     def _decide(self, hand: Hand | None, cards_only: bool):
         if self.client is None:
             raise BridgeError("bridge disabled")
-        actions, warnings = self.client.decide(self.state.request(hand, cards_only))
+        request = self.state.request(hand, cards_only)
+        error = None
+        try:
+            actions, warnings = self.client.decide(request)
+        except BridgeError as exc:
+            error = str(exc)
+            raise
+        finally:
+            if self.recorder:
+                phase = "cards" if cards_only else "skills"
+                self.recorder.exchange(phase, request, getattr(self.client, "last_response", None), error)
         for w in warnings:
             log.info("Bridge: %s", w)
         return actions
@@ -58,13 +71,29 @@ class BattleLoop:
         for slot in range(3):
             if self.state.check_slot(slot, frame, self.ex.loc):
                 self.state.faces[self.state.field[slot]] = self.ex.capture_face(slot)
-        self.state.read_battle(self.ex.frame(), self.ex.loc)
+        frame = self.ex.frame()
+        self.state.read_battle(frame, self.ex.loc)
+        if self.recorder:
+            self.recorder.battle(frame, self.state, self.ex.loc)
+
+    def _read_hand(self, tag: str) -> Hand:
+        frame = self.ex.open_cards()
+        hand = self.state.read_hand(frame, self.ex.loc)
+        if self.recorder:
+            self.recorder.hand(tag, frame, hand, self.state, self.ex.loc)
+        return hand
+
+    def _perform(self, action) -> None:
+        log.info("Turn %d: %s", self.state.turn, action)
+        if self.recorder:
+            self.recorder.action(action)
+        self.ex.perform(action, self.state)
 
     def _peek(self) -> Hand | None:
         """Read the hand before using skills: without it the server plans around made-up cards."""
         if not self.cfg.read_cards_first:
             return None
-        hand = self.state.read_hand(self.ex.open_cards(), self.ex.loc)
+        hand = self._read_hand("peek")
         self.ex.close_cards()
         if not hand.complete:
             log.warning("Some cards were not recognised; planning skills without the hand")
@@ -80,11 +109,12 @@ class BattleLoop:
                     if isinstance(action, CardChain):
                         break  # cards are decided again once the real hand is on screen
                     self._check(action)
-                    log.info("Turn %d: %s", self.state.turn, action)
-                    self.ex.perform(action, self.state)
+                    self._perform(action)
                     if isinstance(action, OrderChange):
                         replan = True
                         break
+                    if self.state.needs_capture:  # a servant transformed
+                        self._sync()
             except BridgeError as exc:
                 log.warning("Skill phase falls back (no more skills this turn): %s", exc)
                 return
@@ -93,7 +123,7 @@ class BattleLoop:
             self._sync()
 
     def _card_phase(self) -> None:
-        hand = self.state.read_hand(self.ex.open_cards(), self.ex.loc)
+        hand = self._read_hand("cards")
         try:
             if not hand.complete:
                 raise BridgeError("hand not fully recognised")
@@ -108,6 +138,8 @@ class BattleLoop:
             chain = choose_cards(hand)
             log.warning("Card phase falls back to local priority: %s", exc)
         log.info("Turn %d: %s", self.state.turn, chain)
+        if self.recorder:
+            self.recorder.action(chain)
         self.ex.play_cards(chain)
 
     def play_turn(self) -> None:
@@ -115,6 +147,8 @@ class BattleLoop:
         frame = self.ex.frame()
         self.ex.calibrate(frame)
         self.state.begin_turn(frame, self.ex.loc)
+        if self.recorder:
+            self.recorder.begin_turn(self.state)
         self._sync()
         log.info("Turn %d, wave %d", self.state.turn, self.state.wave + 1)
         self._skill_phase()
@@ -143,6 +177,14 @@ class BattleLoop:
         raise ScreenLost(f"No known screen for {self.cfg.screen_timeout_s:.0f}s")
 
     def run(self) -> str:
+        try:
+            return self._run()
+        except ScreenLost as exc:
+            if self.recorder:
+                self.recorder.lost(self.ex.last_frame, str(exc))
+            raise
+
+    def _run(self) -> str:
         while True:
             outcome = self._wait_for_turn()
             if outcome != "turn":

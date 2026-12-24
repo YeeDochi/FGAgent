@@ -14,9 +14,13 @@ ppo_replay*.html
 quest_replay*.html
 simulator/replay.html
 
-# Temp test folders
+# Temp test folders & live harness artifacts
 models_test/
 logs_test/
+harness_config.json
+debug_frames/
+debug_run/
+traces_live/
 
 # OS / IDE
 .DS_Store

@@ -98,10 +98,12 @@ def parse_action(a: Any) -> Action:
 class BridgeClient:
     def __init__(self, cfg: BridgeConfig) -> None:
         self.cfg = cfg
+        self.last_response: dict | list | None = None  # raw JSON of the last call, for the debug recorder
         # A system proxy must not intercept calls to the local server.
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def _call(self, path: str, body: dict | None = None) -> dict:
+        self.last_response = None
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.cfg.url + path, data=data, headers={"Content-Type": "application/json"})
         try:
@@ -112,6 +114,7 @@ class BridgeClient:
             raise BridgeError(f"HTTP {exc.code}: {detail}") from exc
         except (OSError, http.client.HTTPException, ValueError) as exc:
             raise BridgeError(f"{type(exc).__name__}: {exc}") from exc
+        self.last_response = parsed
         if not isinstance(parsed, dict):
             raise BridgeError("Response is not a JSON object")
         if parsed.get("schema_version") != SCHEMA_VERSION:

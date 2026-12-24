@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import numpy as np
 
+from .choices import resolve_choices
 from .client import SCHEMA_VERSION
 from .config import Config
 from .locations import Locations
-from .vision import DigitReader, Frame
+from .vision import DigitReader, EnemyGauge, Frame, read_enemy_gauge
 
 log = logging.getLogger("harness")
 
@@ -89,7 +90,19 @@ class BattleState:
         self.enemy_hp: list[int | None] = [None] * 3
         self.enemy_seen = [False] * 3
         self.enemy_alive = [True] * 3
+        self.choices = resolve_choices(cfg)
+        self.refused: set[tuple[int, int]] = set()  # skills whose dialog could not be answered
+        self.reads: dict[str, int | None] = {}  # last OCR result per region, for the debug recorder
+        self.gauges = [EnemyGauge()] * 3  # by screen slot
+        self._reset_gauges()
         self._stage: np.ndarray | None = None
+
+    def _reset_gauges(self) -> None:
+        self.enemy_slots = [0, 1, 2]  # config index -> screen slot
+        self._slots_known = False
+        self.enemy_breaks: list[int | None] = [None] * 3
+        self.enemy_charge: list[tuple[int, int]] = [(0, 0)] * 3  # (last known charge, wave turn it was read)
+        self.enemy_charge_max: list[int | None] = [None] * 3
 
     # -- turn / wave ---------------------------------------------------------------------------
     def begin_turn(self, frame: Frame, loc: Locations) -> None:
@@ -101,6 +114,7 @@ class BattleState:
             self.wave_turn = 0
             self.target = 0
             self.enemy_hp, self.enemy_seen, self.enemy_alive = [None] * 3, [False] * 3, [True] * 3
+            self._reset_gauges()
             self._stage = frame.crop(loc.stage_count)
             if self.wave >= len(self.cfg.waves):
                 log.warning("Wave %d is not in the config; reusing the last configured wave", self.wave + 1)
@@ -151,7 +165,17 @@ class BattleState:
     def _capture(self, member: int, slot: int, frame: Frame, loc: Locations) -> None:
         self.portraits[member] = frame.crop(loc.servant_change_check(slot))
         # Servants enter with every skill ready, so this is the "ready" look of each icon.
-        self.icons[member] = [frame.crop(loc.skill_icon(slot, k)) for k in range(3)]
+        # After a transformation that is no longer true, so the first look is kept.
+        self.icons.setdefault(member, [frame.crop(loc.skill_icon(slot, k)) for k in range(3)])
+
+    @property
+    def needs_capture(self) -> bool:
+        return any(m is not None and m not in self.portraits for m in self.field)
+
+    def transformed(self, slot: int) -> None:
+        """The servant now looks different; without this they would be taken for someone else."""
+        self.portraits.pop(self.field[slot], None)
+        self.faces.pop(self.field[slot], None)
 
     def order_changed(self, front: int, back: int) -> None:
         out, into = self.field[front], self.queue[back]
@@ -164,7 +188,38 @@ class BattleState:
         if not regions:
             return None
         value = self.reader.read(name, frame.crop_full(regions[i]))
-        return value if value is not None and 0 <= value <= top else None
+        value = value if value is not None and 0 <= value <= top else None
+        self.reads[f"{name}{i}"] = value
+        return value
+
+    def _read_gauges(self, frame: Frame, loc: Locations) -> None:
+        """Update breaks, charge and target from the screen; anything unclear keeps its previous estimate."""
+        if not self.cfg.visual_gauges:
+            return
+        self.gauges = [read_enemy_gauge(frame, loc, s) for s in range(3)]
+        enemies = self.wave_enemies
+        present = [s for s, g in enumerate(self.gauges) if g.present]
+        if present and not self._slots_known:
+            # A lone enemy is not always drawn in the first slot, so match the config from left to right.
+            self._slots_known = True
+            if len(present) == len(enemies):
+                self.enemy_slots = present + [s for s in range(3) if s not in present]
+            else:
+                log.warning("The screen shows %d enemies but the config lists %d", len(present), len(enemies))
+        for i, enemy in enumerate(enemies):
+            gauge = self.gauges[self.enemy_slots[i]]
+            if gauge.breaks is not None and gauge.breaks != self.enemy_breaks[i]:
+                if self.enemy_breaks[i] is not None:
+                    log.info("%s: %d break bar(s) left", enemy.name, gauge.breaks)
+                self.enemy_breaks[i] = gauge.breaks
+                self.enemy_hp[i] = None  # belongs to the previous bar
+            # Fewer arrows than configured means that part of the gauge is hidden.
+            if gauge.charge is not None and gauge.charge_max >= enemy.charge_max:
+                self.enemy_charge[i] = (gauge.charge, self.wave_turn)
+                self.enemy_charge_max[i] = gauge.charge_max
+        targeted = [i for i in range(len(enemies)) if self.gauges[self.enemy_slots[i]].targeted]
+        if len(targeted) == 1:
+            self.target = targeted[0]
 
     def read_battle(self, frame: Frame, loc: Locations) -> None:
         for slot, member in enumerate(self.field):
@@ -180,10 +235,14 @@ class BattleState:
                 self.np.pop(member, None)  # stale NP is worse than none
             for k, icon in enumerate(self.icons.get(member, [])):
                 ready = frame.score(icon, loc.skill_icon(slot, k))[0] >= 0.80
+                ready = ready and (member, k) not in self.refused
                 self.cooldowns[member][k] = 0 if ready else max(self.cooldowns[member][k], 1)
         self.stars = self._ocr("stars", 0, frame, 99)
 
-        reads = [self._ocr("enemy_hp", i, frame, 100_000_000) for i in range(len(self.wave_enemies))]
+        self._read_gauges(frame, loc)
+        reads = [
+            self._ocr("enemy_hp", self.enemy_slots[i], frame, 100_000_000) for i in range(len(self.wave_enemies))
+        ]
         if any(r is not None for r in reads):  # otherwise the whole read failed; keep the last known values
             for i, hp in enumerate(reads):
                 if hp is not None:
@@ -232,9 +291,44 @@ class BattleState:
         self.cooldowns[member][skill] = known[skill] if known and skill < len(known) else 5
         self.np_ready = None  # the skill may have changed NP
 
+    def skill_refused(self, slot: int, skill: int) -> None:
+        """The skill was cancelled; do not offer it again in this battle."""
+        self.refused.add((self.field[slot], skill))
+
     def master_skill_used(self, skill: int) -> None:
         self.master_cd[skill] = self.master_max[skill] if skill < len(self.master_max) else 13
         self.np_ready = None
+
+    # -- enemy estimates -----------------------------------------------------------------------
+    def _charge(self, i: int) -> tuple[int, int]:
+        """(charge, maximum). Gauges fill by one per enemy turn and empty after the NP."""
+        top = self.enemy_charge_max[i] or self.wave_enemies[i].charge_max
+        if top <= 0:
+            return 0, top
+        value, at = self.enemy_charge[i]
+        return (value + self.wave_turn - at) % (top + 1), top
+
+    def _bars(self, i: int) -> tuple[int, list[int]]:
+        """(size of the current HP bar, remaining break bars). The config lists every bar of the enemy."""
+        enemy, left = self.wave_enemies[i], self.enemy_breaks[i]
+        bars = enemy.break_bars
+        if left is None or left == len(bars):
+            return enemy.max_hp, list(bars)
+        if left > len(bars):  # the config is incomplete; the count still matters to the server
+            return enemy.max_hp, list(bars) + [enemy.max_hp] * (left - len(bars))
+        broken = len(bars) - left
+        return bars[broken - 1], bars[broken:]
+
+    def snapshot(self) -> dict:
+        """What was recognised, for the debug recorder."""
+        return {
+            "field": [None if m is None else self.cfg.party[m] for m in self.field],
+            "cooldowns": [None if m is None else list(self.cooldowns[m]) for m in self.field],
+            "ocr": dict(self.reads),
+            "enemy_slots": self.enemy_slots[: len(self.wave_enemies)],
+            "enemy_gauges": [asdict(g) for g in self.gauges],
+            "target": self.target,
+        }
 
     # -- request -------------------------------------------------------------------------------
     def _member(self, member: int, slot: int) -> dict:
@@ -262,7 +356,9 @@ class BattleState:
         enemies = []
         for i, e in enumerate(self.wave_enemies):
             alive = self.enemy_alive[i]
-            hp = self.enemy_hp[i] if self.enemy_hp[i] is not None else e.max_hp
+            bar, break_bars = self._bars(i)
+            charge, charge_max = self._charge(i)
+            hp = self.enemy_hp[i] if self.enemy_hp[i] is not None else bar
             enemies.append(
                 {
                     "slot": i,
@@ -270,11 +366,10 @@ class BattleState:
                     "class_name": e.class_name,
                     "alive": alive,
                     "hp": hp if alive else 0,
-                    "max_hp": max(e.max_hp, hp),
-                    # Estimate: gauges fill by one per enemy turn and empty after the NP.
-                    "charge": self.wave_turn % (e.charge_max + 1) if e.charge_max > 0 else 0,
-                    "charge_max": e.charge_max,
-                    "break_bars": e.break_bars,
+                    "max_hp": max(bar, hp),
+                    "charge": charge,
+                    "charge_max": charge_max,
+                    "break_bars": break_bars,
                     "np_aoe": e.np_aoe,
                 }
             )

@@ -12,6 +12,8 @@ from .vision import SERVERS
 
 # OCR field -> number of regions it takes
 OCR_FIELDS = {"party_hp": 3, "party_np": 3, "enemy_hp": 3, "crit": 5, "stars": 1}
+# Choice-skill layout -> number of options. "np*" shows NP cards, "choice*" shows buttons, "none" turns a default off.
+CHOICE_KINDS = {"np2": 2, "np3": 3, "choice2": 2, "choice3": 3, "transform": 1, "none": 1}
 
 
 class ConfigError(ValueError):
@@ -62,6 +64,18 @@ class EnemyConfig:
             raise ConfigError(f"Enemy '{self.name}': max_hp must be positive")
 
 
+@dataclass(frozen=True)
+class ChoiceSkill:
+    kind: str
+    option: int = 0  # 0-based, from the left
+
+    def __post_init__(self) -> None:
+        if self.kind not in CHOICE_KINDS:
+            raise ConfigError(f"Choice kind must be one of {', '.join(CHOICE_KINDS)}: {self.kind!r}")
+        if isinstance(self.option, bool) or self.option not in range(CHOICE_KINDS[self.kind]):
+            raise ConfigError(f"Choice option for {self.kind} must be 0 to {CHOICE_KINDS[self.kind] - 1}")
+
+
 @dataclass
 class DelayConfig:
     """Seconds. Defaults are FGA's."""
@@ -84,6 +98,7 @@ class Config:
     np_levels: list[int] = field(default_factory=lambda: [1] * 6)
     treat_support_like_own: bool = False
     read_cards_first: bool = True
+    visual_gauges: bool = True  # read enemy break and charge gauges from the screen
     max_turns: int = 50
     screen_timeout_s: float = 120.0
     adb_path: str = ""
@@ -92,6 +107,7 @@ class Config:
     bridge: BridgeConfig = field(default_factory=BridgeConfig)
     delays: DelayConfig = field(default_factory=DelayConfig)
     ocr: dict[str, list[Region]] = field(default_factory=dict)
+    choice_skills: dict[str, dict[str, int | ChoiceSkill]] = field(default_factory=dict)  # name -> "s1".."s3"
 
     def __post_init__(self) -> None:
         if not 1 <= len(self.party) <= 6 or not all(isinstance(n, str) and n.strip() for n in self.party):
@@ -107,6 +123,14 @@ class Config:
                 raise ConfigError(f"Unknown OCR field '{name}'. Use: {', '.join(OCR_FIELDS)}")
             if len(regions) != OCR_FIELDS[name]:
                 raise ConfigError(f"ocr.{name} needs {OCR_FIELDS[name]} region(s)")
+        for name, skills in self.choice_skills.items():
+            if name not in self.party:
+                raise ConfigError(f"choice_skills: '{name}' is not in party (use the same spelling)")
+            for key, value in skills.items():
+                if key not in ("s1", "s2", "s3"):
+                    raise ConfigError(f"choice_skills.{name}: use s1, s2 or s3, not '{key}'")
+                if isinstance(value, bool) or not isinstance(value, (int, ChoiceSkill)):
+                    raise ConfigError(f"choice_skills.{name}.{key} must be an option number or an object")
 
 
 def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
@@ -125,6 +149,14 @@ def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
             ]
         if "ocr" in data:
             data["ocr"] = {k: [Region(*map(float, r)) for r in v] for k, v in data["ocr"].items()}
+        if "choice_skills" in data:
+            data["choice_skills"] = {
+                name: {
+                    k: _build(ChoiceSkill, v, f"choice_skills.{name}.{k}") if isinstance(v, dict) else v
+                    for k, v in skills.items()
+                }
+                for name, skills in data["choice_skills"].items()
+            }
         cfg = _build(Config, data, "config")
     except ConfigError:
         raise

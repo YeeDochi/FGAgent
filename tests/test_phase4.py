@@ -141,3 +141,68 @@ def test_full_na_servant_lookup_aliases_and_collection_no():
     assert find_servant("2").name == "Altria Pendragon"
 
 
+def test_bridge_server_telemetry_hot_reload_and_api_key(tmp_path):
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from bridge_server import BridgeContext, make_handler
+
+    onnx_path = Path("models/fgo_sim_ppo_best.onnx")
+    break_onnx = Path("models/fgo_sim_ppo_break_best.onnx")
+    if not onnx_path.exists():
+        pytest.skip("ONNX model not exported yet")
+
+    rec_dir = tmp_path / "traces"
+    ctx = BridgeContext(PolicyRunner(onnx_path), record_dir=rec_dir, api_key="secret123")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(ctx))
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # 1. Unauthorized /v1/decide returns 401
+        req_unauth = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/decide",
+            data=json.dumps(SAMPLE_STATE).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req_unauth, timeout=3)
+        assert exc_info.value.code == 401
+
+        # 2. Authorized /v1/decide succeeds and writes JSONL telemetry
+        payload = dict(SAMPLE_STATE, battle_id="rec_test_01")
+        req_ok = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/decide",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-API-Key": "secret123"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_ok, timeout=3) as r:
+            resp = json.loads(r.read().decode("utf-8"))
+        assert resp["battle_id"] == "rec_test_01"
+        trace_file = rec_dir / "rec_test_01.jsonl"
+        assert trace_file.exists()
+        lines = trace_file.read_text(encoding="utf-8").strip().splitlines()
+        assert len(lines) == 1 and json.loads(lines[0])["response"]["battle_id"] == "rec_test_01"
+
+        # 3. Hot-reload model via POST /v1/reload (Bearer auth)
+        target_model = str(break_onnx if break_onnx.exists() else onnx_path)
+        req_reload = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/reload",
+            data=json.dumps({"model": target_model}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer secret123"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_reload, timeout=3) as r:
+            rel = json.loads(r.read().decode("utf-8"))
+        assert rel["status"] == "reloaded" and rel["backend"] == "onnx"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+

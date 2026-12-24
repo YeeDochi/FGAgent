@@ -13,8 +13,10 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -232,7 +234,60 @@ def decide(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
     }
 
 
-def make_handler(runner: PolicyRunner):
+class BridgeContext:
+    """Thread-safe holder for hot-reloadable policy runner, optional telemetry recorder, and API key."""
+
+    def __init__(
+        self,
+        runner: PolicyRunner,
+        record_dir: str | Path | None = None,
+        api_key: str | None = None,
+    ) -> None:
+        self._lock = threading.RLock()
+        self.runner = runner
+        self.record_dir = Path(record_dir) if record_dir else None
+        if self.record_dir is not None:
+            self.record_dir.mkdir(parents=True, exist_ok=True)
+        self.api_key = api_key or None
+
+    def get_runner(self) -> PolicyRunner:
+        with self._lock:
+            return self.runner
+
+    def reload_model(self, model_path: str | Path) -> PolicyRunner:
+        new_runner = PolicyRunner(model_path)
+        with self._lock:
+            self.runner = new_runner
+        return new_runner
+
+    def record(self, payload: dict[str, Any], response: dict[str, Any]) -> None:
+        if self.record_dir is None:
+            return
+        bid = str(payload.get("battle_id") or "default")
+        safe_bid = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in bid)[:80] or "default"
+        entry = {
+            "ts": time.time(),
+            "model": str(self.get_runner().model_path),
+            "request": payload,
+            "response": response,
+        }
+        line = json.dumps(entry, ensure_ascii=False) + "\n"
+        with self._lock:
+            with (self.record_dir / f"{safe_bid}.jsonl").open("a", encoding="utf-8") as f:
+                f.write(line)
+
+
+def make_handler(
+    runner_or_ctx: PolicyRunner | BridgeContext,
+    record_dir: str | Path | None = None,
+    api_key: str | None = None,
+):
+    ctx = (
+        runner_or_ctx
+        if isinstance(runner_or_ctx, BridgeContext)
+        else BridgeContext(runner_or_ctx, record_dir=record_dir, api_key=api_key)
+    )
+
     class BridgeHandler(BaseHTTPRequestHandler):
         def _send_json(self, code: int, body: dict[str, Any]) -> None:
             raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -242,10 +297,30 @@ def make_handler(runner: PolicyRunner):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _check_auth(self) -> bool:
+            if not ctx.api_key:
+                return True
+            hdr_key = self.headers.get("X-API-Key", "")
+            auth = self.headers.get("Authorization", "")
+            bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+            if hdr_key == ctx.api_key or bearer == ctx.api_key:
+                return True
+            self._send_json(401, {"error": "unauthorized", "detail": "Missing or invalid API key"})
+            return False
+
+        def _read_json(self) -> dict[str, Any] | None:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                return json.loads(self.rfile.read(length).decode("utf-8"))
+            except Exception as exc:
+                self._send_json(400, {"error": "invalid_json", "detail": str(exc)})
+                return None
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             route = parsed.path.rstrip("/")
             if route == "/v1/health":
+                runner = ctx.get_runner()
                 self._send_json(
                     200,
                     {
@@ -256,9 +331,13 @@ def make_handler(runner: PolicyRunner):
                         "obs_dim": 338,
                         "num_actions": 56,
                         "servants_indexed": SERVANT_INDEX.count,
+                        "recording": ctx.record_dir is not None,
+                        "auth_enabled": ctx.api_key is not None,
                     },
                 )
             elif route == "/v1/servants":
+                if not self._check_auth():
+                    return
                 qs = parse_qs(parsed.query)
                 q = qs.get("q", [""])[0]
                 limit = int(qs.get("limit", ["15"])[0])
@@ -268,17 +347,42 @@ def make_handler(runner: PolicyRunner):
                 self._send_json(404, {"error": "not_found", "detail": self.path})
 
         def do_POST(self) -> None:
-            if self.path.rstrip("/") != "/v1/decide":
+            route = urlparse(self.path).path.rstrip("/")
+            if not self._check_auth():
+                return
+            if route == "/v1/reload":
+                payload = self._read_json()
+                if payload is None:
+                    return
+                model_path = payload.get("model")
+                if not model_path:
+                    self._send_json(400, {"error": "invalid_request", "detail": "Missing 'model' path"})
+                    return
+                try:
+                    runner = ctx.reload_model(model_path)
+                    self._send_json(
+                        200,
+                        {
+                            "status": "reloaded",
+                            "backend": runner.backend,
+                            "model": str(runner.model_path),
+                        },
+                    )
+                except FileNotFoundError as exc:
+                    self._send_json(404, {"error": "model_not_found", "detail": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"error": "reload_failed", "detail": str(exc)})
+                return
+
+            if route != "/v1/decide":
                 self._send_json(404, {"error": "not_found", "detail": self.path})
                 return
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            except Exception as exc:
-                self._send_json(400, {"error": "invalid_json", "detail": str(exc)})
+            payload = self._read_json()
+            if payload is None:
                 return
             try:
-                resp = decide(payload, runner)
+                resp = decide(payload, ctx.get_runner())
+                ctx.record(payload, resp)
                 self._send_json(200, resp)
             except (KeyError, ValueError) as exc:
                 self._send_json(422, {"error": "invalid_request", "detail": str(exc)})
@@ -293,18 +397,23 @@ def make_handler(runner: PolicyRunner):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="FGAgent HTTP Bridge Server for FGA harness")
-    parser.add_argument("--host", type=str, default="127.0.0.1")
+    parser.add_argument("--host", type=str, default="127.0.0.1", help="Bind host (0.0.0.0 for LAN/phone)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--model", type=str, default=None, help="Path to .onnx or .zip model")
+    parser.add_argument("--record-dir", type=str, default=None, help="Directory to record battle JSONL traces")
+    parser.add_argument("--api-key", type=str, default=None, help="Optional API key for X-API-Key / Bearer auth")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
     model_path = resolve_default_model(args.model)
-    runner = PolicyRunner(model_path)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(runner))
-    print(f"[Bridge] Listening on http://{args.host}:{args.port} | backend={runner.backend} | model={model_path}")
+    ctx = BridgeContext(PolicyRunner(model_path), record_dir=args.record_dir, api_key=args.api_key)
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(ctx))
+    print(
+        f"[Bridge] Listening on http://{args.host}:{args.port} | backend={ctx.runner.backend} | "
+        f"model={model_path} | record_dir={args.record_dir or 'off'} | auth={'on' if args.api_key else 'off'}"
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -70,8 +70,9 @@ class BattleEngine:
         if not waves or not all(waves):
             raise ValueError("every battle needs at least one wave, and every wave at least one enemy")
         self.rng = np.random.default_rng(seed)
-        members = [replace(s, hp=s.max_hp, np=0.0, buffs=[], cooldowns=[0] * len(s.skills)) for s in party]
+        members = [self._battle_copy(s) for s in party]
         self._apply_passives(members)
+        self._apply_ce_effects(members)
         self.party = members[:FRONT_SIZE]  # front line; every servant_idx refers to these slots
         self.reserve = members[FRONT_SIZE:]  # keeps HP, NP, buffs and cooldowns, which do not advance here
         self.mystic_code = mystic_code
@@ -94,12 +95,36 @@ class BattleEngine:
         self._deal_hand()
 
     @staticmethod
-    def _apply_passives(members: Sequence[Combatant]) -> None:
+    def _battle_copy(s: Servant) -> Servant:
+        ce_hp, ce_atk, ce_np = (s.ce.hp, s.ce.atk, s.ce.starting_np) if s.ce else (0, 0, 0.0)
+        max_hp = s.max_hp + ce_hp
+        return replace(s, max_hp=max_hp, hp=max_hp, atk=s.atk + ce_atk, np=min(ce_np, s.max_np), buffs=[],
+                       cooldowns=[0] * len(s.skills))
+
+    @staticmethod
+    def _passive_targets(e: Effect, source: Combatant, members: Sequence[Combatant]) -> list[Combatant]:
+        return [u for u in members if (e.target is T.ALL_ALLIES or (e.target is T.SELF) == (u is source)) and e.reaches(u)]
+
+    @classmethod
+    def _apply_passives(cls, members: Sequence[Combatant]) -> None:
         for source in members:
             for e in source.passives:
-                for unit in members:
-                    if (e.target is T.ALL_ALLIES or (e.target is T.SELF) == (unit is source)) and e.reaches(unit):
-                        unit.buffs.append(Buff(e.effect_type, e.value, -1, e.times, e.card, True, e.versus, e.versus_all))
+                for unit in cls._passive_targets(e, source, members):
+                    unit.buffs.append(Buff(e.effect_type, e.value, -1, e.times, e.card, True, e.versus, e.versus_all))
+
+    @classmethod
+    def _apply_ce_effects(cls, members: Sequence[Servant]) -> None:
+        """Like passives, except that effects with a turn limit are ordinary buffs that run out."""
+        for source in members:
+            for e in source.ce.effects if source.ce else ():
+                timed = e.turns > 0
+                for unit in cls._passive_targets(e, source, members):
+                    unit.buffs.append(Buff(e.effect_type, e.value, cls._buff_turns(e) if timed else -1, e.times, e.card,
+                                           not timed, e.versus, e.versus_all))
+
+    @staticmethod
+    def _buff_turns(e: Effect) -> float:
+        return e.turns - 0.5 if e.turns > 0 and e.effect_type in SHORT_BUFFS else e.turns
 
     @property
     def enemies(self) -> list[Enemy]:
@@ -157,7 +182,8 @@ class BattleEngine:
             }
 
         def ally(s: Servant) -> dict:
-            return unit(s) | {"np": s.np, "max_np": s.max_np, "cooldowns": list(s.cooldowns), "np_card": s.noble_phantasm.card_type.value}
+            return unit(s) | {"np": s.np, "max_np": s.max_np, "cooldowns": list(s.cooldowns), "np_card": s.noble_phantasm.card_type.value,
+                              "ce": s.ce.name if s.ce else None}
 
         deck_left = Counter(f"{c.servant_idx}{c.card_type.value}" for c in self._deck)
         return {
@@ -690,15 +716,14 @@ class BattleEngine:
                         delta = int(e.value)
                         unit.cooldowns = [max(cd - delta, 0) if cd > 0 else 0 for cd in unit.cooldowns]
                 elif e.effect_type is E.DEBUFF_CLEAR:
-                    unit.buffs = [b for b in unit.buffs if b.effect_type not in DEBUFFS]
+                    unit.buffs = [b for b in unit.buffs if b.passive or b.effect_type not in DEBUFFS]
                 elif e.effect_type is E.BUFF_CLEAR:
                     unit.buffs = [b for b in unit.buffs if b.passive or b.effect_type in DEBUFFS]
                     unit.hp = min(unit.hp, unit.effective_max_hp)
                 elif e.effect_type is E.CHARGE_DOWN:
                     unit.charge = max(unit.charge - int(e.value), 0)
                 elif e.effect_type not in (E.INSTANT_DEATH, E.FORCE_DEATH):
-                    turns = e.turns - 0.5 if e.turns > 0 and e.effect_type in SHORT_BUFFS else e.turns
-                    unit.buffs.append(Buff(e.effect_type, e.value, turns, e.times, e.card,
+                    unit.buffs.append(Buff(e.effect_type, e.value, self._buff_turns(e), e.times, e.card,
                                            versus=e.versus, versus_all=e.versus_all))
                     if e.effect_type is E.MAX_HP_UP:
                         if e.value > 0:

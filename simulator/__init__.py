@@ -1,4 +1,5 @@
 """Pure Python + NumPy FGO battle core. See README.md."""
+from .craft_essences import CRAFT_ESSENCES, CraftEssence, equip_ce
 from .engine import AttackRecord, BattleEngine, CardChoice, TurnResult
 from .features import effect_features
 from .models import (

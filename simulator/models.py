@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # craft_essences imports this module
+    from .craft_essences import CraftEssence
 
 
 class CardType(str, Enum):
@@ -279,6 +283,7 @@ class Servant(Combatant):
     np_level: int = 1  # sets the gauge limit; the NP's own numbers are in noble_phantasm
     np: float = 0.0
     cooldowns: list[int] = field(default_factory=list)
+    ce: CraftEssence | None = None  # BattleEngine.reset adds its stats to the battle copy
 
     @property
     def max_np(self) -> float:
