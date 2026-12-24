@@ -245,7 +245,7 @@ def choose_best_support_class(party_names: Sequence[str], support_slot: int | No
     `resolve_choices`; without it, NP type changes use their defaults.
     """
     from servant_lookup import find_servant
-    from simulator import EffectType
+    from simulator import EffectType, TargetType
 
     ranked = []
     for member, name in enumerate(party_names):
@@ -258,7 +258,9 @@ def choose_best_support_class(party_names: Sequence[str], support_slot: int | No
         np_ = servant.noble_phantasm
         if not np_.damage_mult:
             continue
-        dies = any(e.effect_type is EffectType.FORCE_DEATH for e in np_.effects)  # Arash only opens for the others
+        # Arash only opens for the others. Chen Gong sacrifices somebody else and stays.
+        dies = any(e.effect_type in (EffectType.FORCE_DEATH, EffectType.INSTANT_DEATH) and e.target is TargetType.SELF
+                   for e in np_.effects)
         ranked.append(((servant.name in BOOSTERS, dies, member >= 3, member), servant))
     if not ranked:
         return "all"

@@ -6,6 +6,7 @@ know; those go to an `UnknownScreenHandler`, or stop the run.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
@@ -32,6 +33,7 @@ from .vision import (
 log = logging.getLogger("harness")
 
 UNKNOWN_AFTER_S = 5.0  # loading screens and fades are unknown too, so do not ask the handler at once
+UNKNOWN_POLLS = 2  # in a row before a screenshot is kept
 UNKNOWN_IN_BATTLE_S = 30.0  # longer than any NP animation
 SUPPORT_TIMEOUT_S = 30.0
 REFRESH_COOLDOWN_S = 10.0  # the game's own limit
@@ -99,6 +101,8 @@ class Navigator:
         self._from_menu = False
         self._repeat_run: int | None = None  # last battle that offered to repeat the quest
         self._unknown_since: float | None = None
+        self._unknown_polls = 0
+        self._unknown_file: Path | None = None  # screenshot of the current run of unknown screens
         self._asked_at = 0.0
         self._handled = 0
         self._battle_screen: str | None = None
@@ -144,6 +148,7 @@ class Navigator:
             self._wait_unknown(frame)
             return
         self._unknown_since = None
+        self._unknown_over()
         if self.finished and name in ("menu", "stamina", "support", "party"):
             raise _Stop("done")
         if self._enter(name, frame):
@@ -208,7 +213,34 @@ class Navigator:
         self._count_step()
         return True
 
+    def _unknown_over(self) -> None:
+        self._unknown_polls, self._unknown_file = 0, None
+
+    def _save_unknown(self, frame: Frame, again: bool = False) -> None:
+        """Keep one screenshot per run of unknown screens, to write a rule for it later. `again` replaces it."""
+        if not self.cfg.save_unknown_dir or self._unknown_file is not None and not again:
+            return
+        path = self._unknown_file
+        if path is None:
+            folder = Path(self.cfg.save_unknown_dir)
+            stem, n = f"unknown_{time.strftime('%Y%m%d_%H%M%S')}_{self.mode}", 1
+            path = folder / f"{stem}.png"
+            while path.exists():  # another one in the same second
+                n += 1
+                path = folder / f"{stem}_{n}.png"
+            self._unknown_file = path  # also after an error, so that it is reported only once
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(cv2.imencode(".png", frame.bgr)[1].tobytes())
+        except OSError as exc:
+            log.warning("Could not save the unknown screen %s: %s", path, exc)
+        else:
+            log.info("Unknown screen; screenshot %s: %s", "updated" if again else "saved", path)
+
     def _wait_unknown(self, frame: Frame) -> None:
+        self._unknown_polls += 1
+        if self._unknown_polls >= UNKNOWN_POLLS:
+            self._save_unknown(frame)
         now = self.ex.clock()
         if self._unknown_since is None:
             self._unknown_since = self._asked_at = now
@@ -217,6 +249,7 @@ class Navigator:
         elif now - self._unknown_since >= self.cfg.screen_timeout_s:
             if self.finished:
                 raise _Stop("done")
+            self._save_unknown(frame, again=True)  # the first one may show the loading screen before the popup
             raise ScreenLost(f"No known screen for {self.cfg.screen_timeout_s:.0f}s")
         self.ex.sleep(self.cfg.delays.poll)
 
@@ -240,9 +273,12 @@ class Navigator:
         name, before = screen_name(frame, self.ex.loc), self._battle_screen
         self._battle_screen = name
         if name is None:
+            if waited >= UNKNOWN_IN_BATTLE_S:  # attack animations are unknown too, so not after a few polls
+                self._save_unknown(frame)
             if waited >= UNKNOWN_IN_BATTLE_S and self.ex.clock() - self._asked_at >= UNKNOWN_AFTER_S:
                 return "wait" if self._ask(frame) else None
             return None
+        self._unknown_over()
         if name in ("battle", "defeated", "retry") or name != before:
             return None  # one matching frame can be a battle effect
         if name == "story":

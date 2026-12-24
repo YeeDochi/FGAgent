@@ -204,6 +204,7 @@ class Config:
     adb_path: str = ""
     adb_serial: str = ""
     digits_dir: str = "harness_digits"
+    save_unknown_dir: str = "unknown_screens"  # farm and story: screenshots of screens without a rule, "" = off
     bridge: BridgeConfig = field(default_factory=BridgeConfig)
     delays: DelayConfig = field(default_factory=DelayConfig)
     ocr: dict[str, list[Region]] = field(default_factory=dict)
@@ -231,6 +232,8 @@ class Config:
                 _count(name, level)
                 if level > 10:
                     raise ConfigError(f"{name} levels go from 0 (locked) to 10: {level}")
+        if not isinstance(self.save_unknown_dir, str):
+            raise ConfigError(f"save_unknown_dir must be a folder name, \"\" for none: {self.save_unknown_dir!r}")
         _flag("mini_card_peek", self.mini_card_peek)
         _flag("read_party_on_confirm", self.read_party_on_confirm)
         if not all(isinstance(ce, str) for ce in self.ces):
@@ -285,6 +288,8 @@ def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
     except (TypeError, ValueError, AttributeError) as exc:
         raise ConfigError(f"Malformed config: {exc}") from exc
     cfg.digits_dir = str(base_dir / cfg.digits_dir)
+    if cfg.save_unknown_dir:
+        cfg.save_unknown_dir = str(base_dir / cfg.save_unknown_dir)
     if cfg.support.template_path:
         cfg.support.template_path = str(base_dir / cfg.support.template_path)
     return cfg

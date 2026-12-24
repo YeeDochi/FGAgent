@@ -26,6 +26,7 @@
   "log_level": "normal",
   "adb_path": "",
   "adb_serial": "",
+  "save_unknown_dir": "unknown_screens",
   "choice_skills": {},
   "support": { "class_tab": "all", "mode": "first", "template_path": "", "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false, "use_bridge_recommend": true, "update_runtime_support_name": false },
   "read_party_on_confirm": false,

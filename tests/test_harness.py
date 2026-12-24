@@ -55,7 +55,8 @@ NO_DELAY = {k: 0.0 for k in ("before_turn", "before_cards", "skill_target", "aft
 
 
 def make_config(**over):
-    return parse_config({"party": PARTY, "waves": [[ENEMY]], "delays": {**NO_DELAY, "poll": 0.01}, **over})
+    return parse_config({"party": PARTY, "waves": [[ENEMY]], "delays": {**NO_DELAY, "poll": 0.01},
+                         "save_unknown_dir": "", **over})
 
 
 class FakeGame:
@@ -1488,7 +1489,7 @@ class FakeWorld(FakeGame):
                 self.mode = "menu"
         elif mode == "retry" and hit(loc.retry.center):
             self.log.append("retry")
-            self.mode = "support"
+            self.mode = self.queue.pop(0) if self.queue else "support"
         elif mode == "novel":
             self.log.append((x, y))
             self.mode = "menu"
@@ -1637,6 +1638,57 @@ def test_connection_retry_outside_battle():
     assert world.log[0] == "retry"
 
 
+def test_connection_retry_during_and_after_a_battle():
+    class DropsOut(FakeWorld):
+        def screenshot(self):
+            if self.mode == "battle" and self.turn == 2 and "retry" not in self.log:
+                self.mode, self.queue = "retry", ["battle", *self.queue]
+            return super().screenshot()
+
+    world = DropsOut(turns=2, after=["drops", "retry", "friend", "repeat"])
+    result = navigate(world).run()
+    assert (result.outcome, result.runs, len(world.plays)) == ("done", 1, 2)
+    assert world.log == ["all:0", "battle", "retry", "retry", "declined", "close"]
+
+
+def test_connection_retry_gives_up_and_never_touches_the_revive_screen():
+    world = FakeWorld(mode="retry")
+    spots = []
+    world.tap = lambda x, y: spots.append((x, y))  # still offline
+    with pytest.raises(ScreenLost, match="connection"):
+        navigate(world).run()
+    assert len(spots) > 1 and all(world._hit(*p, world.loc.retry.center) for p in spots)
+
+    class Both(FakeWorld):  # Saint Quartz revives there, so not even a button that looks like Retry is tapped
+        def _center(self, img, name, r):
+            super()._center(img, name, r)
+            if name == "withdraw":
+                super()._center(img, "retry", self.loc.retry)
+
+    world = Both(mode="withdraw")
+    assert Frame(world.screenshot(), "Kr").has("retry", world.loc.retry)
+    assert navigate(world).run().outcome == "defeated" and world.taps == 0
+
+
+@pytest.mark.parametrize("mode", ["farm", "story"])
+def test_friend_request_is_declined_or_left_to_the_player(mode):
+    world = FakeWorld(mode="friend")
+    assert navigate(world, mode, farm={"decline_friend_request": False}).run().outcome == "friend_request"
+    assert world.taps == 0
+    world.queue = ["withdraw"]
+    assert navigate(world, mode).run().outcome == "defeated"
+    assert world.log == ["declined"] and world.taps == 1
+
+
+@pytest.mark.parametrize("server", ["En", "Jp", "Kr", "Cn", "Tw"])
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2400, 1080)])
+def test_popups_are_recognised_on_every_server(server, size):
+    names = {"friend": "friend_request", "repeat": "repeat", "retry": "retry"}
+    world = FakeWorld(size, server=server)
+    for world.mode, name in names.items():
+        assert screen_name(Frame(world.screenshot(), server), world.loc) == name
+
+
 def test_story_skips_scenes_and_asks_about_new_screens(tmp_path):
     asked = []
 
@@ -1693,6 +1745,97 @@ def test_unknown_or_stuck_screens_end_the_run_without_guessing(tmp_path, monkeyp
     world.tap = lambda x, y: None
     with pytest.raises(ScreenLost, match="handler"):  # a handler that always claims success cannot loop forever
         navigate(world, on_unknown=lambda frame, device: True).run()
+
+
+def test_unknown_screens_are_saved_once_each(tmp_path, caplog):
+    folder = tmp_path / "new" / "unknown"
+
+    class Popups(FakeWorld):
+        """Unknown for so many looks, then the next screen."""
+        looks = 0
+
+        def screenshot(self):
+            if self.mode == "novel":
+                self.looks -= 1
+                if self.looks < 0:
+                    self._next()
+            return super().screenshot()
+
+    def play(looks, after, mode="farm", **over):
+        world = Popups(mode="novel")
+        world.looks, world.queue = looks, list(after)
+        with caplog.at_level(logging.INFO, "harness"):
+            caplog.clear()
+            assert navigate(world, mode, **{"save_unknown_dir": str(folder), **over}).run().outcome == "defeated"
+        return sorted(folder.glob("*")) if folder.exists() else []
+
+    assert play(1, ["withdraw"]) == []  # a single look can be a fade
+    assert play(40, ["withdraw"], save_unknown_dir="") == [] and "Unknown screen" not in caplog.text
+    saved, = play(40, ["withdraw"])
+    assert re.fullmatch(r"unknown_\d{8}_\d{6}_farm\.png", saved.name)
+    assert str(saved) in caplog.text and caplog.text.count("Unknown screen") == 1
+    assert (cv2.imread(str(saved)) == FakeWorld(mode="novel").screenshot()).all()
+    assert len(play(2, ["withdraw"], "story")) == 2 and len(list(folder.glob("*_story.png"))) == 1
+
+    # A known screen in between starts anew, even within the same second.
+    world = Popups(mode="novel")
+    world.queue = ["drops", "novel", "withdraw"]
+    world.looks = 5
+    tap = world.tap
+    world.tap = lambda x, y: (tap(x, y), setattr(world, "looks", 5))
+    navigate(world, save_unknown_dir=str(folder)).run()
+    assert len(list(folder.glob("*"))) == 4
+
+
+def test_the_unknown_screen_that_stops_the_run_replaces_the_loading_screen(tmp_path):
+    class Loading(FakeWorld):
+        looks = 0
+
+        def screenshot(self):
+            self.looks += 1
+            img = super().screenshot()
+            return img if self.looks > 5 else np.full_like(img, 40)
+
+    world = Loading(mode="novel")
+    with pytest.raises(ScreenLost):
+        navigate(world, save_unknown_dir=str(tmp_path), screen_timeout_s=20).run()
+    saved, = tmp_path.iterdir()
+    assert (cv2.imread(str(saved)) == world.screenshot()).all() and world.taps == 0
+
+
+def test_unknown_screens_in_battle_are_saved_only_when_stuck(tmp_path):
+    world = FakeWorld(turns=2, after=["withdraw"])
+    assert navigate(world, save_unknown_dir=str(tmp_path / "a")).run().outcome == "defeated"
+    assert not (tmp_path / "a").exists()  # attack animations are nothing new
+
+    class Stuck(FakeWorld):
+        def screenshot(self):
+            if self.mode == "battle" and self.turn == 2:
+                self.mode = "novel"
+            return super().screenshot()
+
+    world = Stuck(turns=2)
+    with pytest.raises(ScreenLost):
+        navigate(world, save_unknown_dir=str(tmp_path / "b")).run()
+    assert len(list((tmp_path / "b").iterdir())) == 1
+
+
+def test_a_full_disk_does_not_stop_the_run(tmp_path, caplog):
+    (tmp_path / "file").write_text("x")
+    world = FakeWorld(mode="novel")
+    with pytest.raises(ScreenLost, match="No known screen"):
+        navigate(world, save_unknown_dir=str(tmp_path / "file"), screen_timeout_s=20).run()
+    assert "Could not save" in caplog.text
+
+
+def test_unknown_screen_folder_is_configurable(tmp_path):
+    def folder(**over):
+        return parse_config({"party": PARTY, "waves": [[ENEMY]], **over}, tmp_path).save_unknown_dir
+
+    assert folder() == str(tmp_path / "unknown_screens")
+    assert folder(save_unknown_dir="x") == str(tmp_path / "x") and folder(save_unknown_dir="") == ""
+    with pytest.raises(ConfigError, match="save_unknown_dir"):
+        folder(save_unknown_dir=False)
 
 
 def test_battle_screens_are_not_mistaken_for_the_party_screen():
@@ -1886,6 +2029,8 @@ def test_both_party_views_are_merged(size):
      (["cu_chulainn", "skadi", "skadi"], None, "caster"),
      (["skadi", "summer skadi", "Jack the Ripper"], 1, "caster"),
      (["arash", "Lancelot", "castoria"], None, "caster"),  # Arash is not the main damage dealer
+     (["chen gong", "arcueid"], None, "caster"),  # he sacrifices others and stays, so his Arts NP counts
+     (["arash", "chen gong", "arcueid"], None, "caster"), (["arash", "arcueid", "chen gong"], None, "assassin"),
      (["koyan", "oberon", "Lancelot"], None, "caster"),  # neither are they, although their NPs do damage
      (["waver", "merlin", "mash", "heracles"], None, "assassin"),  # from the back line if need be
      (["arcueid", "Lancelot"], 0, "caster"), (["koyan", "waver"], None, "assassin"),

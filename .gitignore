@@ -22,6 +22,7 @@ debug_frames*/
 debug_run*/
 debug_farm*/
 traces_live/
+unknown_screens/
 
 # OS / IDE
 .DS_Store
