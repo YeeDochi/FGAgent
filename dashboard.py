@@ -1,10 +1,14 @@
-"""FGAgent Mission Control — Real-time Web Monitoring Dashboard.
+"""FGAgent Mission Control — Real-time Web Monitoring & Control Dashboard.
 
-Serves a dark-mode, auto-refreshing dashboard on http://127.0.0.1:8768 showing:
+Serves a dark-mode, auto-refreshing dashboard on http://127.0.0.1:8768 that controls:
+  - The bridge model (POST /api/reload-model -> bridge /v1/reload)
+  - One harness process at a time (POST /api/harness/start, POST /api/harness/stop, GET /api/harness/log)
+and shows:
   - Bridge server health & active ONNX model (/v1/health)
   - Live training metrics & curve (logs/training_history.csv, logs/training_curve.png)
   - Available models (.zip / .onnx) & sizes
   - Latest live battle overlay image (debug_run2/)
+  - Screens the harness did not recognize (unknown_screens/)
   - Recent decision traces (traces_live/)
   - Recent git commits & project status
 
@@ -17,16 +21,117 @@ from __future__ import annotations
 import argparse
 import csv
 import glob
+import http.client
+import ipaddress
 import json
 import os
 import subprocess
+import sys
+import threading
 import time
+import urllib.error
 import urllib.request
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
+LOG_LINES = 120
+MAX_BODY = 64 * 1024
+RELOAD_TIMEOUT_S = 30.0
+
+_HARNESS = ["-m", "harness", "--config", "harness_config.json"]
+_HARNESS_FLAGS = ["--save-frames", "debug_run2", "--log-level", "normal", "--execute"]
+HARNESS_COMMANDS: dict[str, list[str]] = {
+    "battle": [*_HARNESS, "run", *_HARNESS_FLAGS],
+    "farm": [*_HARNESS, "farm", "--runs", "1", *_HARNESS_FLAGS],
+}
+
+
+class HarnessBusy(RuntimeError):
+    """A harness process is already running."""
+
+
+def _harness_python() -> str:
+    """The project's interpreter: the dashboard itself also runs on one without the harness packages."""
+    for candidate in (ROOT / ".venv" / "Scripts" / "python.exe", ROOT / ".venv" / "bin" / "python"):
+        if candidate.exists():
+            return str(candidate)
+    return sys.executable
+
+
+class HarnessRunner:
+    """Runs at most one harness process and keeps the last lines it printed."""
+
+    def __init__(self, commands: dict[str, list[str]] | None = None) -> None:
+        self.commands = HARNESS_COMMANDS if commands is None else commands
+        self._control = threading.Lock()  # one start or stop at a time
+        self._lines_lock = threading.Lock()
+        self._lines: deque[str] = deque(maxlen=LOG_LINES)
+        self._proc: subprocess.Popen[str] | None = None
+        self._command = ""
+
+    @property
+    def running(self) -> bool:
+        proc = self._proc
+        return proc is not None and proc.poll() is None
+
+    def start(self, mode: str) -> str:
+        args = self.commands[mode]
+        with self._control:
+            if self.running:
+                raise HarnessBusy("하네스가 이미 실행 중입니다. 먼저 정지하세요.")
+            # Unbuffered UTF-8, or the log would arrive in blocks and in the console's code page.
+            env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+            proc = subprocess.Popen(
+                [_harness_python(), *args],
+                cwd=str(ROOT),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            command = subprocess.list2cmdline(["python", *args])
+            lines: deque[str] = deque([f"$ {command}"], maxlen=LOG_LINES)
+            with self._lines_lock:
+                self._proc, self._command, self._lines = proc, command, lines
+            threading.Thread(target=self._read, args=(proc, lines), daemon=True).start()
+            return command
+
+    def _append(self, lines: deque[str], text: str) -> None:
+        with self._lines_lock:
+            lines.append(text)
+
+    def _read(self, proc: subprocess.Popen[str], lines: deque[str]) -> None:
+        assert proc.stdout is not None
+        with proc.stdout:
+            for line in proc.stdout:
+                self._append(lines, line.rstrip("\r\n"))
+        self._append(lines, f"[대시보드] 하네스 종료 (코드 {proc.wait()})")
+
+    def stop(self) -> bool:
+        """End the running process and wait for it. False if there was none."""
+        with self._control:
+            proc = self._proc
+            if proc is None or proc.poll() is not None:
+                return False
+            self._append(self._lines, "[대시보드] 정지 요청")
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+            return True
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lines_lock:
+            return {"running": self.running, "command": self._command, "lines": list(self._lines)}
 
 
 def _fetch_bridge_health(bridge_url: str) -> dict[str, Any]:
@@ -35,6 +140,35 @@ def _fetch_bridge_health(bridge_url: str) -> dict[str, Any]:
             return {"online": True, **json.loads(r.read().decode("utf-8"))}
     except Exception as exc:
         return {"online": False, "error": str(exc)}
+
+
+def _reload_model(bridge_url: str, name: Any) -> tuple[int, dict[str, Any]]:
+    """Ask the bridge to load models/<name>. Returns the HTTP status and body for the browser."""
+    if not isinstance(name, str) or not name.strip():
+        return 400, {"ok": False, "error": "교체할 모델을 선택하세요."}
+    # Only names from the listing: a path in the request never reaches the bridge.
+    path = next((p for p in _onnx_models() if p.name == name), None)
+    if path is None:
+        return 404, {"ok": False, "error": f"models/ 폴더에 없는 .onnx 모델입니다: {name}"}
+    req = urllib.request.Request(
+        f"{bridge_url.rstrip('/')}/v1/reload",
+        data=json.dumps({"model": str(path)}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=RELOAD_TIMEOUT_S) as r:
+            body = json.loads(r.read().decode("utf-8"))
+        return 200, {"ok": True, "model": name, "bridge": body}
+    except urllib.error.HTTPError as exc:
+        try:
+            body = json.loads(exc.read().decode("utf-8"))
+            detail = body.get("detail") or body.get("error") or str(exc)
+        except Exception:
+            detail = str(exc)
+        return 502, {"ok": False, "error": f"브릿지가 모델 교체를 거부했습니다 (HTTP {exc.code}): {detail}"}
+    except (OSError, ValueError, http.client.HTTPException) as exc:  # URLError and timeouts are OSErrors
+        return 502, {"ok": False, "error": f"브릿지 서버에 연결할 수 없습니다: {exc}"}
 
 
 def _read_training_history(limit: int = 80) -> dict[str, Any]:
@@ -78,6 +212,37 @@ def _list_models() -> list[dict[str, Any]]:
                 }
             )
     return items[:16]
+
+
+def _newest_first(paths: Any) -> list[Path]:
+    """Sorted by modification time. Files deleted in the meantime are left out."""
+    dated = []
+    for p in paths:
+        try:
+            dated.append((p.stat().st_mtime, p))
+        except OSError:
+            continue
+    return [p for _, p in sorted(dated, reverse=True)]
+
+
+def _onnx_models() -> list[Path]:
+    return _newest_first(p for p in (ROOT / "models").glob("*.onnx") if p.is_file())
+
+
+def _unknown_screens() -> list[Path]:
+    return _newest_first((ROOT / "unknown_screens").glob("*.png"))
+
+
+def _unknown_summary() -> dict[str, Any]:
+    files = _unknown_screens()
+    if files:
+        try:
+            mtime = files[0].stat().st_mtime
+            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mtime))
+            return {"count": len(files), "latest": {"name": files[0].name, "time": when, "mtime": mtime}}
+        except OSError:
+            pass
+    return {"count": len(files), "latest": None}
 
 
 def _recent_traces(limit: int = 8) -> list[dict[str, Any]]:
@@ -150,6 +315,7 @@ HTML_PAGE = """<!doctype html>
 <title>FGAgent Mission Control</title>
 <style>
   :root {
+    color-scheme: dark;
     --bg: #0b0f17; --card: #131a26; --border: #233047;
     --text: #e6edf7; --muted: #8b9bb4; --accent: #4cc9f0;
     --green: #2ee59d; --amber: #ffb703; --red: #ff5d73;
@@ -187,6 +353,29 @@ HTML_PAGE = """<!doctype html>
   .commit { padding: 6px 0; border-bottom: 1px solid #1d2738; font-size: 12px; display: flex; gap: 8px; align-items: baseline; }
   .commit:last-child { border-bottom: none; }
   .ago { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  [hidden] { display: none !important; }
+  .card.full { grid-column: 1 / -1; min-width: 0; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px 32px; align-items: flex-end; }
+  .control { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .control .lbl { font-size: 12px; color: var(--muted); }
+  .control .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  button, select {
+    font: inherit; font-size: 13px; min-height: 36px; padding: 0 14px; border-radius: 8px;
+    border: 1px solid var(--border); background: #1a2436; color: var(--text); max-width: 100%;
+  }
+  button { font-weight: 600; cursor: pointer; }
+  button:hover:not(:disabled) { background: #233047; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.go { border-color: var(--green); color: var(--green); }
+  button.stop { border-color: var(--red); color: var(--red); }
+  button:focus-visible, select:focus-visible, .log:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .msg { min-height: 18px; margin: 10px 0 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .msg.ok { color: var(--green); }
+  .msg.err { color: var(--red); }
+  .log {
+    margin: 0; height: 280px; overflow: auto; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: #070a10; font: 12px/1.5 Consolas, 'D2Coding', monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
 </style>
 </head>
 <body>
@@ -199,6 +388,35 @@ HTML_PAGE = """<!doctype html>
 </header>
 
 <div class="grid">
+  <div class="card full">
+    <h2>🎮 원클릭 컨트롤 <span class="pill"><span id="harnessDot" class="dot"></span><span id="harnessText">하네스 대기 중</span></span></h2>
+    <div class="controls">
+      <div class="control">
+        <label class="lbl" for="modelSelect">브릿지 모델</label>
+        <div class="row">
+          <select id="modelSelect"></select>
+          <button id="reloadBtn" type="button" disabled>모델 교체</button>
+        </div>
+      </div>
+      <div class="control">
+        <span class="lbl">하네스 실행 (에뮬레이터를 실제로 조작합니다)</span>
+        <div class="row">
+          <button class="go" type="button" data-mode="battle">▶ 전투 1판</button>
+          <button class="go" type="button" data-mode="farm">▶ 파밍 1바퀴</button>
+          <button id="stopBtn" class="stop" type="button" disabled>■ 정지</button>
+        </div>
+      </div>
+    </div>
+    <div id="controlMsg" class="msg" role="status"></div>
+    <pre id="harnessLog" class="log" tabindex="0" aria-label="하네스 로그">아직 실행 기록이 없습니다.</pre>
+  </div>
+
+  <div class="card" id="unknownCard" hidden>
+    <h2>❓ 미확인 화면 <span class="muted" id="unknownCount"></span></h2>
+    <a href="/img/latest_unknown.png" target="_blank"><img id="unknownImg" class="preview" alt="가장 최근 미확인 화면" /></a>
+    <div class="muted" style="margin-top:8px; overflow-wrap:anywhere;"><code id="unknownName"></code> <span id="unknownTime"></span></div>
+  </div>
+
   <div class="card wide">
     <h2>📈 최신 학습 커브 & 지표 <span class="muted" id="trainAgo"></span></h2>
     <div class="kpis">
@@ -242,6 +460,117 @@ HTML_PAGE = """<!doctype html>
 </div>
 
 <script>
+const $ = id => document.getElementById(id);
+const baseName = path => String(path || '').split(/[\\\\/]/).pop();
+const startBtns = [...document.querySelectorAll('button[data-mode]')];
+let modelNames = null, reloading = false, unknownKey = '', logKey = null, harnessBusy = false;
+
+function say(text, kind) {
+  $('controlMsg').textContent = text;
+  $('controlMsg').className = 'msg ' + (kind || '');
+}
+
+async function post(url, body) {
+  let res;
+  try {
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  } catch (e) {
+    throw new Error('대시보드 서버에 연결할 수 없습니다.');
+  }
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || 'HTTP ' + res.status);
+  return d;
+}
+
+function showModelChoices(names, active) {
+  const key = names.join('|');
+  if (key !== modelNames) {  // rebuilding on every refresh would close the open list
+    modelNames = key;
+    const sel = $('modelSelect'), before = sel.value;
+    sel.replaceChildren(...names.map(n => new Option(n, n)));
+    if (!names.length) sel.add(new Option('.onnx 모델 없음', ''));
+    const pick = [before, active].find(n => names.includes(n));
+    if (pick) sel.value = pick;
+  }
+  $('reloadBtn').disabled = reloading || !names.length;
+}
+
+function showUnknown(u) {
+  const latest = u && u.latest;
+  $('unknownCard').hidden = !latest;
+  if (!latest) return;
+  $('unknownCount').textContent = u.count + '장';
+  $('unknownName').textContent = latest.name;
+  $('unknownTime').textContent = latest.time;
+  const key = latest.name + '|' + latest.mtime;
+  if (key !== unknownKey) {
+    unknownKey = key;
+    $('unknownImg').src = '/img/latest_unknown.png?t=' + encodeURIComponent(key);
+  }
+}
+
+function showHarness(h) {
+  $('harnessDot').className = 'dot' + (h.running ? ' on' : '');
+  $('harnessText').textContent = h.running ? '하네스 실행 중' : '하네스 대기 중';
+  startBtns.forEach(b => { b.disabled = harnessBusy || h.running; });
+  $('stopBtn').disabled = harnessBusy || !h.running;
+  const text = h.lines.join('\\n') || '아직 실행 기록이 없습니다.';
+  if (text === logKey) return;
+  logKey = text;
+  const box = $('harnessLog');
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+  box.textContent = text;
+  if (atEnd) box.scrollTop = box.scrollHeight;  // do not pull away someone reading older lines
+}
+
+async function refreshLog() {
+  try {
+    showHarness(await (await fetch('/api/harness/log')).json());
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function control(url, body, done) {
+  harnessBusy = true;
+  [...startBtns, $('stopBtn')].forEach(b => { b.disabled = true; });
+  try {
+    const d = await post(url, body);
+    say(done(d), 'ok');
+  } catch (e) {
+    say(e.message, 'err');
+  }
+  harnessBusy = false;
+  await refreshLog();
+}
+
+startBtns.forEach(b => b.addEventListener('click', () => {
+  $('harnessLog').scrollTop = $('harnessLog').scrollHeight;
+  control('/api/harness/start', { mode: b.dataset.mode }, () => b.textContent.slice(2) + ' 시작');
+}));
+$('stopBtn').addEventListener('click', () =>
+  control('/api/harness/stop', {}, d => d.stopped ? '하네스를 정지했습니다.' : '실행 중인 하네스가 없습니다.'));
+$('reloadBtn').addEventListener('click', async () => {
+  reloading = true;
+  $('reloadBtn').disabled = true;
+  say('모델 교체 중...');
+  try {
+    const d = await post('/api/reload-model', { model: $('modelSelect').value });
+    say('모델 교체 완료: ' + d.model, 'ok');
+  } catch (e) {
+    say(e.message, 'err');
+  }
+  reloading = false;
+  $('reloadBtn').disabled = false;
+  refresh();
+});
+
+function traceTime(ts) {  // the bridge records seconds, older traces hold ISO text
+  return typeof ts === 'number'
+    ? new Date(ts * 1000).toLocaleTimeString('en-GB')
+    : String(ts || '').slice(11, 19);
+}
+
 async function refresh() {
   try {
     const res = await fetch('/api/status');
@@ -253,11 +582,14 @@ async function refresh() {
     const dot = document.getElementById('bridgeDot');
     dot.className = 'dot ' + (b.online ? 'on' : 'off');
     document.getElementById('bridgeText').textContent = b.online
-      ? 'Bridge ON · ' + (b.model || 'loaded')
+      ? 'Bridge ON · ' + (baseName(b.model) || 'loaded')
       : 'Bridge OFF';
     document.getElementById('bridgeInfo').innerHTML = b.online
-      ? `활성 모델: <code>${b.model || '-'}</code> · 백엔드: <code>${b.backend || '-'}</code> · 서번트 DB: <code>${b.servants_indexed ?? '-'}</code>기`
+      ? `활성 모델: <code>${baseName(b.model) || '-'}</code> · 백엔드: <code>${b.backend || '-'}</code> · 서번트 DB: <code>${b.servants_indexed ?? '-'}</code>기`
       : '브릿지 서버(8765) 연결 안 됨';
+
+    showModelChoices(d.onnx_models || [], baseName(b.model));
+    showUnknown(d.unknown_screens);
 
     // Training
     const t = d.training || {};
@@ -286,7 +618,7 @@ async function refresh() {
 
     // Traces
     const trHtml = (d.traces || []).map(tr =>
-      `<tr><td class="muted">${(tr.ts||'').slice(11,19)}</td><td><code>${(tr.model||'').slice(0,18)}</code></td><td>${tr.action ?? '-'}</td><td>${tr.latency_ms ? tr.latency_ms.toFixed(1)+'ms' : '-'}</td></tr>`
+      `<tr><td class="muted">${traceTime(tr.ts)}</td><td><code>${baseName(tr.model).slice(0,24)}</code></td><td>${tr.action ?? '-'}</td><td>${tr.latency_ms ? tr.latency_ms.toFixed(1)+'ms' : '-'}</td></tr>`
     ).join('');
     document.getElementById('traceRows').innerHTML = trHtml || '<tr><td colspan="4" class="muted">최근 라이브 기록 없음</td></tr>';
 
@@ -303,13 +635,17 @@ async function refresh() {
 }
 refresh();
 setInterval(refresh, 3000);
+refreshLog();
+setInterval(refreshLog, 1000);
 </script>
 </body>
 </html>
 """
 
 
-def make_handler(bridge_url: str, watch_dir: Path):
+def make_handler(bridge_url: str, watch_dir: Path, harness: HarnessRunner | None = None):
+    harness = harness or HarnessRunner()
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             return  # quiet
@@ -322,6 +658,67 @@ def make_handler(bridge_url: str, watch_dir: Path):
             self.end_headers()
             self.wfile.write(body)
 
+        def _json(self, code: int, payload: dict[str, Any]) -> None:
+            self._send(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _same_origin(self) -> bool:
+            """Any web page can POST to localhost, and here a POST taps the game: accept only our own page.
+
+            Requests without an Origin come from scripts, not from pages. The host must be an address, so that a
+            foreign domain name pointed at this machine is refused as well.
+            """
+            host = self.headers.get("Host", "")
+            origin = self.headers.get("Origin")
+            try:
+                name = urlsplit(f"//{host}").hostname or ""
+                if name != "localhost":
+                    ipaddress.ip_address(name)
+            except ValueError:
+                return False
+            return origin is None or origin == f"http://{host}"
+
+        def _read_json(self) -> dict[str, Any] | None:
+            """The request body, {} if there is none, None if it is not a JSON object."""
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 <= length <= MAX_BODY:
+                    return None
+                raw = self.rfile.read(length)
+                body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+            except ValueError:
+                return None
+            return body if isinstance(body, dict) else None
+
+        def do_POST(self) -> None:
+            path = self.path.split("?", 1)[0]
+            body = self._read_json()
+            if not self._same_origin():
+                self._json(403, {"ok": False, "error": "다른 사이트에서 온 요청은 받지 않습니다."})
+            elif body is None:
+                self._json(400, {"ok": False, "error": "요청 본문이 올바른 JSON 객체가 아닙니다."})
+            elif path == "/api/reload-model":
+                self._json(*_reload_model(bridge_url, body.get("model")))
+            elif path == "/api/harness/start":
+                self._start_harness(body.get("mode"))
+            elif path == "/api/harness/stop":
+                try:
+                    self._json(200, {"ok": True, "stopped": harness.stop()})
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    self._json(500, {"ok": False, "error": f"하네스를 정지하지 못했습니다: {exc}"})
+            else:
+                self._json(404, {"ok": False, "error": "not found"})
+
+        def _start_harness(self, mode: Any) -> None:
+            if not isinstance(mode, str) or mode not in harness.commands:
+                self._json(400, {"ok": False, "error": f"mode는 {', '.join(harness.commands)} 중 하나여야 합니다."})
+                return
+            try:
+                self._json(200, {"ok": True, "command": harness.start(mode)})
+            except HarnessBusy as exc:
+                self._json(409, {"ok": False, "error": str(exc)})
+            except OSError as exc:
+                self._json(500, {"ok": False, "error": f"하네스를 시작하지 못했습니다: {exc}"})
+
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
             if path == "/" or path == "/index.html":
@@ -332,11 +729,20 @@ def make_handler(bridge_url: str, watch_dir: Path):
                     "bridge": _fetch_bridge_health(bridge_url),
                     "training": _read_training_history(),
                     "models": _list_models(),
+                    "onnx_models": [p.name for p in _onnx_models()],
+                    "unknown_screens": _unknown_summary(),
                     "commits": _recent_commits(),
                     "traces": _recent_traces(),
                     "overlay_name": ov.name if ov else "",
                 }
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+            elif path == "/api/harness/log":
+                self._json(200, harness.snapshot())
+            elif path == "/img/latest_unknown.png":
+                try:
+                    self._send(200, _unknown_screens()[0].read_bytes(), "image/png")
+                except (IndexError, FileNotFoundError):
+                    self._send(404, b"not found", "text/plain")
             elif path == "/img/training_curve.png":
                 fp = ROOT / "logs" / "training_curve.png"
                 if fp.exists():
@@ -363,9 +769,18 @@ def main() -> None:
     parser.add_argument("--watch-dir", default="debug_run2")
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(args.bridge_url, ROOT / args.watch_dir))
+    harness = HarnessRunner()
+    server = ThreadingHTTPServer(
+        (args.host, args.port), make_handler(args.bridge_url, ROOT / args.watch_dir, harness)
+    )
     print(f"FGAgent Mission Control running at http://{args.host}:{args.port}")
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        harness.stop()  # without the dashboard nobody could stop it
+        server.server_close()
 
 
 if __name__ == "__main__":
