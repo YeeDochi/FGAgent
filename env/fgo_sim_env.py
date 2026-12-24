@@ -152,7 +152,7 @@ class FGOSimEnv(gym.Env):
         )
 
         self.eng: BattleEngine = (
-            RecordingEngine(enable_logging=True)
+            RecordingEngine()
             if record_replay
             else BattleEngine(enable_logging=enable_logging)
         )
