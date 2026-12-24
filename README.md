@@ -36,7 +36,7 @@ FGAgent/
 
 ### 1. 저장소 클론 및 가상환경 세팅
 ```powershell
-git clone <YOUR_REPO_URL>
+git clone https://github.com/YeeDochi/FGAgent.git
 cd FGAgent
 
 python -m venv .venv
