@@ -195,6 +195,43 @@ def _read_training_history(limit: int = 80) -> dict[str, Any]:
     }
 
 
+_PARAM_CACHE: dict[tuple[str, float], int | None] = {}
+
+
+def _count_model_params(path: Path, mtime: float) -> int | None:
+    key = (str(path), mtime)
+    if key in _PARAM_CACHE:
+        return _PARAM_CACHE[key]
+    count: int | None = None
+    try:
+        if path.suffix == ".onnx":
+            import math
+            import onnx  # type: ignore
+
+            model = onnx.load(str(path), load_external_data=False)
+            total = 0
+            for init in model.graph.initializer:
+                if init.dims:
+                    total += math.prod(int(d) for d in init.dims)
+            count = total if total > 0 else None
+        elif path.suffix == ".zip":
+            import io
+            import zipfile
+            import torch  # type: ignore
+
+            with zipfile.ZipFile(path, "r") as zf:
+                if "policy.pth" in zf.namelist():
+                    buf = io.BytesIO(zf.read("policy.pth"))
+                    state = torch.load(buf, map_location="cpu", weights_only=True)
+                    if isinstance(state, dict):
+                        total = sum(int(v.numel()) for v in state.values() if hasattr(v, "numel"))
+                        count = total if total > 0 else None
+    except Exception:
+        count = None
+    _PARAM_CACHE[key] = count
+    return count
+
+
 def _list_models() -> list[dict[str, Any]]:
     models_dir = ROOT / "models"
     if not models_dir.exists():
@@ -208,6 +245,7 @@ def _list_models() -> list[dict[str, Any]]:
                     "name": p.name,
                     "ext": p.suffix,
                     "size_kb": round(st.st_size / 1024, 1),
+                    "params": _count_model_params(p, st.st_mtime),
                     "mtime": time.strftime("%H:%M:%S", time.localtime(st.st_mtime)),
                 }
             )
@@ -440,7 +478,7 @@ HTML_PAGE = """<!doctype html>
     <h2>🧠 브릿지 서버 & 보유 모델</h2>
     <div id="bridgeInfo" class="muted" style="margin-bottom:8px;">-</div>
     <table>
-      <thead><tr><th>모델 파일</th><th>크기</th><th>수정 시각</th></tr></thead>
+      <thead><tr><th>모델 파일</th><th>파라미터</th><th>크기</th><th>수정 시각</th></tr></thead>
       <tbody id="modelRows"></tbody>
     </table>
   </div>
@@ -565,6 +603,13 @@ $('reloadBtn').addEventListener('click', async () => {
   refresh();
 });
 
+function fmtParams(n) {
+  if (n == null) return '-';
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  return String(n);
+}
+
 function traceTime(ts) {  // the bridge records seconds, older traces hold ISO text
   return typeof ts === 'number'
     ? new Date(ts * 1000).toLocaleTimeString('en-GB')
@@ -584,8 +629,12 @@ async function refresh() {
     document.getElementById('bridgeText').textContent = b.online
       ? 'Bridge ON · ' + (baseName(b.model) || 'loaded')
       : 'Bridge OFF';
+    const activeModel = (d.models || []).find(m => m.name === baseName(b.model));
+    const activeParams = activeModel && activeModel.params != null
+      ? ` · 파라미터: <code title="${activeModel.params.toLocaleString()}">${fmtParams(activeModel.params)}</code>`
+      : '';
     document.getElementById('bridgeInfo').innerHTML = b.online
-      ? `활성 모델: <code>${baseName(b.model) || '-'}</code> · 백엔드: <code>${b.backend || '-'}</code> · 서번트 DB: <code>${b.servants_indexed ?? '-'}</code>기`
+      ? `활성 모델: <code>${baseName(b.model) || '-'}</code>${activeParams} · 백엔드: <code>${b.backend || '-'}</code> · 서번트 DB: <code>${b.servants_indexed ?? '-'}</code>기`
       : '브릿지 서버(8765) 연결 안 됨';
 
     showModelChoices(d.onnx_models || [], baseName(b.model));
@@ -606,9 +655,9 @@ async function refresh() {
 
     // Models
     const mHtml = (d.models || []).slice(0, 8).map(m =>
-      `<tr><td><code>${m.name}</code></td><td>${m.size_kb} KB</td><td class="muted">${m.mtime}</td></tr>`
+      `<tr><td><code>${m.name}</code></td><td title="${m.params != null ? m.params.toLocaleString() + ' params' : ''}">${fmtParams(m.params)}</td><td>${m.size_kb} KB</td><td class="muted">${m.mtime}</td></tr>`
     ).join('');
-    document.getElementById('modelRows').innerHTML = mHtml || '<tr><td colspan="3" class="muted">모델 없음</td></tr>';
+    document.getElementById('modelRows').innerHTML = mHtml || '<tr><td colspan="4" class="muted">모델 없음</td></tr>';
 
     // Commits
     const cHtml = (d.commits || []).map(c =>
