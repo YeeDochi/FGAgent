@@ -108,6 +108,7 @@ class BattleEngine:
         max_hp = s.max_hp + ce_hp
         return replace(s, max_hp=max_hp, hp=max_hp, atk=s.atk + ce_atk,
                        np=min(ce_np + append2_np(s.append2_level), s.max_np), buffs=[], cooldowns=[0] * len(s.skills),
+                       own_np=s.noble_phantasm,
                        append5_uses_left=append5_uses(s.append5_level), append5_used_skills=set())
 
     @staticmethod
@@ -213,11 +214,26 @@ class BattleEngine:
             "master_cooldowns": list(self.master_cooldowns),
         }
 
-    def use_skill(self, servant_idx: int, skill_idx: int, ally_target_idx: int | None = None) -> list[str]:
+    def get_np_choices(self, servant_idx: int, skill_idx: int) -> list[NoblePhantasm]:
+        """What a skill that changes the user's NP can change it to, the servant's own NP first; empty for other skills."""
+        s = self.party[servant_idx]
+        changes = s.np_variants and any(e.effect_type is E.NP_CHANGE for e in s.skills[skill_idx].effects)
+        return [s.own_np, *s.np_variants] if changes else []
+
+    def use_skill(
+        self, servant_idx: int, skill_idx: int, ally_target_idx: int | None = None, np_choice: int | None = None,
+    ) -> list[str]:
+        """`np_choice` is an index into get_np_choices. Without it the skill takes the first NP of another card type, or
+        leaves the NP alone if there is none."""
         if (servant_idx, skill_idx) not in self.get_valid_skills():
             raise ValueError(f"skill {skill_idx} of servant {servant_idx} is not usable")
         actor = self.party[servant_idx]
         skill = actor.skills[skill_idx]
+        if np_choice is not None:
+            if np_choice not in range(len(self.get_np_choices(servant_idx, skill_idx))):
+                raise ValueError(f"{skill.name} has no NP choice {np_choice}")
+            skill = replace(skill, effects=tuple(
+                replace(e, value=np_choice) if e.effect_type is E.NP_CHANGE else e for e in skill.effects))
         np_before, stars_before = actor.np, self._held_stars()
         log = self._run_skill(skill, servant_idx, ally_target_idx, actor.name)
         # A skill without cooldown can be repeated only if it used up some of what it needs. Otherwise nothing
@@ -258,6 +274,8 @@ class BattleEngine:
         old, new = self.party[front_idx], self.reserve[back_idx]
         self.party[front_idx], self.reserve[back_idx] = new, old
         self._inherit_cards(front_idx)
+        self._unlock_hand()
+        self._retype_hand()
 
         if any(c.servant_idx == front_idx for c in self.hand):
             self._reshare_stars()
@@ -508,7 +526,8 @@ class BattleEngine:
             pool = [k for k in living if self.party[k].has(E.TAUNT)] or living
             main = pool[self.rng.integers(len(pool))]
             card = enemy.np_card if is_np else enemy.cards[self.rng.integers(len(enemy.cards))]
-            chance = enemy.crit_rate + enemy.total(E.CRIT_CHANCE_UP) - enemy.total(E.CRIT_CHANCE_DOWN)
+            chance = (enemy.crit_rate + enemy.total(E.CRIT_CHANCE_UP) - enemy.total(E.CRIT_CHANCE_DOWN)
+                      - self.party[main].total(E.CRIT_CHANCE_RESIST))
             crit = not is_np and self.rng.random() < round(chance, 6)
             victims = living if is_np and enemy.np_aoe else [main]
             hit = [self.party[k] for k in victims]
@@ -623,6 +642,7 @@ class BattleEngine:
             return "GUTS"
         self._fallen.append((servant, self._triggers(servant, E.TRIGGER_ON_DEATH)))
         servant.np, servant.buffs = 0.0, []
+        servant.sync_np()
         return "defeated"
 
     @staticmethod
@@ -772,6 +792,7 @@ class BattleEngine:
             if not s.alive and self.reserve:
                 self.party[i] = self.reserve.pop(0)
                 self._inherit_cards(i)
+                self._unlock_hand()
                 log.append(f"[Party] {self.party[i].name} enters for {s.name}")
 
     def _inherit_cards(self, slot: int) -> None:
@@ -782,14 +803,40 @@ class BattleEngine:
 
     def _deal_hand(self) -> None:
         members = [i for i, s in enumerate(self.party) if s.alive]
-        if not self._deck or members != self._deck_members:
-            cards = [CommandCard(i, c, deck_idx=k) for i in members for k, c in enumerate(self.party[i].deck)]
-            self._deck = [cards[k] for k in self.rng.permutation(len(cards))]
-            self._deck_members = members
-        self.hand, self._deck = self._deck[:HAND_SIZE], self._deck[HAND_SIZE:]
+        if self.hand and members == self._deck_members and any(self.party[i].has(E.CARD_LOCK) for i in members):
+            self.hand = [replace(c, card_type=self.party[c.servant_idx].deck[c.deck_idx], stars=0) for c in self.hand]
+        else:
+            self._unlock_hand()
+            if not self._deck or members != self._deck_members:
+                cards = [CommandCard(i, c, deck_idx=k) for i in members for k, c in enumerate(self.party[i].deck)]
+                self._deck = [cards[k] for k in self.rng.permutation(len(cards))]
+                self._deck_members = members
+            blocked = {i for i in members if self.party[i].consume(E.NO_CARDS)}
+            if blocked:  # to the bottom of the deck, so with everybody blocked nothing changes
+                self._deck.sort(key=lambda c: c.servant_idx in blocked)
+            self.hand, self._deck = self._deck[:HAND_SIZE], self._deck[HAND_SIZE:]
+        self._retype_hand()
         self._star_bonus = F.star_weights([0] * len(self.hand), self.rng)
         self._give_stars(self.stars)
         self.stars = 0
+
+    def _shuffle_cards(self) -> None:
+        """All cards go back into the deck, also the ones played on earlier turns, and a new hand is dealt."""
+        self.stars = self._held_stars()
+        self._unlock_hand()
+        self._deck = []
+        self._deal_hand()
+
+    def _unlock_hand(self) -> None:
+        for s in (*self.party, *self.reserve):
+            if s.has(E.CARD_LOCK):
+                s.buffs = [b for b in s.buffs if b.effect_type is not E.CARD_LOCK]
+
+    def _retype_hand(self) -> None:
+        """Show card type changes on the dealt cards. The deck keeps the real types for when the buff is over."""
+        for i, s in enumerate(self.party):
+            if change := next((b.card for b in reversed(s.buffs) if b.effect_type is E.CARD_CHANGE), None):
+                self.hand = [replace(c, card_type=change) if c.servant_idx == i else c for c in self.hand]
 
     def _reshare_stars(self) -> None:
         """Stars are only fixed when attacking in game, so a changed star weight moves the dealt ones."""
@@ -839,7 +886,9 @@ class BattleEngine:
         self._clear_corpses(log)
         stars += self._trigger_stars
         self._trigger_stars = 0
-        if any(e.effect_type is E.STAR_WEIGHT_UP for e in skill.effects):
+        if any(e.effect_type is E.CARD_CHANGE for e in skill.effects):
+            self._retype_hand()
+        if any(e.effect_type in (E.STAR_WEIGHT_UP, E.CARD_CHANGE) for e in skill.effects):
             self._reshare_stars()
         if stars > 0:
             self._give_stars(stars)
@@ -867,6 +916,17 @@ class BattleEngine:
         """Apply skill / NP effects and return the stars they generate, minus the ones they take."""
         stars = 0
         for e in effects:
+            if e.min_stars or e.max_stars is not None:
+                held = self._held_stars() + stars
+                if held < e.min_stars or (e.max_stars is not None and held > e.max_stars):
+                    log.append(f"    {e.effect_type.value} needs {'at least' if held < e.min_stars else 'at most'} "
+                               f"{e.min_stars if held < e.min_stars else e.max_stars} stars")
+                    continue
+            if e.effect_type is E.CARD_SHUFFLE:  # about the deck, not a unit
+                if allies is self.party and not self._enemy_phase:
+                    self._shuffle_cards()
+                    log.append(f"    {e.effect_type.value}")
+                continue
             targets = [u for u in self._effect_targets(e.target, actor, allies, foes, ally, foe) if e.reaches(u)]
             if e.effect_type in (E.STAR_GAIN, E.STAR_LOSS):
                 if (targets or not e.needs) and self.rng.random() < e.probability:
@@ -911,6 +971,8 @@ class BattleEngine:
                     gone = {id(b) for b in self._removable(e, unit)}
                     unit.buffs = [b for b in unit.buffs if id(b) not in gone]
                     unit.hp = min(unit.hp, unit.effective_max_hp)
+                    if isinstance(unit, Servant):
+                        unit.sync_np()
                 elif e.effect_type is E.CHARGE_DOWN:
                     if isinstance(unit, Enemy):  # a negative value fills the gauge
                         unit.charge = min(max(unit.charge - int(e.value), 0), max(unit.charge_max, unit.charge))
@@ -922,6 +984,8 @@ class BattleEngine:
                             unit.hp = min(unit.hp + int(e.value), unit.effective_max_hp)
                         else:
                             unit.hp = min(unit.hp, unit.effective_max_hp)
+                    elif e.effect_type is E.NP_CHANGE and isinstance(unit, Servant):
+                        unit.sync_np()
                 if self.enable_logging:
                     versus = f"({'/'.join(e.versus or e.removes)})" if e.versus or e.removes else ""
                     card = f"[{e.card.value}]" if e.card else ""

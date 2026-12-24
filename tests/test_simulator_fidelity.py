@@ -1,5 +1,6 @@
 """Growth levels, told-apart status effects, status special attacks, enemy skills, skill costs and triggered effects."""
 import json
+import re
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
@@ -1276,3 +1277,363 @@ def test_env_append_prob():
     env = FGOSimEnv(custom_party=[own] * 3, append_prob=1.0)
     env.reset(seed=0)
     assert [(s.append2_level, s.append5_level) for s in env.eng.party] == [(1, 2)] * 3
+
+
+# ---------- critical chance of attackers ----------
+
+def by_number(n):
+    return next(d for d in atlas() if d["collectionNo"] == n)
+
+
+def crits_taken(resist, chance=0.5, turns=60):
+    eng = engine([servant(max_hp=10**9)], [enemy(crit_rate=chance)])
+    if resist:
+        eng.party[0].buffs = [Buff(E.CRIT_CHANCE_RESIST, resist, -1)]
+    return sum(" CRIT" in line for _ in range(turns)
+               for line in eng.execute_cards(pick(0, 1, 2)).log if line.startswith("[Enemy]"))
+
+
+def test_crit_chance_resist_lowers_the_chance_of_attackers():
+    assert crits_taken(0) > crits_taken(0.3) > 0
+    assert crits_taken(0.5) == 0 == crits_taken(0.9)
+    assert crits_taken(0.2, chance=1.2) == 60  # subtracted, not multiplied
+
+
+def test_crit_chance_resist_only_protects_its_holder():
+    eng = engine([servant("a", max_hp=10**9), servant("b", max_hp=10**9)], [enemy(crit_rate=1.0)])
+    eng.party[0].buffs = [Buff(E.CRIT_CHANCE_RESIST, 1.0, -1)]
+    crits = {"a": set(), "b": set()}
+    for _ in range(30):
+        for line in eng.execute_cards(pick(0, 1, 2)).log:
+            if line.startswith("[Enemy]"):
+                crits[line.split(" -> ")[1][0]].add(" CRIT" in line)
+    assert crits == {"a": {False}, "b": {True}}
+
+
+def test_crit_chance_resist_is_read_from_atlas():
+    found = [(s.name, e.value, e.turns, e.target) for s in map(parse_servant, atlas())
+             for e in [*s.passives, *(e for k in s.skills for e in k.effects), *s.noble_phantasm.effects]
+             if e.effect_type is E.CRIT_CHANCE_RESIST]
+    assert len(found) == 17  # Ereshkigal's is only for allies "blessed by Kur"
+    assert {("Zenobia", 0.3, 3, T.ALL_ALLIES), ("Morgan", 0.2, -1, T.SELF)} <= set(found)
+
+
+# ---------- command card type change ----------
+
+def hand_types(eng, idx=0):
+    return {c.card_type for c in eng.hand if c.servant_idx == idx}
+
+
+def test_card_change_turns_the_users_cards_for_one_turn():
+    eng = engine([servant("a", skills=(skill(Effect(E.CARD_CHANGE, 0, 1, card=B)),)), servant("b"), servant("c")])
+    before = list(eng.hand)
+    eng.use_skill(0, 0)
+    assert [c.card_type for c in eng.hand] == [B if c.servant_idx == 0 else c.card_type for c in before]
+    assert [(c.servant_idx, c.deck_idx) for c in eng.hand] == [(c.servant_idx, c.deck_idx) for c in before]
+    seen = list(eng.hand)
+    for _ in range(2):
+        eng.execute_cards(pick(0, 1, 2))
+        seen += eng.hand
+    # The deck itself was never touched: apart from the first hand every card has its real type
+    assert all(c.card_type is eng.party[c.servant_idx].deck[c.deck_idx] for c in seen[5:])
+    assert sorted((c.servant_idx, c.deck_idx) for c in seen) == [(i, k) for i in range(3) for k in range(5)]
+
+
+def test_card_change_lasts_as_long_as_the_buff():
+    eng = engine([servant(skills=(skill(Effect(E.CARD_CHANGE, 0, 2, card=A)),))])
+    eng.use_skill(0, 0)
+    assert hand_types(eng) == {A}
+    eng.execute_cards(pick(0, 1, 2))
+    assert hand_types(eng) == {A}
+    eng.execute_cards(pick(0, 1, 2))
+    assert hand_types(eng) == {A, B, Q}
+
+
+def test_artoria_s2_makes_every_card_a_buster():
+    s = parse_servant(raw("Altria Pendragon"))
+    [change] = [e for e in s.skills[1].effects if e.effect_type is E.CARD_CHANGE]
+    assert (change.card, change.turns, change.target) == (B, 1, T.SELF)
+    eng = engine([s])
+    assert hand_types(eng) == {B, A, Q}
+    eng.use_skill(0, 1)
+    assert hand_types(eng) == {B}
+    result = eng.execute_cards(pick(0, 1, 2))
+    assert [a.card_type for a in result.attacks] == [B, B, B, EX]
+    assert "[Chain] Buster chain" in result.log
+    assert hand_types(eng) == {B, A, Q}
+    # Buster hit counts and Buster buffs count for the changed cards
+    eng = engine([replace(s, deck=(Q,) * 5)], [enemy()])
+    eng.use_skill(0, 1)
+    changed = eng.execute_cards(pick(0, 1, 2)).attacks[0]
+    eng = engine([replace(s, deck=(B,) * 5)], [enemy()])
+    eng.use_skill(0, 1)
+    assert changed == eng.execute_cards(pick(0, 1, 2)).attacks[0]
+
+
+def test_durga_turns_her_cards_into_arts():
+    eng = engine([parse_servant(raw("Durgā"))])
+    eng.use_skill(0, 2)
+    assert hand_types(eng) == {A}
+
+
+def test_card_change_leaves_with_order_change():
+    from simulator.mystic_codes import MYSTIC_CODES
+    eng = BattleEngine()
+    changer = servant("a", skills=(skill(Effect(E.CARD_CHANGE, 0, 1, card=B)),))
+    eng.reset([changer, servant("b"), servant("c"), servant("d", deck=(Q,) * 5)], [[enemy()]], 0, MYSTIC_CODES["combat_uniform"])
+    assert hand_types(eng)
+    eng.use_skill(0, 0)
+    eng.order_change(0, 0)
+    assert hand_types(eng) == {Q}
+
+
+# ---------- NP type change ----------
+
+def test_emiya_s3_switches_the_np_to_arts_for_one_turn():
+    s = parse_servant(raw("Emiya"))
+    own, [arts] = s.noble_phantasm, s.np_variants
+    assert (own.card_type, own.damage_mult) == (B, 4.0) and (arts.card_type, arts.damage_mult) == (A, 6.0)
+    assert arts.hits == own.hits and arts.ignore_def and len(arts.overcharged) == 4
+    eng = engine([s])
+    assert eng.get_np_choices(0, 2) == [own, arts] and eng.get_np_choices(0, 0) == []
+    eng.use_skill(0, 2)
+    assert eng.party[0].noble_phantasm is arts
+    assert eng.get_state_snapshot()["party"][0]["np_card"] == "A"
+    eng.party[0].np = 100
+    result = eng.execute_cards([CardChoice("np", 0), *pick(0, 1)])
+    assert result.attacks[0].card_type is A and result.attacks[0].np_gain > 0
+    assert eng.party[0].noble_phantasm is own
+    assert s.noble_phantasm is own  # the template is never touched
+
+
+def test_np_choice_can_keep_the_own_np():
+    s = parse_servant(raw("Emiya"))
+    eng = engine([s])
+    eng.use_skill(0, 2, np_choice=0)
+    assert eng.party[0].noble_phantasm is s.noble_phantasm and eng.party[0].cooldowns[2] > 0
+    for bad in (-1, 2):
+        with pytest.raises(ValueError, match="no NP choice"):
+            engine([s]).use_skill(0, 2, np_choice=bad)
+    with pytest.raises(ValueError, match="no NP choice"):
+        engine([s]).use_skill(0, 0, np_choice=0)
+
+
+def test_space_ishtar_can_pick_any_card_type():
+    s = parse_servant(raw("Space Ishtar"), np_level=5)
+    assert [(n.card_type, n.is_aoe) for n in (s.noble_phantasm, *s.np_variants)] == [(A, True), (B, True), (Q, True)]
+    for choice, card in ((None, B), (0, A), (1, B), (2, Q)):
+        eng = engine([s])
+        eng.use_skill(0, 1, np_choice=choice)
+        cards = []
+        for _ in range(4):
+            cards.append(eng.party[0].noble_phantasm.card_type)
+            eng.execute_cards(pick(0, 1, 2))
+        assert cards == [card] * 3 + [A], choice  # 3 turns
+    # Every variant follows the NP level
+    low = parse_servant(raw("Space Ishtar"))
+    assert all(a.damage_mult > b.damage_mult for a, b in zip(s.np_variants, low.np_variants))
+
+
+def test_np_changes_without_another_card_type_keep_the_np_by_default():
+    barghest, dubai = parse_servant(raw("UDK-Barghest")), parse_servant(raw("BB Dubai"))
+    assert (barghest.noble_phantasm.is_aoe, barghest.np_variants[0].is_aoe) == (True, False)
+    assert barghest.np_variants[0].damage_mult > barghest.noble_phantasm.damage_mult
+    assert dubai.noble_phantasm.damage_mult > 0 == dubai.np_variants[0].damage_mult  # attack / defence type
+    for s in (barghest, dubai):
+        for choice, expected in ((None, s.noble_phantasm), (1, s.np_variants[0])):
+            eng = engine([s])
+            eng.use_skill(0, 2, np_choice=choice)
+            assert eng.party[0].noble_phantasm is expected
+
+
+def test_np_change_ends_when_the_buff_is_removed():
+    s = parse_servant(raw("Space Ishtar"))
+    eng = engine([replace(s, skills=(s.skills[1], skill(Effect(E.BUFF_CLEAR))))])
+    eng.use_skill(0, 0)
+    assert eng.party[0].noble_phantasm.card_type is B
+    eng.use_skill(0, 1)
+    assert eng.party[0].noble_phantasm is s.noble_phantasm
+
+
+def test_np_change_without_known_variants_is_reported():
+    skipped = []
+    s = parse_servant(raw("Emiya") | {"collectionNo": 0}, skipped)
+    assert s.np_variants == () and "addStateShort tdTypeChange" in skipped
+    assert not any(e.effect_type is E.NP_CHANGE for k in s.skills for e in k.effects)
+
+
+def test_the_emiya_preset_has_the_np_change_too():
+    s = SERVANT_POOL["emiya"]
+    assert [n.card_type for n in (s.noble_phantasm, *s.np_variants)] == [B, A]
+
+
+# ---------- shuffling, blocking and locking cards ----------
+
+def ids(cards):
+    return sorted((c.servant_idx, c.deck_idx) for c in cards)
+
+
+FULL_DECK = [(i, k) for i in range(3) for k in range(5)]
+
+
+def test_shuffle_deals_from_the_full_deck_and_keeps_the_stars():
+    eng = engine([servant(n, skills=(skill(Effect(E.CARD_SHUFFLE)),)) for n in "abc"])
+    eng.execute_cards(pick(0, 1, 2))  # five cards are gone from the deck now
+    give_stars(eng, 23)
+    eng.use_skill(0, 0)
+    assert held_stars(eng) == 23 and eng.stars == 0
+    assert len(eng.hand) == 5 and ids(eng.hand + eng._deck) == FULL_DECK
+    hands = {tuple(ids(e.hand)) for seed in range(20) for e in [engine([servant(n) for n in "abc"], seed=seed)]
+             if e._shuffle_cards() is None}
+    assert len(hands) > 10
+
+
+def test_shuffle_is_a_mystic_code_skill():
+    from simulator.mystic_codes import MYSTIC_CODES
+    eng = BattleEngine()
+    eng.reset([servant(n) for n in "abc"], [[enemy()]], 0, MYSTIC_CODES["mages_association"])
+    before = ids(eng.hand)
+    eng.use_master_skill(2)
+    assert ids(eng.hand) != before and ids(eng.hand + eng._deck) == FULL_DECK
+    eng.use_master_skill(1, 1)
+    assert [s.np for s in eng.party] == [0, 20, 0]
+
+
+def test_blocked_cards_are_not_dealt_once():
+    ciel = parse_servant(raw("Mysterious Executor C.I.E.L"))
+    for seed in range(5):
+        eng = engine([ciel, servant("b"), servant("c")], seed=seed)
+        eng.use_skill(0, 2)
+        assert ids(eng.hand) == [(0, k) for k in range(5)]
+        assert not any(s.has(E.NO_CARDS) for s in eng.party)
+        eng.execute_cards(pick(0, 1, 2))
+        assert {c.servant_idx for c in eng.hand} <= {1, 2}
+
+
+def test_artoria_ruler_blocks_the_chosen_ally():
+    s = parse_servant(raw("Altria Pendragon (Ruler)"))
+    for seed in range(5):
+        eng = engine([s, servant("b"), servant("c")], seed=seed)
+        eng.use_skill(0, 1, 2)
+        assert {c.servant_idx for c in eng.hand} <= {0, 1}
+    eng = engine([s])  # no effect with one servant on the field
+    eng.use_skill(0, 1, 0)
+    assert len(eng.hand) == 5
+
+
+def test_bb_locks_the_hand_for_three_turns():
+    bb = parse_servant(by_number(220))  # the summer one
+    eng = engine([bb, servant("b"), servant("c")])
+    eng.use_skill(0, 2)
+    first, hands = eng.hand, []
+    for _ in range(3):
+        eng.execute_cards(pick(0, 1, 2))
+        hands.append(eng.hand)
+    same = lambda hand: [(c.servant_idx, c.deck_idx, c.card_type) for c in hand]
+    assert same(hands[0]) == same(hands[1]) == same(first) != same(hands[2])
+    assert held_stars(eng) >= 0 and ids(first + eng.hand + eng._deck) == FULL_DECK
+
+
+@pytest.mark.parametrize("how", ["shuffle", "order change", "death"])
+def test_the_lock_breaks_when_cards_or_party_change(how):
+    from simulator.mystic_codes import MYSTIC_CODES
+    lock = skill(Effect(E.CARD_LOCK, 0, 3))
+    eng = BattleEngine()
+    eng.reset([servant("a", skills=(lock, skill(Effect(E.CARD_SHUFFLE)))), servant("b"), servant("c"), servant("d")],
+              [[enemy(atk=0)]], 0, MYSTIC_CODES["combat_uniform"])
+    eng.use_skill(0, 0)
+    if how == "shuffle":
+        eng.use_skill(0, 1)
+    elif how == "order change":
+        eng.order_change(1, 0)
+    else:
+        eng.party[1].hp = 0
+        eng.execute_cards(pick(0, 1, 2))
+        assert eng.party[1].name == "d"
+    assert not any(s.has(E.CARD_LOCK) for s in (*eng.party, *eng.reserve))
+
+
+# ---------- effects that depend on critical stars ----------
+
+@pytest.mark.parametrize("stars, tiers", [(0, 0), (9, 0), (10, 1), (25, 2), (50, 5)])
+def test_star_thresholds_of_van_gogh_miner(stars, tiers):
+    eng = engine([parse_servant(raw("Van Gogh (Miner)"))])
+    give_stars(eng, stars)
+    log = eng.use_skill(0, 2)
+    assert eng.party[0].total(E.CRIT_DMG_UP) == pytest.approx(0.3 * tiers)
+    assert sum("needs at least" in line for line in log) == 5 - tiers
+    assert eng.party[0].has(E.EVADE) and eng.party[0].total(E.CRIT_CHANCE_RESIST) == 0.3
+
+
+def test_star_thresholds_of_calamity_jane():
+    s = parse_servant(raw("Calamity Jane"))
+    assert [e.min_stars for e in s.skills[2].effects] == [10, 20, 30, 40, 50]
+    for stars, np, evade in ((49, 0, True), (50, 20, True), (29, 0, False)):
+        eng = engine([s, servant("b")])
+        give_stars(eng, stars)
+        eng.use_skill(0, 2, 1)
+        assert (eng.party[1].np, eng.party[1].has(E.EVADE)) == (np, evade)
+
+
+def test_hakuno_gains_stars_only_below_fifty():
+    s = parse_servant(raw("Kishinami Hakuno"))
+    [gain] = [e for e in s.skills[0].effects if e.effect_type is E.STAR_GAIN]
+    assert (gain.value, gain.max_stars) == (10, 49)
+    for stars, after in ((0, 10), (39, 49), (50, 50)):
+        eng = engine([s, servant("b"), servant("c")])
+        eng.party[0].np = 20
+        give_stars(eng, stars)
+        eng.use_skill(0, 0)
+        assert (held_stars(eng), eng.party[0].np) == (after, 10)
+
+
+def test_star_conditions_count_stars_from_the_same_skill():
+    eng = engine([servant(skills=(skill(Effect(E.STAR_GAIN, 10), Effect(E.ATK_UP, 0.1, 3, min_stars=10)),
+                                  skill(Effect(E.STAR_LOSS, 10), Effect(E.DEF_UP, 0.1, 3, min_stars=10))))])
+    eng.use_skill(0, 0)
+    eng.use_skill(0, 1)
+    assert eng.party[0].has(E.ATK_UP) and not eng.party[0].has(E.DEF_UP)
+
+
+def test_star_conditions_are_only_read_from_servant_skills():
+    f = {"funcType": "gainNp", "funcTargetType": "self", "funcTargetTeam": "player", "functvals": [], "funcquestTvals": [],
+         "traitVals": [], "buffs": [], "svals": [{"Rate": 1000, "Value": 1000, "StarHigher": 10}]}
+    skipped = []
+    assert parse_effects([f], {"self": T.SELF}, skipped) == [] and skipped == ["gainNp"]
+    [e] = parse_effects([f], {"self": T.SELF}, [], star_conditions=True)
+    assert e.min_stars == 10
+
+
+# ---------- coverage and replay ----------
+
+def test_functions_that_do_nothing_are_not_gaps():
+    f = {"funcType": "none", "funcTargetType": "self", "funcTargetTeam": "player", "functvals": [], "funcquestTvals": [],
+         "traitVals": [], "buffs": [], "svals": [{}]}
+    skipped = []
+    assert parse_effects([f, f | {"funcType": "displayBuffstring"}], {"self": T.SELF}, skipped) == [] == skipped
+
+
+def test_audit_accounts_for_every_skipped_effect(capsys):
+    from simulator import audit
+    audit.main(str(DATA / "atlas_servants_na.json"))  # raises if its categories do not add up to what the parser skips
+    servants, read, skipped = (int(n) for n in re.findall(r"\d+", capsys.readouterr().out)[:3])
+    assert servants == 423 and read >= 5359 and skipped <= 455
+
+
+def test_new_mechanics_survive_random_battles_and_replays(tmp_path):
+    from simulator.benchmark import play_random
+    from simulator.mystic_codes import MYSTIC_CODES
+    from simulator.replay import RecordingEngine, write_html
+    party = [parse_servant(by_number(n), np_level=2) for n in (268, 11, 220, 2, 424, 418)]
+    assert [s.name for s in party] == ["Space Ishtar", "Emiya", "BB", "Altria Pendragon", "Kishinami Hakuno",
+                                       "Mysterious Executor C.I.E.L"]
+    for seed in range(8):
+        eng = RecordingEngine()
+        eng.reset(party, [[enemy(max_hp=300000, atk=4000, crit_rate=0.3)] * 2] * 2, seed, MYSTIC_CODES["mages_association"])
+        play_random(eng, seed)
+        assert all(len(f["hand"]) == 5 for f in eng.frames)
+    write_html(eng.frames, tmp_path / "r.html")
+    eng = RecordingEngine()
+    eng.reset(party, [[enemy()]], 0)
+    eng.use_skill(1, 2, np_choice=0)
+    assert eng.frames[-1]["party"][1]["np_card"] == "B"

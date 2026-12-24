@@ -21,8 +21,8 @@ class RecordingEngine(BattleEngine):
         super().reset(party, waves, seed, mystic_code)
         self._snap([])
 
-    def use_skill(self, servant_idx, skill_idx, ally_target_idx=None):
-        log = super().use_skill(servant_idx, skill_idx, ally_target_idx)
+    def use_skill(self, servant_idx, skill_idx, ally_target_idx=None, np_choice=None):
+        log = super().use_skill(servant_idx, skill_idx, ally_target_idx, np_choice)
         self._snap(log, actor=("party", servant_idx))
         return log
 

@@ -12,4 +12,9 @@ MYSTIC_CODES: dict[str, MysticCode] = {
         Skill("Gandr", 13, (Effect(E.STUN, 0, 1, T.ONE_ENEMY, probability=5.0),)),
         Skill("Order Change", 13, (Effect(E.ORDER_CHANGE),)),
     )),
+    "mages_association": MysticCode("Mystic Code: Mage's Association Uniform", (
+        Skill("Cure-All", 10, (Effect(E.HEAL, 2800, 0, T.ALL_ALLIES),)),
+        Skill("Spiritron Transfer", 13, (Effect(E.NP_CHARGE, 20, 0, T.ONE_ALLY),)),
+        Skill("Command Shuffle", 13, (Effect(E.CARD_SHUFFLE),)),
+    )),
 }

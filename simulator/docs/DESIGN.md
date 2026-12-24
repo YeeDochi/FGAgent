@@ -16,7 +16,7 @@ simulator/
 ├── models.py          # Servant, Enemy, Skill, Effect, Buff, CommandCard 데이터 모델
 ├── engine.py          # 전투 상태 관리, 턴 루프, 스킬/카드/체인 실행, 적 행동, 웨이브 전환
 ├── servant_pool.py    # Atlas Academy 서번트 파서와 프리셋 풀
-├── mystic_codes.py    # 마술예장 프리셋 (칼데아, 칼데아 전투복)
+├── mystic_codes.py    # 마술예장 프리셋 (칼데아, 칼데아 전투복, 마술협회 제복)
 ├── quests.py          # Atlas Academy 퀘스트 → 적 웨이브 로더
 ├── features.py        # 스킬·보구 효과 → 고정 크기 행렬 (RL용)
 ├── replay.py          # 전투 녹화와 HTML 리플레이

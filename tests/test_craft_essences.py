@@ -52,16 +52,16 @@ def buff(unit, effect_type):
     ("kaleidoscope_mlb", 2000, 0, 100, []),
     ("black_grail", 2400, 0, 0, [(E.NP_DMG_UP, 0.6, -1, None), (E.HP_DRAIN, 500, -1, None)]),
     ("black_grail_mlb", 2400, 0, 0, [(E.NP_DMG_UP, 0.8, -1, None), (E.HP_DRAIN, 500, -1, None)]),
-    ("imaginary_element", 1500, 0, 60, []),
-    ("imaginary_element_mlb", 1500, 0, 75, []),
-    ("fragment_of_2030", 0, 2000, 0, [(E.STAR_REGEN, 8, -1, None)]),
+    ("imaginary_element", 750, 1125, 60, []),
+    ("imaginary_element_mlb", 750, 1125, 75, []),
+    ("fragment_of_2030", 0, 3000, 0, [(E.STAR_REGEN, 8, -1, None)]),
     ("fragment_of_2030_mlb", 0, 3000, 0, [(E.STAR_REGEN, 10, -1, None)]),
     ("golden_sumo", 2000, 0, 50, [(E.ATK_UP, 0.15, -1, None)]),
     ("aerial_drive", 2000, 0, 50, [(E.BUSTER_UP, 0.1, -1, None), (E.NP_DMG_UP, 0.1, -1, None)]),
-    ("prisma_cosmos", 0, 2000, 0, [(E.NP_REGEN, 8, -1, None)]),
-    ("prisma_cosmos_mlb", 0, 3000, 0, [(E.NP_REGEN, 10, -1, None)]),
-    ("poster_girl", 0, 2000, 0, [(E.TAUNT, 0, 3, None), (E.ATK_UP, 0.6, 3, None)]),
-    ("volumen_hydrargyrum", 2000, 0, 0, [(E.INVULN, 0, -1, 3), (E.DAMAGE_PLUS, 200, -1, None)]),
+    ("prisma_cosmos", 1000, 1500, 0, [(E.NP_REGEN, 8, -1, None)]),
+    ("prisma_cosmos_mlb", 1000, 1500, 0, [(E.NP_REGEN, 10, -1, None)]),
+    ("poster_girl", 0, 3000, 0, [(E.TAUNT, 0, 3, None), (E.ATK_UP, 0.6, 3, None)]),
+    ("volumen_hydrargyrum", 0, 3000, 0, [(E.INVULN, 0, -1, 3), (E.DAMAGE_PLUS, 200, -1, None)]),
 ])
 def test_presets(key, atk, hp, np, effects):
     ce = CRAFT_ESSENCES[key]
@@ -203,17 +203,17 @@ def test_volumen_hydrargyrum_blocks_three_hits():
     eng = battle(equip_ce(servant(), "volumen_hydrargyrum"), waves=[[enemy(atk=1000)]])
     for left in (2, 1, 0):
         turn(eng)
-        assert eng.party[0].hp == 10000
+        assert eng.party[0].hp == 13000
         invuln = buff(eng.party[0], E.INVULN)
         assert (invuln.times if invuln else 0) == left
     assert buff(eng.party[0], E.DAMAGE_PLUS)
     turn(eng)
-    assert eng.party[0].hp < 10000
+    assert eng.party[0].hp < 13000
 
 
 def test_volumen_hydrargyrum_adds_flat_damage():
     plain, volumen = (turn(battle(equip_ce(servant(), ce))).attacks[0].damage
-                      for ce in (CraftEssence("plain", atk=2000), "volumen_hydrargyrum"))
+                      for ce in (CraftEssence("plain", hp=3000), "volumen_hydrargyrum"))
     assert volumen - plain == 200
 
 
@@ -230,4 +230,4 @@ def test_snapshot_names_the_ce_of_party_and_reserve():
     snap = eng.get_state_snapshot()
     assert [s["ce"] for s in snap["party"]] == ["Kaleidoscope (MLB)", None, None]
     assert [s["ce"] for s in snap["reserve"]] == ["Prisma Cosmos", None]
-    assert snap["party"][0]["max_hp"] == 10000 and snap["party"][0]["atk"] == 12000 and snap["reserve"][0]["hp"] == 12000
+    assert snap["party"][0]["max_hp"] == 10000 and snap["party"][0]["atk"] == 12000 and snap["reserve"][0]["hp"] == 11500

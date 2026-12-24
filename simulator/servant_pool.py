@@ -4,6 +4,7 @@ data/servants.json holds trimmed Atlas JP entries (fetched 2026-12): every skill
 max-level stats without Fous/CEs, latest strengthened versions only.
 data/traits.json is the Atlas trait id -> name table.
 data/trigger_skills.json holds the skills run by triggered buffs, by id (see fetch_trigger_skills.py).
+data/np_variants.json holds the NPs that NP change skills switch to, by collectionNo (see fetch_np_variants.py).
 """
 from __future__ import annotations
 
@@ -21,12 +22,15 @@ from .models import (
 _CARDS = {"1": CardType.ARTS, "2": CardType.BUSTER, "3": CardType.QUICK, "4": CardType.EXTRA}
 _CARD_TRAITS = {trait: card for card, trait in CARD_TRAIT.items()}
 _TARGETS = {"self": T.SELF, "ptOne": T.ONE_ALLY, "ptAll": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
-            "ptOneOther": T.NOT_ONE_ALLY, "enemy": T.ONE_ENEMY, "enemyAll": T.ALL_ENEMIES}
+            "ptOneOther": T.NOT_ONE_ALLY, "enemy": T.ONE_ENEMY, "enemyAll": T.ALL_ENEMIES,
+            "commandTypeSelfTreasureDevice": T.SELF}
 _PASSIVE_TARGETS = {"self": T.SELF, "ptAll": T.ALL_ALLIES, "ptFull": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
                     "ptOtherFull": T.OTHER_ALLIES}
 _TRAIT_NAMES: dict[str, str] = json.loads(Path(__file__).with_name("data").joinpath("traits.json").read_text("utf-8"))
 _TRIGGER_SKILLS: dict[str, dict] = json.loads(
     Path(__file__).with_name("data").joinpath("trigger_skills.json").read_text("utf-8"))
+_NP_VARIANTS: dict[str, list[dict]] = json.loads(
+    Path(__file__).with_name("data").joinpath("np_variants.json").read_text("utf-8"))
 # Atlas buff type -> trigger. Their "Value" / "Value2" are the id and level of a skill. Triggers at the start of a turn or
 # of the battle, counterattacks and damage reflection are not modelled.
 _TRIGGERS = {
@@ -46,9 +50,14 @@ _STATE_VERSUS_BUFFS = {"upDamageIndividuality", "upDamageIndividualityActiveonly
 # Buff script keys that do not limit when the buff counts; any other key (HP threshold, field, ...) is not modelled
 _HARMLESS_SCRIPT = {"ProgressSelfTurn", "checkIndvType", "missText", "ReleaseText", "DamageRelease", "AppId"}
 
-# Conditions on stars, HP, enemy count, an earlier effect's success, or a random / chosen branch: not modelled
+# Conditions on stars, HP, enemy count, an earlier effect's success, or a random / chosen branch: not modelled, except
+# for the stars in servant skills
 _CONDITION_VALS = {"UseRate", "StarHigher", "TriggeredFuncPosition", "TriggeredTargetHpRateRange",
                    "TriggeredFieldCountTarget", "TriggeredTargetBattlePointRateRange", "ActSet", "ActSelectIndex"}
+# Buffs that switch the user's NP. The ones with a card type in their name are optional ("ActSelectIndex") or random.
+_NP_CHANGES = {"tdTypeChange", "tdTypeChangeArts", "tdTypeChangeBuster", "tdTypeChangeQuick"}
+# These only show a text or change the scenery, so leaving them out is not a gap
+_COSMETIC_FUNCTIONS, _COSMETIC_BUFFS = {"none", "displayBuffstring"}, {"changeBgm"}
 # Target "traits" that are really states given by buffs, on top of every buff* name
 _STATE_TRAITS = {"marking", "blessedByKur", "happyHalloween", "quickBuff", "artsBuff", "busterBuff", "robinCounter",
                  "robinAllGone", "kuonjiAliceHasSkill3", "shutenOnField", "kingproteaProliferation", "protectedByBBDubai",
@@ -81,6 +90,8 @@ _BUFFS = {
     "downNpdamage": (E.NP_DMG_DOWN, 1e-3), "downCriticaldamage": (E.CRIT_DMG_DOWN, 1e-3),
     "downCriticalpoint": (E.STAR_DROP_DOWN, 1e-3),
     "upGainHp": (E.HEAL_UP, 1e-3), "downGainHp": (E.HEAL_DOWN, 1e-3),
+    "downCriticalRateDamageTaken": (E.CRIT_CHANCE_RESIST, 1e-3),
+    "fixCommandcard": (E.CARD_LOCK, 0), "donotSelectCommandcard": (E.NO_CARDS, 0),
 }
 # Buff types that stand for several states: the buff's own traits ("vals") tell which. Data without them keeps the
 # general effect type.
@@ -96,6 +107,7 @@ _FUNCTIONS = {
     "lossStar": (E.STAR_LOSS, 1),
     "shortenSkill": (E.COOLDOWN_DOWN, 1), "extendSkill": (E.COOLDOWN_DOWN, -1),
     "instantDeath": (E.INSTANT_DEATH, 0), "forceInstantDeath": (E.FORCE_DEATH, 0),
+    "cardReset": (E.CARD_SHUFFLE, 0),
 }
 
 
@@ -233,9 +245,23 @@ def _parse_removal(function: dict) -> tuple[E, tuple[str, ...], int | None] | No
     return None
 
 
+def _most_stars(functions: list[dict], vals: dict) -> int | None:
+    """The limit of an effect that only works below a number of stars (Hakuno's Sparks Route), if it is one.
+
+    Atlas writes these as "if function n did not work", where function n is a text shown at that many stars.
+    """
+    position = -vals.get("TriggeredFuncPosition", 0)
+    if not 0 < position <= len(functions) or functions[position - 1]["funcType"] != "displayBuffstring":
+        return None
+    stars = functions[position - 1]["svals"][-1].get("StarHigher")
+    return stars - 1 if stars else None
+
+
 def parse_effects(
-    functions: list[dict], targets: dict[str, T], skipped: list[str], caster: str = "player",
+    functions: list[dict], targets: dict[str, T], skipped: list[str], caster: str = "player", star_conditions: bool = False,
 ) -> list[Effect]:
+    """`star_conditions`: keep effects that need a number of critical stars. Only for skills the player uses, because
+    the stars are gone once the cards are played."""
     foe = "enemy" if caster == "player" else "player"
     effects = []
     for f in functions:
@@ -246,8 +272,16 @@ def parse_effects(
         label = " ".join([f["funcType"], *(b["type"] for b in f["buffs"])])
         found, card, versus, states, removes, limit, trigger = None, None, {}, (), (), None, {}
         kind = f["buffs"][0]["type"] if f["buffs"] else None
+        # The function "fixCommandcard" only carries out the buff of the same name next to it
+        if f["funcType"] in _COSMETIC_FUNCTIONS or kind in _COSMETIC_BUFFS or f["funcType"] == "fixCommandcard":
+            continue
         # The use rate of a trigger is its chance to run. A negative rate means "if the effect before it worked".
-        conditions = _CONDITION_VALS - {"UseRate"} if kind in _TRIGGERS else _CONDITION_VALS
+        conditions = _CONDITION_VALS - {"UseRate"} if kind in _TRIGGERS or vals.get("UseRate") == 1000 else _CONDITION_VALS
+        if kind in _NP_CHANGES:  # picking one of the NPs includes picking none
+            conditions = conditions - {"ActSelectIndex"}
+        max_stars = _most_stars(functions, vals) if star_conditions else None
+        if star_conditions:
+            conditions = conditions - {"StarHigher"} - ({"TriggeredFuncPosition"} if max_stars is not None else set())
         needs, forbids = (tuple(_names([t for t in f["functvals"] if bool(t.get("negative")) is n])) for n in (False, True))
         state = any(n.startswith("buff") or n in _STATE_TRAITS for n in needs + forbids) or f.get("overWriteTvalsList")
         if target and not state and not f["funcquestTvals"] and conditions.isdisjoint(vals) and vals.get("Rate", 0) >= 0:
@@ -256,6 +290,10 @@ def parse_effects(
                 if parsed := _parse_trigger(f["buffs"][0], vals, holder, skipped):
                     found, trigger = (parsed[0], 0), parsed[1]
                     states = _extra_states(found[0], f["buffs"][0])
+            elif kind in _NP_CHANGES:
+                found = E.NP_CHANGE, 0
+            elif kind == "changeCommandCardType":
+                found, card = (E.CARD_CHANGE, 0), _CARDS[str(vals["Value"])]
             elif f["funcType"] in ("addState", "addStateShort"):
                 found, card, versus = _parse_buff(f["buffs"][0]) or (None, None, {})
                 states = _extra_states(found[0], f["buffs"][0]) if found else ()
@@ -277,7 +315,8 @@ def parse_effects(
                 turns -= 0.5  # goes off at the end of the caster's own turn
         effect = Effect(found[0], value, turns, target, vals.get("Rate", 1000) / 1000,
                         times if times > 0 else limit, card, **versus, needs=needs, forbids=forbids, states=states,
-                        removes=removes, once=bool(vals.get("CheckDuplicate")) and target is not T.ONE_ENEMY)
+                        removes=removes, once=bool(vals.get("CheckDuplicate")) and target is not T.ONE_ENEMY,
+                        min_stars=vals.get("StarHigher", 0), max_stars=max_stars)
         effects.append(replace(effect, **trigger) if trigger else effect)
     return effects
 
@@ -305,6 +344,15 @@ def _parse_np(data: dict, np_gain: float | None, level: int, overcharge: int, sk
     )
 
 
+def _parse_np_levels(data: dict, own_gain: float, np_level: int, skipped: list[str]) -> NoblePhantasm:
+    """An NP with all its Overcharge levels. `own_gain`: the servant's np_gain."""
+    gain = data["npGain"]["np"][min(np_level, len(data["npGain"]["np"])) - 1] / 100
+    # Every level skips the same functions, so only the first one reports them
+    first, *overcharged = (_parse_np(data, gain if gain != own_gain else None, np_level, n, skipped if n == 1 else [])
+                           for n in range(1, 6))
+    return replace(first, overcharged=tuple(overcharged)) if any(n != first for n in overcharged) else first
+
+
 def _cooldown(cooldowns: list[int], level: int) -> int:
     """Cooldown at a skill level. A list cut down to level 10 is extended by the game's rule: 1 turn less at 6 and at 10."""
     if len(cooldowns) > 1:
@@ -318,8 +366,20 @@ def _parse_skill(data: dict, level: int, skipped: list[str]) -> Skill:
         return values[min(level, len(values)) - 1]
 
     return Skill(data["name"], _cooldown(data["coolDown"], level),
-                 tuple(parse_effects(at_level(data["functions"], level), _TARGETS, skipped)),
+                 tuple(parse_effects(at_level(data["functions"], level), _TARGETS, skipped, star_conditions=True)),
                  min_np=needed("NP_HIGHER"), min_stars=needed("STAR_HIGHER"))
+
+
+def _fill_np_change(skill: Skill, own: NoblePhantasm, variants: tuple[NoblePhantasm, ...], skipped: list[str]) -> Skill:
+    """Choose the NP that an NP change takes when the player does not say: the first one of another card type, if any."""
+    if not (changes := sum(e.effect_type is E.NP_CHANGE for e in skill.effects)):
+        return skill
+    if not variants:
+        skipped += ["addStateShort tdTypeChange"] * changes
+        return replace(skill, effects=tuple(e for e in skill.effects if e.effect_type is not E.NP_CHANGE))
+    default = next((n for n, v in enumerate(variants, 1) if v.card_type is not own.card_type), 0)
+    return replace(skill, effects=tuple(
+        replace(e, value=default) if e.effect_type is E.NP_CHANGE else e for e in skill.effects))
 
 
 def parse_servant(
@@ -329,7 +389,7 @@ def parse_servant(
     """Build a Servant from one Atlas Academy "nice servant" object.
 
     Uses the highest-priority version of each skill and NP. Labels of functions the simulator does not
-    model (conditions on HP or fields, NP type change, ...) are appended to `skipped`.
+    model (conditions on HP or fields, transformations, ...) are appended to `skipped`.
 
     `level_scale` multiplies the stats of the natural max level: below 1 for a servant still being raised, up to
     1.25 for grails. Fous are added afterwards. Append skills are locked at level 0.
@@ -351,11 +411,16 @@ def parse_servant(
     np_data = max(data["noblePhantasms"], key=lambda n: n["priority"])
     gains = {k: v[min(np_level, len(v)) - 1] / 100 for k, v in np_data["npGain"].items()}
     np_gain = gains.get("arts", gains["np"])
-    # Every level skips the same functions, so only the first one reports them
-    noble_phantasm, *overcharged = (
-        _parse_np(np_data, gains["np"] if gains["np"] != np_gain else None, np_level, n, skipped if n == 1 else []) for n in range(1, 6))
-    if any(n != noble_phantasm for n in overcharged):
-        noble_phantasm = replace(noble_phantasm, overcharged=tuple(overcharged))
+    noble_phantasm = _parse_np_levels(np_data, np_gain, np_level, skipped)
+    parsed_skills = tuple(
+        _parse_skill(s, skill_levels[min(num, 3) - 1], skipped) for num, s in sorted(skills.items()))
+    np_variants = ()
+    if any(e.effect_type is E.NP_CHANGE for k in parsed_skills for e in k.effects):
+        missing = []
+        np_variants = tuple(_parse_np_levels(n, np_gain, np_level, missing)
+                            for n in _NP_VARIANTS.get(str(data.get("collectionNo")), ()))
+        skipped += [f"tdTypeChange > {label}" for label in missing]
+        parsed_skills = tuple(_fill_np_change(k, noble_phantasm, np_variants, skipped) for k in parsed_skills)
     return Servant(
         name=data["name"], class_name=data["className"],
         max_hp=max(round(data["hpMax"] * level_scale), 1) + fou_hp, atk=round(data["atkMax"] * level_scale) + fou_atk,
@@ -367,8 +432,8 @@ def parse_servant(
         card_np_gain={c: gains[k] for k, c in (("buster", CardType.BUSTER), ("quick", CardType.QUICK), ("extra", CardType.EXTRA))
                       if gains.get(k, np_gain) != np_gain},
         star_rate=data["starGen"] / 1000, star_weight=data["starAbsorb"],
-        skills=tuple(_parse_skill(s, skill_levels[min(num, 3) - 1], skipped) for num, s in sorted(skills.items())),
-        noble_phantasm=noble_phantasm, np_level=np_level, skill_levels=skill_levels,
+        skills=parsed_skills,
+        noble_phantasm=noble_phantasm, np_variants=np_variants, np_level=np_level, skill_levels=skill_levels,
         append2_level=check_append_level(append2_level), append5_level=check_append_level(append5_level),
         passives=tuple(e for p in data["classPassive"] for e in parse_effects(p["functions"], _PASSIVE_TARGETS, skipped)),
     )

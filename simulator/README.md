@@ -64,6 +64,7 @@ while eng.state == "ongoing":
 |---|---|
 | 지금 할 수 있는 행동 모두 보기 | `eng.get_valid_actions()` |
 | 스킬 사용 | `eng.use_skill(서번트 자리, 스킬 번호, 대상 아군)` |
+| 보구를 바꾸는 스킬 | `eng.get_np_choices(자리, 스킬)`로 후보를 보고 `eng.use_skill(..., np_choice=번호)`로 선택 |
 | 마스터 스킬 사용 | `eng.use_master_skill(스킬 번호, 대상 아군)` |
 | 오더 체인지 | `eng.order_change(전열 자리, 후열 자리)` |
 | 공격할 적 지정 | `eng.set_target(적 자리)` |
@@ -88,7 +89,7 @@ dragon = Enemy(name="용", class_name="lancer", attribute="earth", traits=frozen
 
 **보구 레벨:** `SERVANT_POOL`은 보구 1레벨입니다. 다른 레벨은 `load_preset("artoria", np_level=5)`로 만듭니다. NP는 1레벨이면 100%, 2~4레벨이면 200%, 5레벨이면 300%까지 모이고, 200%부터는 오버차지 단계가 올라갑니다.
 
-마술예장: `chaldea`, `combat_uniform`(오더 체인지 포함).
+마술예장: `chaldea`, `combat_uniform`(오더 체인지 포함), `mages_association`(커맨드 셔플 포함).
 
 ## 4. 내가 만든 전투를 화면으로 보기
 
@@ -158,6 +159,8 @@ print(state["party"][0]["hp"], len(actions["cards"]), skill.shape)
 | `servant_pool.py`, `mystic_codes.py`, `quests.py` | 서번트, 마술예장, 퀘스트 |
 | `replay.py`, `features.py`, `benchmark.py` | 리플레이, 학습용 수치화, 점검 |
 | `fetch_trigger_skills.py` | 발동형 효과가 부르는 스킬 표(`data/trigger_skills.json`)를 다시 만드는 도구. 전투 중에는 쓰지 않음 |
+| `fetch_np_variants.py` | 보구 변경 스킬이 쓰는 보구 표(`data/np_variants.json`)를 다시 만드는 도구. 전투 중에는 쓰지 않음 |
+| `audit.py` | 서번트 데이터에서 아직 읽지 못하는 효과를 분류해 세는 도구 |
 | `data/` | 서번트 데이터, 특성 이름, 한글 이름, 리플레이 화면 틀 |
 | `docs/` | [설계 문서](docs/DESIGN.md), [빠진 것 목록](docs/KNOWN_GAPS.md), [개선 기록](docs/ITERATION_LOG.md), 작업 프롬프트 |
 | `replay.html` | 마지막으로 돌린 예제 전투 |

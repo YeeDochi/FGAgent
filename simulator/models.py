@@ -90,6 +90,12 @@ class EffectType(str, Enum):
     STAR_DROP_DOWN = "STAR_DROP_DOWN"
     HEAL_UP = "HEAL_UP"  # on the healed unit: scales HEAL and HP_REGEN
     HEAL_DOWN = "HEAL_DOWN"
+    CRIT_CHANCE_RESIST = "CRIT_CHANCE_RESIST"  # on servants: lowers the critical chance of enemies attacking them
+    CARD_CHANGE = "CARD_CHANGE"  # all command cards of the unit count as the type in `card`
+    NP_CHANGE = "NP_CHANGE"  # the unit uses Servant.np_variants[value - 1] as its NP; 0 = its own one
+    CARD_SHUFFLE = "CARD_SHUFFLE"  # the whole deck is shuffled and a new hand dealt; critical stars stay
+    CARD_LOCK = "CARD_LOCK"  # the same hand every turn, until the front line changes or the cards are shuffled
+    NO_CARDS = "NO_CARDS"  # the next deal passes over this unit's cards, unless nobody else has any
     # Buffs that run their `sub_effects` when something happens to the unit that carries them (the "holder"). `value` is
     # the chance to run; 0 = always.
     TRIGGER_BEFORE_ATTACK = "TRIGGER_BEFORE_ATTACK"
@@ -188,7 +194,7 @@ SHORT_BUFFS = frozenset({
     EffectType.CRIT_DMG_UP, EffectType.POWER_UP, EffectType.NP_GAIN_UP, EffectType.DEF_DOWN, EffectType.DEBUFF_CHANCE,
     EffectType.EXTRA_UP, EffectType.STAR_WEIGHT_UP, EffectType.DAMAGE_PLUS, EffectType.NP_REGEN, EffectType.IGNORE_DEF,
     EffectType.IGNORE_INVULN, EffectType.CRIT_CHANCE_UP, EffectType.HP_REGEN, EffectType.STAR_REGEN,
-    EffectType.OVERCHARGE_UP, EffectType.CARD_RES_DOWN,
+    EffectType.OVERCHARGE_UP, EffectType.CARD_RES_DOWN, EffectType.CARD_CHANGE, EffectType.NP_CHANGE,
 })
 
 
@@ -201,7 +207,8 @@ class Effect:
     probability: float = 1.0  # can exceed 1 to beat debuff resist (Gandr is 5.0)
     # Use count (EVADE, GUTS, "1 attack" buffs), or how many buffs a *_CLEAR takes, newest first; None = no limit
     times: int | None = None
-    card: CardType | None = None  # counts for one card type only (critical strength, star weight, card resistance)
+    # Counts for one card type only (critical strength, star weight, card resistance). CARD_CHANGE: the new type.
+    card: CardType | None = None
     versus: tuple[str, ...] = ()  # counts only against an opponent with one of these traits
     versus_all: bool = False  # ... with all of them
     needs: tuple[str, ...] = ()  # only reaches targets with one of these traits
@@ -212,6 +219,8 @@ class Effect:
     sub_effects: tuple[Effect, ...] = ()
     on: tuple[str, ...] = ()  # attack and hit triggers: only for attacks with one of these ATTACK_TRAITS
     once: bool = False  # trigger or sub-effect: once per attack, however many enemies it hits
+    min_stars: int = 0  # skills: only works while the party holds this many critical stars ...
+    max_stars: int | None = None  # ... and no more than this many
 
     def reaches(self, unit: Combatant) -> bool:
         return (not self.needs or unit.matches(self.needs)) and not (self.forbids and unit.matches(self.forbids))
@@ -438,6 +447,8 @@ class Servant(Combatant):
     cooldowns: list[int] = field(default_factory=list)
     append5_uses_left: int = 0  # set by BattleEngine.reset, like the two fields around it
     append5_used_skills: set[int] = field(default_factory=set)  # skills that already had their turn off
+    np_variants: tuple[NoblePhantasm, ...] = ()  # other NPs that NP_CHANGE can switch to
+    own_np: NoblePhantasm | None = None  # set by BattleEngine.reset; noble_phantasm is always the one in use
     ce: CraftEssence | None = None  # BattleEngine.reset adds its stats to the battle copy
 
     @property
@@ -446,6 +457,16 @@ class Servant(Combatant):
 
     def star_pull(self, card: CardType) -> float:
         return self.star_weight * max(1 + self.total(EffectType.STAR_WEIGHT_UP, card), 0)
+
+    def sync_np(self) -> None:
+        """Bring noble_phantasm in line with the newest NP_CHANGE buff, after buffs were added or removed."""
+        if self.np_variants:
+            choice = next((int(b.value) for b in reversed(self.buffs) if b.effect_type is EffectType.NP_CHANGE), 0)
+            self.noble_phantasm = self.np_variants[choice - 1] if choice else self.own_np
+
+    def tick_buffs(self) -> None:
+        super().tick_buffs()
+        self.sync_np()
 
 
 @dataclass(kw_only=True)

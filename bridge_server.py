@@ -24,11 +24,14 @@ import numpy as np
 
 from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
 from env.fgo_sim_env import FGOSimEnv
+from lookahead import MAX_HORIZON, plan_turn_with_lookahead
 from servant_lookup import SERVANT_INDEX
 from simulator import TargetType as T
 
 SCHEMA_VERSION = "1.0"
 DEFAULT_ENEMY_HP = 100_000
+DEFAULT_LOOKAHEAD_CANDIDATES = 12
+DEFAULT_LOOKAHEAD_HORIZON = 2
 
 
 def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -176,12 +179,24 @@ def _encode_structured_action(env: FGOSimEnv, action: int, prob: float) -> dict[
     }
 
 
-def decide(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
+def decide(
+    payload: dict[str, Any],
+    runner: PolicyRunner,
+    *,
+    lookahead: bool = False,
+    lookahead_candidates: int = DEFAULT_LOOKAHEAD_CANDIDATES,
+    lookahead_horizon: int = DEFAULT_LOOKAHEAD_HORIZON,
+) -> dict[str, Any]:
+    """Answer a decide request. `lookahead` is the default for requests without a "lookahead" field of their own."""
     t0 = time.perf_counter()
     mode = payload.get("mode", "turn_plan")
     if mode not in ("turn_plan", "next_action"):
         raise ValueError(f"Unsupported mode: {mode}")
     cards_only = bool(payload.get("cards_only", False))
+    if payload.get("lookahead") is not None:
+        lookahead = payload["lookahead"]
+        if not isinstance(lookahead, bool):
+            raise ValueError("lookahead must be true or false")
 
     norm_data, warnings = _normalize_request(payload)
     env = build_env_from_state_dict(norm_data)
@@ -194,12 +209,24 @@ def decide(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
         if e.get("alive") is False and i < len(env.eng.enemies):
             env.eng.enemies[i].hp = 0
 
+    # Actions the planner chose for this turn; without lookahead the policy picks them one by one
+    plan: list[int] = []
+    if lookahead:
+        plan = plan_turn_with_lookahead(
+            env,
+            runner,
+            num_candidates=lookahead_candidates,
+            horizon_turns=lookahead_horizon,
+            seed=abs(int(norm_data.get("seed", 0))),
+            cards_only=cards_only,
+        )
+
     actions: list[dict[str, Any]] = []
     card_chain: list[dict[str, Any]] = []
     start_turn = env.eng.turn
     guard = 0
 
-    while env.eng.state == "ongoing" and env.eng.turn == start_turn and guard < 20:
+    while env.eng.state == "ongoing" and env.eng.turn == start_turn and guard < max(20, len(plan)):
         guard += 1
         obs = env._get_obs()
         mask = env.action_masks()
@@ -211,6 +238,12 @@ def decide(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
 
         probs = runner.action_probs(obs, mask)
         best = int(np.argmax(probs))
+        if plan:
+            planned = plan.pop(0)
+            if mask[planned]:
+                best = planned
+            else:  # a skill effect went differently than planned; the policy finishes the turn
+                plan = []
         prob = float(probs[best])
         structured = _encode_structured_action(env, best, prob)
 
@@ -230,7 +263,7 @@ def decide(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
         env.step(best)
 
     latency_ms = (time.perf_counter() - t0) * 1000.0
-    return {
+    response = {
         "schema_version": SCHEMA_VERSION,
         "battle_id": payload.get("battle_id", ""),
         "mode": mode,
@@ -238,16 +271,22 @@ def decide(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
         "latency_ms": round(latency_ms, 3),
         "warnings": warnings,
     }
+    if lookahead:
+        response["lookahead_used"] = True
+    return response
 
 
 class BridgeContext:
-    """Thread-safe holder for hot-reloadable policy runner, optional telemetry recorder, and API key."""
+    """Thread-safe holder for hot-reloadable policy runner, telemetry recorder, API key, and lookahead defaults."""
 
     def __init__(
         self,
         runner: PolicyRunner,
         record_dir: str | Path | None = None,
         api_key: str | None = None,
+        lookahead: bool = False,
+        lookahead_candidates: int = DEFAULT_LOOKAHEAD_CANDIDATES,
+        lookahead_horizon: int = DEFAULT_LOOKAHEAD_HORIZON,
     ) -> None:
         self._lock = threading.RLock()
         self.runner = runner
@@ -255,6 +294,18 @@ class BridgeContext:
         if self.record_dir is not None:
             self.record_dir.mkdir(parents=True, exist_ok=True)
         self.api_key = api_key or None
+        self.lookahead = lookahead
+        self.lookahead_candidates = lookahead_candidates
+        self.lookahead_horizon = lookahead_horizon
+
+    def decide(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return decide(
+            payload,
+            self.get_runner(),
+            lookahead=self.lookahead,
+            lookahead_candidates=self.lookahead_candidates,
+            lookahead_horizon=self.lookahead_horizon,
+        )
 
     def get_runner(self) -> PolicyRunner:
         with self._lock:
@@ -387,7 +438,7 @@ def make_handler(
             if payload is None:
                 return
             try:
-                resp = decide(payload, ctx.get_runner())
+                resp = ctx.decide(payload)
                 ctx.record(payload, resp)
                 self._send_json(200, resp)
             except (KeyError, ValueError) as exc:
@@ -408,17 +459,34 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", type=str, default=None, help="Path to .onnx or .zip model")
     parser.add_argument("--record-dir", type=str, default=None, help="Directory to record battle JSONL traces")
     parser.add_argument("--api-key", type=str, default=None, help="Optional API key for X-API-Key / Bearer auth")
-    return parser.parse_args()
+    parser.add_argument("--lookahead", action="store_true",
+                        help='Plan turns with simulator lookahead (a request can override it with "lookahead": true/false)')
+    parser.add_argument("--lookahead-candidates", type=int, default=DEFAULT_LOOKAHEAD_CANDIDATES,
+                        help="Different turns to score per decision")
+    parser.add_argument("--lookahead-horizon", type=int, default=DEFAULT_LOOKAHEAD_HORIZON,
+                        choices=range(1, MAX_HORIZON + 1), help="Turns each of them is played out")
+    args = parser.parse_args()
+    if args.lookahead_candidates < 1:
+        parser.error("--lookahead-candidates must be at least 1")
+    return args
 
 
 def main() -> None:
     args = parse_args()
     model_path = resolve_default_model(args.model)
-    ctx = BridgeContext(PolicyRunner(model_path), record_dir=args.record_dir, api_key=args.api_key)
+    ctx = BridgeContext(
+        PolicyRunner(model_path),
+        record_dir=args.record_dir,
+        api_key=args.api_key,
+        lookahead=args.lookahead,
+        lookahead_candidates=args.lookahead_candidates,
+        lookahead_horizon=args.lookahead_horizon,
+    )
     server = ThreadingHTTPServer((args.host, args.port), make_handler(ctx))
     print(
         f"[Bridge] Listening on http://{args.host}:{args.port} | backend={ctx.runner.backend} | "
-        f"model={model_path} | record_dir={args.record_dir or 'off'} | auth={'on' if args.api_key else 'off'}"
+        f"model={model_path} | record_dir={args.record_dir or 'off'} | auth={'on' if args.api_key else 'off'} | "
+        f"lookahead={f'{args.lookahead_candidates}x{args.lookahead_horizon}' if args.lookahead else 'off'}"
     )
     try:
         server.serve_forever()
