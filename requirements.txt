@@ -6,3 +6,5 @@ sb3-contrib>=2.3.0
 tqdm>=4.66.0
 matplotlib>=3.8.0
 pytest>=8.0
+onnx>=1.16.0
+onnxruntime>=1.18.0

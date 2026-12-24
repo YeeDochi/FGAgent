@@ -56,5 +56,7 @@ FGO(Fate/Grand Order)의 비시스템(스토리/범용) 전투에서 에이전�
 - [x] **오버차지 1~5단계, 카드 내성**
 - [x] **보구 1~5레벨, NP 200%·300%**
 - [x] **심화 기믹 1차:** 무적관통/강화해제/대숙정방어/봉인
-- [ ] **심화 기믹 추가:** 브레이크 게이지
-- [ ] **실전 전투 추천 모드:** 현재 전투 상태 입력(또는 화면 캡처/OCR) 시 최적의 스킬 사용 순서와 카드 3장 조합을 추천하는 CLI/UI 도구
+- [x] **심화 기믹 추가:** 브레이크 게이지 (`simulator/models.py`, `engine.py`, `quests.py`, `replay`, `env/fgo_sim_env.py`)
+- [x] **실제 스토리 퀘스트 도전:** Atlas Academy 퀘스트 JSON 기반 PPO 전략 탐색 및 HTML 리플레이 (`quest_eval.py`, `data/quest_shinjuku_moriarty.json`)
+- [x] **경량 ONNX 추론 변환:** `export_onnx.py` (`653.8 KB`, PyTorch 대비 100% 일치, CPU 평균 `0.023 ms`)
+- [x] **실전 전투 추천 모드:** 현재 전투 상태 JSON/대화형 입력 시 최적의 스킬·오더체인지·타겟·카드 3장 조합을 추천하는 CLI 도구 (`advisor.py`)

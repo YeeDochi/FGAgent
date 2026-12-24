@@ -9,11 +9,16 @@ FGO(Fate/Grand Order)의 실제 공개 전투 공식 기반 **순수 Python + Nu
 
 - **GitHub:** https://github.com/YeeDochi/FGAgent (`main` 브랜치 최신 동기화 완료)
 - **Phase 1 (초경량 MVP):** 완료 (`env/fgo_env.py`, 레거시)
-- **Phase 2 (실제 공식 기반 코어 시뮬레이터):** 완료 (`simulator/`, `pytest` **248개 전부 통과**)
-  - 데미지/NP/오버킬/오버차지(1~5)/크리티컬 스타/클래스·천지인 상성/특공/카드 내성 감소/6인 파티/마술예장(`chaldea`, `combat_uniform` 오더체인지)/인터랙티브 HTML 리플레이(`RecordingEngine` → `write_html`)
+- **Phase 2 (실제 공식 기반 코어 시뮬레이터):** 완료 (`simulator/`, `pytest` **254개 전부 통과**)
+  - 데미지/NP/오버킬/오버차지(1~5)/크리티컬 스타/클래스·천지인 상성/특공/카드 내성 감소/6인 파티/마술예장(`chaldea`, `combat_uniform` 오더체인지)/브레이크 게이지(`break_bars`, `break_effects`, Atlas `shift` 파싱)/인터랙티브 HTML 리플레이(`RecordingEngine` → `write_html`)
 - **Phase 3 (범용 서번트 & 스킬 일반화 RL 에이전트):** 완료 (`env/fgo_sim_env.py`)
   - Atlas Academy NA 실제 서번트 60명(`data/atlas_servants_60.json`, 14개 전 클래스 3★~5★) 구축 → **45명 학습(`atlas_train`) / 15명 미학습 평가(`atlas_unseen`)** 분리
   - **제로샷(Zero-Shot) 일반화 검증 완료:** 학습 때 단 한 번도 못 본 서번트 15명 100판 대결에서 **랜덤 62.0%(14.10T) → MaskablePPO 97.0%(11.84T)** 달성
+- **Phase 4 (심화 기믹 · 스토리 퀘스트 · ONNX · 실전 어시스턴트):** 완료
+  - **브레이크 게이지:** 데미지 이월 차단, 동일 서번트 콤보 오버킬, 즉사 면역/거츠 후순위 처리, `quests.py` `shift` 자동 파싱, 리플레이 다이아몬드 UI 및 RL 환경(`custom_waves`, `break_bar_prob`, `include_break_obs`) 반영
+  - **실제 스토리 퀘스트 도전:** `quest_eval.py` + `data/quest_shinjuku_moriarty.json` (신주쿠 최종전 모리어티 3게이지 + 에니그마 2게이지) PPO 평가 & `quest_replay.html` 생성
+  - **경량 ONNX 변환:** `export_onnx.py` → `models/fgo_sim_ppo_best.onnx` (**653.8 KB**, PyTorch 대비 **100% 행동 일치**, CPU 평균 **0.023 ms**)
+  - **실전 전투 추천 CLI:** `advisor.py` (ONNX 기반 전황 JSON/대화형 코파일럿, 스킬·오더체인지·타겟·카드 3장 순서 및 대안 Top-K 추천)
 
 ---
 
@@ -30,6 +35,12 @@ FGO(Fate/Grand Order)의 실제 공개 전투 공식 기반 **순수 Python + Nu
 | `train.py` | `sb3-contrib` `MaskablePPO` 학습 스크립트 (실시간 `tqdm` 진행률 바 + `training_curve.png` 자동 저장) |
 | `eval.py` | 랜덤 vs PPO 100판 동일 시드 비교 + 전투 로그 + 인터랙티브 HTML 리플레이(`ppo_replay_unseen.html`) 생성 |
 | `models/fgo_sim_ppo_best.zip` | 45명 실제 서번트 풀 35만 스텝 학습 최고 성능 체크포인트 |
+| `models/fgo_sim_ppo_best.onnx` | 1MB 미만 경량 ONNX 정책 모델 (653.8 KB, CPU ~0.023ms) |
+| `quest_eval.py` | 실제 Atlas Academy 퀘스트 JSON 기반 랜덤 vs PPO 평가 + 리플레이 생성 |
+| `export_onnx.py` | MaskablePPO → ONNX 변환 + PyTorch 정합성/추론 속도 검증 |
+| `advisor.py` | 실전 전투 상태(JSON/대화형) 기반 스킬·오첸·카드 3장 추천 CLI |
+| `data/quest_shinjuku_moriarty.json` | 신주쿠 최종전(모리어티 3게이지 + 에니그마 2게이지) 실제 퀘스트 JSON |
+| `data/sample_battle_state.json` | `advisor.py --state`용 샘플 전투 상태 템플릿 |
 | `logs_atlas/training_curve.png` | 45명 풀 학습 곡선 그래프 |
 
 ---

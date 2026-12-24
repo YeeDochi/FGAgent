@@ -77,7 +77,8 @@ class BattleEngine:
         self.mystic_code = mystic_code
         self.master_cooldowns = [0] * len(mystic_code.skills) if mystic_code else []
         self.waves = [
-            [replace(e, hp=e.max_hp, charge=0, buffs=[replace(b) for b in e.buffs]) for e in wave] for wave in waves
+            [replace(e, hp=e.max_hp, charge=0, bars_broken=0, broken_this_turn=False,
+                     buffs=[replace(b) for b in e.buffs]) for e in wave] for wave in waves
         ]
         for wave in self.waves:
             self._apply_passives(wave)
@@ -164,7 +165,12 @@ class BattleEngine:
             "target_idx": self.target_idx,
             "party": [ally(s) for s in self.party],
             "reserve": [ally(s) for s in self.reserve],
-            "enemies": [unit(e) | {"charge": e.charge, "charge_max": e.charge_max} for e in self.enemies],
+            "enemies": [unit(e) | {
+                "charge": e.charge, "charge_max": e.charge_max,
+                "break_bars_remaining": e.break_bars_remaining,
+                "total_bars": e.total_bars,
+                "break_bars": list(e.break_bars[e.bars_broken:]),
+            } for e in self.enemies],
             "hand": [{"servant_idx": c.servant_idx, "card_type": c.card_type.value, "stars": c.stars} for c in self.hand],
             "deck_left": dict(sorted(deck_left.items())),  # cards still to come before the reshuffle, e.g. {"0B": 2}
             "master_cooldowns": list(self.master_cooldowns),
@@ -229,6 +235,7 @@ class BattleEngine:
                             np_gained_defending=[0.0] * n)
         self._pending_log = []
         self._player_attacks(card_choices, result)
+        self._process_breaks(result.log)
         result.wave_cleared = not any(e.alive for e in self.enemies)
         for i, s in enumerate(self.party):
             if s.alive and (regen := s.total(E.NP_REGEN)):
@@ -246,6 +253,7 @@ class BattleEngine:
             self._enemy_turn(result)
             for e in self.enemies:
                 self._turn_end_hp(e, result)
+            self._process_breaks(result.log)
             self._clear_corpses(result.log)
             result.wave_cleared = not any(e.alive for e in self.enemies) and any(
                 s.alive for s in (*self.party, *self.reserve))
@@ -304,6 +312,25 @@ class BattleEngine:
             if self._try_guts(e):
                 log.append(f"[Enemy] {e.name}#{i} GUTS, HP {e.hp:,}")
         self._retarget()
+
+    def _process_breaks(self, log: list[str]) -> None:
+        """Advance any enemy whose current HP bar reached 0 to its next break bar."""
+        broke_any = False
+        for i, e in enumerate(self.enemies):
+            if e.hp == 0 and e.break_bars_remaining > 0:
+                bar_idx = e.bars_broken
+                next_hp = e.break_bars[bar_idx]
+                e.bars_broken += 1
+                e.max_hp = next_hp
+                e.hp = next_hp
+                e.broken_this_turn = False
+                broke_any = True
+                log.append(f"[Break] {e.name}#{i} bar broken! HP {e.hp:,} ({e.break_bars_remaining} left)")
+                if bar_idx < len(e.break_effects) and e.break_effects[bar_idx]:
+                    foe = next((s for s in self.party if s.alive), self.party[0])
+                    self._apply_effects(e.break_effects[bar_idx], e, self.enemies, self.party, e, foe, log)
+        if broke_any:
+            self._retarget()
 
     def _chain_bonus(self, chain: CardType | None, cards: list[CommandCard], result: TurnResult) -> None:
         """Color chains pay out before the first attack."""
@@ -377,6 +404,10 @@ class BattleEngine:
                                        enemy_star_mod=star_mod, crit=crit, overkill=overkill)
             stars += int(rate) + (self.rng.random() < rate % 1)
         target.hp = max(target.hp, 0)
+        broke = False
+        if was_alive and target.hp == 0 and target.break_bars_remaining > 0:
+            target.broken_this_turn = True
+            broke = True
 
         np_gain = self._add_np(actor, np_gain)
         result.np_gained[servant_idx] += np_gain
@@ -385,11 +416,12 @@ class BattleEngine:
         result.attacks.append(AttackRecord(servant_idx, target_idx, card, is_np, crit, damage, np_gain, stars,
                                            overkill_hits, special))
         if self.enable_logging:
+            status = " (BREAK!)" if broke else (" (defeated)" if was_alive and not target.alive else f" (HP {target.hp:,})")
             result.log.append(
                 f"[{'NP' if is_np else 'Card'}] {actor.name} {card.value} -> {target.name}#{target_idx}: {damage:,} dmg"
                 f"{' CRIT' if crit else ''}{' SPECIAL' if special else ''}, NP +{np_gain:.2f}%, stars +{stars}"
                 f"{f', overkill x{overkill_hits}' if overkill_hits else ''}"
-                f"{' (defeated)' if was_alive and not target.alive else f' (HP {target.hp:,})'}")
+                f"{status}")
 
     # ---------- enemy turn ----------
 
@@ -479,7 +511,7 @@ class BattleEngine:
 
     @staticmethod
     def _try_guts(unit: Combatant) -> bool:
-        if unit.alive or not (guts := unit.consume(E.GUTS)):
+        if unit.alive or (isinstance(unit, Enemy) and unit.break_bars_remaining > 0) or not (guts := unit.consume(E.GUTS)):
             return False
         unit.hp = min(int(guts.value), unit.max_hp)
         return True
@@ -632,7 +664,7 @@ class BattleEngine:
             for unit in targets:
                 rate = e.probability
                 if e.effect_type is E.INSTANT_DEATH:
-                    if unit.consume(E.DEATH_IMMUNE):
+                    if (isinstance(unit, Enemy) and unit.break_bars_remaining > 0) or unit.consume(E.DEATH_IMMUNE):
                         log.append(f"    {e.effect_type.value} blocked by {unit.name}")
                         continue
                     chance = actor.total(E.DEATH_CHANCE, foe=unit) if actor else 0.0

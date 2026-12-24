@@ -46,6 +46,7 @@ h2 { font-size:15px; margin:10px 0 4px; } h2 small { font-weight:400; font-size:
 .bar { height:12px; background:#d5dfeb; border-radius:3px; overflow:hidden; display:flex; }
 .bar i { transition:width .3s; } .bar .lost { background:#f0a59d; }
 .pips { display:flex; gap:4px; } .pips i { flex:1; height:12px; background:#d5dfeb; border-radius:3px; } .pips .on { background:var(--gold); } .pips.full .on { background:var(--hurt); }
+.bars { display:flex; gap:5px; align-items:center; } .bars i { width:12px; height:12px; background:#d5dfeb; transform:rotate(45deg); border-radius:2px; display:inline-block; } .bars .on { background:#d62851; }
 .ready { color:#8a5c00; }
 .skills { display:flex; gap:5px; margin-top:7px; align-items:center; font-size:14px; color:var(--dim); }
 .skills span { min-width:26px; text-align:center; border-radius:3px; background:#d5dfeb; color:var(--ink); padding:1px 5px; } .skills .ok { background:var(--navy); color:#fff; }
@@ -151,11 +152,11 @@ function tell(f, i) {
     let m;
     if (m = line.match(/^\[Skill\] Master: Order Change, (.+) <-> (.+)$/)) { s.mark = "교대"; say(`오더 체인지: ${ko(m[1])} 후열로, ${ko(m[2])} 전열로`); }
     else if (m = line.match(/^\[Skill\] (.+?): (.+)$/)) { s.mark = "스킬"; say(`${m[1] === "Master" ? "마스터" : ko(m[1])}의 ${ko(m[2])}`); }
-    else if (m = line.match(/^\[(Card|NP)\] (.+) (B|A|Q|EX) -> (.+)#(\d+): ([\d,]+) dmg( CRIT)?( SPECIAL)?, NP \+([\d.]+)%, stars \+(\d+)(?:, overkill x(\d+))?( \(defeated\))?/)) {
+    else if (m = line.match(/^\[(Card|NP)\] (.+) (B|A|Q|EX) -> (.+)#(\d+): ([\d,]+) dmg( CRIT)?( SPECIAL)?, NP \+([\d.]+)%, stars \+(\d+)(?:, overkill x(\d+))?( \(defeated\)| \(BREAK!\))?/)) {
       s.mark = m[1] === "NP" ? "보구" : { B:"B", A:"A", Q:"Q", EX:"EX" }[m[3]]; s.cls = m[3]; s.amount = m[6];
       const same = m[1] === "NP" && s.text; if (!same) s.text = `${ko(m[2])}, ${m[1] === "NP" ? "보구" : CARD[m[3]]}로 ${foeName(m[4], m[5], f)} 공격`;
       else s.notes.push(`${foeName(m[4], m[5], f)}에게 명중`);
-      const extra = [m[7] && "크리티컬", m[8] && "특공", m[12] && "처치", m[11] && "오버킬", +m[9] && `NP +${+m[9]}%`, +m[10] && `스타 ${m[10]}개`].filter(Boolean); if (extra.length) s.notes.push(extra.join(", "));
+      const extra = [m[7] && "크리티컬", m[8] && "특공", m[12] === " (BREAK!)" ? "브레이크!" : m[12] && "처치", m[11] && "오버킬", +m[9] && `NP +${+m[9]}%`, +m[10] && `스타 ${m[10]}개`].filter(Boolean); if (extra.length) s.notes.push(extra.join(", "));
     }
     else if (m = line.match(/^\[Enemy( NP)?\] (.+)#(\d+) (B|A|Q) -> (.+): ([\d,]+) dmg( CRIT)?( SPECIAL)?(?: \((\w+)\))?, HP ([\d,]+), NP \+([\d.]+)%/)) {
       s.mark = m[1] ? "보구" : "적"; s.cls = s.foe = "foe"; s.amount = m[6]; say(`${foeName(m[2], m[3], f)}, ${m[1] ? "보구로 " : ""}${ko(m[5])} 공격`);
@@ -167,6 +168,7 @@ function tell(f, i) {
     else if (m = line.match(/^\[Card\] (.+) is defeated$/)) say(`${ko(m[1])}, 쓰러져서 행동 불가`);
     else if (m = line.match(/^\[Enemy\] (.+)#(\d+) is stunned$/)) say(`${foeName(m[1], m[2], f)}, 스턴으로 행동 불가`);
     else if (m = line.match(/^\[Enemy\] (.+)#(\d+) GUTS, HP ([\d,]+)$/)) say(`${foeName(m[1], m[2], f)}, 거츠로 HP ${m[3]} 부활`);
+    else if (m = line.match(/^\[Break\] (.+)#(\d+) bar broken! HP ([\d,]+) \((\d+) left\)$/)) { s.mark = "브레이크"; say(`${foeName(m[1], m[2], f)} 브레이크! 다음 게이지 HP ${m[3]}` + (+m[4] ? ` (잔여 ${m[4]}개)` : " (최종 게이지)")); }
     else if (m = line.match(/^\[Drain\] (.+): ([\d,]+) HP(?: \((\w+)\))?, HP/)) say(`${ko(m[1])}, 지속 피해 ${m[2]}` + (m[3] ? ` (${NOTE[m[3]]})` : ""));
     else if (m = line.match(/^\[Wave\] (\d+)\/(\d+) cleared$/)) { s.mark = "돌파"; say(`웨이브 ${m[1]} 돌파`); }
     else if (m = line.match(/^\[Party\] (.+) enters for (.+)$/)) { s.mark ||= "교대"; say(`${ko(m[2])} 대신 ${ko(m[1])} 등장`); }
@@ -231,10 +233,18 @@ function unit(u, side, i, f, before) {
     const k = el("skills", "스킬");
     for (const s of u.skills) { const c = el(s.cd ? "" : "ok", s.cd ? s.cd + "턴" : "가능", "span"); c.title = ko(s.name); k.append(c); }
     box.append(k);
-  } else if (u.charge_max) {
-    const g = el("gauge"), p = el("pips" + (u.charge >= u.charge_max ? " full" : ""));
-    for (let c = 0; c < u.charge_max; c++) p.append(el(c < u.charge ? "on" : "", "", "i"));
-    g.append(el("", "차지", "span"), p, el("", u.charge >= u.charge_max ? "보구 준비" : `${u.charge}/${u.charge_max}`, "b")); box.append(g);
+  } else {
+    if (u.total_bars > 1) {
+      const g = el("gauge"), b = el("bars");
+      const maxBreaks = u.total_bars - 1;
+      for (let c = 0; c < maxBreaks; c++) b.append(el(c < u.break_bars ? "on" : "", "", "i"));
+      g.append(el("", "브레이크", "span"), b, el("", u.break_bars ? `잔여 ${u.break_bars}` : "최종", "b")); box.append(g);
+    }
+    if (u.charge_max) {
+      const g = el("gauge"), p = el("pips" + (u.charge >= u.charge_max ? " full" : ""));
+      for (let c = 0; c < u.charge_max; c++) p.append(el(c < u.charge ? "on" : "", "", "i"));
+      g.append(el("", "차지", "span"), p, el("", u.charge >= u.charge_max ? "보구 준비" : `${u.charge}/${u.charge_max}`, "b")); box.append(g);
+    }
   }
   if (u.buffs.length) box.append(chips(u.buffs));
   return box;

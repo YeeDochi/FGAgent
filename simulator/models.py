@@ -298,3 +298,16 @@ class Enemy(Combatant):
     np_mod: float | None = None
     def_np_mod: float | None = None
     star_mod: float | None = None
+    # Break gauges: HP of each subsequent bar after the initial max_hp
+    break_bars: tuple[int, ...] = ()
+    break_effects: tuple[tuple[Effect, ...], ...] = ()  # optional effects triggered on each bar break
+    bars_broken: int = 0
+    broken_this_turn: bool = False
+
+    @property
+    def break_bars_remaining(self) -> int:
+        return max(len(self.break_bars) - self.bars_broken, 0)
+
+    @property
+    def total_bars(self) -> int:
+        return 1 + len(self.break_bars)

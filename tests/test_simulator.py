@@ -2053,3 +2053,93 @@ def test_sample_battle_rejects_bad_np_levels(bad, capsys):
     with pytest.raises(SystemExit):
         sample.main(["0", "--np", bad])
     assert bad in capsys.readouterr().err
+
+
+# ========== Break Gauges (Break Bars) ==========
+
+def test_break_bar_blocks_damage_carryover_and_refills_after_player_attacks():
+    boss = enemy(hp=5000, atk=0, charge_max=99, break_bars=(20000, 30000))
+    eng = engine([servant("a", atk=20000), servant("b", atk=20000), servant("c", atk=20000)], [[boss]])
+    set_hand(eng, (0, B), (1, B), (2, B), (0, A), (1, A))
+    res = eng.execute_cards(pick(0, 1, 2))
+    # First card breaks bar 1; other servants do not damage bar 2 in the same turn
+    assert len(res.attacks) == 1
+    assert not res.wave_cleared and eng.state == "ongoing"
+    assert eng.enemies[0].hp == 20000 and eng.enemies[0].max_hp == 20000
+    assert eng.enemies[0].break_bars_remaining == 1 and eng.enemies[0].total_bars == 3
+    assert any("[Break]" in line for line in res.log)
+
+
+def test_break_bar_same_servant_combo_gets_overkill_without_damaging_next_bar():
+    boss = enemy(hp=100, atk=0, charge_max=99, break_bars=(50000,))
+    eng = engine([servant("a", atk=20000), servant("b"), servant("c")], [[boss]])
+    set_hand(eng, (0, A), (0, A), (0, A), (1, B), (2, B))
+    res = eng.execute_cards(pick(0, 1, 2))
+    # Brave chain (3 Arts + Extra) all hit the broken bar for overkill, then bar 2 starts at full 50,000 HP
+    assert len(res.attacks) == 4
+    assert all(a.overkill_hits > 0 for a in res.attacks)
+    assert eng.enemies[0].hp == 50000 and eng.enemies[0].break_bars_remaining == 0
+
+
+def test_break_bar_triggers_break_effects_and_final_bar_kills_normally():
+    boss = enemy(
+        hp=100, atk=0, charge_max=99, break_bars=(100,),
+        break_effects=((Effect(E.ATK_UP, 0.5, 3, T.SELF),),),
+    )
+    eng = engine([servant("a", atk=20000), servant("b"), servant("c")], [[boss]])
+    set_hand(eng, (0, B), (1, B), (2, B), (0, A), (1, A))
+    eng.execute_cards(pick(0, 1, 2))
+    assert eng.enemies[0].hp == 100 and eng.enemies[0].atk_mod == pytest.approx(0.5)
+    set_hand(eng, (0, B), (1, B), (2, B), (0, A), (1, A))
+    res2 = eng.execute_cards(pick(0, 1, 2))
+    assert res2.wave_cleared and eng.state == "win"
+
+
+def test_break_bar_blocks_instant_death_and_defers_guts_to_final_bar():
+    boss = enemy(
+        hp=100, atk=0, charge_max=99, death_rate=1.0, break_bars=(100,),
+        passives=(Effect(E.GUTS, 50, -1, T.SELF, times=1),),
+    )
+    killer = servant("a", atk=20000, skills=(skill(Effect(E.INSTANT_DEATH, 0, 0, T.ONE_ENEMY, probability=5.0)),))
+    eng = engine([killer, servant("b"), servant("c")], [[boss]])
+    log = eng.use_skill(0, 0)
+    assert any("blocked" in line for line in log) and eng.enemies[0].hp == 100
+    # Break bar 1: Guts must NOT be consumed on break bar
+    set_hand(eng, (0, B), (1, B), (2, B), (0, A), (1, A))
+    eng.execute_cards(pick(0, 1, 2))
+    assert eng.enemies[0].hp == 100 and eng.enemies[0].has(E.GUTS)
+    # Final bar: single-servant combo triggers Guts at end of chain
+    set_hand(eng, (0, B), (0, B), (0, B), (1, A), (2, A))
+    res2 = eng.execute_cards(pick(0, 1, 2))
+    assert not res2.wave_cleared and eng.enemies[0].hp == 50 and not eng.enemies[0].has(E.GUTS)
+
+
+def test_load_quest_parses_shift_break_bars(tmp_path):
+    from simulator.quests import load_quest
+    base = {
+        "atk": 1000, "chargeTurn": 3, "criticalRate": 0, "ai": {"maxActNum": 1},
+        "svt": {"className": "archer"}, "serverMod": {"tdRate": 1000, "tdAttackRate": 1000, "starRate": 0},
+        "noblePhantasm": {"noblePhantasm": None},
+    }
+    quest = {"stages": [{"enemies": [
+        base | {"deck": "enemy", "deckId": 1, "npcId": 100, "name": "Boss", "hp": 100000, "enemyScript": {"shift": [101, 102]}},
+        base | {"deck": "shift", "deckId": 1, "npcId": 101, "name": "Boss", "hp": 150000},
+        base | {"deck": "shift", "deckId": 2, "npcId": 102, "name": "Boss", "hp": 200000},
+    ]}]}
+    p = tmp_path / "q.json"
+    p.write_text(json.dumps(quest), encoding="utf-8")
+    waves = load_quest(p)
+    assert len(waves) == 1 and len(waves[0]) == 1
+    assert waves[0][0].max_hp == 100000 and waves[0][0].break_bars == (150000, 200000)
+
+
+def test_replay_records_break_bar_frame():
+    from simulator.replay import RecordingEngine
+    rec = RecordingEngine()
+    rec.reset([servant("a", atk=20000), servant("b"), servant("c")], [[enemy(hp=100, atk=0, charge_max=99, break_bars=(5000,))]], seed=0)
+    set_hand(rec, (0, B), (1, B), (2, B), (0, A), (1, A))
+    rec.execute_cards(pick(0, 1, 2))
+    assert any(any("[Break]" in line for line in f["lines"]) for f in rec.frames)
+    assert rec.frames[0]["enemies"][0]["break_bars"] == 1
+    assert rec.frames[-1]["enemies"][0]["break_bars"] == 0 and rec.frames[-1]["enemies"][0]["hp"] == 5000
+

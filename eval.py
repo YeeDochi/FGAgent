@@ -245,7 +245,10 @@ def main() -> None:
     from sb3_contrib import MaskablePPO
 
     print(f"Loading MaskablePPO model from: {model_path} (pool={args.pool})")
-    model = MaskablePPO.load(model_path)
+    model = MaskablePPO.load(
+        model_path,
+        custom_objects={"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.2},
+    )
 
     def ppo_policy(obs: np.ndarray, mask: np.ndarray) -> int:
         action, _ = model.predict(obs, action_masks=mask, deterministic=True)

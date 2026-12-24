@@ -1,0 +1,436 @@
+"""Offline FGO Battle Advisor CLI powered by the lightweight ONNX (or PPO) policy.
+
+Given the current battle state (via JSON file, built-in demo, or interactive co-pilot mode),
+recommends the optimal sequence of:
+  - Servant skills (and ally targets)
+  - Mystic Code skills & Order Change
+  - Enemy target selection
+  - 3-card / Noble Phantasm command chain
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from env.fgo_sim_env import FGOSimEnv, get_servant_pool
+from simulator import (
+    CardChoice,
+    CardType,
+    CommandCard,
+    Enemy,
+    MYSTIC_CODES,
+    SERVANT_POOL,
+    Servant,
+    TargetType as T,
+    load_preset,
+)
+from simulator.quests import load_quest
+
+CARD_MAP = {"B": CardType.BUSTER, "A": CardType.ARTS, "Q": CardType.QUICK}
+
+
+class PolicyRunner:
+    """Unified inference wrapper supporting ONNX Runtime (fast, <1ms) or MaskablePPO .zip."""
+
+    def __init__(self, model_path: str | Path) -> None:
+        self.model_path = Path(model_path)
+        if not self.model_path.exists():
+            raise FileNotFoundError(f"Model not found: {self.model_path}")
+
+        if self.model_path.suffix.lower() == ".onnx":
+            import onnxruntime as ort
+
+            self.backend = "onnx"
+            self.sess = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
+            self.ppo = None
+        else:
+            from sb3_contrib import MaskablePPO
+
+            self.backend = "ppo"
+            self.sess = None
+            self.ppo = MaskablePPO.load(
+                str(self.model_path),
+                device="cpu",
+                custom_objects={"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.2},
+            )
+
+    def action_probs(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        """Return masked softmax probability distribution over all 56 actions."""
+        if self.backend == "onnx":
+            logits = self.sess.run(
+                ["masked_logits"],
+                {
+                    "obs": obs.astype(np.float32)[None, :],
+                    "action_mask": mask.astype(np.float32)[None, :],
+                },
+            )[0][0]
+        else:
+            import torch
+
+            with torch.no_grad():
+                obs_t = torch.as_tensor(obs, dtype=torch.float32).unsqueeze(0)
+                dist = self.ppo.policy.get_distribution(obs_t, action_masks=mask[None, :])
+                logits = dist.distribution.logits[0].cpu().numpy()
+
+        valid_idx = np.flatnonzero(mask)
+        probs = np.zeros_like(logits, dtype=np.float64)
+        if len(valid_idx) == 0:
+            return probs
+        v_logits = logits[valid_idx].astype(np.float64)
+        v_logits -= np.max(v_logits)
+        exp = np.exp(v_logits)
+        probs[valid_idx] = exp / np.sum(exp)
+        return probs
+
+
+def _find_servant(spec: str, np_level: int = 1) -> Servant:
+    key = spec.strip()
+    if key in SERVANT_POOL:
+        return load_preset(key, np_level=np_level)
+    low = key.lower()
+    for s in get_servant_pool("atlas_all"):
+        if s.name.lower() == low:
+            return s
+    raise ValueError(f"Unknown servant '{spec}'. Use a preset key ({sorted(SERVANT_POOL)}) or Atlas servant name.")
+
+
+def describe_action(env: FGOSimEnv, action: int) -> str:
+    """Format a Discrete(56) action index into a clear Korean description."""
+    eng = env.eng
+    if action < 27:
+        s_idx = action // 9
+        rem = action % 9
+        sk_idx = rem // 3
+        a_slot = rem % 3
+        s = eng.party[s_idx]
+        sk = s.skills[sk_idx]
+        needs_ally = any(ef.target in (T.ONE_ALLY, T.NOT_ONE_ALLY) for ef in sk.effects)
+        tgt = f" -> {eng.party[a_slot].name}({a_slot})" if needs_ally else ""
+        return f"[서번트 스킬] {s.name}({s_idx}) S{sk_idx + 1}「{sk.name}」{tgt}"
+    if action < 36:
+        rem = action - 27
+        sk_idx = rem // 3
+        a_slot = rem % 3
+        sk = eng.mystic_code.skills[sk_idx]
+        needs_ally = any(ef.target in (T.ONE_ALLY, T.NOT_ONE_ALLY) for ef in sk.effects)
+        tgt = f" -> {eng.party[a_slot].name}({a_slot})" if needs_ally else ""
+        return f"[마스터 스킬] {eng.mystic_code.name} S{sk_idx + 1}「{sk.name}」{tgt}"
+    if action < 45:
+        rem = action - 36
+        f_idx = rem // 3
+        b_idx = rem % 3
+        return f"[오더 체인지] 전열 {eng.party[f_idx].name}({f_idx}) <-> 후열 {eng.reserve[b_idx].name}({b_idx})"
+    if action < 48:
+        e_idx = action - 45
+        e = eng.enemies[e_idx]
+        return f"[타겟 지정] 적#{e_idx} {e.name} ({e.class_name}, HP {e.hp:,})"
+    if action < 53:
+        c_idx = action - 48
+        c = eng.hand[c_idx]
+        s = eng.party[c.servant_idx]
+        order = len(env.selected_cards) + 1
+        return f"[카드 {order}장째] 핸드#{c_idx} {s.name} {c.card_type.value} (크리 {c.stars * 10}%)"
+    s_idx = action - 53
+    s = eng.party[s_idx]
+    order = len(env.selected_cards) + 1
+    return f"[카드 {order}장째] 보구! {s.name} 「{s.noble_phantasm.name}」 ({s.noble_phantasm.card_type.value}, NP {s.np:.0f}%)"
+
+
+def print_board(env: FGOSimEnv) -> None:
+    eng = env.eng
+    print("\n" + "=" * 74)
+    print(f" Turn {eng.turn} | Wave {eng.wave_idx + 1}/{len(eng.waves)} | 스타: {eng.stars} | 현재 타겟: 적#{eng.target_idx}")
+    print("=" * 74)
+    print("[적]")
+    for i, e in enumerate(eng.enemies):
+        mark = " <-- TARGET" if i == eng.target_idx and e.alive else ""
+        if not e.alive:
+            print(f"  #{i} {e.name} ({e.class_name}) [처치됨]")
+            continue
+        bars = f" | 브레이크 잔여 {e.break_bars_remaining}" if e.total_bars > 1 else ""
+        print(
+            f"  #{i} {e.name} ({e.class_name}) | HP {e.hp:,}/{e.max_hp:,}{bars} | "
+            f"차지 {e.charge}/{e.charge_max}{mark}"
+        )
+    print("[아군 전열]")
+    for i, s in enumerate(eng.party):
+        if not s.alive:
+            print(f"  #{i} {s.name} ({s.class_name}) [전투불능]")
+            continue
+        cds = "/".join("가능" if cd == 0 else f"CD{cd}" for cd in s.cooldowns)
+        print(
+            f"  #{i} {s.name} ({s.class_name}) | HP {s.hp:,}/{s.max_hp:,} | "
+            f"NP {s.np:5.1f}% | 스킬 [{cds}]"
+        )
+    if eng.reserve:
+        res_str = ", ".join(f"#{i} {s.name}({s.class_name}, NP {s.np:.0f}%)" for i, s in enumerate(eng.reserve))
+        print(f"[아군 후열] {res_str}")
+    if eng.mystic_code:
+        mcds = "/".join("가능" if cd == 0 else f"CD{cd}" for cd in eng.master_cooldowns)
+        print(f"[마술예장] {eng.mystic_code.name} [{mcds}]")
+    hand_str = " | ".join(
+        f"#{i}:{eng.party[c.servant_idx].name[:6]} {c.card_type.value}({c.stars * 10}%)"
+        for i, c in enumerate(eng.hand)
+    )
+    print(f"[핸드 카드] {hand_str}")
+
+
+def recommend_turn(env: FGOSimEnv, runner: PolicyRunner, top_k: int = 3) -> list[dict[str, Any]]:
+    """Simulate this turn's full action sequence on a deep copy without mutating `env`."""
+    sim = copy.deepcopy(env)
+    plan: list[dict[str, Any]] = []
+    start_turn = sim.eng.turn
+    guard = 0
+
+    while sim.eng.state == "ongoing" and sim.eng.turn == start_turn and guard < 20:
+        guard += 1
+        obs = sim._get_obs()
+        mask = sim.action_masks()
+        probs = runner.action_probs(obs, mask)
+        best_action = int(np.argmax(probs))
+        ranked = [int(a) for a in np.argsort(-probs) if mask[a]][:top_k]
+
+        entry = {
+            "step": len(plan) + 1,
+            "action": best_action,
+            "label": describe_action(sim, best_action),
+            "prob": float(probs[best_action]),
+            "alternatives": [
+                {"action": a, "label": describe_action(sim, a), "prob": float(probs[a])}
+                for a in ranked[1:]
+                if probs[a] >= 0.01
+            ],
+        }
+        plan.append(entry)
+
+        # Apply action on the scratch copy; stop once 3 cards have been selected (before enemy turn)
+        if len(sim.selected_cards) == 2 and best_action >= 48:
+            break
+        sim.step(best_action)
+
+    return plan
+
+
+def print_plan(plan: list[dict[str, Any]]) -> None:
+    print("\n[AI 추천 이번 턴 행동 순서]")
+    for item in plan:
+        print(f"  {item['step']}. {item['label']}  (확신도 {item['prob'] * 100:.1f}%)")
+        for alt in item["alternatives"]:
+            print(f"       └ 대안: {alt['label']} ({alt['prob'] * 100:.1f}%)")
+
+
+def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
+    """Construct an FGOSimEnv positioned at the exact battle state described in `data`."""
+    party_specs = data["party"]
+    reserve_specs = data.get("reserve", [])
+    all_servants = [
+        _find_servant(p["name"], np_level=int(p.get("np_level", 1)))
+        for p in (*party_specs, *reserve_specs)
+    ]
+
+    enemies = []
+    for e in data["enemies"]:
+        enemies.append(
+            Enemy(
+                name=e["name"],
+                class_name=e["class_name"],
+                max_hp=int(e.get("max_hp", e["hp"])),
+                atk=int(e.get("atk", 10000)),
+                charge_max=int(e.get("charge_max", 3)),
+                np_aoe=bool(e.get("np_aoe", False)),
+                break_bars=tuple(int(x) for x in e.get("break_bars", ())),
+            )
+        )
+
+    wave_idx = max(0, int(data.get("wave", 1)) - 1)
+    total_waves = max(wave_idx + 1, int(data.get("total_waves", wave_idx + 1)))
+    waves = [
+        enemies if w == wave_idx else [Enemy(name="더미", class_name="saber", max_hp=10000, atk=1000)]
+        for w in range(total_waves)
+    ]
+
+    mc_key = data.get("mystic_code", "combat_uniform")
+    env = FGOSimEnv(
+        enable_logging=True,
+        custom_party=all_servants,
+        custom_waves=waves,
+        mystic_code_key=mc_key,
+    )
+    env.reset(seed=int(data.get("seed", 0)))
+    eng = env.eng
+    eng.wave_idx = wave_idx
+    eng.turn = int(data.get("turn", 1))
+    eng.stars = int(data.get("stars", 0))
+    eng.target_idx = int(data.get("target_idx", 0))
+
+    for i, p in enumerate(party_specs):
+        s = eng.party[i]
+        if "hp" in p:
+            s.hp = int(p["hp"])
+        if "np" in p:
+            s.np = float(p["np"])
+        if "cooldowns" in p:
+            s.cooldowns = [int(cd) for cd in p["cooldowns"][: len(s.skills)]]
+
+    for i, r in enumerate(reserve_specs):
+        if i < len(eng.reserve):
+            s = eng.reserve[i]
+            if "hp" in r:
+                s.hp = int(r["hp"])
+            if "np" in r:
+                s.np = float(r["np"])
+            if "cooldowns" in r:
+                s.cooldowns = [int(cd) for cd in r["cooldowns"][: len(s.skills)]]
+
+    for i, e in enumerate(data["enemies"]):
+        en = eng.enemies[i]
+        en.hp = int(e.get("hp", en.max_hp))
+        en.charge = int(e.get("charge", 0))
+
+    if "master_cooldowns" in data and eng.mystic_code:
+        eng.master_cooldowns = [int(cd) for cd in data["master_cooldowns"][: len(eng.mystic_code.skills)]]
+
+    if "hand" in data and len(data["hand"]) == 5:
+        eng.hand = [
+            CommandCard(
+                servant_idx=int(c["servant_idx"]),
+                card_type=CARD_MAP[c["card"].upper()],
+                stars=int(c.get("stars", 0)),
+                deck_idx=i,
+            )
+            for i, c in enumerate(data["hand"])
+        ]
+
+    return env
+
+
+SAMPLE_STATE: dict[str, Any] = {
+    "turn": 4,
+    "wave": 3,
+    "total_waves": 3,
+    "stars": 18,
+    "target_idx": 0,
+    "mystic_code": "combat_uniform",
+    "master_cooldowns": [0, 0, 0],
+    "party": [
+        {"name": "artoria", "hp": 12800, "np": 85.0, "cooldowns": [0, 2, 0]},
+        {"name": "zhuge_liang", "hp": 11500, "np": 40.0, "cooldowns": [0, 0, 0]},
+        {"name": "cu_chulainn", "hp": 9600, "np": 60.0, "cooldowns": [0, 0, 3]},
+    ],
+    "reserve": [
+        {"name": "altria_caster", "hp": 13500, "np": 0.0, "cooldowns": [0, 0, 0]},
+        {"name": "heracles", "hp": 10327, "np": 0.0, "cooldowns": [0, 0, 0]},
+        {"name": "mash", "hp": 12877, "np": 0.0, "cooldowns": [0, 0, 0]},
+    ],
+    "enemies": [
+        {
+            "name": "Moriarty",
+            "class_name": "archer",
+            "hp": 165000,
+            "max_hp": 218960,
+            "atk": 12500,
+            "charge": 2,
+            "charge_max": 3,
+            "np_aoe": False,
+            "break_bars": [177905, 128550],
+        },
+        {
+            "name": "Enigma",
+            "class_name": "assassin",
+            "hp": 92000,
+            "max_hp": 126537,
+            "atk": 9500,
+            "charge": 3,
+            "charge_max": 3,
+            "np_aoe": True,
+            "break_bars": [173988],
+        },
+    ],
+    "hand": [
+        {"servant_idx": 0, "card": "B", "stars": 4},
+        {"servant_idx": 2, "card": "Q", "stars": 3},
+        {"servant_idx": 2, "card": "B", "stars": 2},
+        {"servant_idx": 1, "card": "A", "stars": 1},
+        {"servant_idx": 0, "card": "A", "stars": 0},
+    ],
+}
+
+
+def resolve_default_model(explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    for cand in ("models/fgo_sim_ppo_best.onnx", "models/fgo_sim_ppo_best.zip"):
+        if os.path.exists(cand):
+            return cand
+    raise FileNotFoundError("No ONNX or PPO model found in models/. Run export_onnx.py or train.py first.")
+
+
+def run_interactive(env: FGOSimEnv, runner: PolicyRunner, top_k: int) -> None:
+    print("\n[대화형 실전 전투 어시스턴트] Enter=추천대로 1턴 진행 | q=종료")
+    while env.eng.state == "ongoing":
+        print_board(env)
+        plan = recommend_turn(env, runner, top_k=top_k)
+        print_plan(plan)
+        cmd = input("\n명령 (Enter=추천 실행 / q=종료): ").strip().lower()
+        if cmd == "q":
+            break
+        for step in plan:
+            if env.eng.state != "ongoing":
+                break
+            _, _, terminated, truncated, _ = env.step(step["action"])
+            if terminated or truncated:
+                break
+        if env.battle_log:
+            print("\n".join(env.battle_log[-12:]))
+    print(f"\n[종료] 최종 상태: {env.eng.state} (턴 {env.eng.turn})")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="FGO Battle Advisor CLI (ONNX / MaskablePPO)")
+    parser.add_argument("--model", type=str, default=None, help="Path to .onnx (default) or .zip model")
+    parser.add_argument("--state", type=str, default=None, help="Path to battle state JSON file")
+    parser.add_argument("--quest", type=str, default=None, help="Start interactive advisor on an Atlas quest JSON")
+    parser.add_argument("--dump-template", type=str, default=None, help="Write a sample state JSON template and exit")
+    parser.add_argument("--interactive", action="store_true", help="Run interactive turn-by-turn co-pilot")
+    parser.add_argument("--top-k", type=int, default=3, help="Number of top alternatives to display per decision")
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    if args.dump_template:
+        Path(args.dump_template).write_text(json.dumps(SAMPLE_STATE, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"샘플 전투 상태 템플릿 저장 완료: {args.dump_template}")
+        return
+
+    model_path = resolve_default_model(args.model)
+    runner = PolicyRunner(model_path)
+    print(f"[Advisor] Loaded {runner.backend.upper()} model: {model_path}")
+
+    if args.state:
+        data = json.loads(Path(args.state).read_text(encoding="utf-8"))
+        env = build_env_from_state_dict(data)
+    elif args.quest:
+        waves = load_quest(args.quest)
+        party = [load_preset(k) for k in ("cu_chulainn", "zhuge_liang", "altria_caster", "artoria", "heracles", "mash")]
+        env = FGOSimEnv(enable_logging=True, custom_party=party, custom_waves=waves)
+        env.reset(seed=2010)
+    else:
+        env = build_env_from_state_dict(SAMPLE_STATE)
+
+    if args.interactive:
+        run_interactive(env, runner, top_k=args.top_k)
+    else:
+        print_board(env)
+        plan = recommend_turn(env, runner, top_k=args.top_k)
+        print_plan(plan)
+
+
+if __name__ == "__main__":
+    main()

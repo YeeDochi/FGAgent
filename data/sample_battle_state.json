@@ -1,0 +1,133 @@
+{
+  "turn": 4,
+  "wave": 3,
+  "total_waves": 3,
+  "stars": 18,
+  "target_idx": 0,
+  "mystic_code": "combat_uniform",
+  "master_cooldowns": [
+    0,
+    0,
+    0
+  ],
+  "party": [
+    {
+      "name": "artoria",
+      "hp": 12800,
+      "np": 85.0,
+      "cooldowns": [
+        0,
+        2,
+        0
+      ]
+    },
+    {
+      "name": "zhuge_liang",
+      "hp": 11500,
+      "np": 40.0,
+      "cooldowns": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "cu_chulainn",
+      "hp": 9600,
+      "np": 60.0,
+      "cooldowns": [
+        0,
+        0,
+        3
+      ]
+    }
+  ],
+  "reserve": [
+    {
+      "name": "altria_caster",
+      "hp": 13500,
+      "np": 0.0,
+      "cooldowns": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "heracles",
+      "hp": 10327,
+      "np": 0.0,
+      "cooldowns": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mash",
+      "hp": 12877,
+      "np": 0.0,
+      "cooldowns": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "enemies": [
+    {
+      "name": "Moriarty",
+      "class_name": "archer",
+      "hp": 165000,
+      "max_hp": 218960,
+      "atk": 12500,
+      "charge": 2,
+      "charge_max": 3,
+      "np_aoe": false,
+      "break_bars": [
+        177905,
+        128550
+      ]
+    },
+    {
+      "name": "Enigma",
+      "class_name": "assassin",
+      "hp": 92000,
+      "max_hp": 126537,
+      "atk": 9500,
+      "charge": 3,
+      "charge_max": 3,
+      "np_aoe": true,
+      "break_bars": [
+        173988
+      ]
+    }
+  ],
+  "hand": [
+    {
+      "servant_idx": 0,
+      "card": "B",
+      "stars": 4
+    },
+    {
+      "servant_idx": 2,
+      "card": "Q",
+      "stars": 3
+    },
+    {
+      "servant_idx": 2,
+      "card": "B",
+      "stars": 2
+    },
+    {
+      "servant_idx": 1,
+      "card": "A",
+      "stars": 1
+    },
+    {
+      "servant_idx": 0,
+      "card": "A",
+      "stars": 0
+    }
+  ]
+}

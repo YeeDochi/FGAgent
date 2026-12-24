@@ -162,9 +162,13 @@ class FGOSimEnv(gym.Env):
         record_replay: bool = False,
         fixed_total_waves: int | None = None,
         fixed_party_keys: tuple[str, ...] | None = None,
+        custom_party: list[Servant] | None = None,
+        custom_waves: list[list[Enemy]] | None = None,
         pool_mode: str = "atlas_train",
         mystic_code_key: str = "combat_uniform",
         party_size: int = 6,
+        break_bar_prob: float = 0.0,
+        include_break_obs: bool = False,
     ) -> None:
         super().__init__()
         self.max_turns = max_turns
@@ -172,14 +176,19 @@ class FGOSimEnv(gym.Env):
         self.record_replay = record_replay
         self.fixed_total_waves = fixed_total_waves
         self.fixed_party_keys = fixed_party_keys
+        self.custom_party = custom_party
+        self.custom_waves = custom_waves
         self.pool_mode = pool_mode
         self.mystic_code_key = mystic_code_key
         self.party_size = int(np.clip(party_size, 3, 6))
+        self.break_bar_prob = float(np.clip(break_bar_prob, 0.0, 1.0))
+        self.include_break_obs = include_break_obs
 
         self.servant_pool: list[Servant] = get_servant_pool(pool_mode)
+        self.obs_dim = OBS_DIM + (NUM_ENEMY_SLOTS if include_break_obs else 0)
         self.action_space = spaces.Discrete(NUM_ACTIONS)
         self.observation_space = spaces.Box(
-            low=0.0, high=1.0, shape=(OBS_DIM,), dtype=np.float32
+            low=0.0, high=1.0, shape=(self.obs_dim,), dtype=np.float32
         )
 
         self.eng: BattleEngine = (
@@ -196,6 +205,8 @@ class FGOSimEnv(gym.Env):
         self.party_names: list[str] = []
 
     def _sample_party(self) -> list[Servant]:
+        if self.custom_party is not None:
+            return list(self.custom_party)
         if self.fixed_party_keys is not None:
             return [SERVANT_POOL[k] for k in self.fixed_party_keys]
         k = min(self.party_size, len(self.servant_pool))
@@ -229,6 +240,11 @@ class FGOSimEnv(gym.Env):
         # boss
         hp = int(self.np_random.integers(170000, 240001))
         atk = int(self.np_random.integers(12500, 15501))
+        break_bars: tuple[int, ...] = ()
+        if self.break_bar_prob > 0.0 and self.np_random.random() < self.break_bar_prob:
+            bar1 = int(hp * 0.55)
+            bar2 = int(hp * 0.65)
+            hp, break_bars = bar1, (bar2,)
         return Enemy(
             name=f"보스({cls})",
             class_name=cls,
@@ -237,6 +253,7 @@ class FGOSimEnv(gym.Env):
             atk=atk,
             charge_max=3,
             np_aoe=True,
+            break_bars=break_bars,
         )
 
     def _generate_waves(self) -> list[list[Enemy]]:
@@ -286,7 +303,7 @@ class FGOSimEnv(gym.Env):
         super().reset(seed=seed)
 
         party = self._sample_party()
-        waves = self._generate_waves()
+        waves = self.custom_waves if self.custom_waves is not None else self._generate_waves()
         mc: MysticCode | None = MYSTIC_CODES.get(self.mystic_code_key)
         eng_seed = int(self.np_random.integers(0, 2**31 - 1))
 
@@ -294,7 +311,7 @@ class FGOSimEnv(gym.Env):
         self.party_names = [s.name for s in party]
         self.selected_cards = []
         self.target_switched_this_turn = False
-        self.wave_initial_hp = max(1.0, sum(e.max_hp for e in self.eng.enemies))
+        self.wave_initial_hp = max(1.0, sum(e.max_hp + sum(e.break_bars) for e in self.eng.enemies))
         self.battle_log = []
         self.terminated = False
         self.truncated = False
@@ -397,7 +414,7 @@ class FGOSimEnv(gym.Env):
         if len(self.selected_cards) == 3:
             allies_before = sum(1 for s in (*self.eng.party, *self.eng.reserve) if s.alive)
             enemies_before = sum(1 for e in self.eng.enemies if e.alive)
-            wave_before = self.eng.wave_idx
+            bars_before = sum(e.break_bars_remaining for e in self.eng.enemies if e.alive)
             wave_hp_denom = self.wave_initial_hp
 
             res = self.eng.execute_cards(self.selected_cards)
@@ -414,11 +431,13 @@ class FGOSimEnv(gym.Env):
                 kills = enemies_before
                 reward += 1.0 * kills + 3.0
                 if self.eng.state == "ongoing":
-                    self.wave_initial_hp = max(1.0, sum(e.max_hp for e in self.eng.enemies))
+                    self.wave_initial_hp = max(1.0, sum(e.max_hp + sum(e.break_bars) for e in self.eng.enemies))
             else:
                 enemies_after = sum(1 for e in self.eng.enemies if e.alive)
+                bars_after = sum(e.break_bars_remaining for e in self.eng.enemies if e.alive)
                 kills = max(0, enemies_before - enemies_after)
-                reward += 1.0 * kills
+                bars_broken = max(0, bars_before - bars_after)
+                reward += 1.0 * kills + 0.8 * bars_broken
 
             allies_after = sum(1 for s in (*self.eng.party, *self.eng.reserve) if s.alive)
             deaths = max(0, allies_before - allies_after)
@@ -444,7 +463,7 @@ class FGOSimEnv(gym.Env):
         return self._get_obs(), float(reward), terminated, truncated, self._get_info()
 
     def _get_obs(self) -> np.ndarray:
-        obs = np.zeros(OBS_DIM, dtype=np.float32)
+        obs = np.zeros(self.obs_dim, dtype=np.float32)
         eng = self.eng
         idx = 0
 
@@ -544,7 +563,8 @@ class FGOSimEnv(gym.Env):
         else:
             idx += NUM_MASTER_SKILLS * MASTER_SKILL_DIM
 
-        # 5. Enemies (3 x 9 = 27 dims)
+        # 5. Enemies (3 x 9 = 27 dims, or 3 x 10 = 30 dims with break_obs)
+        enemy_stride = ENEMY_DIM + (1 if self.include_break_obs else 0)
         front0_class = eng.party[0].class_name if (eng.party and eng.party[0].alive) else "shielder"
         for e_i in range(NUM_ENEMY_SLOTS):
             if e_i < len(eng.enemies) and eng.enemies[e_i].alive:
@@ -558,7 +578,9 @@ class FGOSimEnv(gym.Env):
                 obs[idx + 6] = 1.0 if e.stunned else 0.0
                 obs[idx + 7] = np.clip(_buff_sum(e, (E.DEF_DOWN,)) / 1.0, 0.0, 1.0)
                 obs[idx + 8] = np.clip(F.class_advantage(front0_class, e.class_name) / 2.0, 0.0, 1.0)
-            idx += ENEMY_DIM
+                if self.include_break_obs:
+                    obs[idx + 9] = np.clip(e.break_bars_remaining / 3.0, 0.0, 1.0)
+            idx += enemy_stride
 
         # 6. Hand Command Cards (5 x 8 = 40 dims)
         for c_i in range(NUM_HAND_CARDS):

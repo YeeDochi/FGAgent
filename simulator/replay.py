@@ -69,6 +69,12 @@ class RecordingEngine(BattleEngine):
         self._snap(self._new_lines(result), actor=("enemies", enemy_idx),
                    hit=("party", servant_idx, int(damage.replace(",", "")), bool(crit), note or "", bool(special)))
 
+    def _process_breaks(self, log: list[str]) -> None:
+        before = len(log)
+        super()._process_breaks(log)
+        if self._result and len(log) > before:
+            self._snap(self._new_lines(self._result))
+
     def _end_turn(self, result) -> None:
         super()._end_turn(result)
         self._picks, self._result = [], None
@@ -93,7 +99,8 @@ class RecordingEngine(BattleEngine):
             "reserve": [unit(s) | {"np": s.np, "np_level": s.np_level} for s in self.reserve],
             "master": [{"name": s.name, "cd": cd} for s, cd in zip(
                 self.mystic_code.skills if self.mystic_code else (), self.master_cooldowns)],
-            "enemies": [unit(e) | {"charge": e.charge, "charge_max": e.charge_max} for e in self.enemies],
+            "enemies": [unit(e) | {"charge": e.charge, "charge_max": e.charge_max,
+                                   "break_bars": e.break_bars_remaining, "total_bars": e.total_bars} for e in self.enemies],
             "hand": [{"servant": c.servant_idx, "card": c.card_type.value, "stars": c.stars} for c in self.hand],
             "picks": self._picks,
             "actor": {"side": actor[0], "i": actor[1]} if actor else None,

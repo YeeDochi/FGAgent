@@ -70,6 +70,20 @@ start simulator\replay.html
 start ppo_replay_unseen.html
 ```
 
+### 5. Phase 4 도구: 스토리 퀘스트 도전 · ONNX 변환 · 실전 추천 어시스턴트
+```powershell
+# 실제 Atlas Academy 스토리 보스전(신주쿠 모리어티 3게이지 + 에니그마 2게이지) 도전 & 리플레이 생성
+.\.venv\Scripts\python.exe quest_eval.py --quest data/quest_shinjuku_moriarty.json --episodes 30 --replay-out quest_replay.html
+start quest_replay.html
+
+# 학습된 MaskablePPO 정책을 1MB 미만 ONNX로 변환 및 추론 정합성·지연시간 검증
+.\.venv\Scripts\python.exe export_onnx.py
+
+# 실전 전투 추천 CLI (ONNX 기반, 샘플 전황 JSON 또는 --interactive 대화형 코파일럿)
+.\.venv\Scripts\python.exe advisor.py --state data/sample_battle_state.json
+.\.venv\Scripts\python.exe advisor.py --quest data/quest_shinjuku_moriarty.json --interactive
+```
+
 > **참고:** 경량 MVP 환경(`env/fgo_env.py`)을 쓰고 싶을 때는 `--env mvp` 옵션을 주면 됩니다.
 
 ---
