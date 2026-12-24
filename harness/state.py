@@ -234,7 +234,11 @@ class BattleState:
             else:
                 self.np.pop(member, None)  # stale NP is worse than none
             for k, icon in enumerate(self.icons.get(member, [])):
-                ready = frame.score(icon, loc.skill_icon(slot, k))[0] >= 0.80
+                region = loc.skill_icon(slot, k)
+                score = frame.score(icon, region)[0]
+                cur = frame.crop(region)
+                bright_ratio = float(cur.mean()) / max(float(icon.mean()), 1.0)
+                ready = score >= 0.80 and bright_ratio >= 0.78
                 ready = ready and (member, k) not in self.refused
                 self.cooldowns[member][k] = 0 if ready else max(self.cooldowns[member][k], 1)
         self.stars = self._ocr("stars", 0, frame, 99)
