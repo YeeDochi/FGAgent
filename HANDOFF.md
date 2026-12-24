@@ -1,84 +1,147 @@
-# FGAgent — 세션 핸드오프 문서 (`HANDOFF.md`)
+# FGAgent 핸드오프
 
-> **다음 세션 시작 시 이 문서(`HANDOFF.md`)를 먼저 읽고, 필요 시 `ROADMAP.md`와 `simulator/README.md`를 참고하세요.**
+다음 작업을 시작할 때 이 문서를 먼저 읽으세요. 2026-12-25 기준이며, 수치는 코드와 대조하거나 다시 측정했습니다.
 
----
+- 저장소: https://github.com/YeeDochi/FGAgent (`main`)
+- 처음 왔다면: [`README.md`](README.md)
+- 모델 담당: [`docs/MODEL_DEV_GUIDE.md`](docs/MODEL_DEV_GUIDE.md)
+- 하네스 담당: [`harness/README.md`](harness/README.md)
 
-## 1. 프로젝트 개요 & 현재 상태 (2026-12-24 기준)
-FGO(Fate/Grand Order)의 실제 공개 전투 공식 기반 **순수 Python + NumPy 전투 시뮬레이터(`simulator/`)**와, 그 위에서 스킬·NP·보구 체인(오버차지)·마술예장·**오더체인지(6인 파티)**를 학습하는 **강화학습(`MaskablePPO`) 파이프라인**입니다.
+## 1. 역할 분담
 
-- **GitHub:** https://github.com/YeeDochi/FGAgent (`main` 브랜치 최신 동기화 완료)
-- **Phase 1 (초경량 MVP):** 완료 (`env/fgo_env.py`, 레거시)
-- **Phase 2 (실제 공식 기반 코어 시뮬레이터):** 완료 (`simulator/`, `pytest` **254개 전부 통과**)
-  - 데미지/NP/오버킬/오버차지(1~5)/크리티컬 스타/클래스·천지인 상성/특공/카드 내성 감소/6인 파티/마술예장(`chaldea`, `combat_uniform` 오더체인지)/브레이크 게이지(`break_bars`, `break_effects`, Atlas `shift` 파싱)/인터랙티브 HTML 리플레이(`RecordingEngine` → `write_html`)
-- **Phase 3 (범용 서번트 & 스킬 일반화 RL 에이전트):** 완료 (`env/fgo_sim_env.py`)
-  - Atlas Academy NA 실제 서번트 60명(`data/atlas_servants_60.json`, 14개 전 클래스 3★~5★) 구축 → **45명 학습(`atlas_train`) / 15명 미학습 평가(`atlas_unseen`)** 분리
-  - **제로샷(Zero-Shot) 일반화 검증 완료:** 학습 때 단 한 번도 못 본 서번트 15명 100판 대결에서 **랜덤 62.0%(14.10T) → MaskablePPO 97.0%(11.84T)** 달성
-- **Phase 4 (심화 기믹 · 스토리 퀘스트 · ONNX · 실전 어시스턴트):** 완료
-  - **브레이크 게이지:** 데미지 이월 차단, 동일 서번트 콤보 오버킬, 즉사 면역/거츠 후순위 처리, `quests.py` `shift` 자동 파싱, 리플레이 다이아몬드 UI 및 RL 환경(`custom_waves`, `break_bar_prob`, `include_break_obs`) 반영
-  - **실제 스토리 퀘스트 도전:** `quest_eval.py` + `data/quest_shinjuku_moriarty.json` (신주쿠 최종전 모리어티 3게이지 + 에니그마 2게이지) PPO 평가 & `quest_replay.html` 생성
-  - **경량 ONNX 변환:** `export_onnx.py` → `models/fgo_sim_ppo_best.onnx` (**653.8 KB**, PyTorch 대비 **100% 행동 일치**, CPU 평균 **0.023 ms**)
-  - **실전 전투 추천 CLI:** `advisor.py` (ONNX 기반 전황 JSON/대화형 코파일럿, 스킬·오더체인지·타겟·카드 3장 순서 및 대안 Top-K 추천)
-
----
-
-## 2. 핵심 파일 지도 (이것만 읽으면 전체 파악 가능)
-
-| 파일/폴더 | 역할 |
+| 담당 | 고치는 곳 |
 |---|---|
-| `HANDOFF.md` | 본 핸드오프 문서 (현재 상태 및 다음 작업) |
-| `ROADMAP.md` | Phase 1~4 전체 개발 로드맵 |
-| `simulator/README.md` | 순수 FGO 전투 시뮬레이터 사용법 및 공개 API |
-| `simulator/docs/KNOWN_GAPS.md` | 시뮬레이터에 아직 미구현된 FGO 기믹 목록 (브레이크 게이지 등) |
-| `env/fgo_sim_env.py` | `simulator.BattleEngine`을 감싸는 `Gymnasium` RL 환경 (`Discrete(56)` 행동 마스킹, `338차원` 관측, `pool_mode` 지원) |
-| `data/atlas_servants_60.json` | Atlas Academy 실제 서번트 60명 경량 JSON (`atlas_train`: 앞 45명, `atlas_unseen`: 뒤 15명) |
-| `train.py` | `sb3-contrib` `MaskablePPO` 학습 스크립트 (실시간 `tqdm` 진행률 바 + `training_curve.png` 자동 저장) |
-| `eval.py` | 랜덤 vs PPO 100판 동일 시드 비교 + 전투 로그 + 인터랙티브 HTML 리플레이(`ppo_replay_unseen.html`) 생성 |
-| `models/fgo_sim_ppo_best.zip` | 45명 실제 서번트 풀 35만 스텝 학습 최고 성능 체크포인트 |
-| `models/fgo_sim_ppo_best.onnx` | 1MB 미만 경량 ONNX 정책 모델 (653.8 KB, CPU ~0.023ms) |
-| `quest_eval.py` | 실제 Atlas Academy 퀘스트 JSON 기반 랜덤 vs PPO 평가 + 리플레이 생성 |
-| `export_onnx.py` | MaskablePPO → ONNX 변환 + PyTorch 정합성/추론 속도 검증 |
-| `advisor.py` | 실전 전투 상태(JSON/대화형) 기반 스킬·오첸·카드 3장 추천 CLI |
-| `bridge_server.py` | FGA 하네스 연동용 로컬 HTTP JSON 브릿지 서버 (`GET /v1/health`, `POST /v1/decide`) |
-| `harness/` | PC에서 ADB로 화면을 읽고 탭하는 하네스. 전투, 반복 파밍, 스토리, 자유 조작 (FGA 좌표·템플릿 이식, 사용법은 `harness/README.md`) |
-| `docs/FGA_BRIDGE_API.md` | FGA ↔ FGAgent 통신 프로토콜 v1.0 공식 명세서 (Kotlin 하네스 예시 포함) |
-| `data/quest_shinjuku_moriarty.json` | 신주쿠 최종전(모리어티 3게이지 + 에니그마 2게이지) 실제 퀘스트 JSON |
-| `data/sample_battle_state.json` | `advisor.py --state`용 샘플 전투 상태 템플릿 |
-| `logs_atlas/training_curve.png` | 45명 풀 학습 곡선 그래프 |
+| **모델** (새 협업자) | `env/`, `train.py`, `bc_pretrain.py`, `lookahead.py`, `export_onnx.py`, `eval.py`, `quest_eval.py`, `deck_net.py` |
+| **하네스와 도구 호출** (사용자) | `harness/`, `dashboard.py`, `live_viewer.py` |
+| **함께 상의** | `bridge_server.py`, `advisor.py`, `simulator/`, 338차원 관측과 56개 행동 규격 |
 
----
+모델은 `.onnx` 파일과 `POST /v1/reload`로만 전달합니다. 입력은 `obs[1, 338]`과 `action_mask[1, 56]`, 출력은 `masked_logits[1, 56]`입니다.
 
-## 3. 실행 환경 & 주요 명령어 (Windows PowerShell)
-- **로컬 환경:** Windows PowerShell 5.1, Python 3.14, 가상환경 `.venv` (`torch`, `stable-baselines3`, `sb3-contrib`, `gymnasium`, `numpy`, `tqdm`, `matplotlib`, `pytest` 설치 완료)
-- **참고:** 현재 모델(`256×256` MLP)은 GPU 없이 로컬 CPU(`--device cpu`)로 35만 스텝 약 10~11분, 평가 100판 약 20초 소요.
+## 2. 지금 바로 처리할 것
+
+1. **v8, v9 `.zip`과 새 파일을 커밋해야 합니다.** 저장소에는 `.onnx`만 있어서, 클론한 사람은 v8이나 v9에서 이어서 학습할 수 없습니다.
+   - 아직 git에 없는 파일: `models/fgo_sim_ppo_v8_best.zip`, `models/fgo_sim_ppo_v9_best.zip`, v6·v7 체크포인트, `models/fgo_sim_bc_v7.zip`, `data/bc_demos_v7.npz`, `deck_net.py`, `tests/test_deck_net.py`, `harness/tools.py`, `harness/mcp_server.py`, `docs/MODEL_DEV_GUIDE.md`
+2. **기본 모델이 최신이 아닙니다.** `advisor.resolve_default_model`의 목록이 v5에서 끝납니다. `--model` 없이 켠 브리지와 `launch_fgagent.bat`은 v5를 씁니다. `deck_builder.py`와 `scout_redeck.py`는 v2, `orchestrator.py`는 v7입니다. 고치기 전까지는 `--model`을 지정하거나 대시보드에서 바꾸세요.
+3. **도구 호출 층은 막 들어왔습니다.** `harness/tools.py`와 `harness/mcp_server.py`는 아직 커밋되지 않았고, 이 문서를 쓰는 시점에 전용 테스트가 없습니다.
+
+## 3. 현재 상태
+
+### 시뮬레이터 (Pass 8)
+
+- 서번트 효과를 읽는 비율: **NA 99.21%** (423명, 46건 빠짐), **JP 97.93%** (479명, 150건 빠짐). 불러온 비율이며 실제 게임과 수치를 대조한 것은 아닙니다. 다시 세려면 `python -m simulator.audit`를 실행하세요.
+- 스토리 보스 12종 (`simulator/story_quests.py`): 6장 가웨인(햇빛 필드)과 사자왕, 7장 티아마트, 로스트벨트 1~6장. 케르눈노스는 저주 5겹과 브레이크 게이지 3개까지 구현했습니다. `lb1_ivan`과 `lb3_qsh`는 오더 체인지가 금지됩니다.
+- 진궁의 아군 희생 보구, 오베론의 보구 위력 강화, 무작위·선택 분기, 개념예장 21종을 지원합니다.
+- 웨이브를 끝내는 데 쓴 카드 수(`TurnResult.cards_executed`)를 기록합니다. 보상과 Lookahead가 1장 클리어를 우대할 때 씁니다.
+- 남은 규칙: [`KNOWN_GAPS.md`](simulator/docs/KNOWN_GAPS.md), 다음 순서: [`NEXT_FIDELITY_AUDIT.md`](simulator/docs/NEXT_FIDELITY_AUDIT.md)
+
+### 전투 모델
+
+| 모델 | 미학습 63명, 50판 | 같은 조건, 300판 | 스토리 보스 12종 | 상태 |
+|---|---|---|---|---|
+| v7 | 100% / 9.00턴 / 30.69 | 99.3% / 8.90턴 / 30.69 | - | ONNX 있음 |
+| v8 | 100% / 8.76턴 / 30.88 | 99.3% / 8.69턴 / 31.10 | 1.9% | ONNX 있음 |
+| **v9** | **100% / 8.88턴 / 31.20** | **99.0% / 8.77턴 / 30.85** | **1.4%** | **배포 중** |
+
+순서는 승률, 평균 턴, 평균 보상입니다. v8이 처음 기록한 값은 100% / 8.90턴 / 30.85였고, 위 표는 Pass 8 시뮬레이터에서 다시 잰 값입니다. 스토리 보스는 예장 없는 기본 파티로 Lookahead 없이 쟀습니다.
+
+- **v8과 v9는 사실상 같은 성능입니다.** v9 커밋의 "역대 최고"는 50판 결과입니다. 다른 시드로 1,000판을 짝지어 비교하면 보상 차이가 +0.14 ± 0.32로, 우열을 가릴 수 없습니다. 같은 설정으로 더 학습하기보다 구조나 관측을 바꾸는 쪽을 추천합니다.
+- **학습**: Lookahead 행동 복제(`bc_pretrain.py`, 가치망 포함) → 1/2/3딜러 주회 → 스토리 보스를 섞은 일반화. `train.py --resume`으로 단계를 잇습니다.
+- **진단**: 학습 중에 ELO형 점수, 정책·가치 손실, 엔트로피, KL, explained variance를 기록합니다.
+- **Lookahead** (`lookahead.py`): 후보 계획을 시뮬레이터에서 비교합니다. 우리 공격은 최저 난수 0.90배로 계산해 확실한 클리어만 인정하고, 크리티컬 스타의 가치와 카드 순서까지 봅니다. 아르퀘이드 + 더블 코얀스카야 3턴 클리어를 v5, v8, v9에서 모두 통과합니다.
+
+### 전략과 덱
+
+| 기능 | 파일 |
+|---|---|
+| 출전(`FIGHT`)과 육성(`FARM_AND_LEVEL`) 판단, 서번트별 육성 효과 비교 | `orchestrator.py` |
+| 보유 서번트와 예장으로 덱 탐색 | `deck_builder.py` |
+| 파티에 맞는 프렌드 서포트 추천 | `POST /v1/recommend-support` |
+| 정찰 후 덱을 다시 짜서 재도전 | `scout_redeck.py` |
+| 전투 없이 덱을 먼저 거르는 신경망 (개발 중, 학습된 모델 없음) | `deck_net.py` |
+
+모두 `roster.json` 한 형식을 씁니다. 결과는 "우리 전투 모델이 얼마나 이기는가"이므로, 모델이 바뀌면 판단도 달라집니다.
+
+### 하네스
+
+| 기능 | 파일 |
+|---|---|
+| 전투 화면 숫자 인식: HP, NP, 적 HP, 웨이브, 스타. 한국 서버 화면용, 약 6 ms | `battle_ocr.py` |
+| 작은 카드 5장의 색과 주인 인식. 샘플 95/95, 약 6 ms. 기본은 꺼짐 (`mini_card_peek`) | `vision.py`, `state.py` |
+| 파티 확인 화면을 두 번 찍어 스킬, 보구, 어펜드 레벨 읽기 | `party_reader.py` |
+| 읽은 서번트를 `roster.json`에 저장 | `roster_scanner.py` |
+| 주회와 스토리 진행. 스토리의 `[추천]` 탭이 있는 11칸 서포트 화면 지원 | `navigator.py` |
+| 전투 밖 메뉴 이동, 파티와 마술예장 전환 | `menus.py`, `formation.py` |
+| 모르는 화면을 `unknown_screens/`에 저장 | `navigator.py` |
+| LLM이 쓸 도구 23개와 MCP 서버. 기본은 탭하지 않는 연습 모드 | `tools.py`, `mcp_server.py` |
+| 로그 단계 `quiet`, `normal`, `verbose`와 `--json-log` | `logging_fmt.py` |
+
+인식 속도와 95/95는 커밋에 기록된 값이며 이번에 다시 재지 않았습니다. `menus.py`와 `formation.py`는 화면을 확인하지 않고 정해진 위치를 누릅니다. 일부 좌표는 실제 화면이 없어 추정했으며 실행하면 `[!]`로 표시됩니다.
+
+### 모니터링
+
+| 포트 | 프로그램 | 내용 |
+|---|---|---|
+| 8765 | `bridge_server.py` | 모델 서버 |
+| 8766 | `web_advisor.py` | 전투 조언, 기록 보기, 덱 편성, 스토리 보스와 육성 계획 |
+| 8767 | `live_viewer.py` | 하네스가 인식한 화면 |
+| 8768 | `dashboard.py` | 모델 교체, 하네스 시작과 정지, 학습 차트 6개 |
+
+`launch_fgagent.bat`은 8765, 8767, 8768을 한 번에 켭니다. 바탕 화면의 `FGAgent 대시보드` 바로가기로도 열 수 있습니다. 설치 경로가 파일 안에 고정되어 있습니다.
+
+### 테스트
+
+`pytest` 1,805개를 수집하며, 나누어 실행한 결과 실패는 없었습니다(2개는 건너뜀).
 
 ```powershell
-# 1. 시뮬레이터 단위/통합 테스트 (248개)
 .\.venv\Scripts\python.exe -m pytest -q
-
-# 2. 45명 실제 서번트 풀 학습 (35만 스텝)
-.\.venv\Scripts\python.exe train.py --env sim --pool atlas_train --timesteps 350000 --n-envs 8 --device cpu --log-dir logs_atlas
-
-# 3. 미학습 서번트 15명 제로샷 100판 평가 + 웹 리플레이 생성
-.\.venv\Scripts\python.exe eval.py --env sim --pool atlas_unseen --episodes 100 --demo-waves 3 --replay-out ppo_replay_unseen.html
-start ppo_replay_unseen.html
 ```
 
----
+`tests/test_lookahead.py`는 기본 모델인 v5로 돌아갑니다. 49개 중 v8은 3개, v9는 9개가 실패합니다. 대부분은 정책이 스킬을 낭비한다는 테스트의 전제가 새 모델에 맞지 않기 때문이고, v9의 1건은 플래너가 쉬운 웨이브에서 스킬을 하나 더 쓰는 실제 문제입니다. 자세한 내용은 [가이드](docs/MODEL_DEV_GUIDE.md#lookahead-회귀-테스트)에 있습니다.
 
-## 4. 다음 세션 추천 작업 (Phase 4 백로그)
-1. **실제 FGO 스토리 퀘스트(`simulator.quests.load_quest`) 도전:**
-   - Atlas Academy 퀘스트 JSON을 불러와 특정 보스전(또는 저레어 "수행사제" 파티)에 대해 PPO 전략 탐색 및 `ppo_replay.html` 생성
-2. **시뮬레이터 남은 핵심 기믹 보강 (`simulator/docs/KNOWN_GAPS.md` 참고):**
-   - 브레이크 게이지(Break Bar), 적 스킬 등 스토리 고난이도 핵심 기믹 추가
-3. **모바일/경량 추론용 ONNX 변환 (`export_onnx.py`):**
-   - 학습된 `MaskablePPO` 정책 신경망(`338 -> 256 -> 256 -> 56`)을 1MB 미만 ONNX 포맷으로 내보내기 (온디바이스 1ms 추론 검증)
-4. **실전 전투 추천 CLI/UI:**
-   - 현재 전투 상태 입력 시 최적의 스킬·오더체인지·카드 3장 조합을 추천하는 오프라인 어시스턴트
+## 4. 실행 환경
 
----
+- Windows PowerShell 5.1, Python 3.13.15, `.venv`
+- Ryzen 5 7500F, RTX 5060 8 GB. **PyTorch는 CPU 빌드**(2.16.0)이므로 GPU를 쓰려면 [CUDA 빌드로 바꿔야](docs/MODEL_DEV_GUIDE.md#gpu-사용) 합니다.
+- 기본 MLP는 600,000스텝 학습에 CPU로 약 11분 걸립니다.
 
-## 5. 주의사항 / 설계 원칙
-- `simulator/`는 **순수 Python + NumPy**만 사용하며, `gymnasium` / `torch` 의존성을 절대 넣지 않는다.
-- `env/fgo_env.py`와 `colab_train.ipynb`는 초기 MVP 레거시이므로, 신규 기능은 `env/fgo_sim_env.py` 기준으로 작업한다.
-- 생성된 리플레이 HTML(`ppo_replay*.html`, `simulator/replay.html`)은 `.gitignore` 처리되어 있으며, `simulator/data/replay_template.html`은 필수 템플릿이므로 반드시 추적 유지한다.
+```powershell
+# 실제 게임 연결
+.\.venv\Scripts\python.exe bridge_server.py --model models/fgo_sim_ppo_v9_best.onnx --lookahead --record-dir traces_live
+.\.venv\Scripts\python.exe -m harness check
+.\.venv\Scripts\python.exe -m harness farm --runs 1 --execute --save-frames debug_run2
+
+# LLM 도구 서버 (MCP, stdio). --execute가 없으면 화면만 봄
+.\.venv\Scripts\python.exe -m harness.mcp_server --config harness_config.json
+
+# 표준 평가
+.\.venv\Scripts\python.exe eval.py --pool atlas_na_unseen --episodes 300 --seed-start 100 --model models/fgo_sim_ppo_v8_best.zip
+.\.venv\Scripts\python.exe quest_eval.py --quest all_story --episodes 30 --model models/fgo_sim_ppo_v8_best.zip
+```
+
+## 5. 설계 원칙
+
+- `simulator/`에는 Python과 NumPy만 씁니다. `gymnasium`과 `torch`를 넣지 않습니다.
+- 하네스는 읽지 못한 값을 추측하지 않고 `None`으로 둡니다. 성정석과 영주는 쓰지 않습니다.
+- 338차원 관측이나 56개 행동을 바꾸면 이전 모델이 모두 호환되지 않습니다. 바꾸기 전에 상의하세요.
+- `env/fgo_env.py`와 `colab_train.ipynb`는 초기 버전입니다. 새 기능은 `env/fgo_sim_env.py`에 넣습니다.
+- `harness_config.json`, `roster.json`, `traces_live/`, `debug_*`, `unknown_screens/`, 리플레이 HTML은 개인 정보나 재생성 가능한 결과라 커밋하지 않습니다.
+
+## 6. 다음 작업
+
+**모델**
+
+1. 338차원 그대로 토큰 Self-Attention 정책을 학습해 v8, v9와 비교
+2. 관측에 브레이크 게이지, 적 클래스, 100%를 넘는 NP, 보스 기믹 추가
+3. Lookahead의 고정 점수를 학습한 가치망으로 교체하고 전문가 반복
+4. `deck_net.py` 학습과 검증
+
+**하네스와 도구 호출**
+
+1. `harness/tools.py`와 `harness/mcp_server.py`의 테스트와 실제 기기 확인
+2. `menus.py`와 `formation.py`의 추정 좌표를 실제 화면으로 확인
+
+**공통**
+
+1. `tests/test_lookahead.py`를 최신 모델로 돌아가게 고치고, v5를 전제로 한 테스트 정리
+2. 기본 모델 목록을 최신 번호를 자동으로 고르는 방식으로 통일 (`deck_net.default_policy`가 이미 그렇게 함)
+3. 시뮬레이터에 남은 발동형 효과 16건 구현
