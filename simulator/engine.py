@@ -208,7 +208,7 @@ class BattleEngine:
         actor = self.party[servant_idx]
         skill = actor.skills[skill_idx]
         log = self._run_skill(skill, servant_idx, ally_target_idx, actor.name)
-        actor.cooldowns[skill_idx] = skill.cooldown
+        actor.cooldowns[skill_idx] = max(skill.cooldown, 1)
         return log
 
     def get_valid_master_skills(self) -> list[int]:
