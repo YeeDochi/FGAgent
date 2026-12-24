@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,9 @@ TRAINING_CE_KEYS: tuple[str, ...] = (
     "fragment_of_2030_mlb",
     "prisma_cosmos_mlb",
 )
+
+# Battlefields for `field_prob`, by Atlas trait name. Waterside maps are "fieldShore"; there is no "fieldWaterside".
+TRAINING_FIELD_TRAITS: tuple[str, ...] = ("fieldSunlight", "fieldShore", "fieldCity", "fieldForest", "fieldBurning")
 
 _WAVER = {("Zhuge Liang (Lord El-Melloi II)", "caster"), ("Zhuge Liang", "caster")}  # Atlas NA and preset name
 # The classic farming systems, for `meta_prob`: (NP card of the damage dealer, well-known supports, ally buffs of which
@@ -160,8 +164,26 @@ OBS_DIM = (
 )  # 10 + 186 + 30 + 45 + 27 + 40 = 338
 
 
-def _encode_effects(effects: tuple[Effect, ...] | list[Effect]) -> np.ndarray:
-    """Compress a skill/NP's Effect list into a 14-dim normalized [0, 1] vector."""
+def _effects_on_field(effects: Collection[Effect], field_traits: Collection[str]) -> Collection[Effect]:
+    """The effects that do something on this battlefield: `effects` itself, not a copy, if that is all of them."""
+    def works(ef: Effect) -> bool:
+        return all(not wanted or any(t in field_traits for t in wanted) for wanted in (ef.needs_field, ef.while_field))
+
+    for ef in effects:
+        if (ef.needs_field or ef.while_field) and not works(ef):
+            return tuple(ef for ef in effects if works(ef))
+    return effects
+
+
+def _encode_effects(
+    effects: tuple[Effect, ...] | list[Effect], field_traits: Collection[str] | None = None,
+) -> np.ndarray:
+    """Compress a skill/NP's Effect list into a 14-dim normalized [0, 1] vector.
+
+    `field_traits`: what the battlefield is; effects locked to another field are left out. None = count them all.
+    """
+    if field_traits is not None:
+        effects = _effects_on_field(effects, field_traits)
     v = np.zeros(SKILL_FEAT_DIM, dtype=np.float32)
     for ef in effects:
         et = ef.effect_type
@@ -206,11 +228,12 @@ def _encode_effects(effects: tuple[Effect, ...] | list[Effect]) -> np.ndarray:
 
 
 def _buff_sum(unit, effect_types: tuple[E, ...]) -> float:
-    return sum(b.value for b in unit.buffs if b.effect_type in effect_types)
+    """Sum of the buffs that count right now, at what they are worth at the unit's current HP and states."""
+    return sum(unit._worth(b) for b in unit.buffs if b.effect_type in effect_types and unit.active(b))
 
 
 def _has_any_buff(unit, effect_types: tuple[E, ...]) -> bool:
-    return any(b.effect_type in effect_types for b in unit.buffs)
+    return any(b.effect_type in effect_types and unit.active(b) for b in unit.buffs)
 
 
 class FGOSimEnv(gym.Env):
@@ -244,6 +267,7 @@ class FGOSimEnv(gym.Env):
         append_prob: float = 0.0,
         farming_prob: float = 0.0,
         meta_prob: float = 0.0,
+        field_prob: float = 0.0,
     ) -> None:
         super().__init__()
         self.max_turns = max_turns
@@ -263,6 +287,7 @@ class FGOSimEnv(gym.Env):
         self.append_prob = float(np.clip(append_prob, 0.0, 1.0))
         self.farming_prob = float(np.clip(farming_prob, 0.0, 1.0))
         self.meta_prob = float(np.clip(meta_prob, 0.0, 1.0))
+        self.field_prob = float(np.clip(field_prob, 0.0, 1.0))
         self.turns_in_wave: int = 0
 
         self.servant_pool: list[Servant] = get_servant_pool(pool_mode)
@@ -420,6 +445,13 @@ class FGOSimEnv(gym.Env):
             waves.append(enemies)
         return waves
 
+    def _sample_field(self) -> tuple[str, ...]:
+        """1-2 traits of the battlefield with chance field_prob, otherwise none."""
+        if self.field_prob <= 0.0 or self.np_random.random() >= self.field_prob:
+            return ()
+        picked = self.np_random.choice(len(TRAINING_FIELD_TRAITS), size=int(self.np_random.integers(1, 3)), replace=False)
+        return tuple(TRAINING_FIELD_TRAITS[int(i)] for i in picked)
+
     def reset(
         self,
         *,
@@ -433,7 +465,8 @@ class FGOSimEnv(gym.Env):
         mc: MysticCode | None = MYSTIC_CODES.get(self.mystic_code_key)
         eng_seed = int(self.np_random.integers(0, 2**31 - 1))
 
-        self.eng.reset(party, waves, seed=eng_seed, mystic_code=mc)
+        # Rolled last, so that a seed gives the same party and waves with and without a field
+        self.eng.reset(party, waves, seed=eng_seed, mystic_code=mc, field_traits=self._sample_field())
         self.party_names = [s.name for s in party]
         self.selected_cards = []
         self.target_switched_this_turn = False
@@ -610,6 +643,9 @@ class FGOSimEnv(gym.Env):
     def _get_obs(self) -> np.ndarray:
         obs = np.zeros(self.obs_dim, dtype=np.float32)
         eng = self.eng
+        # `_encode_effects` gets the effects already filtered, and no field: lookahead.py runs this method with a version
+        # of it that takes the effects alone and caches them, while the field can change during a battle.
+        field_now = eng.field_traits
         idx = 0
 
         # Current target enemy (for class advantage features)
@@ -666,7 +702,7 @@ class FGOSimEnv(gym.Env):
                         sk = s.skills[sk_i]
                         cd = s.cooldowns[sk_i]
                         obs[idx] = np.clip(cd / max(1, sk.cooldown), 0.0, 1.0)
-                        obs[idx + 1 : idx + 1 + SKILL_FEAT_DIM] = _encode_effects(sk.effects)
+                        obs[idx + 1 : idx + 1 + SKILL_FEAT_DIM] = _encode_effects(_effects_on_field(sk.effects, field_now))
                     idx += 1 + SKILL_FEAT_DIM
             else:
                 idx += FRONT_DIM
@@ -689,7 +725,7 @@ class FGOSimEnv(gym.Env):
                 ready_util = 0.0
                 for sk_i, sk in enumerate(r.skills):
                     if r.cooldowns[sk_i] == 0:
-                        fv = _encode_effects(sk.effects)
+                        fv = _encode_effects(_effects_on_field(sk.effects, field_now))
                         ready_np += fv[4]
                         ready_util += fv[0] + fv[1] + fv[2] + fv[6]
                 obs[idx + 8] = np.clip(ready_np, 0.0, 1.0)
@@ -703,7 +739,7 @@ class FGOSimEnv(gym.Env):
                     sk = eng.mystic_code.skills[mk_i]
                     cd = eng.master_cooldowns[mk_i]
                     obs[idx] = np.clip(cd / max(1, sk.cooldown), 0.0, 1.0)
-                    obs[idx + 1 : idx + 1 + SKILL_FEAT_DIM] = _encode_effects(sk.effects)
+                    obs[idx + 1 : idx + 1 + SKILL_FEAT_DIM] = _encode_effects(_effects_on_field(sk.effects, field_now))
                 idx += MASTER_SKILL_DIM
         else:
             idx += NUM_MASTER_SKILLS * MASTER_SKILL_DIM

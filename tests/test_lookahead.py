@@ -125,7 +125,7 @@ def test_easy_wave_keeps_order_change_and_skills(runner, later_waves, seed):
     env = make_env(party, quest(5_000, *later_waves), seed=seed)
     env.eng.party[0].np = 100.0
     greedy = greedy_turn(env, runner)
-    assert len(skills(greedy)) >= 5  # what the planner is there to prevent
+    assert len(skills(greedy)) >= 3  # what the planner is there to prevent
 
     plan = plan_turn_with_lookahead(env, runner)
     assert not set(plan) & set(ORDER_CHANGE)

@@ -1,6 +1,7 @@
 """Automated tests for Phase 4 tools: Break-Bar RL env, Shinjuku quest, ONNX, Advisor, and FGA Bridge."""
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -10,10 +11,12 @@ from advisor import (
     SAMPLE_STATE, PolicyRunner, buff_to_dict, build_env_from_state_dict, parse_buff, recommend_turn, resolve_default_model,
 )
 from bridge_server import _normalize_request, decide
-from env.fgo_sim_env import FGOSimEnv, OBS_DIM
+from env.fgo_sim_env import FGOSimEnv, OBS_DIM, TRAINING_FIELD_TRAITS, _buff_sum, _encode_effects, _has_any_buff
+from lookahead import _PlanEnv
 from servant_lookup import find_servant
-from simulator import CRAFT_ESSENCES, Buff, CardType, EffectType as E
+from simulator import CRAFT_ESSENCES, SERVANT_POOL, Buff, CardType, Effect, EffectType as E, Skill, TargetType as T
 from simulator.quests import load_quest
+from simulator.servant_pool import FIELD_TRAITS
 
 
 def test_shinjuku_moriarty_quest_loads_break_bars():
@@ -36,6 +39,81 @@ def test_fgo_sim_env_break_bar_obs_and_custom_waves():
     obs341, _ = env341.reset(seed=0)
     assert obs341.shape == (OBS_DIM + 3,)
     assert np.all((obs341 >= 0.0) & (obs341 <= 1.0))
+
+
+# ---------- fields and conditional buffs in the observation ----------
+
+
+SUN, SHORE = "fieldSunlight", "fieldShore"
+
+
+@pytest.mark.parametrize("lock", ["needs_field", "while_field"])
+def test_encode_effects_field_locked(lock):
+    free = Effect(E.ATK_UP, 0.2, 3)
+    locked = Effect(E.BUSTER_UP, 0.3, 3, T.ALL_ALLIES, **{lock: (SUN, "fieldCity")})
+    without, both = _encode_effects((free,)), _encode_effects((free, locked))
+    assert both[[0, 2, 11]] == pytest.approx([0.2, 0.3, 1])
+    for field in ((), {SHORE}):
+        # Its value and its target are both gone, and other effects stay
+        np.testing.assert_array_equal(_encode_effects((free, locked), field), without)
+        assert not _encode_effects((locked,), field).any()
+    for field in ({SUN}, {"fieldCity", SHORE}):  # one of its traits is enough
+        np.testing.assert_array_equal(_encode_effects((free, locked), field), both)
+    np.testing.assert_array_equal(_encode_effects([free], ()), without)
+
+
+def test_buff_helpers_ignore_inactive_conditional_buffs():
+    env = FGOSimEnv(pool_mode="preset", fixed_party_keys=("artoria", "mash", "cu_chulainn"))
+    env.reset(seed=0)
+    s = env.eng.party[0]
+    s.buffs = [Buff(E.ATK_UP, 0.2, 3), Buff(E.ATK_UP, 0.4, 3, while_hp=(0, 0.5)), Buff(E.EVADE, 0, 3, while_hp=(0, 0.5))]
+    for hp, atk, evade in ((s.max_hp, 0.2, False), (s.max_hp // 4, 0.6, True), (s.max_hp, 0.2, False)):
+        s.hp = hp
+        assert _buff_sum(s, (E.ATK_UP, E.NP_DMG_UP)) == pytest.approx(atk) == s.total(E.ATK_UP)
+        assert _has_any_buff(s, (E.EVADE, E.INVULN)) is evade
+        assert env._get_obs()[[10 + 6, 10 + 9]] == pytest.approx([atk / 1.5, float(evade)])
+
+    # Buffs tied to the field, and ones that grow as HP falls: 10% at full HP, 50% at 0
+    s.buffs = [Buff(E.DEF_UP, 0.3, 3, while_field=(SHORE,)), Buff(E.ATK_UP, 0, 3, hp_scale=(0.1, 0.5, 0, 1))]
+    assert _buff_sum(s, (E.DEF_UP,)) == 0 and _buff_sum(s, (E.ATK_UP,)) == pytest.approx(0.1)
+    s.field_traits, s.hp = frozenset({SHORE}), s.max_hp // 2
+    assert _buff_sum(s, (E.DEF_UP,)) == 0.3 and _buff_sum(s, (E.ATK_UP,)) == pytest.approx(0.3, abs=1e-3)
+
+
+def test_field_prob():
+    assert FIELD_TRAITS.issuperset(TRAINING_FIELD_TRAITS)  # a misspelt one would never match anything
+    env, plain = FGOSimEnv(field_prob=1.0), FGOSimEnv()
+    seen, counts = set(), set()
+    for seed in range(30):
+        obs, _ = env.reset(seed=seed)
+        assert obs.shape == (338,) == (OBS_DIM,) and np.all((obs >= 0) & (obs <= 1))
+        field = env.eng.field_traits
+        assert field and all(u.field_traits == field for u in (*env.eng.party, *env.eng.enemies))
+        seen |= field
+        counts.add(len(field))
+        _, info = plain.reset(seed=seed)
+        assert plain.eng.field_traits == set() and info["party"] == env.party_names
+    assert seen == set(TRAINING_FIELD_TRAITS) and counts == {1, 2}
+    half = FGOSimEnv(field_prob=0.5)
+    assert 5 < sum(bool(half.reset(seed=seed) and half.eng.field_traits) for seed in range(30)) < 25
+
+
+def test_observation_follows_the_field_during_a_battle():
+    """Also as the lookahead planner sees it, whose encoding of effects is cached."""
+    s = SERVANT_POOL["artoria"]
+    skills = (Skill("sun", 5, (Effect(E.BUSTER_UP, 0.3, 3, needs_field=(SUN,)),)),
+              Skill("change", 5, (Effect(E.FIELD_ADD, 0, 3, grants=(SUN,)),)))
+    env = FGOSimEnv(custom_party=[replace(s, skills=skills)] * 4)
+    env.reset(seed=0)
+    plan = _PlanEnv.fork(env, (0,))
+    card_up = [10 + 17 + 1 + 2, 10 + 3 * 62 + 9]  # skill 1 of the first servant; what the reserve has ready
+    for obs in (env._get_obs(), plan.observe()):
+        assert obs[card_up].tolist() == [0, 0]
+    for e in (env, plan):
+        e.step(3)  # the second skill
+        assert e.eng.field_traits == {SUN}
+    for obs in (env._get_obs(), plan.observe()):
+        assert obs[card_up] == pytest.approx([0.3, 0.1])
 
 
 def test_onnx_policy_advisor_and_fga_bridge_modes():
