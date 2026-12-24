@@ -53,6 +53,7 @@ ALIASES: dict[str, str] = {
     "melusine": "Mélusine",
     "arcueid": "Archetype: Earth",
     "arc": "Archetype: Earth",
+    "arcueid brunestud": "Archetype: Earth",
     "kama": "Kama",
     "muramasa": "Senji Muramasa",
     "tamamo": "Tamamo-no-Mae",

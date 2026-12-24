@@ -152,7 +152,7 @@ def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry],
         return data
 
     data = source if isinstance(source, dict) else json.loads(Path(source).read_text(encoding="utf-8-sig"))
-    data = checked(data, {"servants", "ce_pool"}, "roster")
+    data = checked(data, {"servants", "ce_pool", "version", "updated_at"}, "roster")  # the last two: harness/roster_scanner.py
     servants, ce_pool = data.get("servants"), data.get("ce_pool", [])
     if not isinstance(servants, list) or not servants:
         raise ValueError('roster: "servants" must be a list with at least one servant')
@@ -716,7 +716,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     waves, rules = load_quest(args.quest), load_quest_rules(args.quest)
     if args.roster:
         try:
-            roster, ce_pool = load_roster(args.roster)
+            from orchestrator import load_account  # imports this module; also knows "level", "append2" and "ces"
+
+            account, ce_pool = load_account(args.roster)
+            roster = [owned.entry for owned in account]
         except (OSError, ValueError) as exc:
             sys.exit(f"[오류] 로스터를 읽을 수 없습니다: {args.roster}: {exc}")
     else:

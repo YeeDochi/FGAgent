@@ -26,6 +26,7 @@ from .party_reader import (
     PartySlotRead, choose_best_support_class, party_support_slot, read_party_from_frames, support_tab,
 )
 from .recorder import FrameRecorder
+from .roster_scanner import sync_from_party_read
 from .vision import (
     MIN_SIMILARITY, Frame, has_recommended_support_tab, is_apple, party_dot, screen_name, support_tabs_shown,
 )
@@ -353,7 +354,21 @@ class Navigator:
             log.info("Party slot %d: skills %s, NP %s, append 2: %s, append 5: %s", r.slot + 1,
                      "/".join(map(str, r.skill_levels)) if r.skill_levels else "?",
                      *("?" if v is None else v for v in (r.np_level, r.append2, r.append5)))
+        if self.cfg.roster_path:
+            self._sync_roster(reads, party_support_slot(frame, self.ex.loc))
         return reads
+
+    def _sync_roster(self, reads: list[PartySlotRead], support: int | None) -> None:
+        """Keep the roster file up to date. It is only a by-product, so nothing that goes wrong here stops the run."""
+        if support is None:
+            log.warning("The support's slot is not recognisable; not updating the roster with somebody else's servant")
+            return
+        try:
+            sync_from_party_read(self.cfg.roster_path, self.cfg.party, reads, self.cfg.ces, support_slot=support)
+        except Exception as exc:
+            log.warning("Could not update the roster %s: %s", self.cfg.roster_path, exc)
+        else:
+            log.info("Updated the roster: %s", self.cfg.roster_path)
 
     def _apply_party(self, reads: list[PartySlotRead], skip: int | None = None) -> None:
         """Use the levels that were read; the others keep their configured value."""

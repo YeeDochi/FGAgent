@@ -2336,6 +2336,50 @@ def test_party_reading_config_is_validated(bad):
         make_config(**bad)
 
 
+def test_reading_the_party_updates_the_roster(tmp_path):
+    path = tmp_path / "sub" / "roster.json"
+    nav = party_nav(PartyWorld(), read_party_on_confirm=True, roster_path=str(path),
+                    ces=["black_grail", "", "kaleidoscope", "", "", ""])
+    assert nav.run().outcome == "done"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    levels = {s["name"]: (s["skill_levels"], s["np_level"], s["append2"], s["append5"]) for s in saved["servants"]}
+    # "koyan" stands in slots 2 and 3, and the one in slot 3 is the support
+    assert len(levels) == 5 and levels["Koyanskaya of Light"] == ([10, 1, 6], 1, 10, 6)
+    assert levels["Archetype: EARTH"] == ([7, 10, 1], 2, 0, 1) and saved["ces"] == ["black_grail"]
+
+
+def test_backtracking_updates_the_roster_without_the_temporary_support(tmp_path):
+    path = tmp_path / "roster.json"
+    nav = party_nav(PartyWorld(), support={"auto_backtrack": True}, roster_path=str(path))
+    assert nav.run().outcome == "done"
+    saved = {s["name"]: s for s in json.loads(path.read_text(encoding="utf-8"))["servants"]}
+    assert len(saved) == 5 and saved["Koyanskaya of Light"]["np_level"] == 1
+
+
+def test_roster_problems_do_not_stop_the_farm(tmp_path, caplog):
+    damaged = tmp_path / "roster.json"
+    damaged.write_text("{", encoding="utf-8")
+    for path in (damaged, tmp_path):  # the second one is a folder
+        nav = party_nav(PartyWorld(), read_party_on_confirm=True, roster_path=str(path))
+        assert nav.run().outcome == "done" and nav.cfg.np_levels[0] == 2
+    assert caplog.text.count("Could not update the roster") == 2
+    assert damaged.read_text(encoding="utf-8") == "{" and list(tmp_path.iterdir()) == [damaged]
+
+    # Without the ribbon the friend's servant could be anywhere
+    path = tmp_path / "new.json"
+    party_nav(PartyWorld(support=None), read_party_on_confirm=True, roster_path=str(path)).run()
+    assert not path.exists() and "not updating the roster" in caplog.text
+
+
+def test_roster_path_is_off_by_default_and_relative_to_the_config(tmp_path):
+    def path(**over):
+        return parse_config({"party": PARTY, "waves": [[ENEMY]], **over}, tmp_path).roster_path
+
+    assert path() == path(roster_path="") == "" and path(roster_path="r.json") == str(tmp_path / "r.json")
+    with pytest.raises(ConfigError, match="roster_path"):
+        path(roster_path=True)
+
+
 # -- freeform control --------------------------------------------------------------------------
 class InputLog:
     def __init__(self, size=(1920, 1080)):

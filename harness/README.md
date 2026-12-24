@@ -46,6 +46,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 | `support.use_bridge_recommend` | `true`(기본)면 `auto_backtrack`이 브리지 서버의 시뮬레이션 추천으로 클래스를 정함. `false`면 보구 색으로만 정함 |
 | `support.update_runtime_support_name` | `true`면 서포트를 고른 뒤, 실행 중에만 `party`의 서포트 칸을 추천된 서번트로 바꿔 전투를 계획함. 기본 `false`. 아래 참고 |
 | `read_party_on_confirm` | `true`면 퀘스트 개시 전에 파티 확인 화면에서 보구·어펜드 레벨을 읽어 설정값 대신 사용. 아래 참고 |
+| `roster_path` | 파티 확인 화면을 읽을 때마다 내 서번트를 저장할 파일(예: `roster.json`). 설정 파일 기준 경로, 기본 `""`는 끔. [보유 서번트 목록](#보유-서번트-목록-roster) 참고 |
 | `farm.runs` | 전투 횟수. 0은 무제한. `--runs`가 우선 |
 | `farm.refill_apple` | `none`, `bronze`, `silver`, `gold`, `cobalt`(AP 40을 회복하는 파란 사과). **`max_refills`도 1 이상이어야** 사용함 |
 | `farm.max_refills` | 한 번 실행하는 동안 사과를 쓰는 최대 횟수 |
@@ -87,6 +88,27 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
   `template`이면 그림도 그 클래스의 서포트여야 합니다. 아니면 `support_not_found`로 멈춥니다.
 - 다시 고른 서포트의 레벨까지 읽으려면 `read_party_on_confirm`도 켜세요. 임시 서포트의 레벨은 버립니다.
 - 연속 출격 뒤의 서포트 선택 화면에서 시작하면 파티 확인 없이 바로 전투가 시작되므로 임시로 고른 서포트로 싸웁니다. 퀘스트 목록에서 시작하세요.
+
+## 보유 서번트 목록: `roster`
+
+`orchestrator.py`와 `deck_builder.py --roster`가 읽는 `roster.json`을 관리합니다. 개인 정보라 git에는 올라가지 않습니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m harness roster --init                                    # 설정의 party로 시작
+.\.venv\Scripts\python.exe -m harness roster --file roster.json --add "euryale:lv70:np5:s10/10/10:a2=0:a5=1"
+.\.venv\Scripts\python.exe -m harness roster --file roster.json --show
+.\.venv\Scripts\python.exe -m harness roster --file roster.json --check-quest camelot_gawain   # FIGHT 또는 FARM_AND_LEVEL
+```
+
+- `--file`이 없으면 설정의 `roster_path`, 그것도 없으면 설정 파일 옆의 `roster.json`을 씁니다. `--file`이 있으면 `--init` 말고는 설정 파일이 필요 없습니다.
+- `--add`는 적은 값만 바꿉니다. `lv`, `np`, `s`(스킬), `a2`, `a5`는 모두 생략할 수 있고 여러 번 쓸 수 있습니다.
+- `--init`은 이미 있는 값을 덮어쓰지 않습니다. 설정에는 누가 서포트인지 없으므로, 빌린 서번트가 들어갔다면 파일에서 지우세요.
+- **모르는 값은 비워 둡니다(`-`).** 판정할 때는 최대 레벨, 보구 1, 스킬 10/10/10으로 보므로, 채우지 않으면 승률이 실제보다 높게 나올 수 있습니다.
+- 이름은 하나로 통일합니다(`koyan` → `Koyanskaya of Light`). 이름이 같은 다른 서번트가 있으면 도감 번호로 저장합니다(라이더 메두사 → `23`).
+
+**자동 저장**: `roster_path`를 정하고 `read_party_on_confirm`이나 `support.auto_backtrack`을 켜면, 파티 확인 화면에서 읽은 보구·스킬·어펜드 레벨과
+설정의 `ces`를 저장합니다. 이름과 예장은 화면이 아니라 설정의 `party`, `ces` 순서를 따르므로 실제 편성과 맞춰 두세요. 캐릭터 레벨은 이 화면에서 읽지 않습니다.
+`SUPPORT` 표시가 있는 칸은 빼고, 그 표시를 찾지 못하면 저장하지 않습니다. 저장에 실패해도 경고만 남기고 계속 진행합니다.
 
 ## 스토리 진행: `story`
 

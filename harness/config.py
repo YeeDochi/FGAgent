@@ -212,6 +212,7 @@ class Config:
     support: SupportConfig = field(default_factory=SupportConfig)
     read_party_on_confirm: bool = False  # take NP and append levels from the party screen before starting the quest
     party_read: PartyReadConfig = field(default_factory=PartyReadConfig)
+    roster_path: str = ""  # save the own servants there whenever the party screen is read, "" = off
     farm: FarmConfig = field(default_factory=FarmConfig)
     story: StoryConfig = field(default_factory=StoryConfig)
 
@@ -234,6 +235,8 @@ class Config:
                     raise ConfigError(f"{name} levels go from 0 (locked) to 10: {level}")
         if not isinstance(self.save_unknown_dir, str):
             raise ConfigError(f"save_unknown_dir must be a folder name, \"\" for none: {self.save_unknown_dir!r}")
+        if not isinstance(self.roster_path, str):
+            raise ConfigError(f"roster_path must be a file name, \"\" for none: {self.roster_path!r}")
         _flag("mini_card_peek", self.mini_card_peek)
         _flag("read_party_on_confirm", self.read_party_on_confirm)
         if not all(isinstance(ce, str) for ce in self.ces):
@@ -290,6 +293,8 @@ def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
     cfg.digits_dir = str(base_dir / cfg.digits_dir)
     if cfg.save_unknown_dir:
         cfg.save_unknown_dir = str(base_dir / cfg.save_unknown_dir)
+    if cfg.roster_path:
+        cfg.roster_path = str(base_dir / cfg.roster_path)
     if cfg.support.template_path:
         cfg.support.template_path = str(base_dir / cfg.support.template_path)
     return cfg

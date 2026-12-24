@@ -1,4 +1,4 @@
-"""CLI: python -m harness {check,plan,run,farm,story,tap,swipe,back,screen,capture,inspect,teach}"""
+"""CLI: python -m harness {check,plan,run,farm,story,tap,swipe,back,screen,capture,inspect,teach,roster}"""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +21,9 @@ from .logging_fmt import emit, emit_plan, emit_turn, output
 from .loop import BattleLoop
 from .navigator import NavResult, Navigator
 from .recorder import FrameRecorder
+from .roster_scanner import (
+    bootstrap_from_config, format_roster, load_roster, parse_servant_spec, save_roster, upsert_servant,
+)
 from .state import BattleState, skill_cooldowns
 from .vision import (
     Box, DigitReader, Frame, draw_boxes, locations_for, party_dot, read_enemy_gauge, screen_name,
@@ -347,6 +350,39 @@ def cmd_teach(cfg: Config, args) -> int:
     return 0
 
 
+WIN_THRESHOLD = 0.8  # expected win rate from which `roster --check-quest` says FIGHT
+
+
+def cmd_roster(cfg: Config | None, args) -> int:
+    """Edit and show the roster. `cfg` is None if --file makes it unnecessary."""
+    if not (args.init or args.add or args.show or args.check_quest):
+        raise ValueError("roster needs --init, --add, --show or --check-quest")
+    added = [parse_servant_spec(text) for text in args.add]  # a typo in the last one must not leave half of them saved
+    path = Path(args.file or cfg.roster_path or Path(args.config).parent / "roster.json")
+    if args.init:
+        roster = bootstrap_from_config(cfg, path)
+        print(f"[저장] {path}: 서번트 {len(roster['servants'])}기, 예장 {len(roster['ces'])}장")
+        print("[!] 설정에는 레벨과 스킬 레벨이 없고 누가 서포트인지도 알 수 없습니다. --show로 확인한 뒤 레벨은 --add로 채우고, "
+              "빌린 서번트는 파일에서 지우세요.")
+    if added:
+        roster = load_roster(path)
+        for spec in added:
+            upsert_servant(roster, **spec)
+        save_roster(path, roster)
+        print(f"[저장] {path}: {', '.join(spec['name'] for spec in added)}")
+    if (args.show or args.check_quest) and not path.is_file():
+        raise ValueError(f"There is no roster at {path}; create it with --init or --add")
+    if args.show:
+        print(format_roster(load_roster(path)))
+    if args.check_quest:
+        import orchestrator  # slow to load, and nothing else here needs it
+
+        print(f"[퀘스트] {args.check_quest} | 로스터 {path}", flush=True)
+        result = orchestrator.plan_quest_attempt(path, args.check_quest, win_threshold=WIN_THRESHOLD)
+        orchestrator.print_report(result, WIN_THRESHOLD)
+    return 0
+
+
 def _log_flags(parser: argparse.ArgumentParser, **default) -> None:
     parser.add_argument("--log-level", choices=LOG_LEVELS, help="Default: log_level of the config", **default)
     parser.add_argument("--json-log", action="store_true", help="Print one JSON object per line, for other programs",
@@ -420,6 +456,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--index", type=int, default=0)
     p.add_argument("--screenshot", **shot)
     p.set_defaults(func=cmd_teach)
+    p = sub.add_parser("roster", help="Manage the list of your servants and craft essences")
+    p.add_argument("--file", metavar="JSON", help="Default: roster_path of the config, or roster.json next to it")
+    p.add_argument("--init", action="store_true", help="Start from the party of the config; keeps what the file has")
+    p.add_argument("--add", action="append", default=[], metavar="SPEC",
+                   help="Add or update a servant, e.g. euryale:lv70:np5:s10/10/10:a2=0:a5=1. Can be repeated")
+    p.add_argument("--show", action="store_true", help="Print the roster")
+    p.add_argument("--check-quest", metavar="QUEST",
+                   help="Simulate whether the roster can beat a quest, e.g. camelot_gawain, or whom to raise first")
+    p.set_defaults(func=cmd_roster)
 
     for p in sub.choices.values():  # also accepted after the command, without undoing what stands before it
         _log_flags(p, default=argparse.SUPPRESS)
@@ -430,8 +475,9 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")  # consoles without Korean must not crash the harness
     with output(args.log_level or "normal", args.json_log) as handler:
         try:
-            cfg = load_config(args.config)
-            handler.log_level = args.log_level or cfg.log_level
+            standalone = args.cmd == "roster" and args.file and not args.init
+            cfg = None if standalone else load_config(args.config)
+            handler.log_level = args.log_level or (cfg.log_level if cfg else "normal")
             return args.func(cfg, args)
         except Exception as exc:
             if args.json_log:

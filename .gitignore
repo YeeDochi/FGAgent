@@ -30,6 +30,8 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Harness: personal config and digit samples
+# Harness: personal config, servants and digit samples
 harness_config.json
+roster.json
+roster.json.*.tmp
 harness_digits/
