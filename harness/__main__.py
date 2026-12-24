@@ -10,6 +10,7 @@ from pathlib import Path
 
 import cv2
 
+from .battle_ocr import read_battle_hud
 from .client import BridgeClient, BridgeError, CardChain
 from .choices import resolve_choices
 from .config import OCR_FIELDS, Config, ConfigError, load_config
@@ -77,6 +78,14 @@ def _check_device(cfg: Config, args) -> bool:
             charge = "?" if g.charge is None else f"{g.charge}/{g.charge_max}"
             breaks = "?" if g.breaks is None else g.breaks
             print(f"    적 {s + 1}: 남은 브레이크 {breaks}, 차지 {charge}{' (현재 타겟)' if g.targeted else ''}")
+    hud = read_battle_hud(frame, loc)
+
+    def show(values: list) -> str:
+        return ", ".join("?" if v is None else f"{v:,}" for v in values)
+
+    wave = "?" if hud.wave is None else "{}/{}".format(*hud.wave)
+    print(f"    아군 HP {show(hud.ally_hp)} | NP% {show(hud.ally_np)} | 적 HP {show(hud.enemy_hp)} | "
+          f"스타 {show([hud.stars])} | 웨이브 {wave}")
     return True
 
 
@@ -98,7 +107,8 @@ def cmd_check(cfg: Config, args) -> int:
     except ConfigError as exc:
         print(f"[X] 설정: {exc}")
         ok = False
-    missing = [f for f in OCR_FIELDS if f not in cfg.ocr]
+    # The built-in digits are those of the Korean game.
+    missing = [f for f in OCR_FIELDS if f not in cfg.ocr and (f == "crit" or cfg.server != "Kr")]
     if missing:
         print(f"[!] 숫자 영역 미설정, 기본값으로 전송: {', '.join(missing)}")
     try:
@@ -121,7 +131,9 @@ def cmd_plan(cfg: Config, args) -> int:
         return 1
     state = BattleState(cfg)
     state.begin_turn(frame, loc)
-    state.wave, state.turn = args.wave - 1, args.turn
+    state.turn = args.turn
+    if args.wave is not None:
+        state.wave = args.wave - 1
     for slot in range(3):
         state.check_slot(slot, frame, loc)
     state.read_battle(frame, loc)
@@ -305,6 +317,12 @@ def cmd_inspect(cfg: Config, args) -> int:
             for k in range(4):
                 box(loc.enemy_charge_pip(s, k), "", (255, 128, 0))
             print(f"Enemy slot {s}: {read_enemy_gauge(frame, loc, s)}")
+            box(loc.ally_hp(s), f"party_hp{s}", (0, 0, 255))
+            box(loc.ally_np(s), f"party_np{s}", (0, 0, 255))
+            box(loc.enemy_hp(s), f"enemy_hp{s}", (0, 0, 255))
+        box(loc.star_total, "stars", (0, 0, 255))
+        box(loc.wave_counter, "wave", (0, 0, 255))
+        print(read_battle_hud(frame, loc))
     else:
         for i in range(5):
             box(loc.card_type(i), f"type{i}", (0, 255, 0))
@@ -344,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, func in (("plan", cmd_plan), ("run", cmd_run)):
         p = sub.add_parser(name)
         p.add_argument("--screenshot", **shot)
-        p.add_argument("--wave", type=int, default=1)
+        p.add_argument("--wave", type=int, help="Default: what the screen shows, or 1")
         p.add_argument("--turn", type=int, default=1)
         p.add_argument("--show-request", action="store_true")
         p.add_argument("--auto-connect", **auto)

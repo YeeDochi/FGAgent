@@ -29,6 +29,14 @@ def _ocr_boxes(state: BattleState, fields: tuple[str, ...]) -> list[Box]:
     ]
 
 
+def _hud_boxes(state: BattleState, loc: Locations) -> list[Box]:
+    """Where `battle_ocr` looks. The labels show the final values, which can also come from the user's own regions."""
+    regions = {f"{name}{i}": region(i) for i in range(3)
+               for name, region in (("party_hp", loc.ally_hp), ("party_np", loc.ally_np), ("enemy_hp", loc.enemy_hp))}
+    regions |= {"stars0": loc.star_total, "wave": loc.wave_counter}
+    return [Box(r, f"{name}={_show(state.reads.get(name))}", RED) for name, r in regions.items()]
+
+
 def battle_boxes(state: BattleState, loc: Locations) -> list[Box]:
     boxes = [Box(loc.stage_count, f"wave{state.wave + 1}", GREEN)]
     for slot, member in enumerate(state.field):
@@ -47,7 +55,7 @@ def battle_boxes(state: BattleState, loc: Locations) -> list[Box]:
             first, last = loc.enemy_charge_pip(slot, 0), loc.enemy_charge_pip(slot, (g.charge_max or MAX_PIPS) - 1)
             area = first._replace(w=last.x + last.w - first.x)
             boxes.append(Box(area, f"charge={_show(g.charge)}/{_show(g.charge_max)}", BLUE))
-    return boxes + _ocr_boxes(state, ("party_hp", "party_np", "enemy_hp", "stars"))
+    return boxes + _hud_boxes(state, loc) + _ocr_boxes(state, ("party_hp", "party_np", "enemy_hp", "stars"))
 
 
 def hand_boxes(state: BattleState, hand: Hand, loc: Locations) -> list[Box]:

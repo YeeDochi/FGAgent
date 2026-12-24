@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
+from . import battle_ocr
 from .choices import resolve_choices
 from .client import SCHEMA_VERSION, CardChain, MasterSkill, ServantSkill, wave_specs
 from .config import ChoiceSkill, Config
@@ -218,8 +219,17 @@ class BattleState:
         self.turn += 1
         self.wave_turn += 1
         self.np_ready = None
-        if self._stage is None or frame.score(self._stage, loc.stage_count)[0] < STAGE_SIMILARITY:
-            self.wave += 1
+        counter = battle_ocr.read_wave_counter(frame, loc)
+        self.reads["wave"] = counter and counter[0]
+        if counter:
+            wave = counter[0] - 1
+            if self.turn == 1 and counter[1] != len(self.cfg.waves):
+                log.warning("The quest has %d wave(s) but the config lists %d", counter[1], len(self.cfg.waves))
+        else:  # not readable, but it may still have changed
+            same = self._stage is not None and frame.score(self._stage, loc.stage_count)[0] >= STAGE_SIMILARITY
+            wave = self.wave if same else self.wave + 1
+        if wave != self.wave:
+            self.wave = wave
             self.wave_turn = 0
             self.target = 0
             self.enemy_hp, self.enemy_seen, self.enemy_alive = [None] * 3, [False] * 3, [True] * 3
@@ -298,22 +308,24 @@ class BattleState:
         self.queue[back] = out
 
     # -- reading -------------------------------------------------------------------------------
-    def _ocr(self, name: str, i: int, frame: Frame, top: int) -> int | None:
+    def _ocr(self, name: str, i: int, frame: Frame, top: int, value: int | None = None) -> int | None:
+        """`value` is what `battle_ocr` has read. Without one, try the user's own region and digit samples."""
         regions = self.cfg.ocr.get(name)
-        if not regions:
-            return None
-        value = self.reader.read(name, frame.crop_full(regions[i]))
-        value = value if value is not None and 0 <= value <= top else None
+        if value is None and regions:
+            value = self.reader.read(name, frame.crop_full(regions[i]))
+            value = value if value is not None and 0 <= value <= top else None
         self.reads[f"{name}{i}"] = value
         return value
 
-    def _read_gauges(self, frame: Frame, loc: Locations) -> None:
-        """Update breaks, charge and target from the screen; anything unclear keeps its previous estimate."""
-        if not self.cfg.visual_gauges:
-            return
-        self.gauges = [read_enemy_gauge(frame, loc, s) for s in range(3)]
+    def _read_gauges(self, frame: Frame, loc: Locations, enemy_hp: list[int | None]) -> None:
+        """Update breaks, charge and target from the screen; anything unclear keeps its previous estimate.
+
+        `enemy_hp`: what was read in each screen slot.
+        """
+        if self.cfg.visual_gauges:
+            self.gauges = [read_enemy_gauge(frame, loc, s) for s in range(3)]
         enemies = self.wave_enemies
-        present = [s for s, g in enumerate(self.gauges) if g.present]
+        present = [s for s, g in enumerate(self.gauges) if g.present or enemy_hp[s] is not None]
         if present and not self._slots_known:
             # A lone enemy is not always drawn in the first slot, so match the config from left to right.
             self._slots_known = True
@@ -321,6 +333,8 @@ class BattleState:
                 self.enemy_slots = present + [s for s in range(3) if s not in present]
             else:
                 log.warning("The screen shows %d enemies but the config lists %d", len(present), len(enemies))
+        if not self.cfg.visual_gauges:
+            return
         for i, enemy in enumerate(enemies):
             gauge = self.gauges[self.enemy_slots[i]]
             if gauge.breaks is not None and gauge.breaks != self.enemy_breaks[i]:
@@ -337,11 +351,12 @@ class BattleState:
             self.target = targeted[0]
 
     def read_battle(self, frame: Frame, loc: Locations) -> None:
+        ally_hp, ally_np = battle_ocr.read_ally_hp(frame, loc), battle_ocr.read_ally_np(frame, loc)
         for slot, member in enumerate(self.field):
             if member is None:
                 continue
-            hp = self._ocr("party_hp", slot, frame, 1_000_000)
-            np_ = self._ocr("party_np", slot, frame, 300)
+            hp = self._ocr("party_hp", slot, frame, 1_000_000, ally_hp[slot])
+            np_ = self._ocr("party_np", slot, frame, battle_ocr.MAX_NP, ally_np[slot])
             if hp is not None:
                 self.hp[member] = hp
             if np_ is not None:
@@ -356,18 +371,20 @@ class BattleState:
                 ready = score >= 0.80 and bright_ratio >= 0.78
                 ready = ready and (member, k) not in self.refused
                 self.cooldowns[member][k] = 0 if ready else max(self.cooldowns[member][k], 1)
-        self.stars = self._ocr("stars", 0, frame, 99)
+        self.stars = self._ocr("stars", 0, frame, battle_ocr.MAX_STARS, battle_ocr.read_crit_stars(frame, loc))
 
-        self._read_gauges(frame, loc)
-        reads = [
-            self._ocr("enemy_hp", self.enemy_slots[i], frame, 100_000_000) for i in range(len(self.wave_enemies))
-        ]
+        by_slot = [self._ocr("enemy_hp", s, frame, 100_000_000, hp)
+                   for s, hp in enumerate(battle_ocr.read_enemy_hp(frame, loc))]
+        self._read_gauges(frame, loc, by_slot)
+        reads = [by_slot[self.enemy_slots[i]] for i in range(len(self.wave_enemies))]
         if any(r is not None for r in reads):  # otherwise the whole read failed; keep the last known values
             for i, hp in enumerate(reads):
                 if hp is not None:
                     self.enemy_hp[i], self.enemy_seen[i], self.enemy_alive[i] = hp, True, hp > 0
-                elif self.enemy_seen[i]:
-                    self.enemy_alive[i] = False  # was readable before and is gone now
+                elif self.gauges[self.enemy_slots[i]].present:
+                    pass  # only the number is hidden
+                elif self.enemy_seen[i] or self.cfg.visual_gauges:
+                    self.enemy_alive[i] = False  # the slot is empty while others can be read
         if not self.enemy_alive[self.target]:
             self.target = next((i for i in range(len(reads)) if self.enemy_alive[i]), 0)
 
@@ -393,7 +410,7 @@ class BattleState:
             affinity = 0
             if kind:
                 affinity = 1 if frame.has("weak", region) else -1 if frame.has("resist", region) else 0
-            crit = self._ocr("crit", i, frame, 100)
+            crit = self._ocr("crit", i, frame, 100) if "crit" in self.cfg.ocr else None
             if crit is not None and crit % 10:
                 crit = None  # crit chance only comes in steps of 10
             cards.append(HandCard(i, kind, slots.get(owner), affinity, stunned, crit))

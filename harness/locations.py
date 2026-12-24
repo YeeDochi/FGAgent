@@ -92,6 +92,34 @@ class Locations:
         """Inside of one arrow of the charge gauge; the gauge grows to the right."""
         return self._enemy_region(slot, 342 + 33.2 * pip, 148, 12, 16)
 
+    # Numbers for `battle_ocr`, which expects exactly these sizes. Not in FGA; measured on Korean 1920x1080 screenshots.
+    # Each is placed next to something FGA locates on wide screens too, but only `enemy_hp` was checked on one.
+    def ally_hp(self, slot: int) -> Region:
+        """Six digits, right-aligned."""
+        p = self.skill(slot, 0)
+        return Region(p.x + 263.6, p.y + 82.7, 180, 52)
+
+    def ally_np(self, slot: int) -> Region:
+        """Three digits and the "%", right-aligned."""
+        p = self.skill(slot, 0)
+        return Region(p.x + 308.3, p.y + 154.7, 126, 44)
+
+    def enemy_hp(self, slot: int) -> Region:
+        """Eight digits, right-aligned over the end of the HP bar."""
+        return self._enemy_region(slot, 204.8, 78.6, 242, 57.2)
+
+    @property
+    def star_total(self) -> Region:
+        """The number in brackets above "TOTAL", centred."""
+        p = self.attack
+        return Region(p.x - 169.7, p.y + (147.1 if self.wide else 157.1), 74.7, 35.2)
+
+    @property
+    def wave_counter(self) -> Region:
+        """The "1/3" next to "BATTLE", centred on the slash."""
+        r = self.stage_count
+        return Region(r.x + 8.1, 22.5, 102.4, 52.8)
+
     def skill_target(self, slot: int, alive: list[bool]) -> Point:
         """Target portrait position; the dialog re-centres when fewer than three servants are up."""
         n = sum(alive)

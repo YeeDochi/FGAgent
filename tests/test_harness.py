@@ -6,7 +6,6 @@ import os
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -842,10 +841,16 @@ def test_request_describes_builds_and_upcoming_waves():
 
 # -- active buffs ------------------------------------------------------------------------------
 class Screen:
-    """Stands in for a frame when only the wave number matters."""
+    """Stands in for a frame when only the wave number matters. The wave counter cannot be read."""
+
+    LOC = Locations(Geometry(1280, 720))
+    LOC.master_x = 2392  # already calibrated
 
     def __init__(self, wave=0):
         self.wave = wave
+
+    def crop_full(self, region):
+        return np.zeros((40, 80), np.uint8)
 
     def crop(self, region):
         return self.wave
@@ -855,7 +860,7 @@ class Screen:
 
 
 def next_turn(state, wave=0):
-    state.begin_turn(Screen(wave), SimpleNamespace(stage_count=None))
+    state.begin_turn(Screen(wave), Screen.LOC)
 
 
 def make_state(party=PARTY, waves=((ENEMY,),), **over):
