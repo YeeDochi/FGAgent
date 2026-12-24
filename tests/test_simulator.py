@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from simulator import formulas as F
-from simulator.engine import BattleEngine, CardChoice
+from simulator.engine import BattleEngine, CardChoice, TurnResult
 from simulator.models import (
     Buff, CardType, Effect, EffectType as E, Enemy, NoblePhantasm, Servant, Skill, TargetType as T,
 )
@@ -2186,3 +2186,34 @@ def test_parser_loads_shorten_skill_and_add_maxhp():
     ]
 
 
+
+
+# ---------- cards executed ----------
+
+def test_cards_executed_stops_at_the_card_that_clears_the_wave():
+    def play(hps, *choices, hand=((0, A), (1, A), (2, A), (0, Q), (1, Q)), np_=100.0, **kw):
+        eng = engine(waves=[[enemy(hp, **kw) for hp in hps], [enemy()]])
+        eng.party[0].np = np_
+        set_hand(eng, *hand)
+        return eng.execute_cards(list(choices))
+
+    np_, (a, b, c) = np_choice(0), pick(0, 1, 2)
+    wave = (100, 100, 100)
+    for choices, cards in (((np_, b, c), 1), ((b, np_, c), 2), ((b, c, np_), 3), ((a, b, c), 3)):
+        result = play(wave, *choices)
+        assert (result.wave_cleared, result.cards_executed) == (True, cards)
+    assert play((100,), a, b, c).cards_executed == 1  # a face card does it too
+
+    # Nothing falls: all 3, and the Extra attack is not a 4th
+    result = play((10**7,), a, b, c)
+    assert (result.wave_cleared, result.cards_executed) == (False, 3)
+    result = play((10**7,), a, b, c, hand=[(0, B), (0, A), (0, Q), (1, A), (2, A)])
+    assert len(result.attacks) == 4 and result.cards_executed == 3
+
+    # Face cards of the same servant go on hitting the corpse, those of another one do not
+    result = play((100,), a, b, c, hand=[(0, B), (0, A), (1, Q), (1, A), (2, A)])
+    assert len(result.attacks) == 2 and (result.wave_cleared, result.cards_executed) == (True, 2)
+
+
+def test_turn_result_cards_executed_defaults_to_0():
+    assert TurnResult(turn=1, wave=0).cards_executed == 0

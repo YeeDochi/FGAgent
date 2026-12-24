@@ -13,8 +13,8 @@ from advisor import (
 )
 from bridge_server import _normalize_request, decide
 from env.fgo_sim_env import (
-    IRREGULAR_WAVES, OBS_DIM, PARTY_ARCHETYPES, STARTING_NP_CE_KEYS, TRAINING_FIELD_TRAITS, FGOSimEnv, _buff_sum,
-    _encode_effects, _has_any_buff,
+    IRREGULAR_WAVES, OBS_DIM, PARTY_ARCHETYPES, STARTING_NP_CE_KEYS, TRAINING_CE_KEYS, TRAINING_FIELD_TRAITS, FGOSimEnv,
+    _buff_sum, _encode_effects, _has_any_buff,
 )
 from lookahead import _PlanEnv
 from servant_lookup import find_servant
@@ -208,9 +208,10 @@ def test_3dps_relay_party_and_starting_np_ces():
         fourth_dealer.append(members[3] in r["relay"])
         core += [s.ce.name in names for s in (*env.eng.party, env.eng.reserve[0])]
     assert exits == {"Arash", "Habetrot", "Oda Nobukatsu", "Chen Gong"}
-    assert len(fourth_dealer) > 70 and 0.4 < np.mean(fourth_dealer) < 0.8 and np.mean(core) > 0.88
+    assert len(fourth_dealer) > 70 and 0.4 < np.mean(fourth_dealer) < 0.8 and np.mean(core) > 0.93
     others = [s.ce.name in names for env, _ in _meta_battles("1dps_system", ce_prob=1.0) for s in env.eng.party]
-    assert np.mean(others) < 0.75
+    share = np.mean([key in STARTING_NP_CE_KEYS for key in TRAINING_CE_KEYS])  # no bias outside of relay parties
+    assert np.mean(others) == pytest.approx(share, abs=0.08) and np.mean(core) > np.mean(others) + 0.05
     assert not any(s.ce for env, _ in _meta_battles("3dps_relay", 30) for s in env.eng.party)  # ce_prob is still 0
 
 
@@ -708,3 +709,31 @@ def test_lookahead_three_turn_clear_with_known_waves(runner, hps, seed):
         for action in [a["raw_action"] for step in response["actions"] for a in step.get("cards", [step])]:
             env.step(action)
     assert env.eng.state == "win" and env.eng.turn - 1 == 3
+
+
+# ---------- fast wave clears ----------
+
+
+@pytest.mark.parametrize("speed_clear_mode, bonus", [(True, (0.30, 0.15, 0.0)), (False, (0.0, 0.0, 0.0))])
+def test_fast_clear_bonus(speed_clear_mode, bonus):
+    """The same three cards clear the wave with the 1st, 2nd or 3rd of them; the rest of the reward is the same."""
+    rewards = []
+    for np_position in range(3):
+        waves = [[Enemy(name="foe", class_name="shielder", max_hp=100, atk=0) for _ in range(3)] for _ in range(2)]
+        env = FGOSimEnv(custom_party=[find_servant(n) for n in ("arcueid", "koyan", "waver")], custom_waves=waves,
+                        speed_clear_mode=speed_clear_mode)
+        env.reset(seed=0)
+        env.eng.party[0].np = 100.0
+        chain = [48 + i for i, c in enumerate(env.eng.hand) if c.servant_idx][:2]
+        chain.insert(np_position, 53)
+        for action in chain:
+            _, reward, *_ = env.step(action)
+        assert env.eng.wave_idx == 1
+        rewards.append(reward)
+    assert [r - rewards[2] for r in rewards] == pytest.approx(bonus)
+
+
+def test_training_ces_include_the_farming_ones():
+    assert {"holy_night_supper", "cranking", "traces_of_christmases_past", "ocean_flyer", "first_sunrise",
+            "devilish_bodhisattva", "fondant_au_chocolat"} <= set(TRAINING_CE_KEYS) <= set(CRAFT_ESSENCES)
+    assert len(set(TRAINING_CE_KEYS)) == len(TRAINING_CE_KEYS) == 15

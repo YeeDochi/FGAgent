@@ -65,5 +65,5 @@ python -m simulator.audit data/atlas_servants_na.json 9 10 12  # 9, 10, 12번 �
 - **필드 넣기:** `env/`, `quest_eval.py`, `advisor.py`는 `field_traits`를 아직 넘기지 않으므로 필드가 비어 있습니다. 퀘스트 파일이 있으면 `load_quest_field(경로)`로 읽을 수 있습니다.
 - **기존 모델:** 강화 무효·내성, 특성 부여, 필드가 없는 시뮬레이터에서 학습했습니다. 관측 크기는 그대로지만 새 효과는 관측에서 구분되지 않습니다.
 - **보구 선택:** 지정하지 않으면 에미야는 아츠, 스페이스 이슈타르는 버스터로 바뀝니다. 실제 화면에서는 선택 창이 뜹니다.
-- **진궁과 관측:** `env/fgo_sim_env.py`의 주석에는 진궁의 희생이 아직 데이터에 없다고 적혀 있지만 이제 구현됐습니다. `harness/party_reader.py`의 `dies` 검사는 `FORCE_DEATH`가 있으면 모두 자신이 쓰러지는 보구로 봐서, 아군을 희생하는 진궁도 아라쉬처럼 다룹니다. `Effect.target`까지 봐야 합니다.
-- **새 예장과 학습:** `env/`의 `STARTING_NP_CE_KEYS`는 NP 충전량으로 뽑으므로 새 예장 7종이 자동으로 들어갑니다. `TRAINING_CE_KEYS`는 직접 적은 목록이라 들어가지 않습니다.
+- **진궁과 관측:** `harness/party_reader.py`의 `dies` 검사는 `FORCE_DEATH`가 있으면 모두 자신이 쓰러지는 보구로 봐서, 아군을 희생하는 진궁도 아라쉬처럼 다룹니다. `Effect.target`까지 봐야 합니다.
+- **새 예장과 학습:** `env/`의 `STARTING_NP_CE_KEYS`는 NP 충전량으로 뽑으므로 새 예장 7종이 자동으로 들어갑니다. 직접 적은 목록인 `TRAINING_CE_KEYS`에도 추가했습니다.

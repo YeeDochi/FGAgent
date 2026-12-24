@@ -45,6 +45,13 @@ TRAINING_CE_KEYS: tuple[str, ...] = (
     "imaginary_element_mlb",
     "fragment_of_2030_mlb",
     "prisma_cosmos_mlb",
+    "holy_night_supper",
+    "cranking",
+    "traces_of_christmases_past",
+    "ocean_flyer",
+    "first_sunrise",
+    "devilish_bodhisattva",
+    "fondant_au_chocolat",
 )
 # What a "3dps_relay" mostly wears: every NP has to be ready once, without the big supports
 STARTING_NP_CE_KEYS: tuple[str, ...] = tuple(key for key, ce in CRAFT_ESSENCES.items() if ce.starting_np > 0)
@@ -76,8 +83,8 @@ _UNIVERSAL_SUPPORTS = _WAVER | {("Oberon", "pretender"), ("Helena Blavatsky", "c
 _TOP_SUPPORTS = _UNIVERSAL_SUPPORTS.union(*(known for _, known, _ in META_ARCHETYPES.values()))
 _BUDGET_SUPPORTS = {(name, "caster") for name in (
     "Hans Christian Andersen", "William Shakespeare", "Asclepius", "Paracelsus von Hohenheim", "Chen Gong")}
-# Low rarity servants whose NP or skills cost a life and so make room for the reserve. Chen Gong's NP takes an ally in
-# the game, but not in the simulator's data.
+# Low rarity servants whose NP or skills cost a life and so make room for the reserve. Chen Gong's NP takes
+# another ally in front instead of himself.
 _RELAY_EXITS = {("Arash", "archer"), ("Habetrot", "rider"), ("Oda Nobukatsu", "archer"), ("Chen Gong", "caster")}
 RELAY_EXIT_PROB = 0.4  # chance that one is in front for certain; as batteries they can also come by themselves
 RELAY_MIN_CHARGE, MULTICORE_MIN_CHARGE = 20.0, 30.0  # NP % a dealer can give itself
@@ -85,6 +92,10 @@ RELAY_MIN_CHARGE, MULTICORE_MIN_CHARGE = 20.0, 30.0  # NP % a dealer can give it
 # Enemies per wave of quests that an AoE dealer alone is a poor fit for, with this chance for "2dps_multicore" parties
 IRREGULAR_WAVES: tuple[tuple[int, int, int], ...] = ((1, 2, 1), (2, 1, 1), (1, 1, 3), (2, 1, 2), (1, 3, 1))
 IRREGULAR_WAVE_PROB = 0.5
+
+# `speed_clear_mode`: extra reward for a wave that falls to the 1st or 2nd card, since the other cards are never played.
+# Small on purpose: it only decides between turns that are equally good otherwise.
+FAST_CLEAR_BONUS: dict[int, float] = {1: 0.30, 2: 0.15}
 
 _ALLY_TARGETS = frozenset({T.SELF, T.ONE_ALLY, T.ALL_ALLIES, T.OTHER_ALLIES, T.NOT_ONE_ALLY})
 _LETHAL = frozenset({E.FORCE_DEATH, E.INSTANT_DEATH, E.HP_LOSS_LETHAL})
@@ -757,8 +768,10 @@ class FGOSimEnv(gym.Env):
             if res.wave_cleared:
                 kills = enemies_before
                 reward += 1.0 * kills + 3.0
-                if self.speed_clear_mode and self.turns_in_wave == 1:
-                    reward += 2.5  # 1-turn wave clear bonus
+                if self.speed_clear_mode:
+                    if self.turns_in_wave == 1:
+                        reward += 2.5  # 1-turn wave clear bonus
+                    reward += FAST_CLEAR_BONUS.get(res.cards_executed, 0.0)
                 self.turns_in_wave = 0
                 if self.eng.state == "ongoing":
                     self.wave_initial_hp = max(1.0, sum(e.max_hp + sum(e.break_bars) for e in self.eng.enemies))

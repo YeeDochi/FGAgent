@@ -8,6 +8,9 @@ A policy that spends everything at once cannot show what saving is good for, so 
 "lines": one NP turn per remaining wave, charged and buffed with as few skills as possible. The first turn of a line
 is a candidate like any other, but it is scored by the better of the policy rollout and the rest of its line.
 
+Between plans that are equally good otherwise, the one whose wave falls to fewer cards wins: the cards left over are
+never played, so [NP, card, card] is a much shorter animation than [card, card, NP].
+
 The planner never sees hidden information: every copy gets its own dice, and the cards still in the deck are reshuffled.
 All candidates of one scenario roll the same dice when their cards are played, so they are compared on equal terms.
 """
@@ -15,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from functools import lru_cache
+from itertools import permutations
 from types import FunctionType, SimpleNamespace
 from typing import Any, NamedTuple
 
@@ -24,11 +28,13 @@ from advisor import PolicyRunner
 from env import fgo_sim_env
 from env.fgo_sim_env import NUM_ACTIONS, FGOSimEnv
 from simulator import BattleEngine, EffectType as E, Servant, Skill, TargetType as T
+from simulator.engine import TurnResult
 from simulator.formulas import CARD_DAMAGE, FULL_NP, RAND_MAX, RAND_MIN, class_advantage
 from simulator.models import CARD_BUFF, Buff, Combatant
 
 # Discrete(56) layout, see env/fgo_sim_env.py
 MASTER, ORDER, TARGET, CARD, NP = 27, 36, 45, 48, 53
+NUM_CARDS = 3  # per turn
 MAX_HORIZON = 3
 MAX_NON_CARD_ACTIONS = 20  # per turn, after that only cards
 SCENARIOS = 3  # different dice and deck orders; the finalists have to do well in all of them
@@ -51,6 +57,7 @@ ALLY, ALLY_HP = 4.0, 2.0
 GAUGE, SUPPORT_GAUGE, LASTING_BUFF = 3.0, 1.0, 0.4
 SAVED, LAST_WAVE_SAVED = 2.0, 0.25  # x _resources() after the plan; less when no other wave follows
 WASTE, PER_ACTION = 2.0, 0.05
+PER_CARD = 0.2  # per card played until the wave fell, 3 if it did not; a tie-breaker, see also _Planner._speed_up
 
 
 # ---------- private copies of the battle ----------
@@ -118,13 +125,14 @@ class _PlanEnv(FGOSimEnv):
     scenario: tuple[int, ...]
     worst: bool
     waste: int  # skill effects that did nothing so far
+    cards_played: int  # in the last turn, up to the one that cleared the wave; 3 if the wave still stands
     build_obs: Callable[[FGOSimEnv], np.ndarray]  # shared by all copies made for one decision
 
     @classmethod
     def fork(cls, env: FGOSimEnv, scenario: tuple[int, ...], worst: bool = False) -> _PlanEnv:
         new = cls.__new__(cls)
         new.__dict__.update(vars(env))
-        new.scenario, new.worst, new.waste = scenario, worst, 0
+        new.scenario, new.worst, new.waste, new.cards_played = scenario, worst, 0, NUM_CARDS
         if not isinstance(env, _PlanEnv):
             new.build_obs = _fast_observation()
         new.selected_cards = list(env.selected_cards)
@@ -147,6 +155,11 @@ class _PlanEnv(FGOSimEnv):
             # Same dice for the cards however many random numbers the skills before them used
             self.eng.rng = self._dice(*self.scenario, self.eng.turn)
         return super().step(action)
+
+    def _execute_cards(self) -> tuple[TurnResult, int]:
+        result, sacrifices = super()._execute_cards()
+        self.cards_played = result.cards_executed if result.wave_cleared else NUM_CARDS
+        return result, sacrifices
 
     def observe(self) -> np.ndarray:
         return self.build_obs(self)
@@ -253,6 +266,13 @@ def _resources(eng: BattleEngine) -> float:
 Plan = tuple[int, ...]
 
 
+class _Result(NamedTuple):
+    """How a plan did in one scenario."""
+    score: float
+    progress: float  # waves cleared after the rollout, and how soon the battle was won
+    cards: int  # played in the turn itself
+
+
 class _Planner:
     def __init__(self, env: FGOSimEnv, runner: PolicyRunner, num_candidates: int, horizon_turns: int, seed: int,
                  cards_only: bool) -> None:
@@ -274,6 +294,7 @@ class _Planner:
         self.found: dict[Plan, _PlanEnv | None] = {}  # candidates -> scenario 0 after the plan, if already played
         self.lines: dict[Plan, list[Plan]] = {}  # first turn of a line -> the turns after it
         self.line_budget = LINE_BUDGET
+        self.results: dict[tuple[Plan, int], _Result] = {}  # (plan, scenario), filled by _result()
 
     def _fork(self, k: int = 0, worst: bool = False) -> _PlanEnv:
         return _PlanEnv.fork(self.roots[k], self.roots[k].scenario, worst)
@@ -313,10 +334,17 @@ class _Planner:
             env.step(action)
         return True
 
-    def _clears(self, plan: Plan) -> bool:
-        """The plan ends the wave even with the worst dice."""
+    def _clears(self, plan: Plan) -> int:
+        """How many cards the plan needs to end the wave even with the worst dice, 0 if it can fail to."""
         env = self._fork(worst=True)
-        return self._play(env, plan) and (env.eng.state == "win" or env.eng.wave_idx > self.wave)
+        cleared = self._play(env, plan) and (env.eng.state == "win" or env.eng.wave_idx > self.wave)
+        return env.cards_played if cleared else 0
+
+    def _fastest(self, plan: Plan) -> Plan:
+        """The plan with its cards in the order that surely ends the wave with the fewest of them."""
+        skills = tuple(a for a in plan if a < CARD)
+        orders = [skills + cards for cards in permutations(plan[len(skills):])]  # the plan itself comes first
+        return min(orders, key=lambda p: self._clears(p) or NUM_CARDS + 1)
 
     # ----- candidates -----
 
@@ -443,7 +471,8 @@ class _Planner:
         if self.allowed is None:
             waves_after = self.waves - self.wave - 1
             turns = list(self._np_turns(self._fork(worst=True)))
-            for plan, after, cleared in sorted(turns, key=lambda t: _resources(t[1].eng), reverse=True):
+            for plan, after, cleared in sorted(turns, reverse=True, key=lambda t: (
+                    SAVED * _resources(t[1].eng) - PER_CARD * t[1].cards_played)):
                 found.setdefault(plan, None)
                 if cleared and waves_after:
                     self.lines[plan] = self._line(after)
@@ -459,7 +488,9 @@ class _Planner:
                     found.setdefault(self._prune(greedy, cheap_first), None)
 
         if self.last_wave and (winners := [p for p in found if self._clears(p)]):
-            self.found = {min(winners, key=len): None}
+            shortest = min(map(len, winners))
+            fastest = [self._fastest(p) for p in winners if len(p) == shortest]
+            self.found = {min(fastest, key=self._clears): None}
             return
         # The policy's own variety gets at least a quarter of the budget
         for plan in list(found)[max(self.num_candidates - self.num_candidates // 4, 1):]:
@@ -492,13 +523,26 @@ class _Planner:
         return value + sum(ALLY + ALLY_HP * min(s.hp / max(s.max_hp, 1), 1.0)
                            for s in (*eng.party, *eng.reserve) if s.alive)
 
-    def _score(self, plan: Plan, k: int) -> float:
-        env = self.found[plan] if k == 0 else None
+    def _progress(self, env: _PlanEnv) -> float:
+        """Waves cleared; a win counts more the sooner it comes."""
+        eng = env.eng
+        if eng.state == "win":
+            return self.waves + 1 / max(eng.turn - 1, 1)
+        return -1.0 if eng.state == "lose" else eng.wave_idx
+
+    def _result(self, plan: Plan, k: int) -> _Result:
+        if (plan, k) not in self.results:
+            self.results[plan, k] = self._play_out(plan, k)
+        return self.results[plan, k]
+
+    def _play_out(self, plan: Plan, k: int) -> _Result:
+        env = self.found.get(plan) if k == 0 else None
         if env is None:
             env = self._fork(k)
             if not self._play(env, plan):
-                return LOSE  # hangs on a lucky skill effect
-        score = -WASTE * env.waste - PER_ACTION * len(plan)
+                return _Result(LOSE, -1.0, NUM_CARDS)  # hangs on a lucky skill effect
+        cards = env.cards_played
+        score = -WASTE * env.waste - PER_ACTION * len(plan) - PER_CARD * cards
         if not env.over:
             score += (LAST_WAVE_SAVED if self.last_wave else SAVED) * _resources(env.eng)
         cleared_now = env.eng.wave_idx - self.wave
@@ -506,21 +550,44 @@ class _Planner:
         if line := self.lines.get(plan):
             rest = _PlanEnv.fork(env, env.scenario)
             if all(self._play(rest, turn) for turn in line):
-                outcomes.append(self._position(rest, cleared_now))
+                outcomes.append((self._position(rest, cleared_now), self._progress(rest)))
         for _ in range(self.horizon - 1):
             if not env.over:
                 self._policy_turn(env)
-        outcomes.append(self._position(env, cleared_now))
-        return score + max(outcomes)
+        outcomes.append((self._position(env, cleared_now), self._progress(env)))
+        position, progress = max(outcomes)
+        return _Result(score + position, progress, cards)
+
+    def _fired(self, plan: Plan, cards: int) -> set[int]:
+        """The NPs among the first cards of the turn."""
+        chain = [a for a in plan if a >= CARD]
+        return {a for a in chain[:cards - (NUM_CARDS - len(chain))] if a >= NP}
+
+    def _speed_up(self, plan: Plan) -> Plan:
+        """Put the cards in a faster order if the battle gets as far and no NP is fired that the plan would have saved.
+
+        The scores alone cannot tell: after another order the rollout gets another hand and other dice, and that
+        moves them by more than any tie-breaker.
+        """
+        fast = self._fastest(plan)
+        if fast == plan:
+            return plan
+        if plan in self.lines:
+            self.lines.setdefault(fast, self.lines[plan])
+        old, new = ([self._result(p, k) for k in range(SCENARIOS)] for p in (plan, fast))
+        if (sum(r.progress for r in new) >= sum(r.progress for r in old)
+                and sum(r.cards for r in new) < sum(r.cards for r in old)
+                and all(self._fired(fast, n.cards) <= self._fired(plan, o.cards) for n, o in zip(new, old))):
+            return fast
+        return plan
 
     def best(self) -> Plan:
         self._find_candidates()
         plans = list(self.found)
         if len(plans) == 1:
             return plans[0]
-        first = {p: self._score(p, 0) for p in plans}
-        finalists = sorted(plans, key=first.__getitem__, reverse=True)[:FINALISTS]
-        return max(finalists, key=lambda p: first[p] + sum(self._score(p, k) for k in range(1, SCENARIOS)))
+        finalists = sorted(plans, key=lambda p: self._result(p, 0).score, reverse=True)[:FINALISTS]
+        return self._speed_up(max(finalists, key=lambda p: sum(self._result(p, k).score for k in range(SCENARIOS))))
 
 
 def plan_turn_with_lookahead(

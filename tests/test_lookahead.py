@@ -15,7 +15,7 @@ import pytest
 from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, resolve_default_model
 from bridge_server import BridgeContext, decide, make_handler
 from env.fgo_sim_env import FGOSimEnv
-from lookahead import _PlanEnv, plan_turn_with_lookahead
+from lookahead import _PlanEnv, _Planner, plan_turn_with_lookahead
 from servant_lookup import find_servant
 from simulator import Enemy
 
@@ -153,6 +153,54 @@ def test_policy_alone_misses_the_three_turn_clear(runner):
                 break
             env.step(action)
     assert env.eng.state == "ongoing"
+
+
+class CardsBeforeNP:
+    """A policy without skills that plays two cards of the supports and then the NP of the dealer."""
+
+    def action_probs(self, obs, mask):
+        cards = np.flatnonzero(mask[48:53])
+        favourite = 53 if len(cards) == 3 and mask[53] else 48 + cards[0]
+        return np.where(mask, 1e-6, 0.0) + np.eye(len(mask))[favourite]
+
+
+def cards_played(env, plan):
+    env = _PlanEnv.fork(env, (0,))
+    for action in plan:
+        env.step(action)
+    assert env.eng.wave_idx == 1 or env.eng.state == "win"
+    return env.cards_played
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("later_waves", [(20_000, 25_000), (60_000, 90_000), ()])  # () = this is the last wave
+def test_np_first_when_it_clears_the_wave_alone(later_waves, seed):
+    runner = CardsBeforeNP()
+    env = make_env([find_servant(n) for n in ("arcueid", "koyan", "koyan")], quest(5_000, *later_waves), seed=seed)
+    env.eng.party[0].np = 100.0
+    slow = greedy_turn(env, runner)
+    assert slow[2] == 53 and cards_played(env, slow) == 3
+    for kw in ({}, {"cards_only": True}, {"num_candidates": 4}):
+        plan = plan_turn_with_lookahead(env, runner, **kw)
+        assert plan[-3] >= 53 and cards_played(env, plan) == 1
+        if kw.get("cards_only") or later_waves != (60_000, 90_000):  # else a support charges its NP and saves this one
+            assert plan[-3] == 53
+
+    # A chain that was already started: the NP comes next
+    env.step(slow[0])
+    assert plan_turn_with_lookahead(env, runner)[0] == 53
+
+
+def test_faster_order_does_not_spend_an_np_that_was_not_needed(runner):
+    env = make_env([find_servant(n) for n in ("arcueid", "koyan", "koyan")], quest(20_000, 60_000), seed=0)
+    env.eng.party[0].np = 100.0
+    for e in env.eng.enemies[1:]:
+        e.hp = 0
+    env.eng.enemies[0].hp = 5_000
+    planner = _Planner(env, runner, 16, 2, 0, False)
+    slow = next((a, b, 53) for a in range(48, 53) for b in range(48, 53) if a != b and planner._clears((a, b, 53)) == 2)
+    assert planner._fastest(slow)[0] == 53  # one card less, but it costs the NP
+    assert planner._speed_up(slow) == slow
 
 
 # ---------- bridge ----------

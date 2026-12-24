@@ -55,6 +55,9 @@ class TurnResult:
     enemy_nps: int = 0
     wave_cleared: bool = False
     state: str = "ongoing"
+    # How many of the 3 chosen cards were gone through before no enemy was left. A servant's face cards that follow its
+    # killing card still hit the corpse and count, and so does the card of a stunned servant. Extra attacks do not.
+    cards_executed: int = 0
 
 
 def _buff(e: Effect, turns: float, passive: bool = False) -> Buff:
@@ -396,6 +399,7 @@ class BattleEngine:
                 self._clear_corpses(result.log)
                 if not any(e.alive for e in self.enemies):
                     break
+            result.cards_executed = min(pos, len(choices))
             if not self.party[card.servant_idx].alive:
                 result.log.append(f"[Card] {self.party[card.servant_idx].name} is defeated")
             elif self.party[card.servant_idx].stunned:
