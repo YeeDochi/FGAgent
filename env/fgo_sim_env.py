@@ -1,0 +1,561 @@
+from __future__ import annotations
+
+from typing import Any
+
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+
+from simulator import (
+    BattleEngine,
+    CardChoice,
+    CardType,
+    Effect,
+    EffectType as E,
+    Enemy,
+    MYSTIC_CODES,
+    MysticCode,
+    SERVANT_POOL,
+    Servant,
+    TargetType as T,
+)
+from simulator import formulas as F
+from simulator.replay import RecordingEngine
+
+
+CARD_TO_IDX = {CardType.BUSTER: 0, CardType.ARTS: 1, CardType.QUICK: 2}
+ENEMY_CLASSES = ("saber", "archer", "lancer", "rider", "caster", "assassin", "berserker")
+ENEMY_ATTRS = ("human", "sky", "earth")
+
+FRONT_SIZE = 3
+RESERVE_SIZE = 3
+NUM_SKILLS = 3
+NUM_MASTER_SKILLS = 3
+NUM_HAND_CARDS = 5
+NUM_ENEMY_SLOTS = 3
+MAX_WAVES = 3
+MAX_TURNS = 30
+
+# Action layout (Discrete 56):
+#   0..26 : Servant skill (front 0..2 x skill 0..2 x ally_target 0..2)
+#   27..35: Master skill  (master_skill 0..2 x ally_target 0..2)
+#   36..44: Order Change  (front 0..2 x back 0..2)
+#   45..47: Set Target    (enemy 0..2)
+#   48..52: Command Card  (hand 0..4)
+#   53..55: Noble Phantasm(front 0..2)
+NUM_ACTIONS = 56
+
+SKILL_FEAT_DIM = 14
+FRONT_BASE_DIM = 12
+NP_FEAT_DIM = 5
+FRONT_DIM = FRONT_BASE_DIM + NP_FEAT_DIM + NUM_SKILLS * (1 + SKILL_FEAT_DIM)  # 12 + 5 + 45 = 62
+RESERVE_DIM = 10
+MASTER_SKILL_DIM = 1 + SKILL_FEAT_DIM  # 15
+ENEMY_DIM = 9
+HAND_DIM = 8
+
+OBS_DIM = (
+    10
+    + FRONT_SIZE * FRONT_DIM
+    + RESERVE_SIZE * RESERVE_DIM
+    + NUM_MASTER_SKILLS * MASTER_SKILL_DIM
+    + NUM_ENEMY_SLOTS * ENEMY_DIM
+    + NUM_HAND_CARDS * HAND_DIM
+)  # 10 + 186 + 30 + 45 + 27 + 40 = 338
+
+
+def _encode_effects(effects: tuple[Effect, ...] | list[Effect]) -> np.ndarray:
+    """Compress a skill/NP's Effect list into a 14-dim normalized [0, 1] vector."""
+    v = np.zeros(SKILL_FEAT_DIM, dtype=np.float32)
+    for ef in effects:
+        et = ef.effect_type
+        val = float(ef.value)
+        prob = min(float(ef.probability), 1.0)
+        if et in (E.ATK_UP, E.NP_DMG_UP) or et.name == "POWER_UP":
+            v[0] += val * prob
+        elif et in (E.DEF_UP, E.DAMAGE_CUT):
+            v[1] += (val / 2000.0 if et is E.DAMAGE_CUT else val) * prob
+        elif et in (E.BUSTER_UP, E.ARTS_UP, E.QUICK_UP, E.EXTRA_UP):
+            v[2] += val * prob
+        elif et in (E.CRIT_DMG_UP, E.STAR_GAIN, E.STAR_REGEN, E.STAR_WEIGHT_UP, E.STAR_DROP_UP):
+            scale = 30.0 if et in (E.STAR_GAIN, E.STAR_REGEN) else (5.0 if et is E.STAR_WEIGHT_UP else 1.0)
+            v[3] += (val / scale if val else 0.5) * prob
+        elif et in (E.NP_CHARGE, E.NP_REGEN, E.NP_GAIN_UP):
+            scale = 100.0 if et in (E.NP_CHARGE, E.NP_REGEN) else 1.0
+            v[4] += (val / scale) * prob
+        elif et in (E.HEAL, E.HP_REGEN):
+            v[5] += (val / 4000.0) * prob
+        elif et in (E.EVADE, E.INVULN, E.SPECIAL_INVULN):
+            v[6] = 1.0
+        elif et in (E.TAUNT, E.GUTS):
+            v[7] = 1.0
+        elif et in (E.DEF_DOWN, E.ATK_DOWN) or "RESIST_DOWN" in et.name:
+            v[8] += (val if val else 0.25) * prob
+        elif et in (E.STUN, E.SKILL_SEAL, E.NP_SEAL):
+            v[9] = max(v[9], prob)
+        elif et is E.CHARGE_DOWN:
+            v[10] = max(v[10], prob)
+
+        if ef.target in (T.ALL_ALLIES, T.OTHER_ALLIES):
+            v[11] = 1.0
+        elif ef.target is T.ONE_ALLY:
+            v[12] = 1.0
+        elif ef.target in (T.ONE_ENEMY, T.ALL_ENEMIES):
+            v[13] = 1.0
+
+    return np.clip(v, 0.0, 1.0)
+
+
+def _buff_sum(unit, effect_types: tuple[E, ...]) -> float:
+    return sum(b.value for b in unit.buffs if b.effect_type in effect_types)
+
+
+def _has_any_buff(unit, effect_types: tuple[E, ...]) -> bool:
+    return any(b.effect_type in effect_types for b in unit.buffs)
+
+
+class FGOSimEnv(gym.Env):
+    """Gymnasium RL environment wrapping the real `simulator.BattleEngine`.
+
+    Supports:
+      - 6-servant parties (3 frontline + 3 reserve) sampled from real Atlas Academy servants
+      - Mystic Codes (Chaldea Combat Uniform with Order Change, Chaldea default)
+      - Manual enemy targeting, critical stars, class/attribute affinity, Overcharge
+      - Recording mode (`record_replay=True`) to export interactive HTML replays
+    """
+
+    metadata = {"render_modes": ["ansi"]}
+
+    def __init__(
+        self,
+        max_turns: int = MAX_TURNS,
+        enable_logging: bool = False,
+        record_replay: bool = False,
+        fixed_total_waves: int | None = None,
+        fixed_party_keys: tuple[str, ...] | None = None,
+        mystic_code_key: str = "combat_uniform",
+        party_size: int = 6,
+    ) -> None:
+        super().__init__()
+        self.max_turns = max_turns
+        self.enable_logging = enable_logging
+        self.record_replay = record_replay
+        self.fixed_total_waves = fixed_total_waves
+        self.fixed_party_keys = fixed_party_keys
+        self.mystic_code_key = mystic_code_key
+        self.party_size = int(np.clip(party_size, 3, 6))
+
+        self.pool_keys: list[str] = list(SERVANT_POOL.keys())
+        self.action_space = spaces.Discrete(NUM_ACTIONS)
+        self.observation_space = spaces.Box(
+            low=0.0, high=1.0, shape=(OBS_DIM,), dtype=np.float32
+        )
+
+        self.eng: BattleEngine = (
+            RecordingEngine(enable_logging=True)
+            if record_replay
+            else BattleEngine(enable_logging=enable_logging)
+        )
+        self.selected_cards: list[CardChoice] = []
+        self.target_switched_this_turn: bool = False
+        self.wave_initial_hp: float = 1.0
+        self.battle_log: list[str] = []
+        self.terminated: bool = False
+        self.truncated: bool = False
+        self.party_names: list[str] = []
+
+    def _sample_party(self) -> list[Servant]:
+        if self.fixed_party_keys is not None:
+            keys = list(self.fixed_party_keys)
+        else:
+            k = min(self.party_size, len(self.pool_keys))
+            idxs = self.np_random.choice(len(self.pool_keys), size=k, replace=False)
+            keys = [self.pool_keys[int(i)] for i in idxs]
+        return [SERVANT_POOL[k] for k in keys]
+
+    def _make_enemy(self, kind: str, idx: int, cls: str) -> Enemy:
+        attr = ENEMY_ATTRS[int(self.np_random.integers(len(ENEMY_ATTRS)))]
+        if kind == "mob":
+            hp = int(self.np_random.integers(32000, 48001))
+            atk = int(self.np_random.integers(7200, 9201))
+            return Enemy(
+                name=f"잡몹{idx + 1}({cls})",
+                class_name=cls,
+                attribute=attr,
+                max_hp=hp,
+                atk=atk,
+                charge_max=3,
+            )
+        if kind == "midboss":
+            hp = int(self.np_random.integers(85000, 120001))
+            atk = int(self.np_random.integers(10000, 12501))
+            return Enemy(
+                name=f"중보스({cls})",
+                class_name=cls,
+                attribute=attr,
+                max_hp=hp,
+                atk=atk,
+                charge_max=3,
+            )
+        # boss
+        hp = int(self.np_random.integers(170000, 240001))
+        atk = int(self.np_random.integers(12500, 15501))
+        return Enemy(
+            name=f"보스({cls})",
+            class_name=cls,
+            attribute=attr,
+            max_hp=hp,
+            atk=atk,
+            charge_max=3,
+            np_aoe=True,
+        )
+
+    def _generate_waves(self) -> list[list[Enemy]]:
+        if self.fixed_total_waves is not None:
+            total = int(np.clip(self.fixed_total_waves, 1, MAX_WAVES))
+        else:
+            total = int(self.np_random.integers(1, MAX_WAVES + 1))
+
+        # Pick 1-2 dominant classes per quest (authentic FGO quest feel)
+        quest_classes = [
+            ENEMY_CLASSES[int(i)]
+            for i in self.np_random.choice(len(ENEMY_CLASSES), size=2, replace=False)
+        ]
+
+        waves: list[list[Enemy]] = []
+        for w in range(total):
+            is_final = w == total - 1
+            enemies: list[Enemy] = []
+            if is_final:
+                enemies.append(self._make_enemy("boss", 0, quest_classes[0]))
+                extra = int(self.np_random.integers(0, 3))
+                for i in range(extra):
+                    enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)]))
+            elif w == 0 and total == 3:
+                n_mobs = int(self.np_random.integers(2, 4))
+                for i in range(n_mobs):
+                    enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)]))
+            else:
+                if self.np_random.random() < 0.65:
+                    enemies.append(self._make_enemy("midboss", 0, quest_classes[0]))
+                    extra = int(self.np_random.integers(1, 3))
+                    for i in range(extra):
+                        enemies.append(self._make_enemy("mob", i, quest_classes[1]))
+                else:
+                    n_mobs = int(self.np_random.integers(2, 4))
+                    for i in range(n_mobs):
+                        enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)]))
+            waves.append(enemies)
+        return waves
+
+    def reset(
+        self,
+        *,
+        seed: int | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        super().reset(seed=seed)
+
+        party = self._sample_party()
+        waves = self._generate_waves()
+        mc: MysticCode | None = MYSTIC_CODES.get(self.mystic_code_key)
+        eng_seed = int(self.np_random.integers(0, 2**31 - 1))
+
+        self.eng.reset(party, waves, seed=eng_seed, mystic_code=mc)
+        self.party_names = [s.name for s in party]
+        self.selected_cards = []
+        self.target_switched_this_turn = False
+        self.wave_initial_hp = max(1.0, sum(e.max_hp for e in self.eng.enemies))
+        self.battle_log = []
+        self.terminated = False
+        self.truncated = False
+
+        if self.enable_logging:
+            front_str = ", ".join(f"{s.name}({s.class_name})" for s in self.eng.party)
+            res_str = ", ".join(f"{s.name}({s.class_name})" for s in self.eng.reserve)
+            self.battle_log.append(
+                f"=== 전투 시작 (총 {len(self.eng.waves)} 웨이브) | 전열: [{front_str}] | 후열: [{res_str}] ==="
+            )
+
+        return self._get_obs(), self._get_info()
+
+    def action_masks(self) -> np.ndarray:
+        mask = np.zeros(NUM_ACTIONS, dtype=bool)
+        if self.terminated or self.truncated or self.eng.state != "ongoing":
+            mask[48] = True
+            return mask
+
+        valid = self.eng.get_valid_actions()
+
+        if len(self.selected_cards) == 0:
+            # Servant skills (0..26)
+            for s_idx, sk_idx, ally_idx in valid["skills"]:
+                if s_idx < FRONT_SIZE and sk_idx < NUM_SKILLS:
+                    a_slot = 0 if ally_idx is None else ally_idx
+                    if a_slot < FRONT_SIZE:
+                        mask[s_idx * 9 + sk_idx * 3 + a_slot] = True
+
+            # Master skills (27..35)
+            for sk_idx, ally_idx in valid["master_skills"]:
+                if sk_idx < NUM_MASTER_SKILLS:
+                    a_slot = 0 if ally_idx is None else ally_idx
+                    if a_slot < FRONT_SIZE:
+                        mask[27 + sk_idx * 3 + a_slot] = True
+
+            # Order changes (36..44)
+            for f_idx, b_idx in valid["order_changes"]:
+                if f_idx < FRONT_SIZE and b_idx < RESERVE_SIZE:
+                    mask[36 + f_idx * 3 + b_idx] = True
+
+            # Target switches (45..47)
+            if not self.target_switched_this_turn:
+                for (e_idx,) in valid["targets"]:
+                    if e_idx < NUM_ENEMY_SLOTS and e_idx != self.eng.target_idx:
+                        mask[45 + e_idx] = True
+
+        # Cards (48..52) & NPs (53..55)
+        for choice in valid["cards"]:
+            if choice in self.selected_cards:
+                continue
+            if choice.kind == "card" and choice.index < NUM_HAND_CARDS:
+                mask[48 + choice.index] = True
+            elif choice.kind == "np" and choice.index < FRONT_SIZE:
+                mask[53 + choice.index] = True
+
+        if not mask.any():
+            mask[48] = True
+        return mask
+
+    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        action = int(action)
+        mask = self.action_masks()
+        if not mask[action]:
+            raise ValueError(f"Invalid action {action} selected under current mask.")
+
+        reward = 0.0
+        terminated = False
+        truncated = False
+
+        if action < 27:
+            s_idx = action // 9
+            rem = action % 9
+            sk_idx = rem // 3
+            a_slot = rem % 3
+            skill = self.eng.party[s_idx].skills[sk_idx]
+            needs_ally = any(ef.target in (T.ONE_ALLY, T.NOT_ONE_ALLY) for ef in skill.effects)
+            self.eng.use_skill(s_idx, sk_idx, a_slot if needs_ally else None)
+        elif action < 36:
+            rem = action - 27
+            sk_idx = rem // 3
+            a_slot = rem % 3
+            skill = self.eng.mystic_code.skills[sk_idx]
+            needs_ally = any(ef.target in (T.ONE_ALLY, T.NOT_ONE_ALLY) for ef in skill.effects)
+            self.eng.use_master_skill(sk_idx, a_slot if needs_ally else None)
+        elif action < 45:
+            rem = action - 36
+            f_idx = rem // 3
+            b_idx = rem % 3
+            self.eng.order_change(f_idx, b_idx)
+        elif action < 48:
+            e_idx = action - 45
+            self.eng.set_target(e_idx)
+            self.target_switched_this_turn = True
+        elif action < 53:
+            self.selected_cards.append(CardChoice("card", action - 48))
+        else:
+            self.selected_cards.append(CardChoice("np", action - 53))
+
+        if len(self.selected_cards) == 3:
+            allies_before = sum(1 for s in (*self.eng.party, *self.eng.reserve) if s.alive)
+            enemies_before = sum(1 for e in self.eng.enemies if e.alive)
+            wave_before = self.eng.wave_idx
+            wave_hp_denom = self.wave_initial_hp
+
+            res = self.eng.execute_cards(self.selected_cards)
+            self.selected_cards = []
+            self.target_switched_this_turn = False
+
+            if self.enable_logging and res.log:
+                self.battle_log.append(f"\n[Turn {res.turn} | Wave {res.wave + 1}/{len(self.eng.waves)}]")
+                self.battle_log.extend("  " + line for line in res.log)
+
+            # Shaping reward
+            reward += 0.6 * min(res.total_damage / wave_hp_denom, 1.5)
+            if res.wave_cleared:
+                kills = enemies_before
+                reward += 1.0 * kills + 3.0
+                if self.eng.state == "ongoing":
+                    self.wave_initial_hp = max(1.0, sum(e.max_hp for e in self.eng.enemies))
+            else:
+                enemies_after = sum(1 for e in self.eng.enemies if e.alive)
+                kills = max(0, enemies_before - enemies_after)
+                reward += 1.0 * kills
+
+            allies_after = sum(1 for s in (*self.eng.party, *self.eng.reserve) if s.alive)
+            deaths = max(0, allies_before - allies_after)
+            if deaths > 0:
+                reward -= 1.5 * deaths
+
+            if self.eng.state == "win":
+                speed_bonus = max(0.0, (self.max_turns - res.turn) * 0.25)
+                reward += 18.0 + speed_bonus
+                self.terminated = True
+                terminated = True
+            elif self.eng.state == "lose":
+                reward -= 12.0
+                self.terminated = True
+                terminated = True
+            else:
+                reward -= 0.3
+                if self.eng.turn > self.max_turns:
+                    reward -= 10.0
+                    self.truncated = True
+                    truncated = True
+
+        return self._get_obs(), float(reward), terminated, truncated, self._get_info()
+
+    def _get_obs(self) -> np.ndarray:
+        obs = np.zeros(OBS_DIM, dtype=np.float32)
+        eng = self.eng
+        idx = 0
+
+        # Current target enemy (for class advantage features)
+        tgt_enemy = eng.enemies[eng.target_idx] if (eng.enemies and 0 <= eng.target_idx < len(eng.enemies)) else None
+        tgt_class = tgt_enemy.class_name if tgt_enemy is not None else "shielder"
+
+        # 1. Global State (10 dims)
+        total_w = len(eng.waves)
+        rem_w = max(0, total_w - (eng.wave_idx + 1))
+        obs[idx] = (eng.wave_idx + 1) / float(MAX_WAVES)
+        obs[idx + 1] = total_w / float(MAX_WAVES)
+        obs[idx + 2] = rem_w / float(MAX_WAVES)
+        obs[idx + 3] = min(eng.turn, self.max_turns) / float(self.max_turns)
+        obs[idx + 4] = np.clip(eng.stars / 50.0, 0.0, 1.0)
+        obs[idx + 5] = len(self.selected_cards) / 3.0
+        if len(self.selected_cards) > 0:
+            c0 = self.selected_cards[0]
+            ct = eng.hand[c0.index].card_type if c0.kind == "card" else eng.party[c0.index].noble_phantasm.card_type
+            if ct in CARD_TO_IDX:
+                obs[idx + 6 + CARD_TO_IDX[ct]] = 1.0
+        obs[idx + 9] = 1.0 if len(eng.get_valid_order_changes()) > 0 else 0.0
+        idx += 10
+
+        # 2. Frontline Servants (3 x 62 = 186 dims)
+        for s_i in range(FRONT_SIZE):
+            if s_i < len(eng.party) and eng.party[s_i].alive:
+                s = eng.party[s_i]
+                obs[idx] = 1.0
+                obs[idx + 1] = np.clip(s.hp / max(1, s.max_hp), 0.0, 1.0)
+                obs[idx + 2] = np.clip(s.atk / 15000.0, 0.0, 1.0)
+                obs[idx + 3] = np.clip(s.np / 100.0, 0.0, 1.0)
+                obs[idx + 4] = 1.0 if s.np >= F.FULL_NP else 0.0
+                obs[idx + 5] = np.clip(F.class_advantage(s.class_name, tgt_class) / 2.0, 0.0, 1.0)
+                obs[idx + 6] = np.clip(_buff_sum(s, (E.ATK_UP, E.NP_DMG_UP)) / 1.5, 0.0, 1.0)
+                obs[idx + 7] = np.clip(_buff_sum(s, (E.DEF_UP,)) / 1.0, 0.0, 1.0)
+                obs[idx + 8] = np.clip(_buff_sum(s, (E.BUSTER_UP, E.ARTS_UP, E.QUICK_UP)) / 1.5, 0.0, 1.0)
+                obs[idx + 9] = 1.0 if _has_any_buff(s, (E.EVADE, E.INVULN, E.SPECIAL_INVULN)) else 0.0
+                obs[idx + 10] = 1.0 if _has_any_buff(s, (E.TAUNT, E.GUTS)) else 0.0
+                obs[idx + 11] = 1.0 if (s.stunned or _has_any_buff(s, (E.SKILL_SEAL, E.NP_SEAL))) else 0.0
+                idx += FRONT_BASE_DIM
+
+                # NP summary (5 dims)
+                np_obj = s.noble_phantasm
+                obs[idx] = 1.0 if (np_obj.damage_mult > 0 and np_obj.is_aoe) else 0.0
+                obs[idx + 1] = 1.0 if (np_obj.damage_mult > 0 and not np_obj.is_aoe) else 0.0
+                obs[idx + 2] = 1.0 if np_obj.damage_mult <= 0 else 0.0
+                obs[idx + 3] = np.clip(np_obj.damage_mult / 12.0, 0.0, 1.0)
+                obs[idx + 4] = 0.0 if np_obj.card_type is CardType.BUSTER else (0.5 if np_obj.card_type is CardType.ARTS else 1.0)
+                idx += NP_FEAT_DIM
+
+                # 3 Skills x (1 cd + 14 feat = 15)
+                for sk_i in range(NUM_SKILLS):
+                    if sk_i < len(s.skills):
+                        sk = s.skills[sk_i]
+                        cd = s.cooldowns[sk_i]
+                        obs[idx] = np.clip(cd / max(1, sk.cooldown), 0.0, 1.0)
+                        obs[idx + 1 : idx + 1 + SKILL_FEAT_DIM] = _encode_effects(sk.effects)
+                    idx += 1 + SKILL_FEAT_DIM
+            else:
+                idx += FRONT_DIM
+
+        # 3. Reserve Servants (3 x 10 = 30 dims)
+        for r_i in range(RESERVE_SIZE):
+            if r_i < len(eng.reserve) and eng.reserve[r_i].alive:
+                r = eng.reserve[r_i]
+                np_obj = r.noble_phantasm
+                obs[idx] = 1.0
+                obs[idx + 1] = np.clip(r.hp / max(1, r.max_hp), 0.0, 1.0)
+                obs[idx + 2] = np.clip(r.atk / 15000.0, 0.0, 1.0)
+                obs[idx + 3] = np.clip(r.np / 100.0, 0.0, 1.0)
+                obs[idx + 4] = np.clip(F.class_advantage(r.class_name, tgt_class) / 2.0, 0.0, 1.0)
+                obs[idx + 5] = 1.0 if (np_obj.damage_mult > 0 and np_obj.is_aoe) else 0.0
+                obs[idx + 6] = 1.0 if (np_obj.damage_mult > 0 and not np_obj.is_aoe) else 0.0
+                obs[idx + 7] = 1.0 if np_obj.damage_mult <= 0 else 0.0
+                # Ready utility summary (NP charge & buffs available immediately on Order Change!)
+                ready_np = 0.0
+                ready_util = 0.0
+                for sk_i, sk in enumerate(r.skills):
+                    if r.cooldowns[sk_i] == 0:
+                        fv = _encode_effects(sk.effects)
+                        ready_np += fv[4]
+                        ready_util += fv[0] + fv[1] + fv[2] + fv[6]
+                obs[idx + 8] = np.clip(ready_np, 0.0, 1.0)
+                obs[idx + 9] = np.clip(ready_util / 3.0, 0.0, 1.0)
+            idx += RESERVE_DIM
+
+        # 4. Mystic Code Skills (3 x 15 = 45 dims)
+        if eng.mystic_code is not None:
+            for mk_i in range(NUM_MASTER_SKILLS):
+                if mk_i < len(eng.mystic_code.skills):
+                    sk = eng.mystic_code.skills[mk_i]
+                    cd = eng.master_cooldowns[mk_i]
+                    obs[idx] = np.clip(cd / max(1, sk.cooldown), 0.0, 1.0)
+                    obs[idx + 1 : idx + 1 + SKILL_FEAT_DIM] = _encode_effects(sk.effects)
+                idx += MASTER_SKILL_DIM
+        else:
+            idx += NUM_MASTER_SKILLS * MASTER_SKILL_DIM
+
+        # 5. Enemies (3 x 9 = 27 dims)
+        front0_class = eng.party[0].class_name if (eng.party and eng.party[0].alive) else "shielder"
+        for e_i in range(NUM_ENEMY_SLOTS):
+            if e_i < len(eng.enemies) and eng.enemies[e_i].alive:
+                e = eng.enemies[e_i]
+                obs[idx] = 1.0
+                obs[idx + 1] = np.clip(e.hp / max(1, e.max_hp), 0.0, 1.0)
+                obs[idx + 2] = np.clip(e.hp / 250000.0, 0.0, 1.0)
+                obs[idx + 3] = np.clip(e.charge / max(1, e.charge_max), 0.0, 1.0)
+                obs[idx + 4] = 1.0 if e.charge >= e.charge_max else 0.0
+                obs[idx + 5] = 1.0 if e_i == eng.target_idx else 0.0
+                obs[idx + 6] = 1.0 if e.stunned else 0.0
+                obs[idx + 7] = np.clip(_buff_sum(e, (E.DEF_DOWN,)) / 1.0, 0.0, 1.0)
+                obs[idx + 8] = np.clip(F.class_advantage(front0_class, e.class_name) / 2.0, 0.0, 1.0)
+            idx += ENEMY_DIM
+
+        # 6. Hand Command Cards (5 x 8 = 40 dims)
+        for c_i in range(NUM_HAND_CARDS):
+            if c_i < len(eng.hand):
+                c = eng.hand[c_i]
+                if 0 <= c.servant_idx < FRONT_SIZE:
+                    obs[idx + c.servant_idx] = 1.0
+                if c.card_type in CARD_TO_IDX:
+                    obs[idx + 3 + CARD_TO_IDX[c.card_type]] = 1.0
+                obs[idx + 6] = np.clip(c.stars / 10.0, 0.0, 1.0)
+                obs[idx + 7] = 1.0 if CardChoice("card", c_i) in self.selected_cards else 0.0
+            idx += HAND_DIM
+
+        return obs
+
+    def _get_info(self) -> dict[str, Any]:
+        allies_alive = sum(1 for s in (*self.eng.party, *self.eng.reserve) if s.alive)
+        return {
+            "turn": self.eng.turn if self.eng.state == "ongoing" else max(1, self.eng.turn - 1),
+            "current_wave": self.eng.wave_idx + 1,
+            "total_waves": len(self.eng.waves),
+            "win": self.eng.state == "win",
+            "allies_alive": allies_alive,
+            "party": self.party_names,
+            "action_mask": self.action_masks(),
+        }
+
+    def render(self) -> str:
+        return "\n".join(self.battle_log)

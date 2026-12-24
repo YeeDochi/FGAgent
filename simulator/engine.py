@@ -1,0 +1,690 @@
+"""Battle state and turn loop. Deterministic for a given (party, waves, seed, actions)."""
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+
+import numpy as np
+
+from . import formulas as F
+from .models import (
+    CARD_BUFF, DEBUFFS, SHORT_BUFFS, Buff, CardType, Combatant, CommandCard, Effect, EffectType as E, Enemy, MysticCode,
+    NoblePhantasm, Servant, Skill, TargetType as T,
+)
+
+HAND_SIZE = 5
+FRONT_SIZE = 3
+PARTY_SIZE = 6
+MAX_OVERCHARGE = 5
+ENEMY_ACTIONS = 3  # per enemy turn, all enemies together
+
+
+@dataclass(frozen=True)
+class CardChoice:
+    kind: str  # "card": index into hand, "np": index into party
+    index: int
+
+
+@dataclass
+class AttackRecord:
+    """One card (or NP) against one enemy."""
+    actor_idx: int
+    target_idx: int
+    card_type: CardType
+    is_np: bool
+    crit: bool
+    damage: int
+    np_gain: float
+    stars: int
+    overkill_hits: int
+    special: bool = False  # hit a trait that a special attack NP or buff is aimed at
+
+
+@dataclass
+class TurnResult:
+    turn: int
+    wave: int
+    log: list[str] = field(default_factory=list)  # includes the skills used before the cards
+    attacks: list[AttackRecord] = field(default_factory=list)
+    total_damage: int = 0
+    np_gained: list[float] = field(default_factory=list)  # per servant, from attacks, chains and NP regen
+    np_gained_defending: list[float] = field(default_factory=list)
+    stars_gained: int = 0  # available next turn
+    enemy_nps: int = 0
+    wave_cleared: bool = False
+    state: str = "ongoing"
+
+
+class BattleEngine:
+    def __init__(self, enable_logging: bool = True) -> None:
+        self.enable_logging = enable_logging  # False: TurnResult.log stays empty, everything else is identical
+
+    def reset(
+        self, party: Sequence[Servant], waves: Sequence[Sequence[Enemy]], seed: int | None = None,
+        mystic_code: MysticCode | None = None,
+    ) -> None:
+        """`party` is in formation order: the first 3 fight, the rest wait in reserve."""
+        if not 1 <= len(party) <= PARTY_SIZE:
+            raise ValueError(f"party must have 1 to {PARTY_SIZE} servants")
+        if not waves or not all(waves):
+            raise ValueError("every battle needs at least one wave, and every wave at least one enemy")
+        self.rng = np.random.default_rng(seed)
+        members = [replace(s, hp=s.max_hp, np=0.0, buffs=[], cooldowns=[0] * len(s.skills)) for s in party]
+        self._apply_passives(members)
+        self.party = members[:FRONT_SIZE]  # front line; every servant_idx refers to these slots
+        self.reserve = members[FRONT_SIZE:]  # keeps HP, NP, buffs and cooldowns, which do not advance here
+        self.mystic_code = mystic_code
+        self.master_cooldowns = [0] * len(mystic_code.skills) if mystic_code else []
+        self.waves = [
+            [replace(e, hp=e.max_hp, charge=0, buffs=[replace(b) for b in e.buffs]) for e in wave] for wave in waves
+        ]
+        for wave in self.waves:
+            self._apply_passives(wave)
+        self.wave_idx = 0
+        self.target_idx = 0
+        self.turn = 1
+        self.state = "ongoing"  # "ongoing" | "win" | "lose"
+        self.stars = 0
+        self.hand: list[CommandCard] = []
+        self._deck: list[CommandCard] = []
+        self._deck_members: list[int] = []
+        self._pending_log: list[str] = []
+        self._deal_hand()
+
+    @staticmethod
+    def _apply_passives(members: Sequence[Combatant]) -> None:
+        for source in members:
+            for e in source.passives:
+                for unit in members:
+                    if (e.target is T.ALL_ALLIES or (e.target is T.SELF) == (unit is source)) and e.reaches(unit):
+                        unit.buffs.append(Buff(e.effect_type, e.value, -1, e.times, e.card, True, e.versus, e.versus_all))
+
+    @property
+    def enemies(self) -> list[Enemy]:
+        return self.waves[self.wave_idx]
+
+    # ---------- player API ----------
+
+    def set_target(self, enemy_idx: int) -> None:
+        self._require_ongoing()
+        if not 0 <= enemy_idx < len(self.enemies) or not self.enemies[enemy_idx].alive:
+            raise ValueError(f"enemy {enemy_idx} is not a living target")
+        self.target_idx = enemy_idx
+
+    def get_valid_skills(self) -> list[tuple[int, int]]:
+        if self.state != "ongoing":
+            return []
+        return [(i, k) for i, s in enumerate(self.party) if s.alive and not s.stunned and not s.has(E.SKILL_SEAL)
+                for k, cd in enumerate(s.cooldowns) if cd == 0]
+
+    def get_valid_cards(self) -> list[CardChoice]:
+        """All 5 hand cards (a stunned servant's card is playable but does nothing) plus ready NPs."""
+        if self.state != "ongoing":
+            return []
+        return [CardChoice("card", i) for i in range(len(self.hand))] + [
+            CardChoice("np", i) for i, s in enumerate(self.party)
+            if s.alive and not s.stunned and not s.has(E.NP_SEAL) and s.np >= F.FULL_NP]
+
+    def get_valid_actions(self) -> dict[str, list]:
+        """Everything playable now. Entries are the arguments of the method they belong to:
+
+        skills -> use_skill(*a), master_skills -> use_master_skill(*a), order_changes -> order_change(*a),
+        targets -> set_target(*a); execute_cards takes any 3 different entries of cards.
+        """
+        allies = [i for i, s in enumerate(self.party) if s.alive]
+
+        def picks(skill: Skill) -> Sequence[int | None]:
+            return allies if self._needs_ally(skill) else (None,)
+
+        return {
+            "skills": [(i, k, a) for i, k in self.get_valid_skills() for a in picks(self.party[i].skills[k])],
+            "master_skills": [(k, a) for k in self.get_valid_master_skills() for a in picks(self.mystic_code.skills[k])],
+            "order_changes": self.get_valid_order_changes(),
+            "targets": [(i,) for i, e in enumerate(self.enemies) if e.alive] if self.state == "ongoing" else [],
+            "cards": self.get_valid_cards(),
+        }
+
+    def get_state_snapshot(self) -> dict:
+        """What the player can see, as plain JSON-ready data that later turns do not change."""
+        def unit(u: Combatant) -> dict:
+            return {
+                "name": u.name, "class_name": u.class_name, "attribute": u.attribute, "traits": sorted(u.traits),
+                "hp": u.hp, "max_hp": u.max_hp, "atk": u.atk,
+                "buffs": [{"type": b.effect_type.value, "value": b.value, "turns": b.turns, "times": b.times,
+                           "card": b.card and b.card.value, "passive": b.passive, "versus": list(b.versus)} for b in u.buffs],
+            }
+
+        def ally(s: Servant) -> dict:
+            return unit(s) | {"np": s.np, "max_np": s.max_np, "cooldowns": list(s.cooldowns), "np_card": s.noble_phantasm.card_type.value}
+
+        deck_left = Counter(f"{c.servant_idx}{c.card_type.value}" for c in self._deck)
+        return {
+            "turn": self.turn, "wave": self.wave_idx, "wave_count": len(self.waves), "state": self.state,
+            "target_idx": self.target_idx,
+            "party": [ally(s) for s in self.party],
+            "reserve": [ally(s) for s in self.reserve],
+            "enemies": [unit(e) | {"charge": e.charge, "charge_max": e.charge_max} for e in self.enemies],
+            "hand": [{"servant_idx": c.servant_idx, "card_type": c.card_type.value, "stars": c.stars} for c in self.hand],
+            "deck_left": dict(sorted(deck_left.items())),  # cards still to come before the reshuffle, e.g. {"0B": 2}
+            "master_cooldowns": list(self.master_cooldowns),
+        }
+
+    def use_skill(self, servant_idx: int, skill_idx: int, ally_target_idx: int | None = None) -> list[str]:
+        if (servant_idx, skill_idx) not in self.get_valid_skills():
+            raise ValueError(f"skill {skill_idx} of servant {servant_idx} is not usable")
+        actor = self.party[servant_idx]
+        skill = actor.skills[skill_idx]
+        log = self._run_skill(skill, servant_idx, ally_target_idx, actor.name)
+        actor.cooldowns[skill_idx] = skill.cooldown
+        return log
+
+    def get_valid_master_skills(self) -> list[int]:
+        """Ready Mystic Code skills, except Order Change (see get_valid_order_changes)."""
+        return [k for k in self._ready_master_skills() if k != self._order_change_skill()]
+
+    def use_master_skill(self, skill_idx: int, ally_target_idx: int | None = None) -> list[str]:
+        if skill_idx not in self.get_valid_master_skills():
+            raise ValueError(f"master skill {skill_idx} is not usable")
+        skill = self.mystic_code.skills[skill_idx]
+        log = self._run_skill(skill, None, ally_target_idx, "Master")
+        self.master_cooldowns[skill_idx] = skill.cooldown
+        return log
+
+    def get_valid_order_changes(self) -> list[tuple[int, int]]:
+        if self._order_change_skill() not in self._ready_master_skills():
+            return []
+        return [(f, b) for f, s in enumerate(self.party) if s.alive for b in range(len(self.reserve))]
+
+    def order_change(self, front_idx: int, back_idx: int) -> list[str]:
+        """Swap party[front_idx] with reserve[back_idx]. The newcomer can act and use skills this turn.
+
+        Dealt cards stay dealt: the slot's cards turn into the newcomer's cards at the same deck position.
+        """
+        if (front_idx, back_idx) not in self.get_valid_order_changes():
+            raise ValueError(f"cannot order change front {front_idx} with back {back_idx}")
+        old, new = self.party[front_idx], self.reserve[back_idx]
+        self.party[front_idx], self.reserve[back_idx] = new, old
+        self._inherit_cards(front_idx)
+
+        if any(c.servant_idx == front_idx for c in self.hand):
+            self._reshare_stars()
+
+        k = self._order_change_skill()
+        self.master_cooldowns[k] = self.mystic_code.skills[k].cooldown
+        log = [f"[Skill] Master: Order Change, {old.name} <-> {new.name}"]
+        self._pending_log += log
+        return log
+
+    def execute_cards(self, card_choices: list[CardChoice]) -> TurnResult:
+        self._require_ongoing()
+        if len(card_choices) != 3 or len(set(card_choices)) != 3:
+            raise ValueError("choose exactly 3 different cards")
+        valid = self.get_valid_cards()
+        if any(c not in valid for c in card_choices):
+            raise ValueError(f"invalid card choice in {card_choices}")
+
+        n = len(self.party)
+        result = TurnResult(self.turn, self.wave_idx, self._pending_log, np_gained=[0.0] * n,
+                            np_gained_defending=[0.0] * n)
+        self._pending_log = []
+        self._player_attacks(card_choices, result)
+        result.wave_cleared = not any(e.alive for e in self.enemies)
+        for i, s in enumerate(self.party):
+            if s.alive and (regen := s.total(E.NP_REGEN)):
+                result.np_gained[i] += self._add_np(s, regen)
+            if s.alive:
+                result.stars_gained += int(s.total(E.STAR_REGEN))
+            self._turn_end_hp(s, result)
+        self._tick_buffs()
+        for s in self.party:
+            if not s.stunned and not s.has(E.SKILL_SEAL):
+                s.cooldowns = [max(cd - 1, 0) for cd in s.cooldowns]
+        self.master_cooldowns = [max(cd - 1, 0) for cd in self.master_cooldowns]
+
+        if not result.wave_cleared:
+            self._enemy_turn(result)
+            for e in self.enemies:
+                self._turn_end_hp(e, result)
+            self._clear_corpses(result.log)
+            result.wave_cleared = not any(e.alive for e in self.enemies) and any(
+                s.alive for s in (*self.party, *self.reserve))
+        self._end_turn(result)
+        if not self.enable_logging:
+            result.log.clear()
+        return result
+
+    # ---------- player attack ----------
+
+    def _player_attacks(self, choices: list[CardChoice], result: TurnResult) -> None:
+        cards = [self.hand[c.index] if c.kind == "card"
+                 else CommandCard(c.index, self.party[c.index].noble_phantasm.card_type) for c in choices]
+        types = [c.card_type for c in cards]
+        can_act = [not self.party[c.servant_idx].stunned for c in cards]
+        chain = types[0] if len(set(types)) == 1 and all(can_act) else None
+        brave = len({c.servant_idx for c in cards}) == 1 and all(can_act)
+        mighty = len(set(types)) == 3 and all(can_act)
+        first = types[0]  # counts even if its servant is stunned
+        self._chain_bonus(chain, cards, result)
+
+        plays = [(c, choice.kind == "np", pos) for pos, (c, choice) in enumerate(zip(cards, choices), start=1)]
+        if brave:
+            plays.append((CommandCard(cards[0].servant_idx, CardType.EXTRA), False, 4))
+        previous, nps_in_a_row = None, 0
+        for card, is_np, pos in plays:
+            # Consecutive face cards of one servant stay on their target even after it dies (overkill).
+            # Corpses are cleared before anything else, and nothing more happens once no enemy is left.
+            combo = previous == card.servant_idx and not is_np
+            previous = None if is_np else card.servant_idx
+            if not combo:
+                self._clear_corpses(result.log)
+                if not any(e.alive for e in self.enemies):
+                    break
+            if not self.party[card.servant_idx].alive:
+                result.log.append(f"[Card] {self.party[card.servant_idx].name} is defeated")
+            elif self.party[card.servant_idx].stunned:
+                result.log.append(f"[Card] {self.party[card.servant_idx].name} is stunned")
+            elif is_np:
+                self._use_np(card.servant_idx, result, nps_in_a_row)
+                nps_in_a_row += 1
+            else:
+                nps_in_a_row = 0
+                crit = card.card_type is not CardType.EXTRA and self.rng.random() < F.crit_chance(card.stars)
+                self._attack(card.servant_idx, self.target_idx, card.card_type, pos, result, first=first,
+                             mighty=mighty, crit=crit, buster_chain=chain is CardType.BUSTER,
+                             same_color=chain is not None)
+                actor = self.party[card.servant_idx]
+                actor.spend({E.ATK_UP, E.POWER_UP, CARD_BUFF[card.card_type]} | ({E.CRIT_DMG_UP} if crit else set()),
+                            card.card_type, [self.enemies[self.target_idx]])
+        self._clear_corpses(result.log)
+
+    def _clear_corpses(self, log: list[str]) -> None:
+        """Trigger enemy Guts, then move the target off a dead enemy."""
+        for i, e in enumerate(self.enemies):
+            if self._try_guts(e):
+                log.append(f"[Enemy] {e.name}#{i} GUTS, HP {e.hp:,}")
+        self._retarget()
+
+    def _chain_bonus(self, chain: CardType | None, cards: list[CommandCard], result: TurnResult) -> None:
+        """Color chains pay out before the first attack."""
+        if chain is CardType.ARTS:
+            for i in sorted({c.servant_idx for c in cards}):
+                result.np_gained[i] += self._add_np(self.party[i], F.ARTS_CHAIN_NP)
+            result.log.append(f"[Chain] Arts chain: NP +{F.ARTS_CHAIN_NP:.0f}%")
+        elif chain is CardType.QUICK:
+            result.stars_gained += F.QUICK_CHAIN_STARS
+            result.log.append(f"[Chain] Quick chain: stars +{F.QUICK_CHAIN_STARS}")
+        elif chain is CardType.BUSTER:
+            result.log.append("[Chain] Buster chain")
+
+    def _use_np(self, servant_idx: int, result: TurnResult, nps_before: int) -> None:
+        actor = self.party[servant_idx]
+        overcharge = min(int(actor.np // F.FULL_NP) + nps_before + int(actor.total(E.OVERCHARGE_UP)), MAX_OVERCHARGE)
+        np_ = actor.noble_phantasm.at_overcharge(overcharge)
+        actor.spend({E.OVERCHARGE_UP}, np_.card_type, [])
+        actor.np = 0.0
+        result.log.append(f"[NP] {actor.name}: {np_.name}{f' (OC {overcharge})' if overcharge > 1 else ''}")
+        result.stars_gained += self._apply_effects(
+            np_.pre_effects, actor, self.party, self.enemies, actor, self.enemies[self.target_idx], result.log)
+        if np_.damage_mult:
+            targets = [self.target_idx]
+            if np_.is_aoe:
+                targets = [i for i, e in enumerate(self.enemies) if e.alive] or targets
+            for t in targets:
+                self._attack(servant_idx, t, np_.card_type, 1, result, np_=np_)
+            actor.spend({E.ATK_UP, E.POWER_UP, CARD_BUFF[np_.card_type], E.NP_DMG_UP}, np_.card_type,
+                        [self.enemies[t] for t in targets])
+        result.stars_gained += self._apply_effects(
+            np_.effects, actor, self.party, self.enemies, actor, self.enemies[self.target_idx], result.log)
+
+    def _attack(
+        self, servant_idx: int, target_idx: int, card: CardType, pos: int, result: TurnResult, *,
+        first: CardType | None = None, mighty: bool = False, crit: bool = False, buster_chain: bool = False,
+        same_color: bool = False, np_: NoblePhantasm | None = None,
+    ) -> None:
+        actor, target, is_np = self.party[servant_idx], self.enemies[target_idx], np_ is not None
+        card_mod = actor.card_mod(card, target)
+        mods = self._battle_mods(actor, target, is_np and np_.ignore_def) | {"card_mod": card_mod}
+        special = self._special_buff(actor, target)
+        if is_np:
+            hits = np_.hits
+            base_np_gain = actor.np_gain if np_.np_gain is None else np_.np_gain
+            special_np = np_.special_mult != 1 and target.matches(np_.special_traits)
+            special = special or special_np
+            damage = F.np_damage(actor.atk, card, np_.damage_mult, np_dmg_mod=actor.total(E.NP_DMG_UP, foe=target),
+                                 special_mult=np_.special_mult if special_np else 1.0, **mods)
+        else:
+            hits = actor.hits[card]
+            base_np_gain = actor.card_np_gain.get(card, actor.np_gain)
+            damage = F.card_damage(actor.atk, card, pos, first_card=first, mighty=mighty, crit=crit,
+                                   crit_mod=actor.total(E.CRIT_DMG_UP, card, target), same_color=same_color,
+                                   buster_chain=buster_chain, **mods)
+        damage = 0 if self._blocked(actor, target) else int(damage)
+
+        was_alive = target.alive
+        np_gain_mod = actor.total(E.NP_GAIN_UP)
+        np_mod = F.ENEMY_NP_MOD.get(target.class_name, 1.0) if target.np_mod is None else target.np_mod
+        star_mod = F.ENEMY_STAR_MOD.get(target.class_name, 0.0) if target.star_mod is None else target.star_mod
+        star_mod += actor.total(E.STAR_DROP_UP)
+        np_gain, stars, overkill_hits = 0.0, 0, 0
+        for hit in F.split_damage(damage, hits):
+            target.hp -= hit
+            overkill = target.hp <= 0  # the killing hit counts too
+            overkill_hits += overkill
+            np_gain += F.np_gain_per_hit(base_np_gain, card, pos, first_card=first, mighty=mighty, card_mod=card_mod,
+                                         np_gain_mod=np_gain_mod, crit=crit, overkill=overkill, enemy_server_mod=np_mod)
+            rate = F.star_rate_per_hit(actor.star_rate, card, pos, first_card=first, mighty=mighty, card_mod=card_mod,
+                                       enemy_star_mod=star_mod, crit=crit, overkill=overkill)
+            stars += int(rate) + (self.rng.random() < rate % 1)
+        target.hp = max(target.hp, 0)
+
+        np_gain = self._add_np(actor, np_gain)
+        result.np_gained[servant_idx] += np_gain
+        result.stars_gained += stars
+        result.total_damage += damage
+        result.attacks.append(AttackRecord(servant_idx, target_idx, card, is_np, crit, damage, np_gain, stars,
+                                           overkill_hits, special))
+        if self.enable_logging:
+            result.log.append(
+                f"[{'NP' if is_np else 'Card'}] {actor.name} {card.value} -> {target.name}#{target_idx}: {damage:,} dmg"
+                f"{' CRIT' if crit else ''}{' SPECIAL' if special else ''}, NP +{np_gain:.2f}%, stars +{stars}"
+                f"{f', overkill x{overkill_hits}' if overkill_hits else ''}"
+                f"{' (defeated)' if was_alive and not target.alive else f' (HP {target.hp:,})'}")
+
+    # ---------- enemy turn ----------
+
+    def _enemy_turn(self, result: TurnResult) -> None:
+        # Three actions are shared out one by one, up to each enemy's own limit. The real order depends on AI scripts.
+        slots = [i for n in range(ENEMY_ACTIONS) for i, e in enumerate(self.enemies) if e.alive and n < e.max_actions]
+        used_np = set()
+        for i in slots[:ENEMY_ACTIONS]:
+            enemy = self.enemies[i]
+            living = [k for k, s in enumerate(self.party) if s.alive]
+            if not living:
+                return
+            if enemy.stunned:
+                result.log.append(f"[Enemy] {enemy.name}#{i} is stunned")
+                continue
+            is_np = 0 < enemy.charge_max <= enemy.charge and not enemy.has(E.NP_SEAL)
+            pool = [k for k in living if self.party[k].has(E.TAUNT)] or living
+            main = pool[self.rng.integers(len(pool))]
+            for k in living if is_np and enemy.np_aoe else [main]:
+                self._enemy_hit(enemy, i, k, is_np, result)
+            if is_np:
+                enemy.charge = 0
+                used_np.add(i)
+                result.enemy_nps += 1
+                self._apply_effects(enemy.np_effects, enemy, self.enemies, self.party, enemy, self.party[main], result.log)
+        for i, enemy in enumerate(self.enemies):
+            if i not in used_np and not enemy.has(E.NP_SEAL):
+                enemy.charge = min(enemy.charge + 1, enemy.charge_max)
+
+    def _enemy_hit(self, enemy: Enemy, enemy_idx: int, servant_idx: int, is_np: bool, result: TurnResult) -> None:
+        target = self.party[servant_idx]
+        mods = self._battle_mods(enemy, target)
+        special = self._special_buff(enemy, target)
+        card = enemy.np_card if is_np else enemy.cards[self.rng.integers(len(enemy.cards))]
+        mods["card_mod"] = enemy.card_mod(card, target)
+        crit = False
+        if is_np:
+            special_np = enemy.np_special_mult != 1 and target.matches(enemy.np_special_traits)
+            special = special or special_np
+            damage = F.np_damage(enemy.atk, card, enemy.np_mult, np_dmg_mod=enemy.total(E.NP_DMG_UP, foe=target),
+                                 special_mult=enemy.np_special_mult if special_np else 1.0, **mods)
+        else:
+            chance = enemy.crit_rate + enemy.total(E.CRIT_CHANCE_UP) - enemy.total(E.CRIT_CHANCE_DOWN)
+            crit = self.rng.random() < round(chance, 6)
+            damage = F.card_damage(enemy.atk, card, 1, crit=crit, crit_mod=enemy.total(E.CRIT_DMG_UP, card, target), **mods)
+        blocked = self._blocked(enemy, target)
+        damage = 0 if blocked else int(damage)
+        target.hp = max(target.hp - damage, 0)
+
+        note = f" ({blocked.effect_type.value})" if blocked else ""
+        if fall := self._servant_fall(target):
+            note = f" ({fall})"
+        gain = 0.0
+        if target.alive:
+            np_mod = F.ENEMY_NP_MOD.get(enemy.class_name, 1.0) if enemy.def_np_mod is None else enemy.def_np_mod
+            gain = self._add_np(target, F.defensive_np_gain(
+                target.np_gain_def, enemy.hits, target.total(E.NP_GAIN_UP), np_mod,
+                target.total(E.DEF_NP_GAIN_UP)))
+            result.np_gained_defending[servant_idx] += gain
+        if self.enable_logging:
+            result.log.append(
+                f"[Enemy{' NP' if is_np else ''}] {enemy.name}#{enemy_idx} {card.value} -> {target.name}: {damage:,} dmg"
+                f"{' CRIT' if crit else ''}{' SPECIAL' if special else ''}{note}, HP {target.hp:,}, NP +{gain:.2f}%")
+
+    @staticmethod
+    def _blocked(attacker: Combatant, target: Combatant) -> Buff | None:
+        """The buff that stops this attack. One use is spent even when the attacker pierces it."""
+        buff = target.consume(E.SPECIAL_INVULN) or target.consume(E.INVULN) or target.consume(E.EVADE)
+        if buff is None or buff.effect_type is E.SPECIAL_INVULN:
+            return buff
+        pierced = attacker.has(E.IGNORE_INVULN) or (buff.effect_type is E.EVADE and attacker.has(E.SURE_HIT))
+        return None if pierced else buff
+
+    @staticmethod
+    def _special_buff(attacker: Combatant, target: Combatant) -> bool:
+        return any(b.versus and b.effect_type is E.POWER_UP and target.matches(b.versus, b.versus_all) for b in attacker.buffs)
+
+    def _battle_mods(self, attacker: Combatant, target: Combatant, ignore_def: bool = False) -> dict:
+        """Damage inputs shared by both sides. Ignoring defence still profits from defence downs."""
+        ignore_def = ignore_def or attacker.has(E.IGNORE_DEF)
+        def_up = 0 if ignore_def else target.total(E.DEF_UP, foe=attacker)
+        return dict(atk_class=attacker.class_name, def_class=target.class_name,
+                    atk_attr=attacker.attribute, def_attr=target.attribute,
+                    atk_mod=attacker.total(E.ATK_UP, foe=target) - attacker.total(E.ATK_DOWN, foe=target),
+                    def_mod=def_up - target.total(E.DEF_DOWN, foe=attacker), power_mod=attacker.total(E.POWER_UP, foe=target),
+                    flat_damage=attacker.total(E.DAMAGE_PLUS) - target.total(E.DAMAGE_CUT), rand=F.damage_roll(self.rng))
+
+    @staticmethod
+    def _try_guts(unit: Combatant) -> bool:
+        if unit.alive or not (guts := unit.consume(E.GUTS)):
+            return False
+        unit.hp = min(int(guts.value), unit.max_hp)
+        return True
+
+    def _servant_fall(self, servant: Servant) -> str:
+        """What happens at 0 HP: "GUTS", "defeated", or "" while still alive."""
+        if servant.alive:
+            return ""
+        if self._try_guts(servant):
+            return "GUTS"
+        servant.np, servant.buffs = 0.0, []
+        return "defeated"
+
+    # ---------- turn flow ----------
+
+    def _turn_end_hp(self, unit: Combatant, result: TurnResult) -> None:
+        """HP regen, then curse, burn and poison at the end of the unit's own turn; they cannot kill once the wave is cleared."""
+        if not unit.alive:
+            return
+        unit.hp = min(unit.hp + int(unit.total(E.HP_REGEN)), unit.max_hp)
+        if not (drain := int(unit.total(E.HP_DRAIN))):
+            return
+        unit.hp = max(unit.hp - drain, 1 if result.wave_cleared else 0)
+        note = ""
+        if isinstance(unit, Servant) and (fall := self._servant_fall(unit)):
+            note = f" ({fall})"
+        result.log.append(f"[Drain] {unit.name}: {drain:,} HP{note}, HP {unit.hp:,}")
+
+    def _end_turn(self, result: TurnResult) -> None:
+        self._tick_buffs()
+        result.stars_gained = min(result.stars_gained, F.MAX_STARS)
+        self.stars = result.stars_gained
+        self.turn += 1
+
+        if result.wave_cleared:
+            result.log.append(f"[Wave] {self.wave_idx + 1}/{len(self.waves)} cleared")
+        # The last wave counts as won even if a sacrifice NP cleared it with nobody left standing.
+        if result.wave_cleared and self.wave_idx + 1 == len(self.waves):
+            self.state = "win"
+        elif not any(s.alive for s in (*self.party, *self.reserve)):
+            self.state = "lose"
+        elif result.wave_cleared:
+            self.wave_idx += 1
+            self.target_idx = 0
+        result.state = self.state
+        if self.state == "ongoing":
+            self._fill_front(result.log)
+            self._deal_hand()
+
+    def _tick_buffs(self) -> None:
+        for unit in (*self.party, *self.enemies):
+            unit.tick_buffs()
+
+    def _fill_front(self, log: list[str]) -> None:
+        """Dead front servants are replaced from the head of the reserve when the next turn starts."""
+        for i, s in enumerate(self.party):
+            if not s.alive and self.reserve:
+                self.party[i] = self.reserve.pop(0)
+                self._inherit_cards(i)
+                log.append(f"[Party] {self.party[i].name} enters for {s.name}")
+
+    def _inherit_cards(self, slot: int) -> None:
+        deck = self.party[slot].deck
+        self.hand, self._deck = (
+            [replace(c, card_type=deck[c.deck_idx]) if c.servant_idx == slot else c for c in cards]
+            for cards in (self.hand, self._deck))
+
+    def _deal_hand(self) -> None:
+        members = [i for i, s in enumerate(self.party) if s.alive]
+        if not self._deck or members != self._deck_members:
+            cards = [CommandCard(i, c, deck_idx=k) for i in members for k, c in enumerate(self.party[i].deck)]
+            self._deck = [cards[k] for k in self.rng.permutation(len(cards))]
+            self._deck_members = members
+        self.hand, self._deck = self._deck[:HAND_SIZE], self._deck[HAND_SIZE:]
+        self._star_bonus = F.star_weights([0] * len(self.hand), self.rng)
+        self._give_stars(self.stars)
+        self.stars = 0
+
+    def _reshare_stars(self) -> None:
+        """Stars are only fixed when attacking in game, so a changed star weight moves the dealt ones."""
+        stars = sum(c.stars for c in self.hand)
+        self.hand = [replace(c, stars=0) for c in self.hand]
+        self._give_stars(stars)
+
+    def _give_stars(self, stars: int) -> None:
+        if not stars:
+            return
+        weights = [self.party[c.servant_idx].star_pull(c.card_type) + b for c, b in zip(self.hand, self._star_bonus)]
+        held = F.distribute_stars(stars, weights, self.rng, [c.stars for c in self.hand])
+        self.hand = [replace(c, stars=s) for c, s in zip(self.hand, held)]
+
+    # ---------- helpers ----------
+
+    def _require_ongoing(self) -> None:
+        if self.state != "ongoing":
+            raise ValueError(f"battle is over ({self.state})")
+
+    def _ready_master_skills(self) -> list[int]:
+        return [k for k, cd in enumerate(self.master_cooldowns) if cd == 0] if self.state == "ongoing" else []
+
+    def _order_change_skill(self) -> int | None:
+        skills = self.mystic_code.skills if self.mystic_code else ()
+        return next((k for k, s in enumerate(skills) if any(e.effect_type is E.ORDER_CHANGE for e in s.effects)), None)
+
+    @staticmethod
+    def _needs_ally(skill: Skill) -> bool:
+        return any(e.target in (T.ONE_ALLY, T.NOT_ONE_ALLY) for e in skill.effects)
+
+    def _run_skill(self, skill: Skill, actor_idx: int | None, ally_idx: int | None, who: str) -> list[str]:
+        if self._needs_ally(skill) and (
+                ally_idx is None or not 0 <= ally_idx < len(self.party) or not self.party[ally_idx].alive):
+            raise ValueError(f"{skill.name} needs a living ally target")
+        log = [f"[Skill] {who}: {skill.name}"]
+        stars = self._apply_effects(
+            skill.effects, None if actor_idx is None else self.party[actor_idx], self.party, self.enemies,
+            None if ally_idx is None else self.party[ally_idx], self.enemies[self.target_idx], log)
+        self._clear_corpses(log)
+        if any(e.effect_type is E.STAR_WEIGHT_UP for e in skill.effects):
+            self._reshare_stars()
+        if stars:
+            self._give_stars(stars)
+        self._pending_log += log
+        return log
+
+    def _retarget(self) -> None:
+        if not self.enemies[self.target_idx].alive:
+            self.target_idx = next((i for i, e in enumerate(self.enemies) if e.alive), self.target_idx)
+
+    @staticmethod
+    def _add_np(servant: Servant, amount: float) -> float:
+        before = servant.np
+        servant.np = min(max(round(before + amount, 2), 0.0), servant.max_np)
+        if amount > 0 and servant.np >= F.NP_ROUND_UP:
+            servant.np = max(servant.np, F.FULL_NP)
+        return servant.np - before
+
+    def _apply_effects(
+        self, effects: Sequence[Effect], actor: Combatant | None, allies: Sequence[Combatant],
+        foes: Sequence[Combatant], ally: Combatant | None, foe: Combatant, log: list[str],
+    ) -> int:
+        """Apply skill / NP effects and return the stars they generate."""
+        stars = 0
+        for e in effects:
+            targets = [u for u in self._effect_targets(e.target, actor, allies, foes, ally, foe) if e.reaches(u)]
+            if e.effect_type is E.STAR_GAIN:
+                if (targets or not e.needs) and self.rng.random() < e.probability:
+                    stars += int(e.value)
+                    log.append(f"    STAR_GAIN +{e.value}")
+                continue
+            for unit in targets:
+                rate = e.probability
+                if e.effect_type is E.INSTANT_DEATH:
+                    if unit.consume(E.DEATH_IMMUNE):
+                        log.append(f"    {e.effect_type.value} blocked by {unit.name}")
+                        continue
+                    chance = actor.total(E.DEATH_CHANCE, foe=unit) if actor else 0.0
+                    rate *= unit.death_rate * (1 + chance - unit.total(E.DEATH_RESIST))
+                if e.effect_type in DEBUFFS:
+                    if unit.consume(E.DEBUFF_IMMUNE):
+                        log.append(f"    {e.effect_type.value} blocked by {unit.name}")
+                        continue
+                    rate += (actor.total(E.DEBUFF_CHANCE) if actor else 0.0) - unit.total(E.DEBUFF_RESIST)
+                if self.rng.random() >= round(rate, 6):
+                    log.append(f"    {e.effect_type.value} missed {unit.name}")
+                    continue
+                if e.effect_type is E.NP_CHARGE:
+                    self._add_np(unit, e.value)
+                elif e.effect_type is E.NP_LOSS:
+                    self._add_np(unit, -e.value)
+                elif e.effect_type is E.HEAL:
+                    unit.hp = min(unit.hp + int(e.value), unit.max_hp)
+                elif e.effect_type is E.HP_LOSS:
+                    unit.hp = max(unit.hp - int(e.value), 1)
+                elif e.effect_type is E.DEBUFF_CLEAR:
+                    unit.buffs = [b for b in unit.buffs if b.effect_type not in DEBUFFS]
+                elif e.effect_type is E.BUFF_CLEAR:
+                    unit.buffs = [b for b in unit.buffs if b.passive or b.effect_type in DEBUFFS]
+                elif e.effect_type is E.CHARGE_DOWN:
+                    unit.charge = max(unit.charge - int(e.value), 0)
+                elif e.effect_type not in (E.INSTANT_DEATH, E.FORCE_DEATH):
+                    turns = e.turns - 0.5 if e.turns > 0 and e.effect_type in SHORT_BUFFS else e.turns
+                    unit.buffs.append(Buff(e.effect_type, e.value, turns, e.times, e.card,
+                                           versus=e.versus, versus_all=e.versus_all))
+                if self.enable_logging:
+                    versus = f"({'/'.join(e.versus)})" if e.versus else ""
+                    card = f"[{e.card.value}]" if e.card else ""
+                    log.append(f"    {e.effect_type.value}{card}{versus} {e.value or ''} -> {unit.name}")
+                if e.effect_type in (E.INSTANT_DEATH, E.FORCE_DEATH):
+                    unit.hp = 0  # enemies get their Guts in _clear_corpses
+                    if isinstance(unit, Servant) and self._servant_fall(unit) == "GUTS":
+                        log.append(f"    GUTS {unit.hp} -> {unit.name}")
+        return stars
+
+    @staticmethod
+    def _effect_targets(
+        target: T, actor: Combatant | None, allies: Sequence[Combatant], foes: Sequence[Combatant],
+        ally: Combatant | None, foe: Combatant,
+    ) -> list[Combatant]:
+        units = {
+            T.SELF: lambda: [actor],
+            T.ONE_ALLY: lambda: [ally],
+            T.ALL_ALLIES: lambda: allies,
+            T.OTHER_ALLIES: lambda: [u for u in allies if u is not actor],
+            T.NOT_ONE_ALLY: lambda: [u for u in allies if u is not ally],
+            T.ONE_ENEMY: lambda: [foe],
+            T.ALL_ENEMIES: lambda: foes,
+        }[target]()
+        return [u for u in units if u.alive]

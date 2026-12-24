@@ -1,0 +1,237 @@
+"""Atlas Academy servant loader and the preset pool built from it.
+
+data/servants.json holds trimmed Atlas JP entries (fetched 2026-12): level 10 skills, every NP level,
+max-level stats without Fous/CEs, latest strengthened versions only.
+data/traits.json is the Atlas trait id -> name table.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD
+from .models import CARD_BUFF, CardType, Effect, EffectType as E, NoblePhantasm, Servant, Skill, TargetType as T
+
+_CARDS = {"1": CardType.ARTS, "2": CardType.BUSTER, "3": CardType.QUICK, "4": CardType.EXTRA}
+_CARD_TRAITS = {"cardArts": CardType.ARTS, "cardBuster": CardType.BUSTER, "cardQuick": CardType.QUICK,
+                "cardExtra": CardType.EXTRA}
+_TARGETS = {"self": T.SELF, "ptOne": T.ONE_ALLY, "ptAll": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
+            "ptOneOther": T.NOT_ONE_ALLY, "enemy": T.ONE_ENEMY, "enemyAll": T.ALL_ENEMIES}
+_PASSIVE_TARGETS = {"self": T.SELF, "ptAll": T.ALL_ALLIES, "ptFull": T.ALL_ALLIES, "ptOther": T.OTHER_ALLIES,
+                    "ptOtherFull": T.OTHER_ALLIES}
+_DEBUFF_TRAIT = "buffNegativeEffect"
+_TRAIT_NAMES: dict[str, str] = json.loads(Path(__file__).with_name("data").joinpath("traits.json").read_text("utf-8"))
+# Buff types whose "only against these traits" condition the engine checks
+_VERSUS_BUFFS = {"upDamage", "upAtk", "downAtk", "upDefence", "downDefence", "upCriticaldamage", "upNpdamage",
+                 "upGrantInstantdeath"}
+# Buff script keys that do not limit when the buff counts; any other key (HP threshold, field, ...) is not modelled
+_HARMLESS_SCRIPT = {"ProgressSelfTurn", "checkIndvType", "missText", "ReleaseText", "DamageRelease", "AppId"}
+
+# Conditions on stars, HP, enemy count, an earlier effect's success, or a random / chosen branch: not modelled
+_CONDITION_VALS = {"UseRate", "StarHigher", "TriggeredFuncPosition", "TriggeredTargetHpRateRange",
+                   "TriggeredFieldCountTarget", "TriggeredTargetBattlePointRateRange", "ActSet", "ActSelectIndex"}
+# Target "traits" that are really states given by buffs, on top of every buff* name
+_STATE_TRAITS = {"marking", "blessedByKur", "happyHalloween", "quickBuff", "artsBuff", "busterBuff", "robinCounter",
+                 "robinAllGone", "kuonjiAliceHasSkill3", "shutenOnField", "kingproteaProliferation", "protectedByBBDubai",
+                 "myFairSoldier", "wrathOfTheEnshrinedDeity", "holdingHolyGrail", "2941", "3121", "3122", "10006", "10028"}
+
+# Atlas buff type -> (effect type, factor on Value)
+_BUFFS = {
+    "upAtk": (E.ATK_UP, 1e-3), "downAtk": (E.ATK_DOWN, 1e-3),
+    "upDefence": (E.DEF_UP, 1e-3), "downDefence": (E.DEF_DOWN, 1e-3),
+    "upNpdamage": (E.NP_DMG_UP, 1e-3), "upCriticaldamage": (E.CRIT_DMG_UP, 1e-3),
+    "upDropnp": (E.NP_GAIN_UP, 1e-3), "upDamagedropnp": (E.DEF_NP_GAIN_UP, 1e-3),
+    "upDamage": (E.POWER_UP, 1e-3), "upCriticalpoint": (E.STAR_DROP_UP, 1e-3),
+    "upStarweight": (E.STAR_WEIGHT_UP, 1e-3), "downStarweight": (E.STAR_WEIGHT_UP, -1e-3),
+    "addDamage": (E.DAMAGE_PLUS, 1), "subSelfdamage": (E.DAMAGE_CUT, 1),
+    "regainNp": (E.NP_REGEN, 1e-2), "reduceHp": (E.HP_DRAIN, 1),
+    "upTolerance": (E.DEBUFF_RESIST, 1e-3), "downTolerance": (E.DEBUFF_RESIST, -1e-3),
+    "upGrantstate": (E.DEBUFF_CHANCE, 1e-3), "avoidState": (E.DEBUFF_IMMUNE, 0),
+    "avoidance": (E.EVADE, 0), "invincible": (E.INVULN, 0), "specialInvincible": (E.SPECIAL_INVULN, 0),
+    "breakAvoidance": (E.SURE_HIT, 0), "pierceInvincible": (E.IGNORE_INVULN, 0), "pierceDefence": (E.IGNORE_DEF, 0),
+    "regainHp": (E.HP_REGEN, 1), "regainStar": (E.STAR_REGEN, 1),
+    "upCriticalrate": (E.CRIT_CHANCE_UP, 1e-3), "downCriticalrate": (E.CRIT_CHANCE_DOWN, 1e-3),
+    "donotSkill": (E.SKILL_SEAL, 0), "donotNoble": (E.NP_SEAL, 0),
+    "upDefencecommandall": (E.CARD_RES_UP, 1e-3), "downDefencecommandall": (E.CARD_RES_DOWN, 1e-3),
+    "upChagetd": (E.OVERCHARGE_UP, 1), "upHate": (E.TAUNT, 0), "guts": (E.GUTS, 1), "donotAct": (E.STUN, 0),
+    "upResistInstantdeath": (E.DEATH_RESIST, 1e-3), "upNonresistInstantdeath": (E.DEATH_RESIST, -1e-3),
+    "upGrantInstantdeath": (E.DEATH_CHANCE, 1e-3), "avoidInstantdeath": (E.DEATH_IMMUNE, 0),
+}
+# Atlas function type -> (effect type, factor on Value)
+_FUNCTIONS = {
+    "gainNp": (E.NP_CHARGE, 1e-2), "gainStar": (E.STAR_GAIN, 1), "gainHp": (E.HEAL, 1), "lossHpSafe": (E.HP_LOSS, 1),
+    "delayNpturn": (E.CHARGE_DOWN, 1), "lossNp": (E.NP_LOSS, 1e-2),
+    "instantDeath": (E.INSTANT_DEATH, 0), "forceInstantDeath": (E.FORCE_DEATH, 0),
+}
+
+
+def _names(traits: list[dict]) -> list[str]:
+    """Trait names; the ones Atlas has no name for go by their id."""
+    return [str(t["id"]) if t["name"] == "unknown" and "id" in t else t["name"] for t in traits]
+
+
+def parse_identity(attribute: str | None, traits: list[dict]) -> dict:
+    """attribute / traits arguments shared by Servant and Enemy."""
+    return dict(attribute=attribute if attribute in ATTRIBUTE_AFFINITY else None, traits=frozenset(_names(traits)))
+
+
+def parse_special(damage: dict | None, skipped: list[str]) -> tuple[float, tuple[str, ...]]:
+    """(multiplier, traits) of a special attack NP. Ones that check buffs, HP, rarity or the user are reported as skipped."""
+    if damage is None or damage["funcType"] in ("damageNp", "damageNpPierce"):
+        return 1.0, ()
+    vals = damage["svals"][0]
+    if damage["funcType"] == "damageNpIndividual":
+        ids, mult = [vals["Target"]], vals["Correction"]
+    elif damage["funcType"] == "damageNpIndividualSum" and vals["Target"] == 1 and (
+            vals["Correction"] == 0 or len(vals["TargetList"]) == 1):
+        ids, mult = vals["TargetList"], vals["Value2"] + vals["Correction"]
+    else:
+        ids, mult = [], 0
+    names = tuple(_TRAIT_NAMES.get(str(i), str(i)) for i in ids)
+    # Unnamed ids may be buff traits, which are not tracked
+    if not names or any(n.startswith("buff") or n.isdigit() for n in names):
+        skipped.append(damage["funcType"])
+        return 1.0, ()
+    return mult / 1000, names
+
+
+def _parse_buff(buff: dict) -> tuple[tuple[E, float], CardType | None, dict] | None:
+    """((effect type, factor), card restriction, versus arguments), or None if the buff or its condition is not modelled."""
+    own, other, versus = _names(buff["ckSelfIndv"]), _names(buff["ckOpIndv"]), {}
+    kind, script = buff["type"], buff.get("script") or {}
+    negative = any(t.get("negative") for t in buff["ckSelfIndv"] + buff["ckOpIndv"])
+    # Guts conditions only say "unless Guts is blocked", which nothing in the simulator does
+    if kind != "guts" and (negative or not script.keys() <= _HARMLESS_SCRIPT):
+        return None
+    card = _CARD_TRAITS.get(own[0]) if len(own) == 1 else None
+    if kind == "upCommandall":
+        return ((CARD_BUFF[card], 1e-3), None, {}) if card and not other else None
+    if kind in ("upDefencecommandall", "downDefencecommandall"):
+        card = _CARD_TRAITS.get(other[0]) if len(other) == 1 else None
+        return (_BUFFS[kind], card, {}) if card and not own else None
+    if kind in ("upCriticaldamage", "upStarweight", "downStarweight") and card:
+        own = []
+    if kind in _VERSUS_BUFFS and other and script.get("checkIndvType", 0) in (0, 1, 2, 3):
+        versus = dict(versus=tuple(other), versus_all=script.get("checkIndvType") in (1, 3))
+        other = []
+    elif kind == "upGrantstate" and own == [_DEBUFF_TRAIT]:
+        own = []
+    elif kind in ("upTolerance", "downTolerance", "avoidState"):
+        if other != [_DEBUFF_TRAIT]:
+            return None
+        other = []
+    elif kind == "guts":
+        other = []
+    return (_BUFFS[kind], card, versus) if kind in _BUFFS and not own and not other else None
+
+
+def parse_effects(
+    functions: list[dict], targets: dict[str, T], skipped: list[str], caster: str = "player",
+) -> list[Effect]:
+    foe = "enemy" if caster == "player" else "player"
+    effects = []
+    for f in functions:
+        target, vals = targets.get(f["funcTargetType"]), f["svals"][0 if targets is _PASSIVE_TARGETS else -1]
+        # "player" / "enemy" functions only reach units of that side: enemy copies of a skill are not a gap.
+        if f["funcTargetTeam"] == (caster if f["funcTargetType"].startswith("enemy") else foe):
+            continue
+        label = " ".join([f["funcType"], *(b["type"] for b in f["buffs"])])
+        found, card, versus = None, None, {}
+        needs, forbids = (tuple(_names([t for t in f["functvals"] if bool(t.get("negative")) is n])) for n in (False, True))
+        state = any(n.startswith("buff") or n in _STATE_TRAITS for n in needs + forbids) or f.get("overWriteTvalsList")
+        if target and not state and not f["funcquestTvals"] and _CONDITION_VALS.isdisjoint(vals):
+            if f["funcType"] in ("addState", "addStateShort"):
+                found, card, versus = _parse_buff(f["buffs"][0]) or (None, None, {})
+            elif f["funcType"] == "subState":
+                found = {_DEBUFF_TRAIT: (E.DEBUFF_CLEAR, 0), "buffPositiveEffect": (E.BUFF_CLEAR, 0)}.get(
+                    " ".join(_names(f["traitVals"])))
+            else:
+                found = _FUNCTIONS.get(f["funcType"])
+        if not found:
+            skipped.append(label)
+            continue
+        value = round(vals.get("Value", 0) * found[1], 6)
+        times = vals.get("Count", -1)
+        effects.append(Effect(found[0], value, vals.get("Turn", 0), target, vals.get("Rate", 1000) / 1000,
+                              times if times > 0 else None, card, **versus, needs=needs, forbids=forbids))
+    return effects
+
+
+def at_np_level(functions: list[dict], level: int) -> list[dict]:
+    """NP functions reduced to the values of one NP level. Lists cut down to one entry are the same at every level."""
+    return [f | {"svals": [f["svals"][min(level, len(f["svals"])) - 1]]} for f in functions]
+
+
+def _parse_np(data: dict, np_gain: float | None, level: int, overcharge: int, skipped: list[str]) -> NoblePhantasm:
+    # Atlas keeps one list per Overcharge level ("svals", "svals2", ...) with one entry per NP level.
+    key = f"svals{overcharge}" if overcharge > 1 else "svals"
+    functions = at_np_level([f | {"svals": f.get(key, f["svals"])} for f in data["functions"]], level)
+    at = next((i for i, f in enumerate(functions) if f["funcType"].startswith("damageNp")), None)
+    damage = None if at is None else functions[at]
+    special_mult, special_traits = parse_special(damage, skipped)
+    return NoblePhantasm(
+        data["name"], _CARDS[data["card"]],
+        damage["svals"][0]["Value"] / 1000 if damage else 0.0,
+        bool(damage) and damage["funcTargetType"] == "enemyAll",
+        tuple(data["npDistribution"]) or (100,),
+        effects=tuple(parse_effects(functions if at is None else functions[at + 1:], _TARGETS, skipped)),
+        pre_effects=tuple(parse_effects(functions[:at or 0], _TARGETS, skipped)),
+        ignore_def=bool(damage) and damage["funcType"] == "damageNpPierce",
+        special_mult=special_mult, special_traits=special_traits, np_gain=np_gain,
+    )
+
+
+def parse_servant(data: dict, skipped: list[str] | None = None, np_level: int = 1) -> Servant:
+    """Build a Servant from one Atlas Academy "nice servant" object.
+
+    Uses the highest-priority version of each skill and NP. Labels of functions the simulator does not
+    model (conditions on buff states, HP or fields, NP type change, ...) are appended to `skipped`.
+    """
+    if not 1 <= np_level <= 5:
+        raise ValueError(f"np_level must be 1 to 5, not {np_level}")
+    skipped = [] if skipped is None else skipped
+    skills: dict[int, dict] = {}
+    for s in data["skills"]:
+        if s["num"] not in skills or s["priority"] > skills[s["num"]]["priority"]:
+            skills[s["num"]] = s
+    np_data = max(data["noblePhantasms"], key=lambda n: n["priority"])
+    gains = {k: v[min(np_level, len(v)) - 1] / 100 for k, v in np_data["npGain"].items()}
+    np_gain = gains.get("arts", gains["np"])
+    # Every level skips the same functions, so only the first one reports them
+    noble_phantasm, *overcharged = (
+        _parse_np(np_data, gains["np"] if gains["np"] != np_gain else None, np_level, n, skipped if n == 1 else []) for n in range(1, 6))
+    if any(n != noble_phantasm for n in overcharged):
+        noble_phantasm = replace(noble_phantasm, overcharged=tuple(overcharged))
+    return Servant(
+        name=data["name"], class_name=data["className"], max_hp=data["hpMax"], atk=data["atkMax"],
+        **parse_identity(data.get("attribute"), data.get("traits", [])),
+        death_rate=data.get("instantDeathChance", 0) / 1000,
+        deck=tuple(_CARDS[c] for c in data["cards"]),
+        hits={card: tuple(data["hitsDistribution"][key]) for key, card in _CARDS.items()},
+        np_gain=np_gain, np_gain_def=gains["defence"],
+        card_np_gain={c: gains[k] for k, c in (("buster", CardType.BUSTER), ("quick", CardType.QUICK), ("extra", CardType.EXTRA))
+                      if gains.get(k, np_gain) != np_gain},
+        star_rate=data["starGen"] / 1000, star_weight=data["starAbsorb"],
+        skills=tuple(Skill(s["name"], s["coolDown"][-1], tuple(parse_effects(s["functions"], _TARGETS, skipped)))
+                     for _, s in sorted(skills.items())),
+        noble_phantasm=noble_phantasm, np_level=np_level,
+        passives=tuple(e for p in data["classPassive"] for e in parse_effects(p["functions"], _PASSIVE_TARGETS, skipped)),
+    )
+
+
+def load_servants(path: str | Path, np_level: int = 1) -> list[Servant]:
+    """Load a downloaded nice_servant.json, skipping classes and card layouts the simulator does not support."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return [parse_servant(d, np_level=np_level) for d in data
+            if d["className"] in CLASS_ATK_MOD and d["noblePhantasms"] and _CARDS.keys() <= d["hitsDistribution"].keys()]
+
+
+_PRESETS: dict[str, dict] = json.loads(Path(__file__).with_name("data").joinpath("servants.json").read_text("utf-8"))
+
+
+def load_preset(key: str, np_level: int = 1) -> Servant:
+    return parse_servant(_PRESETS[key], np_level=np_level)
+
+
+SERVANT_POOL: dict[str, Servant] = {key: load_preset(key) for key in _PRESETS}

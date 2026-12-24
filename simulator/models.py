@@ -1,0 +1,300 @@
+"""Data models. Percentages are fractions (0.3 = 30%) except NP gauge/gain, which is in % points (100 = full)."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+
+class CardType(str, Enum):
+    BUSTER = "B"
+    ARTS = "A"
+    QUICK = "Q"
+    EXTRA = "EX"
+
+
+class EffectType(str, Enum):
+    ATK_UP = "ATK_UP"
+    DEF_UP = "DEF_UP"
+    BUSTER_UP = "BUSTER_UP"
+    ARTS_UP = "ARTS_UP"
+    QUICK_UP = "QUICK_UP"
+    NP_DMG_UP = "NP_DMG_UP"
+    CRIT_DMG_UP = "CRIT_DMG_UP"
+    POWER_UP = "POWER_UP"  # "special attack" when it has a `versus` condition
+    NP_GAIN_UP = "NP_GAIN_UP"
+    EVADE = "EVADE"
+    INVULN = "INVULN"
+    TAUNT = "TAUNT"
+    GUTS = "GUTS"
+    NP_CHARGE = "NP_CHARGE"
+    HEAL = "HEAL"
+    STAR_GAIN = "STAR_GAIN"
+    ATK_DOWN = "ATK_DOWN"
+    DEF_DOWN = "DEF_DOWN"
+    STUN = "STUN"
+    DEBUFF_RESIST = "DEBUFF_RESIST"
+    DEBUFF_CHANCE = "DEBUFF_CHANCE"
+    DEBUFF_IMMUNE = "DEBUFF_IMMUNE"
+    DEBUFF_CLEAR = "DEBUFF_CLEAR"
+    CHARGE_DOWN = "CHARGE_DOWN"  # enemy charge gauge, in ticks
+    EXTRA_UP = "EXTRA_UP"
+    STAR_DROP_UP = "STAR_DROP_UP"
+    STAR_WEIGHT_UP = "STAR_WEIGHT_UP"
+    DAMAGE_PLUS = "DAMAGE_PLUS"  # flat damage
+    DAMAGE_CUT = "DAMAGE_CUT"  # flat damage
+    DEF_NP_GAIN_UP = "DEF_NP_GAIN_UP"
+    NP_REGEN = "NP_REGEN"  # NP % every turn
+    HP_DRAIN = "HP_DRAIN"  # curse / burn / poison, HP every turn
+    HP_LOSS = "HP_LOSS"  # skill demerit, leaves at least 1 HP
+    SPECIAL_INVULN = "SPECIAL_INVULN"
+    SURE_HIT = "SURE_HIT"
+    IGNORE_INVULN = "IGNORE_INVULN"
+    IGNORE_DEF = "IGNORE_DEF"
+    CRIT_CHANCE_UP = "CRIT_CHANCE_UP"  # enemies only; servants crit by stars
+    CRIT_CHANCE_DOWN = "CRIT_CHANCE_DOWN"
+    HP_REGEN = "HP_REGEN"  # HP every turn
+    STAR_REGEN = "STAR_REGEN"  # stars every turn
+    NP_LOSS = "NP_LOSS"
+    SKILL_SEAL = "SKILL_SEAL"
+    NP_SEAL = "NP_SEAL"
+    BUFF_CLEAR = "BUFF_CLEAR"
+    INSTANT_DEATH = "INSTANT_DEATH"  # chance = probability x target's death_rate x (1 + DEATH_CHANCE - DEATH_RESIST)
+    FORCE_DEATH = "FORCE_DEATH"  # always works, for NPs that cost the user's life
+    DEATH_CHANCE = "DEATH_CHANCE"
+    DEATH_RESIST = "DEATH_RESIST"
+    DEATH_IMMUNE = "DEATH_IMMUNE"
+    OVERCHARGE_UP = "OVERCHARGE_UP"  # levels added to the next NP
+    CARD_RES_UP = "CARD_RES_UP"  # against the card type in `card`
+    CARD_RES_DOWN = "CARD_RES_DOWN"
+    ORDER_CHANGE = "ORDER_CHANGE"  # Mystic Code only, run through BattleEngine.order_change
+
+
+class TargetType(str, Enum):
+    SELF = "SELF"
+    ONE_ALLY = "ONE_ALLY"
+    ALL_ALLIES = "ALL_ALLIES"
+    OTHER_ALLIES = "OTHER_ALLIES"  # everyone but the user
+    NOT_ONE_ALLY = "NOT_ONE_ALLY"  # everyone but the chosen ally
+    ONE_ENEMY = "ONE_ENEMY"
+    ALL_ENEMIES = "ALL_ENEMIES"
+
+
+CARD_BUFF = {
+    CardType.BUSTER: EffectType.BUSTER_UP,
+    CardType.ARTS: EffectType.ARTS_UP,
+    CardType.QUICK: EffectType.QUICK_UP,
+    CardType.EXTRA: EffectType.EXTRA_UP,
+}
+
+
+DEBUFFS = frozenset({
+    EffectType.ATK_DOWN, EffectType.DEF_DOWN, EffectType.STUN, EffectType.HP_DRAIN, EffectType.CRIT_CHANCE_DOWN,
+    EffectType.SKILL_SEAL, EffectType.NP_SEAL, EffectType.CARD_RES_DOWN,
+})
+
+# Atlas "addStateShort" buffs: they end half a turn earlier, i.e. with the caster's own turn.
+SHORT_BUFFS = frozenset({
+    EffectType.ATK_UP, EffectType.BUSTER_UP, EffectType.ARTS_UP, EffectType.QUICK_UP, EffectType.NP_DMG_UP,
+    EffectType.CRIT_DMG_UP, EffectType.POWER_UP, EffectType.NP_GAIN_UP, EffectType.DEF_DOWN, EffectType.DEBUFF_CHANCE,
+    EffectType.EXTRA_UP, EffectType.STAR_WEIGHT_UP, EffectType.DAMAGE_PLUS, EffectType.NP_REGEN, EffectType.IGNORE_DEF,
+    EffectType.IGNORE_INVULN, EffectType.CRIT_CHANCE_UP, EffectType.HP_REGEN, EffectType.STAR_REGEN,
+    EffectType.OVERCHARGE_UP, EffectType.CARD_RES_DOWN,
+})
+
+
+@dataclass(frozen=True)
+class Effect:
+    effect_type: EffectType
+    value: float = 0
+    turns: int = 0  # -1 = no turn limit
+    target: TargetType = TargetType.SELF
+    probability: float = 1.0  # can exceed 1 to beat debuff resist (Gandr is 5.0)
+    times: int | None = None  # use count (EVADE, GUTS, "1 attack" buffs); None = no use limit
+    card: CardType | None = None  # counts for one card type only (critical strength, star weight, card resistance)
+    versus: tuple[str, ...] = ()  # counts only against an opponent with one of these traits
+    versus_all: bool = False  # ... with all of them
+    needs: tuple[str, ...] = ()  # only reaches targets with one of these traits
+    forbids: tuple[str, ...] = ()  # ... and with none of these
+
+    def reaches(self, unit: Combatant) -> bool:
+        return (not self.needs or unit.matches(self.needs)) and not (self.forbids and unit.matches(self.forbids))
+
+
+@dataclass
+class Buff:
+    effect_type: EffectType
+    value: float
+    turns: float  # counts down 0.5 at the end of the player turn and 0.5 at the end of the enemy turn
+    times: int | None = None
+    card: CardType | None = None
+    passive: bool = False
+    versus: tuple[str, ...] = ()
+    versus_all: bool = False
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    cooldown: int
+    effects: tuple[Effect, ...]
+
+
+@dataclass(frozen=True)
+class MysticCode:
+    name: str
+    skills: tuple[Skill, ...]
+
+
+@dataclass(frozen=True)
+class NoblePhantasm:
+    name: str
+    card_type: CardType
+    damage_mult: float = 0.0  # 4.0 = 400%; 0 = support NP
+    is_aoe: bool = False
+    hits: tuple[int, ...] = (100,)
+    effects: tuple[Effect, ...] = ()  # applied after the damage
+    pre_effects: tuple[Effect, ...] = ()  # applied before the damage
+    ignore_def: bool = False
+    special_mult: float = 1.0  # extra multiplier against targets with one of special_traits
+    special_traits: tuple[str, ...] = ()
+    np_gain: float | None = None  # % per hit; None = the servant's np_gain
+    overcharged: tuple[NoblePhantasm, ...] = ()  # this NP at Overcharge 2-5; empty = the same at every level
+
+    def at_overcharge(self, level: int) -> NoblePhantasm:
+        return self.overcharged[level - 2] if level > 1 and self.overcharged else self
+
+
+@dataclass(frozen=True)
+class CommandCard:
+    servant_idx: int
+    card_type: CardType
+    stars: int = 0
+    deck_idx: int = 0  # position in the servant's own 5-card deck
+
+
+@dataclass(kw_only=True)
+class Combatant:
+    name: str
+    class_name: str
+    max_hp: int
+    atk: int
+    attribute: str | None = None  # hidden attribute: human / sky / earth / star / beast; None = always neutral
+    traits: frozenset[str] = frozenset()  # Atlas Academy trait names, e.g. "dragon"
+    death_rate: float = 0.0  # base chance to fall to instant death; 0 = never
+    passives: tuple[Effect, ...] = ()
+    hp: int = 0  # set by BattleEngine.reset
+    buffs: list[Buff] = field(default_factory=list)
+
+    @property
+    def alive(self) -> bool:
+        return self.hp > 0
+
+    @property
+    def stunned(self) -> bool:
+        return self.has(EffectType.STUN)
+
+    @property
+    def atk_mod(self) -> float:
+        return self.total(EffectType.ATK_UP) - self.total(EffectType.ATK_DOWN)
+
+    @property
+    def def_mod(self) -> float:
+        return self.total(EffectType.DEF_UP) - self.total(EffectType.DEF_DOWN)
+
+    def matches(self, required: tuple[str, ...], need_all: bool = False) -> bool:
+        """Trait check. Class and attribute count as traits too ("classSaber", "attributeSky")."""
+        own = {"class" + self.class_name[0].upper() + self.class_name[1:], *self.traits}
+        if self.attribute:
+            own.add("attribute" + self.attribute.capitalize())
+        return own.issuperset(required) if need_all else not own.isdisjoint(required)
+
+    def has(self, effect_type: EffectType) -> bool:
+        # Plain loops here and in total(): these two are the hottest calls of the simulator.
+        for b in self.buffs:
+            if b.effect_type is effect_type:
+                return True
+        return False
+
+    def total(self, effect_type: EffectType, card: CardType | None = None, foe: Combatant | None = None) -> float:
+        """Buffs limited to a card or to a foe's traits only count when that card / foe is given."""
+        value = 0
+        for b in self.buffs:
+            if b.effect_type is effect_type and (b.card is None or b.card is card) and (
+                    not b.versus or foe is not None and foe.matches(b.versus, b.versus_all)):
+                value += b.value
+        return value
+
+    def card_mod(self, card_type: CardType, target: Combatant) -> float:
+        """Own card buffs minus the target's resistance to that card."""
+        return (self.total(CARD_BUFF[card_type]) - target.total(EffectType.CARD_RES_UP, card_type)
+                + target.total(EffectType.CARD_RES_DOWN, card_type))
+
+    def spend(self, effect_types: set[EffectType], card: CardType, foes: list[Combatant]) -> None:
+        """An attack uses up one charge of every use-limited buff that took part in it."""
+        for b in self.buffs:
+            if b.times is not None and b.effect_type in effect_types and b.card in (None, card) and (
+                    not b.versus or any(f.matches(b.versus, b.versus_all) for f in foes)):
+                b.times -= 1
+        self.buffs = [b for b in self.buffs if b.times != 0]
+
+    def consume(self, *effect_types: EffectType) -> Buff | None:
+        """Use one charge of a matching buff (unlimited ones first); None if there is none."""
+        found = [b for b in self.buffs if b.effect_type in effect_types]
+        if not found:
+            return None
+        buff = min(found, key=lambda b: b.times is not None)
+        if buff.times is not None:
+            buff.times -= 1
+            if buff.times <= 0:
+                self.buffs = [b for b in self.buffs if b is not buff]
+        return buff
+
+    def tick_buffs(self) -> None:
+        """Half a turn passes."""
+        for b in self.buffs:
+            if b.turns > 0:
+                b.turns -= 0.5
+        self.buffs = [b for b in self.buffs if b.turns != 0]
+
+
+@dataclass(kw_only=True)
+class Servant(Combatant):
+    deck: tuple[CardType, ...]
+    hits: dict[CardType, tuple[int, ...]]  # damage share of each hit
+    np_gain: float  # % per hit, attacking
+    card_np_gain: dict[CardType, float] = field(default_factory=dict)  # only cards that differ from np_gain
+    np_gain_def: float  # % per hit taken
+    star_rate: float
+    star_weight: int
+    skills: tuple[Skill, ...]
+    noble_phantasm: NoblePhantasm
+    np_level: int = 1  # sets the gauge limit; the NP's own numbers are in noble_phantasm
+    np: float = 0.0
+    cooldowns: list[int] = field(default_factory=list)
+
+    @property
+    def max_np(self) -> float:
+        return 100.0 if self.np_level == 1 else 200.0 if self.np_level < 5 else 300.0
+
+    def star_pull(self, card: CardType) -> float:
+        return self.star_weight * max(1 + self.total(EffectType.STAR_WEIGHT_UP, card), 0)
+
+
+@dataclass(kw_only=True)
+class Enemy(Combatant):
+    charge_max: int = 3  # 0 = never uses an NP
+    charge: int = 0
+    hits: int = 1
+    np_card: CardType = CardType.ARTS
+    np_mult: float = 3.0
+    np_aoe: bool = False
+    np_special_mult: float = 1.0  # extra multiplier against targets with one of np_special_traits
+    np_special_traits: tuple[str, ...] = ()
+    np_effects: tuple[Effect, ...] = ()  # applied after the damage
+    cards: tuple[CardType, ...] = (CardType.ARTS,)  # one is picked at random for each normal attack
+    crit_rate: float = 0.0
+    max_actions: int = 1
+    # NP gained by attacking it / being hit by it and star rate; None = the usual value of its class
+    np_mod: float | None = None
+    def_np_mod: float | None = None
+    star_mod: float | None = None
