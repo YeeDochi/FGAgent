@@ -1,4 +1,4 @@
-"""Local Web UI for the FGAgent Battle Advisor, the recorded battle trace viewer and the Deck Builder.
+"""Local Web UI for the FGAgent Battle Advisor, the recorded battle trace viewer, the Deck Builder and the boss planner.
 
 Python stdlib `http.server` plus one embedded HTML page; no extra dependencies.
   - GET  /                      Web UI (Korean / English)
@@ -10,6 +10,11 @@ Python stdlib `http.server` plus one embedded HTML page; no extra dependencies.
   - GET  /api/traces/<name>     recorded turns of one battle
   - GET  /api/random-roster     random servants with random growth (?size=12&seed=0), as deck_builder.py --roster JSON
   - POST /api/deck-search       the best 6-servant decks of a roster for a quest or custom waves
+  - GET  /api/story-quests      the story bosses with their gimmicks
+  - POST /api/orchestrate       fight a story boss now, or raise which servants first?
+
+Rosters are those of orchestrator.load_account: a roster.json of the harness ("level", "append2", "ces", ...) or the
+older format of deck_builder.py ("level_scale", "append2_level", "ce_pool", ...).
 
 Usage:
     python web_advisor.py --port 8766 --model models/fgo_sim_ppo_best.onnx --traces-dir traces
@@ -34,13 +39,15 @@ import numpy as np
 from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, recommend_turn, resolve_default_model
 from bridge_server import _normalize_request, decide
 from deck_builder import (
-    DeckEval, default_model as default_deck_model, load_roster, random_roster_json, search_best_deck, to_harness_config,
+    META_SUPPORTS, DeckEval, default_model as default_deck_model, random_roster_json, search_best_deck, to_harness_config,
 )
+from orchestrator import SAMPLE_ROSTER, default_model as default_plan_model, load_account, plan_quest_attempt
 from servant_lookup import ALIASES, SERVANT_INDEX, find_servant
 from simulator import CRAFT_ESSENCES, MYSTIC_CODES, Enemy, TargetType as T, load_quest
 from simulator.formulas import CLASS_ATK_MOD
 from simulator.models import append2_np
 from simulator.quests import load_quest_rules
+from simulator.story_quests import list_story_quests
 
 MAX_BODY_BYTES = 1_000_000
 FRONT_SIZE = 3
@@ -53,6 +60,8 @@ HARNESS_CONFIG_PATH = Path(__file__).with_name("harness_config.json")
 DECK_BUDGET, MAX_DECK_BUDGET = 20, 40
 DECK_EVAL_EPISODES, DECK_FINAL_EPISODES = 2, 6
 MAX_ROSTER_SIZE = 500
+PLAN_EVAL_EPISODES, MAX_PLAN_EVAL_EPISODES = 5, 20
+MAX_FRIENDS = 12
 
 
 # --------------------------------------------------------------------------- servants
@@ -309,6 +318,15 @@ def parse_waves(data: Any) -> list[list[Enemy]]:
     return waves
 
 
+def _roster_data(data: Any) -> dict[str, Any]:
+    """The roster object of a request; load_account checks what is in it. Never a path, which load_account would open."""
+    if not isinstance(data, dict):
+        raise ValueError('"roster" must be an object with "servants" and "ces"')
+    if isinstance(data.get("servants"), list) and len(data["servants"]) > MAX_ROSTER_SIZE:
+        raise ValueError(f"the roster can hold at most {MAX_ROSTER_SIZE} servants")
+    return data
+
+
 def _harness_base() -> dict[str, Any] | None:
     """The current harness config, so that a copied deck keeps its device settings."""
     try:
@@ -347,7 +365,7 @@ def _deck_view(rank: int, result: DeckEval, waves: list[list[Enemy]], base: dict
 
 
 def deck_search(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
-    """Top decks for {"roster": <deck_builder roster>, "quest": key} or {..., "waves": [[enemy, ...], ...]}.
+    """Top decks for {"roster": <roster>, "quest": key} or {..., "waves": [[enemy, ...], ...]}.
 
     Optional: "budget" (decks tried) and "seed". Raises ValueError for bad input.
     """
@@ -363,12 +381,8 @@ def deck_search(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]
         raise ValueError(f"unknown quest {quest!r}, choose from {', '.join(QUESTS)}")
     budget = _whole(payload, "budget", 1, MAX_DECK_BUDGET, DECK_BUDGET)
     seed = _whole(payload, "seed", 0, 2**31, 0)
-    roster_data = payload.get("roster")
-    if not isinstance(roster_data, dict):
-        raise ValueError('"roster" must be an object with "servants" and "ce_pool"')
-    if isinstance(roster_data.get("servants"), list) and len(roster_data["servants"]) > MAX_ROSTER_SIZE:
-        raise ValueError(f"the roster can hold at most {MAX_ROSTER_SIZE} servants")
-    roster, ce_pool = load_roster(roster_data)
+    account, ce_pool = load_account(_roster_data(payload.get("roster")))
+    roster = [owned.entry for owned in account]
 
     start = time.perf_counter()
     results = search_best_deck(roster, ce_pool, waves, runner, budget=budget, eval_episodes=DECK_EVAL_EPISODES,
@@ -380,6 +394,49 @@ def deck_search(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]
         "elapsed_s": round(time.perf_counter() - start, 2),
         "model": str(runner.model_path),
         "keeps_harness_settings": base is not None,
+    }
+
+
+# --------------------------------------------------------------------------- story bosses
+
+
+def story_quests() -> list[dict[str, Any]]:
+    return [
+        {"key": q.key, "title": q.title, "chapter": q.chapter, "gimmicks_summary": q.gimmicks_summary,
+         "recommended_classes": list(q.recommended_classes), "disable_order_change": q.disable_order_change}
+        for q in list_story_quests()
+    ]
+
+
+def orchestrate(payload: dict[str, Any], model: str | None = None) -> dict[str, Any]:
+    """`plan_quest_attempt` for {"quest": story quest key}, plus how it was computed.
+
+    Optional: "roster" (without it, or with null, the sample account of a beginner), "friends" (names, or objects with a
+    "name" and "ce", "np_level", ...), "win_threshold", "n_eval", "lookahead" and "seed". Raises ValueError for bad input.
+    """
+    quest = payload.get("quest")
+    known = [q.key for q in list_story_quests()]
+    if quest not in known:  # plan_quest_attempt would also open a file
+        raise ValueError(f"unknown quest {quest!r}, choose from {', '.join(known)}")
+    sample = payload.get("roster") is None
+    roster = SAMPLE_ROSTER if sample else _roster_data(payload["roster"])
+    friends = payload.get("friends") or []
+    if not isinstance(friends, list) or len(friends) > MAX_FRIENDS:
+        raise ValueError(f"friends must be a list of at most {MAX_FRIENDS} servants")
+    threshold, lookahead = payload.get("win_threshold", 0.8), payload.get("lookahead", False)
+    if type(threshold) not in (int, float):
+        raise ValueError("win_threshold must be a number above 0 and at most 1")
+    if not isinstance(lookahead, bool):
+        raise ValueError("lookahead must be true or false")
+    n_eval = _whole(payload, "n_eval", 1, MAX_PLAN_EVAL_EPISODES, PLAN_EVAL_EPISODES)
+    seed = _whole(payload, "seed", 0, 2**31, 0)
+    model = model or default_plan_model()
+
+    start = time.perf_counter()
+    result = plan_quest_attempt(roster, quest, model, threshold, n_eval, lookahead, seed, friends=friends)
+    return result | {
+        "win_threshold": threshold, "n_eval": n_eval, "lookahead": lookahead, "sample_roster": sample, "model": model,
+        "elapsed_s": round(time.perf_counter() - start, 2),
     }
 
 
@@ -452,7 +509,9 @@ class AdvisorServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
-def make_handler(runner: PolicyRunner, traces_dir: Path | None, deck_runner: PolicyRunner | None = None):
+def make_handler(
+    runner: PolicyRunner, traces_dir: Path | None, deck_runner: PolicyRunner | None = None, plan_model: str | None = None,
+):
     deck_runner = deck_runner or runner
     deck_lock = threading.Lock()  # a search keeps a core busy, so further ones wait
     meta = {
@@ -475,13 +534,22 @@ def make_handler(runner: PolicyRunner, traces_dir: Path | None, deck_runner: Pol
             {"key": k, "name": ce.name, "hp": ce.hp, "starting_np": ce.starting_np} for k, ce in CRAFT_ESSENCES.items()
         ],
         "append2_np": [append2_np(level) for level in range(11)],  # starting NP by level
+        "meta_supports": [{"spec": s, **{k: servant_profile(s)[k] for k in ("name", "class_name")}} for s in META_SUPPORTS],
     }
 
     def run_deck_search(payload: dict[str, Any]) -> dict[str, Any]:
         with deck_lock:
             return deck_search(payload, deck_runner)
 
-    post_routes = {"/api/recommend": lambda payload: recommend(payload, runner), "/api/deck-search": run_deck_search}
+    def run_orchestrate(payload: dict[str, Any]) -> dict[str, Any]:
+        with deck_lock:
+            return orchestrate(payload, plan_model)
+
+    post_routes = {
+        "/api/recommend": lambda payload: recommend(payload, runner),
+        "/api/deck-search": run_deck_search,
+        "/api/orchestrate": run_orchestrate,
+    }
 
     class AdvisorHandler(BaseHTTPRequestHandler):
         def _send(self, code: int, raw: bytes, content_type: str) -> None:
@@ -537,6 +605,9 @@ def make_handler(runner: PolicyRunner, traces_dir: Path | None, deck_runner: Pol
                     self._error(400, "invalid_request", exc)
                     return
                 self._send_json(200, roster)
+            elif route == "/api/story-quests":
+                quests = story_quests()
+                self._send_json(200, {"count": len(quests), "quests": quests})
             elif route == "/api/traces":
                 self._send_json(200, {"traces_dir": meta["traces_dir"], "traces": list_traces(traces_dir)})
             elif route.startswith("/api/traces/"):
@@ -595,17 +666,18 @@ def create_server(
 ) -> ThreadingHTTPServer:
     """Bind (but do not start) the server. Use port 0 for any free port, then `server.server_address[1]`."""
     runner = PolicyRunner(resolve_default_model(str(model_path) if model_path else None))
-    # The deck builder has its own default model, but an explicit one is used for everything
+    # The deck builder and the boss planner have their own default models, but an explicit one is used for everything
     deck_runner = runner if model_path else PolicyRunner(default_deck_model())
     decide(SAMPLE_STATE, runner)  # load the servant DB and warm up, so the first request is not slow
-    return AdvisorServer((host, port), make_handler(runner, Path(traces_dir) if traces_dir else None, deck_runner))
+    plan_model = str(runner.model_path) if model_path else None
+    return AdvisorServer((host, port), make_handler(runner, Path(traces_dir) if traces_dir else None, deck_runner, plan_model))
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="FGAgent Battle Advisor Web UI + trace viewer + deck builder")
+    parser = argparse.ArgumentParser(description="FGAgent Battle Advisor Web UI + trace viewer + deck builder + boss planner")
     parser.add_argument("--host", type=str, default="127.0.0.1", help="Bind host (0.0.0.0 for LAN/phone)")
     parser.add_argument("--port", type=int, default=8766)
-    parser.add_argument("--model", type=str, default=None, help="Path to .onnx or .zip model (default: the usual one of the advisor and of the deck builder)")
+    parser.add_argument("--model", type=str, default=None, help="Path to .onnx or .zip model (default: the usual ones of the advisor, the deck builder and the boss planner)")
     parser.add_argument("--traces-dir", type=str, default=None, help="Directory written by bridge_server.py --record-dir")
     return parser.parse_args()
 
@@ -658,7 +730,7 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; }
 ol, ul { list-style: none; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 input, select {
   width: 100%; min-width: 0; height: 36px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--field);
@@ -762,6 +834,26 @@ summary { cursor: pointer; color: var(--soft); padding: 4px 0; }
 .figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .figures dt { font-size: 12px; color: var(--soft); }
 .figures dd { margin: 0; font-weight: 700; }
+.bosses { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+.boss { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
+.boss:hover { border-color: var(--soft); }
+.boss:has(:checked) { border-color: var(--gold); box-shadow: inset 0 3px 0 var(--gold); }
+.boss > span { display: grid; white-space: normal; font-size: 13px; }
+.boss b { font-size: 15px; line-height: 1.35; color: var(--ink); }
+.gimmick { margin-top: 12px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 6px; }
+.gimmick h3 { font-size: 15px; }
+.json { width: 100%; min-height: 160px; margin-top: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); font: 13px/1.5 Consolas, Menlo, monospace; resize: vertical; }
+.verdict { padding: 14px 16px; border-radius: 6px; color: #fff; background: var(--A); }
+.verdict.fight { background: var(--Q); }
+.verdict strong { display: block; font-size: 22px; line-height: 1.25; }
+.stack { display: grid; gap: 14px; }
+.stack h3 { font-size: 15px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { padding: 4px 6px; font-weight: 400; color: var(--soft); text-align: left; border-bottom: 1px solid var(--line); }
+td { padding: 8px 6px; vertical-align: top; border-bottom: 1px solid var(--line); }
+td b { display: block; }
+th.n, td.n { text-align: right; }
+td.n { white-space: nowrap; }
 .blank { padding: 32px 0; max-width: 60ch; display: grid; gap: 8px; }
 code { padding: 2px 6px; border-radius: 4px; background: var(--field); border: 1px solid var(--line); font-size: 13px; }
 
@@ -783,7 +875,7 @@ dialog .bar { display: flex; justify-content: space-between; align-items: center
   header > select { margin-left: auto; }
   [role=tablist] { order: 8; width: 100%; } [role=tab] { padding: 0 8px; font-size: 14px; }
   #model { order: 9; width: 100%; margin: 0; }
-  input, select { height: 44px; font-size: 16px; }
+  input, select { height: 44px; font-size: 16px; } .json { font-size: 16px; }
   .three, .turn { grid-template-columns: minmax(0, 1fr); }
   .hand { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .situation { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -798,6 +890,7 @@ dialog .bar { display: flex; justify-content: space-between; align-items: center
     <button role="tab" id="tab-advisor" aria-controls="advisor" data-t="tabAdvisor"></button>
     <button role="tab" id="tab-traces" aria-controls="traces" data-t="tabTraces"></button>
     <button role="tab" id="tab-deck" aria-controls="deck" data-t="tabDeck"></button>
+    <button role="tab" id="tab-boss" aria-controls="boss" data-t="tabBoss"></button>
   </div>
   <span id="model" class="soft"></span>
   <select id="lang" aria-label="언어 / Language" style="width:auto"><option value="ko">한국어</option><option value="en">English</option></select>
@@ -819,6 +912,13 @@ dialog .bar { display: flex; justify-content: space-between; align-items: center
     <aside class="side">
       <button id="deckGo" class="btn primary" data-t="deckSearch"></button>
       <div id="deckResult" aria-live="polite"></div>
+    </aside>
+  </section>
+  <section id="boss" role="tabpanel" aria-labelledby="tab-boss" class="split" hidden>
+    <div id="bossBoard" class="board"></div>
+    <aside class="side">
+      <button id="bossGo" class="btn primary" data-t="bossRun"></button>
+      <div id="bossResult" aria-live="polite"></div>
     </aside>
   </section>
 </main>
@@ -872,6 +972,17 @@ const TEXT = {
     deckMeta: (r, n) => `후보 ${r.budget}덱, ${r.elapsed_s}초, 최종 평가 ${n}판씩, ${r.model.split(/[\\/]/).pop()}`, progress: p => `클리어하지 못했습니다. 적 HP를 평균 ${p} 깎았습니다.`,
     copyConfig: "harness_config.json 복사", copied: "복사했습니다", copyFailed: "복사하지 못했습니다. 아래 내용을 직접 복사하세요.",
     copyNote: keep => (keep ? "기존 harness_config.json의 기기 설정을 유지한 전체 파일 내용입니다." : "기존 harness_config.json이 없어 기기(adb) 설정은 빠져 있습니다.") + " 예장은 게임에서 직접 장착하세요.",
+    tabBoss: "보스 모의전 & 육성 추천", bossRun: "모의전으로 판정하기", bossRunning: "모의전 진행 중…", bossPick: "스토리 보스", recommended: "추천 클래스", noOrderChange: "이 퀘스트에서는 오더 체인지를 쓸 수 없습니다.",
+    account: "내 계정", useSample: "샘플 뉴비 계정으로 테스트", sampleHint: "Lv.40~60 서번트 8기와 예장 3장을 가진 초보 계정입니다. roster.json 없이 바로 시험할 수 있습니다.", useOwn: "내 roster.json 사용",
+    rosterText: "roster.json 내용", openRoster: "roster.json 파일 열기", rosterRead: (n, c, at) => `서번트 ${n}기, 예장 ${c}장` + (at ? `, ${at} 기준` : ""), rosterNone: "roster.json 내용을 붙여넣거나 파일을 여세요. 서로 다른 서번트가 6기 이상 필요합니다.",
+    rosterBad: d => `roster.json을 읽을 수 없습니다. JSON 형식을 확인하세요. (${d})`, rosterShape: "\"servants\" 목록이 없습니다.",
+    friends: "프렌드 서포트", friendsHint: n => `고른 서포트 중 가장 잘 맞는 한 명이, 내 서번트보다 나을 때 전열에 들어갑니다 (최대 ${n}명 선택). 보구 1, 스킬 10/10/10, 예장 없음으로 가정합니다.`, addFriend: "다른 서번트 추가", friendsFull: n => `프렌드는 ${n}명까지 고를 수 있습니다.`,
+    planSettings: "판정 기준", threshold: "목표 승률 %", evals: "모의전 횟수", bossLookahead: "수읽기 모드 (정확하지만 여러 배 느림)",
+    bossEmpty: "보스와 계정을 고르고 '모의전으로 판정하기'를 누르면 지금 도전해도 되는지, 누구부터 키워야 하는지 알려 줍니다. 보통 10초 안팎, 수읽기 모드는 30초 이상 걸립니다.",
+    bossStale: "입력이 바뀌었습니다. 다시 판정하세요.", bossFailed: d => `판정하지 못했습니다. 입력값을 확인하세요. (${d})`, fight: "지금 도전하세요", farm: "먼저 육성이 필요합니다", goal: "목표 승률", hpRemoved: "적 HP 제거",
+    bestParty: "현재 최적 파티", friend: "프렌드", upgrades: "육성 우선순위", upgradesHint: "한 명만 육성했을 때의 예상이며, 효과가 큰 순서입니다.", noUpgrades: "한 명만 육성해서는 나아지지 않습니다. 새 서번트나 예장, 다른 프렌드 서포트가 필요합니다.",
+    raise: "육성할 서번트", skillsTo: (a, b) => `스킬 ${a} → ${b}`, appendTo: (a, b) => `어펜드 2 Lv.${a} → ${b}`, upReason: p => p.reason, points: "%p",
+    bossMeta: r => `${r.sample_roster ? "샘플 뉴비 계정" : "내 계정"}, 모의전 ${r.n_eval}판${r.lookahead ? " (수읽기)" : ""}, ${r.elapsed_s}초, ${r.model.split(/[\\/]/).pop()}`,
     model: (m, n) => `${m}, 서번트 ${n}명`, noDecision: "기록된 행동이 없습니다.",
     classes: { saber: "세이버", archer: "아처", lancer: "랜서", rider: "라이더", caster: "캐스터", assassin: "어새신", berserker: "버서커", ruler: "룰러", avenger: "어벤저", shielder: "실더", alterEgo: "얼터에고", moonCancer: "문캔서", foreigner: "포리너", pretender: "프리텐더" },
   },
@@ -916,6 +1027,18 @@ const TEXT = {
     deckMeta: (r, n) => `${r.budget} decks tried in ${r.elapsed_s} s, ${n} final battles each, ${r.model.split(/[\\/]/).pop()}`, progress: p => `Never cleared. Removed ${p} of the enemy HP on average.`,
     copyConfig: "Copy harness_config.json", copied: "Copied", copyFailed: "Could not copy. Copy the text below by hand.",
     copyNote: keep => (keep ? "The whole file, with the device settings of your current harness_config.json." : "There is no harness_config.json yet, so device (adb) settings are missing.") + " Equip Craft Essences in the game yourself.",
+    tabBoss: "Boss readiness & growth", bossRun: "Simulate the boss fight", bossRunning: "Simulating battles…", bossPick: "Story boss", recommended: "Recommended classes", noOrderChange: "Order Change cannot be used in this quest.",
+    account: "Your account", useSample: "Try the sample beginner account", sampleHint: "A beginner with 8 servants of Lv. 40 to 60 and 3 Craft Essences. No roster.json needed.", useOwn: "Use my roster.json",
+    rosterText: "Content of roster.json", openRoster: "Open roster.json", rosterRead: (n, c, at) => `${n} servants, ${c} Craft Essences` + (at ? `, as of ${at}` : ""), rosterNone: "Paste your roster.json or open the file. You need at least 6 different servants.",
+    rosterBad: d => `Could not read roster.json. Check that it is valid JSON. (${d})`, rosterShape: 'There is no "servants" list.',
+    friends: "Friend supports", friendsHint: n => `The one that fits best joins the front line if that beats your own servants (choose up to ${n}). Assumed: NP1, skills 10/10/10, no Craft Essence.`, addFriend: "Add another servant", friendsFull: n => `You can choose up to ${n} friends.`,
+    planSettings: "Criteria", threshold: "Target win rate %", evals: "Simulated battles", bossLookahead: "Lookahead mode (more accurate, several times slower)",
+    bossEmpty: "Choose a boss and an account, then simulate to see whether to fight now or whom to raise first. Usually takes about 10 s, with lookahead 30 s or more.",
+    bossStale: "The input has changed. Simulate again.", bossFailed: d => `Could not simulate the fight. Check the values you entered. (${d})`, fight: "Ready to fight now", farm: "Raise your servants first", goal: "Target win rate", hpRemoved: "Enemy HP removed",
+    bestParty: "Best party now", friend: "Friend", upgrades: "What to raise first", upgradesHint: "Expected result of raising only that servant, largest effect first.", noUpgrades: "Raising a single servant does not help. You need new servants or Craft Essences, or another friend support.",
+    raise: "Servant", skillsTo: (a, b) => `Skills ${a} → ${b}`, appendTo: (a, b) => `Append 2 Lv. ${a} → ${b}`, points: " pts",
+    upReason: p => [p.class_advantage && "Class advantage against the boss", p.grails && `needs ${p.grails} Holy Grail${p.grails === 1 ? "" : "s"} for Lv. ${p.to_level}`].filter(Boolean).join("; "),
+    bossMeta: r => `${r.sample_roster ? "Sample account" : "Your account"}, ${r.n_eval} battles${r.lookahead ? " (lookahead)" : ""}, ${r.elapsed_s} s, ${r.model.split(/[\\/]/).pop()}`,
     model: (m, n) => `${m}, ${n} servants`, noDecision: "No actions recorded.",
     classes: { alterEgo: "Alter Ego", moonCancer: "Moon Cancer" },
   },
@@ -1390,8 +1513,145 @@ $("deckGo").onclick = async () => {
   renderDecks();
 };
 
+/* ---------- story bosses ---------- */
+const MAX_FRIENDS = 12;
+let G, bosses = [], bossResult = null, bossStale = false;
+async function loadBoss() {
+  bosses = (await api("/api/story-quests")).quests;
+  const g = store.get("boss") || {}, list = v => Array.isArray(v) ? v : [];
+  const extra = list(g.extra).filter(f => f && f.spec && f.name).map(f => ({ spec: String(f.spec), name: String(f.name), class_name: String(f.class_name || "") }));
+  const known = [...meta.meta_supports, ...extra].map(f => f.spec);
+  G = {
+    quest: bosses.some(q => q.key === g.quest) ? g.quest : bosses[0].key, own: g.own === true, text: typeof g.text === "string" ? g.text : "",
+    extra, friends: g.friends ? list(g.friends).filter(s => known.includes(s)).slice(0, MAX_FRIENDS) : known.slice(0, 1),
+    threshold: int(g.threshold, 1, 100, 80), n_eval: int(g.n_eval, 1, 20, 5), lookahead: g.lookahead === true,
+  };
+}
+/* {roster}, {error}, or neither while nothing has been entered. The server checks the servants. */
+function ownRoster() {
+  const text = G.text.replace(/^\uFEFF/, "").trim();
+  if (!text) return {};
+  try {
+    const roster = JSON.parse(text);
+    return roster && Array.isArray(roster.servants) ? { roster } : { error: t.rosterShape };
+  } catch (e) { return { error: e.message }; }
+}
+const bossRequest = () => ({ quest: G.quest, roster: G.own ? ownRoster().roster : null, friends: G.friends, win_threshold: G.threshold / 100, n_eval: G.n_eval, lookahead: G.lookahead });
+function bossChanged() {
+  store.set("boss", G);
+  if (bossResult && !bossStale) { bossStale = true; renderVerdict(); }
+}
+function rosterView() {
+  const status = h("p", { role: "status" });
+  const check = () => {
+    const { roster, error } = ownRoster(), ces = roster && (roster.ces || roster.ce_pool);
+    status.className = error ? "error" : "soft";
+    status.textContent = error ? t.rosterBad(error) : roster ? t.rosterRead(roster.servants.length, Array.isArray(ces) ? ces.length : 0, String(roster.updated_at || "").replace("T", " ")) : t.rosterNone;
+  };
+  const area = h("textarea", { id: "rosterJson", className: "json", value: G.text, spellcheck: false, placeholder: '{"version": 1, "servants": [{"name": "Euryale", "level": 70, "np_level": 5, "skill_levels": [10, 10, 10], "append2": 0, "append5": 0}], "ces": ["golden_sumo"]}',
+    oninput() { G.text = area.value; check(); bossChanged(); } });
+  const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, async onchange() {
+    if (!file.files.length) return;
+    area.value = G.text = await file.files[0].text(); file.value = ""; check(); bossChanged();
+  } });
+  check();
+  return h("div", { className: "stack", style: "gap:8px;margin-top:8px" }, h("label", null, h("span", null, t.rosterText), area),
+    h("div", { className: "toolbar" }, h("button", { className: "btn", onclick: () => file.click() }, t.openRoster), file, status));
+}
+function friendsView() {
+  const all = [...meta.meta_supports, ...G.extra], full = h("p", { className: "notice", role: "status", hidden: true }, t.friendsFull(MAX_FRIENDS));
+  const names = all.map(f => f.name), label = f => names.filter(n => n === f.name).length > 1 || G.extra.includes(f) ? `${f.name} (${className(f.class_name)})` : f.name;
+  return h("section", null,
+    h("div", { className: "toolbar", style: "justify-content:space-between;margin-bottom:8px" }, h("h2", { style: "font-size:16px" }, t.friends),
+      h("button", { className: "btn", onclick: () => openPicker(async spec => {
+        const { name, class_name } = await profile(spec);
+        let f = all.find(x => x.name === name && x.class_name === class_name);
+        if (!f) G.extra.push(f = { spec, name, class_name });
+        const fits = G.friends.includes(f.spec) || G.friends.length < MAX_FRIENDS;
+        if (fits && !G.friends.includes(f.spec)) G.friends.push(f.spec);
+        bossChanged(); renderBoss();
+        if (!fits) $("friendsFull").hidden = false;
+      }) }, t.addFriend)),
+    h("p", { className: "soft", style: "margin-bottom:8px" }, t.friendsHint(MAX_FRIENDS)),
+    h("div", { className: "checks" }, all.map(f => h("label", { className: "check" }, h("input", { type: "checkbox", checked: G.friends.includes(f.spec), onchange(ev) {
+      if (ev.target.checked && G.friends.length >= MAX_FRIENDS) { ev.target.checked = false; full.hidden = false; return; }
+      full.hidden = true;
+      G.friends = ev.target.checked ? [...G.friends, f.spec] : G.friends.filter(s => s !== f.spec); bossChanged();
+    } }), h("span", null, label(f))))),
+    Object.assign(full, { id: "friendsFull" }));
+}
+function renderBoss() {
+  if (!G) return;
+  const quest = bosses.find(q => q.key === G.quest), field = (label, key, lo, hi) => numField(label, G, key, lo, hi, "", null, bossChanged);
+  const gimmick = h("div", { className: "gimmick" });
+  const show = q => gimmick.replaceChildren(...[h("h3", null, q.title), h("p", { lang: "en" }, q.gimmicks_summary),
+    h("p", { className: "soft" }, `${t.recommended}: ${q.recommended_classes.map(className).join(", ")}`), q.disable_order_change && h("p", { className: "notice" }, t.noOrderChange)].filter(Boolean));
+  show(quest);
+  const own = h("div", null, G.own ? rosterView() : h("p", { className: "soft" }, t.sampleHint));
+  const source = (value, text) => h("label", { className: "check" }, h("input", { type: "radio", name: "account", checked: G.own === value, onchange() {
+    G.own = value; own.replaceChildren(value ? rosterView() : h("p", { className: "soft" }, t.sampleHint)); bossChanged();
+  } }), h("span", null, text));
+  $("bossBoard").replaceChildren(
+    h("section", null, h("h2", { id: "bossPick" }, t.bossPick),
+      h("div", { className: "bosses", role: "radiogroup", "aria-labelledby": "bossPick" }, bosses.map(q => h("label", { className: "boss" },
+        h("input", { type: "radio", name: "boss", checked: q.key === G.quest, onchange() { G.quest = q.key; show(q); bossChanged(); } }),
+        h("span", null, h("b", null, q.title), q.chapter)))),
+      gimmick),
+    h("section", null, h("h2", { id: "account" }, t.account),
+      h("div", { className: "toolbar", role: "radiogroup", "aria-labelledby": "account" }, source(false, t.useSample), source(true, t.useOwn)), own),
+    friendsView(),
+    h("section", null, h("h2", null, t.planSettings),
+      h("div", { className: "situation" }, field(t.threshold, "threshold", 1, 100), field(t.evals, "n_eval", 1, 20)),
+      h("label", { className: "check", style: "margin-top:8px" }, h("input", { type: "checkbox", checked: G.lookahead, onchange(ev) { G.lookahead = ev.target.checked; bossChanged(); } }), h("span", null, t.bossLookahead))));
+  renderVerdict();
+}
+const share = p => Math.round(p * 100) + "%";
+const gain = d => (d > 0 ? "+" : "") + Math.round(d * 100) + t.points;
+function upgradeRow(p, i) {
+  const s = list => list.join("/");
+  const what = p.action === "append2" ? t.appendTo(p.from_append2, p.to_append2)
+    : [p.to_level > p.from_level && `Lv.${p.from_level} → ${p.to_level}`, s(p.from_skill_levels) !== s(p.to_skill_levels) && t.skillsTo(s(p.from_skill_levels), s(p.to_skill_levels))].filter(Boolean).join(", ");
+  const why = t.upReason(p);
+  return h("tr", null, h("td", null, String(i + 1)),
+    h("td", null, h("b", null, `${p.servant} (${className(p.class_name)})`), h("div", null, what), why && h("div", { className: "soft" }, why)),
+    h("td", { className: "n" }, h("b", null, share(p.projected_win_rate)), gain(p.delta_win_rate)),
+    h("td", { className: "n" }, h("b", null, share(p.projected_progress)), gain(p.delta_progress)));
+}
+function verdictView(r) {
+  const fight = r.decision === "FIGHT", quest = bosses.find(q => q.key === r.quest);
+  const figures = [[t.winRate, share(fight ? r.win_rate : r.current_win_rate)], [t.goal, share(r.win_threshold)],
+    fight ? [t.avgTurns, r.avg_turns.toFixed(1)] : [t.hpRemoved, share(r.current_progress)]];
+  const members = position => h("ol", { className: "members" }, r.best_party.filter(m => m.position === position).map(m => h("li", null, h("b", null, m.name),
+    h("span", { className: "soft" }, `${className(m.class_name)}, ${m.friend ? t.friend : "Lv." + m.level}, NP${m.np_level}, ${m.skill_levels.join("/")}`), h("div", { className: "soft" }, m.ce ? ceOf(m.ce).name : t.noCe))));
+  return h("div", { className: "stack" },
+    h("div", { className: "verdict" + (fight ? " fight" : "") }, h("strong", null, r.decision), fight ? t.fight : t.farm),
+    h("p", null, quest.title), h("dl", { className: "figures", style: "margin:0" }, figures.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
+    !fight && h("div", null, h("h3", null, t.upgrades), r.upgrade_plan.length ? [h("p", { className: "soft" }, t.upgradesHint),
+      h("table", null, h("thead", null, h("tr", null, h("th", { scope: "col" }, "#"), h("th", { scope: "col" }, t.raise), h("th", { scope: "col", className: "n" }, t.winRate), h("th", { scope: "col", className: "n" }, t.hpRemoved))),
+        h("tbody", null, r.upgrade_plan.map(upgradeRow)))] : h("p", { className: "notice" }, t.noUpgrades)),
+    h("div", { className: "deck" }, h("h3", null, t.bestParty), h("h4", null, t.front), members("front"), h("h4", null, t.reserve), members("reserve")),
+    h("p", { className: "soft" }, t.bossMeta(r)));
+}
+function renderVerdict() {
+  const box = $("bossResult"), r = bossResult;
+  if (!r) { box.replaceChildren(h("p", { className: "soft" }, t.bossEmpty)); return; }
+  if (r.error) { box.replaceChildren(h("p", { className: "error" }, r.error())); return; }
+  box.replaceChildren(...[bossStale && h("p", { className: "notice", style: "margin-bottom:12px" }, t.bossStale), verdictView(r)].filter(Boolean));
+}
+$("bossGo").onclick = async () => {
+  if (!G) return;
+  const own = G.own ? ownRoster() : { roster: true };
+  if (!own.roster) { bossResult = { error: () => own.error ? t.rosterBad(own.error) : t.rosterNone }; bossStale = false; renderVerdict(); return; }
+  const go = $("bossGo"), asked = JSON.stringify(bossRequest());
+  go.disabled = true; go.textContent = t.bossRunning;
+  try { bossResult = await api("/api/orchestrate", JSON.parse(asked)); bossStale = asked !== JSON.stringify(bossRequest()); }
+  catch (e) { bossResult = { error: () => e.status ? t.bossFailed(e.message) : e.message }; bossStale = false; }
+  go.disabled = false; go.textContent = t.bossRun;
+  renderVerdict();
+};
+
 /* ---------- shell ---------- */
-const TABS = ["advisor", "traces", "deck"];
+const TABS = ["advisor", "traces", "deck", "boss"];
 function route() {
   const open = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "advisor";
   for (const id of TABS) {
@@ -1413,7 +1673,7 @@ function applyLang() {
   document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t[el.dataset.t]; });
   $("model").textContent = t.model(meta.model.split(/[\\/]/).pop(), meta.servants_indexed);
 }
-$("lang").onchange = ev => { lang = ev.target.value; store.set("lang", lang); applyLang(); renderAdvisor(); renderTraces(); renderDeck(); };
+$("lang").onchange = ev => { lang = ev.target.value; store.set("lang", lang); applyLang(); renderAdvisor(); renderTraces(); renderDeck(); renderBoss(); };
 addEventListener("hashchange", route);
 (async () => {
   try {
@@ -1422,6 +1682,7 @@ addEventListener("hashchange", route);
     const saved = store.get("state");
     try { await setState(saved || meta.sample); } catch (e) { if (!saved) throw e; await setState(meta.sample); }
     await loadDeck(); renderDeck();
+    await loadBoss(); renderBoss();
     route();
   } catch (e) { $("board").replaceChildren(h("p", { className: "error" }, e.message)); }
 })();

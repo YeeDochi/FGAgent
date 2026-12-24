@@ -20,6 +20,7 @@ import deck_builder as db
 from advisor import PolicyRunner
 from bridge_server import DEFAULT_ENEMY_HP
 from env.fgo_sim_env import NUM_ENEMY_SLOTS, FGOSimEnv
+from orchestrator import load_account
 from quest_eval import print_quest_summary
 from simulator import CRAFT_ESSENCES, Enemy, Servant, load_quest
 from simulator.formulas import CLASS_ATK_MOD
@@ -201,7 +202,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     source.add_argument("--trace", metavar="JSONL", help="Battle recorded by bridge_server.py --record-dir: build a deck against it")
     source.add_argument("--quest", metavar="JSON", help="Atlas Academy quest phase or story quest key: simulate scouting, re-decking and the retry")
     parser.add_argument("--roster", default=None, metavar="JSON",
-                        help="Your own servants and CEs, see deck_builder.py --dump-roster-template (default: a random box)")
+                        help="Your own servants and CEs: a roster.json of the harness, or see deck_builder.py --dump-roster-template "
+                             "(default: a random box)")
     parser.add_argument("--roster-size", type=int, default=18, help="Servants in the random box; unused with --roster")
     parser.add_argument("--budget", type=int, default=30, help="Number of decks to try")
     parser.add_argument("--model", default=None, help=f"Battle model (default: {db.V2_MODEL} if present)")
@@ -221,7 +223,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         sys.exit(f"[오류] 적 정보를 읽을 수 없습니다: {path}: {exc}")
     if args.roster:
         try:
-            roster, ce_pool = db.load_roster(args.roster)
+            account, ce_pool = load_account(args.roster)
+            roster = [owned.entry for owned in account]
         except (OSError, ValueError) as exc:
             sys.exit(f"[오류] 로스터를 읽을 수 없습니다: {args.roster}: {exc}")
     else:

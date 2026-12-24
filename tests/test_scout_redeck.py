@@ -11,6 +11,7 @@ import train
 from advisor import PolicyRunner
 from bridge_server import DEFAULT_ENEMY_HP, BridgeContext, decide
 from env.fgo_sim_env import META_ARCHETYPES, OBS_DIM, PARTY_ARCHETYPES, FGOSimEnv, _ally_effects, get_servant_pool
+from servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, EffectType as E, Enemy
 from simulator import formulas as F
 
@@ -310,6 +311,49 @@ def test_cli_builds_a_deck_from_a_trace(tmp_path, capsys):
     assert "Wolf(lancer, HP 14,515" in printed and "3웨이브 중 1웨이브만" in printed and "보유 서번트 7기" in printed and "#1 " in printed
     with pytest.raises(SystemExit, match="missing.jsonl"):
         sr.main(["--trace", str(tmp_path / "missing.jsonl")])
+
+
+RICH_ROSTER = {
+    "version": 1, "updated_at": "2026-07-01T12:00:00",
+    "servants": [
+        {"name": "Euryale", "level": 70, "np_level": 5, "skill_levels": [10, 9, 10], "append2": 10, "append5": 3},
+        {"name": "Koyanskaya of Light", "level": 90, "np_level": 1, "skill_levels": [10, 10, 10], "append2": 0, "append5": 0},
+        {"name": "arash", "level": 1},
+        *({"name": n} for n in ("waver", "castoria", "mash")),  # levels the scanner could not read are left out
+    ],
+    "ces": ["kaleidoscope_mlb", "golden_sumo", "golden_sumo"],
+}
+
+
+@pytest.mark.parametrize("data", [RICH_ROSTER, {
+    "servants": [{"name": "Euryale", "np_level": 5, "skill_levels": [10, 9, 10], "level_scale": 1.0, "append2_level": 10, "append5_level": 3},
+                 {"name": "Koyanskaya of Light"}, {"name": "arash", "level_scale": 0.19},
+                 {"name": "waver"}, {"name": "castoria"}, {"name": "mash"}],
+    "ce_pool": RICH_ROSTER["ces"],
+}], ids=["roster.json", "deck_builder"])
+def test_cli_takes_both_roster_formats(data, tmp_path, monkeypatch, capsys):
+    searches = []
+    monkeypatch.setattr(sr, "PolicyRunner", lambda model: AttackOnly())
+    monkeypatch.setattr(db, "search_best_deck", lambda roster, ces, *a, **k: searches.append((roster, ces)) or [])
+    trace = _write_trace(tmp_path / "t.jsonl", [{"turn": 1, "wave": 1, "enemies": [_sighting("Wolf", "lancer", 14_515)]}])
+    path = tmp_path / "roster.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    sr.main(["--trace", str(trace), "--roster", str(path)])
+    [(roster, ces)] = searches
+    assert ces == ["kaleidoscope_mlb", "golden_sumo", "golden_sumo"] and "보유 서번트 6기, 예장 3장" in capsys.readouterr().out
+
+    euryale, koyan, arash = (r.servant for r in roster[:3])
+    assert (euryale.np_level, euryale.skill_levels, euryale.append2_level, euryale.append5_level) == (5, (10, 9, 10), 10, 3)
+    assert (euryale.atk, koyan.atk) == (find_servant("Euryale").atk, find_servant("koyan").atk)  # natural maximum level
+    assert arash.atk < 0.25 * find_servant("arash").atk
+
+
+def test_cli_explains_a_bad_roster(tmp_path):
+    trace = _write_trace(tmp_path / "t.jsonl", [{"turn": 1, "enemies": [_sighting("Wolf", "lancer", 14_515)]}])
+    path = tmp_path / "roster.json"
+    path.write_text(json.dumps(RICH_ROSTER | {"servants": [{"name": "waver", "level": 200}]}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="servant 1: level must"):
+        sr.main(["--trace", str(trace), "--roster", str(path)])
 
 
 @needs_model

@@ -17,6 +17,7 @@ from harness.config import parse_config
 from lookahead import plan_turn_with_lookahead
 from scripts.replay_traces import compare_models_on_traces, print_report
 import web_advisor
+from simulator.story_quests import list_story_quests
 from web_advisor import create_server, describe_actions, flatten_actions
 
 MODEL = Path("models/fgo_sim_ppo_best.onnx")
@@ -70,6 +71,7 @@ def test_index_page(base_url):
     assert "실시간 전황 추천" in page and "실전 로그 뷰어" in page and "Battle advisor" in page
     assert "덱 편성 (Deck Builder)" in page and "최적 6인 덱 탐색" in page and "harness_config.json 복사" in page
     assert "수읽기 모드 (Lookahead)" in page and "어펜드 5" in page and "개념예장" in page and "Lookahead mode" in page
+    assert "보스 모의전 & 육성 추천" in page and "샘플 뉴비 계정으로 테스트" in page
     assert "http://" not in page and "https://" not in page  # works offline, loads nothing external
 
 
@@ -277,6 +279,90 @@ def test_advisor_quest_plays_by_the_rules_of_the_quest(quest, field, no_order_ch
 ])
 def test_deck_search_rejects_bad_input(base_url, change, message):
     code, body = call(base_url + "/api/deck-search", {"roster": _roster(), "waves": WAVES} | change)
+    assert code == 422 and message in body["detail"]
+
+
+def test_deck_search_takes_a_harness_roster(base_url):
+    """Both formats describe the same account, so the decks are the same."""
+    old = _roster()
+    for s in old["servants"]:
+        del s["level_scale"]
+    rich = {"version": 1, "updated_at": "2026-07-01T12:00:00", "ces": old["ce_pool"], "servants": [
+        {"name": s["name"], "np_level": 2, "skill_levels": [10, 8, 6], "append2": 10, "append5": 6} for s in old["servants"]]}
+    url, request = base_url + "/api/deck-search", {"waves": WAVES, "budget": 2}
+    code, body = call(url, request | {"roster": rich})
+    assert code == 200 and body["decks"] == call(url, request | {"roster": old})[1]["decks"]
+    assert body["decks"][0]["frontline"][0]["append2_level"] == 10
+
+    rich["servants"][0]["level"] = 1
+    low = web_advisor.load_account(rich)[0][0].servant
+    assert low.atk < 0.25 * web_advisor.load_account(old)[0][0].servant.atk
+    assert call(url, request | {"roster": rich})[0] == 200
+
+
+def test_story_quests(base_url):
+    code, body = call(base_url + "/api/story-quests")
+    assert code == 200 and body["count"] == len(body["quests"]) == 12
+    assert [q["key"] for q in body["quests"]] == [q.key for q in list_story_quests()]
+    for q in body["quests"]:
+        assert q.keys() == {"key", "title", "chapter", "gimmicks_summary", "recommended_classes", "disable_order_change"}
+        assert q["title"] and q["chapter"] and q["gimmicks_summary"] and isinstance(q["recommended_classes"], list)
+    quests = {q["key"]: q for q in body["quests"]}
+    assert quests["camelot_gawain"]["recommended_classes"] == ["archer"]
+    assert quests["lb1_ivan"]["disable_order_change"] and not quests["camelot_gawain"]["disable_order_change"]
+
+
+def test_orchestrate_sample_account(base_url):
+    request = {"quest": "camelot_gawain", "friends": ["castoria"], "win_threshold": 1.0, "n_eval": 2, "lookahead": False}
+    code, body = call(base_url + "/api/orchestrate", request)
+    assert code == 200 and body["decision"] == "FARM_AND_LEVEL" and body["quest"] == "camelot_gawain"
+    assert body["sample_roster"] and body["n_eval"] == 2 and body["win_threshold"] == 1.0
+    assert Path(body["model"]) == MODEL  # the server was started with this one
+    assert 0 <= body["current_win_rate"] < 1 and 0 <= body["current_progress"] <= 1 and len(body["best_party"]) == 6
+    plan = body["upgrade_plan"]
+    assert plan and plan == sorted(plan, key=lambda p: (-p["delta_win_rate"], -p["delta_progress"]))
+    assert all(p["servant"] and p["reason"] and p["from_level"] < p["to_level"] for p in plan)
+
+
+def test_orchestrate_own_harness_roster(base_url):
+    roster = {"version": 1, "updated_at": "2026-07-01T12:00:00", "ces": ["kaleidoscope_mlb", "golden_sumo", "black_grail_mlb"],
+              "servants": [{"name": n, "level": 100, "np_level": 5, "skill_levels": [10, 10, 10], "append2": 10, "append5": 10}
+                           for n in ("Gilgamesh", "Tristan", "castoria", "merlin", "koyan", "waver", "Euryale")]}
+    request = {"quest": "camelot_gawain", "roster": roster, "win_threshold": 0.2}
+    code, body = call(base_url + "/api/orchestrate", request)
+    assert code == 200 and body["decision"] == "FIGHT" and not body["sample_roster"]
+    assert body["win_rate"] >= 0.2 and body["avg_turns"] >= 1 and body["upgrade_plan"] == []
+    assert all((m["level"], m["append2"], m["friend"]) == (100, 10, False) for m in body["best_party"])
+
+
+def test_orchestrate_uses_the_model_of_the_planner_by_default(monkeypatch):
+    calls = []
+    monkeypatch.setattr(web_advisor, "plan_quest_attempt", lambda *args, **kw: calls.append((args, kw)) or {"decision": "FIGHT"})
+    body = web_advisor.orchestrate({"quest": "lb1_ivan", "lookahead": True, "friends": [{"name": "waver", "ce": "kaleidoscope"}]})
+    [(args, kw)] = calls
+    assert args == (web_advisor.SAMPLE_ROSTER, "lb1_ivan", web_advisor.default_plan_model(), 0.8, 5, True, 0)
+    assert kw == {"friends": [{"name": "waver", "ce": "kaleidoscope"}]} and body["model"] == args[2]
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"quest": None}, "unknown quest"),
+    ({"quest": "data/quest_shinjuku_moriarty.json"}, "unknown quest"),  # no files of the server
+    ({"quest": ["camelot_gawain"]}, "unknown quest"),
+    ({"roster": "roster.json"}, "must be an object"),
+    ({"roster": {}}, "at least one servant"),
+    ({"roster": {"servants": [{"name": "waver", "level": 200}]}}, "level must"),
+    ({"roster": {"servants": [{"name": "waver"}]}}, "6 different"),
+    ({"roster": {"servants": [{"name": "waver"}] * 501}}, "at most 500"),
+    ({"friends": "castoria"}, "friends"),
+    ({"friends": ["castoria"] * 13}, "at most 12"),
+    ({"friends": ["nobody"]}, "nobody"),
+    ({"win_threshold": 80}, "win_threshold"),
+    ({"win_threshold": "0.8"}, "win_threshold"),
+    ({"n_eval": 1000}, "n_eval"),
+    ({"lookahead": "yes"}, "lookahead"),
+])
+def test_orchestrate_rejects_bad_input(base_url, change, message):
+    code, body = call(base_url + "/api/orchestrate", {"quest": "camelot_gawain"} | change)
     assert code == 422 and message in body["detail"]
 
 
