@@ -22,6 +22,10 @@ class ScreenLost(RuntimeError):
     """The expected screen did not come back; continuing would mean tapping blindly."""
 
 
+class MasterSkillFailed(RuntimeError):
+    """A master skill did not do what it should, but the battle screen is back and the battle can go on."""
+
+
 class Executor:
     def __init__(
         self,
@@ -73,7 +77,9 @@ class Executor:
     def open_cards(self) -> Frame:
         self.tap(self.loc.attack)
         if not self.wait_idle(False, 5.0):
-            raise ScreenLost("The Attack button did not open the card screen")
+            self.tap(self.loc.attack)  # the first tap may only have closed a menu, e.g. after a failed master skill
+            if not self.wait_idle(False, 5.0):
+                raise ScreenLost("The Attack button did not open the card screen")
         self.sleep(self.cfg.delays.before_cards)
         return self.frame()
 
@@ -194,8 +200,61 @@ class Executor:
             raise ScreenLost("A skill dialog could not be closed")
         return False
 
+    # -- master skills -------------------------------------------------------------------------
+    def _back_to_battle(self) -> None:
+        """Close what a failed master skill has left open."""
+        kind = dialog_kind(self.frame(), self.loc)
+        if kind:
+            self.tap(self.loc.dialog_close(buttons=kind == "buttons"))
+        self.tap(self.loc.close_info)
+        if self._await_cast() != "idle":
+            raise ScreenLost("The battle screen did not return after a master skill")
+
+    def _master_skill(self, action: MasterSkill, state: BattleState) -> None:
+        try:
+            cast = self._cast(self.loc.master_skill(action.skill), action.target, state.alive)
+        except ScreenLost:
+            cast = False
+        if not cast:
+            self._back_to_battle()
+            raise MasterSkillFailed(f"Master skill {action.skill + 1} could not be used")
+
+    def _order_change(self, action: OrderChange, state: BattleState) -> None:
+        self.tap(self.loc.master_skill(2))
+        self._confirm_use()
+        self.sleep(0.3)
+        # The dialogs of skills have a Close button where the swap window, which is wider, has its contents.
+        if dialog_kind(self.frame(), self.loc) is None:
+            self.tap(self.loc.order_change_member(action.front, reserve=False))
+            self.tap(self.loc.order_change_member(action.back, reserve=True))
+            self.sleep(0.3)
+            self.tap(self.loc.order_change_ok)
+            self.sleep(0.3)
+            self.tap(self.loc.close_info)
+            if not self._finish_animation(ANIMATION_TIMEOUT):
+                self._back_to_battle()
+            self.sleep(self.cfg.delays.after_order_change)
+            if self._swapped(action, state):
+                return
+        self._back_to_battle()  # a dialog may still be open, with the Attack button visible behind it
+        raise MasterSkillFailed("Order Change did not swap the servants")
+
+    def _swapped(self, action: OrderChange, state: BattleState) -> bool:
+        """Whether someone else stands in the front slot now. Nothing on the way there shows that a swap has worked."""
+        out, into = state.field[action.front], state.queue[action.back]
+        if state.cfg.party[out] == state.cfg.party[into]:
+            return True  # they look the same
+        for _ in range(3):
+            if not state.looks_unchanged(action.front, self.frame(), self.loc):
+                return True
+            self.sleep(0.5)  # the screen may be slow to show the new one
+        return False
+
     def perform(self, action, state: BattleState) -> None:
-        """Run one skill-phase action and record it in `state`. Raises ScreenLost if the UI is stuck."""
+        """Run one skill-phase action and record it in `state`.
+
+        Raises MasterSkillFailed if a master skill had no effect, and ScreenLost if the UI is stuck.
+        """
         d, ok = self.cfg.delays, True
         if isinstance(action, ServantSkill):
             choice = state.choices.get((state.field[action.servant], action.skill))
@@ -208,22 +267,12 @@ class Executor:
         elif isinstance(action, MasterSkill):
             self.tap(self.loc.master_open)
             self.sleep(d.master_menu)
-            self._cast(self.loc.master_skill(action.skill), action.target, state.alive)
+            self._master_skill(action, state)
             state.master_skill_used(action.skill)
         elif isinstance(action, OrderChange):
             self.tap(self.loc.master_open)
             self.sleep(d.master_menu)
-            self.tap(self.loc.master_skill(2))
-            self._confirm_use()
-            self.sleep(0.3)
-            self.tap(self.loc.order_change_member(action.front, reserve=False))
-            self.tap(self.loc.order_change_member(action.back, reserve=True))
-            self.sleep(0.3)
-            self.tap(self.loc.order_change_ok)
-            self.sleep(0.3)
-            self.tap(self.loc.close_info)
-            ok = self._finish_animation(ANIMATION_TIMEOUT)
-            self.sleep(d.after_order_change)
+            self._order_change(action, state)
             state.master_skill_used(2)
             state.order_changed(action.front, action.back)
         elif isinstance(action, SetTarget):

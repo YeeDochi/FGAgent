@@ -3,6 +3,15 @@ from __future__ import annotations
 
 from .geometry import Geometry, Point, Region
 
+# Tabs of the support screen in a story quest, from the left. Other quests do not have the first one.
+STORY_TABS = ("recommended", "all", "saber", "archer", "lancer", "rider", "caster", "assassin", "berserker", "extra",
+              "mix")
+STORY_TAB_SCALE = 0.9  # size of their icons compared to the usual ten
+# The five cards that are fanned out over the Attack button, from the left: middle of the card relative to `attack`,
+# and its angle in degrees, clockwise. Not in FGA; measured on Korean 1920x1080 screenshots.
+MINI_CARDS = ((-289, -110, -64.8), (-213, -215, -41.1), (-113, -267, -18.2), (7, -275, 7.6), (127, -241, 28.3))
+MINI_CARD_SCALE = 0.5  # compared to the card screen
+
 
 class Locations:
     def __init__(self, geo: Geometry, server: str = "Kr") -> None:
@@ -188,6 +197,19 @@ class Locations:
     def stage_count(self) -> Region:
         return Region((-571 if self.wide else -638) + self.master_x, 23, 33, 53)
 
+    # -- cards over the Attack button ----------------------------------------------------------
+    def mini_card(self, idx: int) -> tuple[Point, float]:
+        """(middle, angle in degrees). They sway by about 5 units. Not checked on a wide screen."""
+        x, y, angle = MINI_CARDS[idx]
+        p = self.attack
+        return Point(p.x + x, p.y + y), angle
+
+    @property
+    def attack_face(self) -> Region:
+        """An even part of the Attack button above its text."""
+        p = self.attack
+        return Region(p.x - 100, p.y - 104, 147, 67)
+
     # -- attack screen -------------------------------------------------------------------------
     def card(self, idx: int) -> Point:
         return self._pc((-980, -530, 20, 520, 1070)[idx], 1000)
@@ -319,10 +341,21 @@ class Locations:
         """The Extra class tab; it is covered or dimmed while a dialog is open."""
         return Region(1200 + self._header_x, 200, 130, 130)
 
-    def support_class(self, name: str) -> Point:
-        x = {"all": 184, "saber": 320, "archer": 454, "lancer": 588, "rider": 724, "caster": 858, "assassin": 994,
-             "berserker": 1130, "extra": 1264, "mix": 1402}[name]
+    def support_class(self, name: str, recommended: bool = False) -> Point:
+        """A class tab. `recommended`: the bar starts with the extra tab of story quests, see
+        `vision.has_recommended_support_tab`. The bar is not longer then; eleven smaller tabs share the same space.
+        """
+        if recommended:  # not in FGA; measured on a Korean story quest, registered to a 1920x1080 screenshot
+            x = 180 + 121.5 * STORY_TABS.index(name)
+        else:  # there is no "recommended" tab here, and "all" also shows everyone
+            x = {"recommended": 184, "all": 184, "saber": 320, "archer": 454, "lancer": 588, "rider": 724,
+                 "caster": 858, "assassin": 994, "berserker": 1130, "extra": 1264, "mix": 1402}[name]
         return Point(x + self._header_x, 256)
+
+    def support_all_search(self, recommended: bool = False) -> Region:
+        """Around the icon of the "all" tab. Its two possible places do not overlap."""
+        p = self.support_class("all", recommended)
+        return Region(p.x - 45, p.y - 45, 90, 90)
 
     @property
     def first_support(self) -> Point:

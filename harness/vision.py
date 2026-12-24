@@ -4,13 +4,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Iterable, NamedTuple
+from typing import Iterable, Mapping, NamedTuple
 
 import cv2
 import numpy as np
 
 from .geometry import SCRIPT_TO_IMAGE, Geometry, Point, Region
-from .locations import Locations
+from .locations import MINI_CARD_SCALE, STORY_TAB_SCALE, Locations
 
 ASSETS = Path(__file__).parent / "assets"
 SERVERS = ("En", "Jp", "Kr", "Cn", "Tw")
@@ -64,6 +64,11 @@ class Frame:
         x0, y0 = round(r.x * scale), round(r.y * scale)
         x1, y1 = x0 + round(r.w * scale), y0 + round(r.h * scale)
         return img[max(y0, 0) : max(y1, 0), max(x0, 0) : max(x1, 0)]
+
+    @property
+    def area(self) -> np.ndarray:
+        """The game area in colour, at native resolution."""
+        return self._area
 
     def crop(self, r: Region) -> np.ndarray:
         return self._crop(self.gray, r, SCRIPT_TO_IMAGE).copy()
@@ -241,6 +246,90 @@ def read_enemy_gauge(frame: Frame, loc: Locations, slot: int) -> EnemyGauge:
     )
 
 
+# -- cards over the Attack button --------------------------------------------------------------
+# A small card looks like the one on the card screen, but turned and half as big. `mini_card` undoes that, so what is
+# known about the card screen holds here too. All sizes below are in its pixels: 256 per card, in image space.
+MINI_TOP = 690  # script height on the card screen of the first row of the picture
+MINI_SIZE = (256, 280)
+MINI_MIDDLE = (256, 1013)  # the point of a card on the card screen that `Locations.mini_card` locates
+MINI_LETTER = (slice(222, 262), slice(74, 126))  # around the first letter of "Buster", "Arts" or "Quick"
+# On 19 screenshots the right colour covers at least 0.12 of that area, and any other at most a third as much.
+MINI_MIN_SHARE = 0.08
+MINI_MAX_OTHER = 0.5
+MINI_FACE = (slice(10, 200), slice(40, 200))  # without the faces of the neighbours
+MINI_SUPPORT = (slice(56, 108), slice(130, 216))
+MINI_SUPPORT_SIMILARITY = 0.70  # cards with the ribbon score at least 0.87, others at most 0.49
+
+
+def mini_card(frame: Frame, loc: Locations, idx: int) -> np.ndarray:
+    """A card of the fan in BGR, upright and as big as on the card screen. Parts of its neighbours are visible too."""
+    middle, angle = loc.mini_card(idx)
+    turn = np.radians(angle)
+    m = MINI_CARD_SCALE * np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
+    # Pixel of the picture -> script position on the card screen -> script position in the fan -> screenshot
+    start = np.array(middle) + m @ (np.array([0, MINI_TOP]) - MINI_MIDDLE)
+    matrix = np.column_stack([m / SCRIPT_TO_IMAGE, start]) * loc.geo.scale
+    return cv2.warpAffine(frame.area, matrix, MINI_SIZE, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+
+
+def _cards_dealt(frame: Frame, loc: Locations) -> bool:
+    """The Attack button is dimmed while the cards still fly to their places, and covered on other screens."""
+    crop = frame.crop_bgr(loc.attack_face)
+    if crop.size == 0:
+        return False
+    h, s, v = np.median(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).reshape(-1, 3), axis=0)
+    return bool(85 <= h <= 100 and s >= 200 and v >= 225)
+
+
+def _mini_card_colour(card: np.ndarray) -> str | None:
+    """"B", "A" or "Q", from the colours of the emblem behind the first letter."""
+    h, s, v = cv2.split(cv2.cvtColor(card[MINI_LETTER], cv2.COLOR_BGR2HSV))
+    vivid = (s > 150) & (v > 90)
+    share = {"B": float((vivid & ((h >= 172) | (h <= 13))).mean()),
+             "A": float((vivid & (h >= 96) & (h <= 122)).mean()),
+             "Q": float((vivid & (h >= 36) & (h <= 72)).mean())}
+    _, second, first = sorted(share, key=share.get)
+    clear = share[first] >= MINI_MIN_SHARE and share[second] <= MINI_MAX_OTHER * share[first]
+    return first if clear else None
+
+
+def read_mini_hand_colors(img: Frame | np.ndarray, loc: Locations) -> list[str] | None:
+    """The five cards over the Attack button of the battle screen as "B", "A" or "Q", from the left.
+
+    None if any of them is unclear, e.g. while they are being dealt. `img` is a Frame or a whole BGR screenshot.
+    """
+    frame = img if isinstance(img, Frame) else Frame(img, "Kr")
+    if not _cards_dealt(frame, loc):
+        return None
+    colours = [_mini_card_colour(mini_card(frame, loc, i)) for i in range(5)]
+    return None if None in colours else colours
+
+
+def mini_card_owner(frame: Frame, loc: Locations, idx: int, faces: Mapping[int, np.ndarray], support: int | None,
+                    similarity: float, lead: float = 0.1) -> int | None:
+    """Whose card it is: a key of `faces`, or `support` for a card with the ribbon.
+
+    None if no face is similar enough, or if two of them are about equally similar.
+    """
+    card = cv2.cvtColor(mini_card(frame, loc, idx), cv2.COLOR_BGR2GRAY)
+
+    def score(part: tuple[slice, slice], template: np.ndarray) -> float:
+        best = cv2.minMaxLoc(cv2.matchTemplate(card[part], template, cv2.TM_CCOEFF_NORMED))[1]
+        return best if np.isfinite(best) else 0.0
+
+    # Only the first half of the ribbon is looked for, because the next card covers the rest.
+    if support is not None and score(MINI_SUPPORT, load_template("support_mini", frame.server)) >= MINI_SUPPORT_SIMILARITY:
+        return support
+    scores = {key: score(MINI_FACE, face) for key, face in faces.items()}
+    # Without the ribbon it is not the support's, unless nobody else looks like that: an effect may hide the ribbon.
+    borrowed = scores.pop(support, 0.0)
+    best = max(scores, key=scores.get, default=None)
+    top, second = sorted([0.0, 0.0, *scores.values()], reverse=True)[:2]
+    if borrowed >= similarity and borrowed - top >= lead:
+        return support
+    return best if top >= similarity and top - second >= lead else None
+
+
 # -- screens outside battle --------------------------------------------------------------------
 def screen_name(frame: Frame, loc: Locations) -> str | None:
     """Which known screen this is, or None. Popups come before the screens that stay visible behind them."""
@@ -266,6 +355,30 @@ def screen_name(frame: Frame, loc: Locations) -> str | None:
         ("story", "storyskip", loc.story_skip_search, 0.70),
     )
     return next((name for name, template, region, least in screens if frame.has(template, region, least)), None)
+
+
+def _tab_score(frame: Frame, name: str, r: Region, recommended: bool) -> float:
+    """How well the icon of a support class tab matches, at the size it has on this kind of bar."""
+    icon = load_template(name, frame.server)
+    if recommended:
+        icon = cv2.resize(icon, None, fx=STORY_TAB_SCALE, fy=STORY_TAB_SCALE, interpolation=cv2.INTER_AREA)
+    return frame.score(icon, r)[0]
+
+
+def has_recommended_support_tab(img: Frame | np.ndarray, loc: Locations) -> bool:
+    """Whether the class bar of the support screen starts with the extra "recommended" tab of story quests.
+
+    `img` is a Frame or a whole BGR screenshot. The blue arrow at the left end is no sign of that tab, because every bar
+    has it. Its Korean label is not looked for either: the "all" icon moves one place to the right on every server.
+    """
+    frame = img if isinstance(img, Frame) else Frame(img, "Kr")
+    usual, moved = (_tab_score(frame, "support_all", loc.support_all_search(r), r) for r in (False, True))
+    return moved >= MIN_SIMILARITY and moved > usual
+
+
+def support_tabs_shown(frame: Frame, loc: Locations) -> bool:
+    """Whether the class tabs can be used. The Extra tab is covered while a dialog is open."""
+    return any(_tab_score(frame, "support_extra", loc.support_extra, r) >= MIN_SIMILARITY for r in (False, True))
 
 
 def party_dot(frame: Frame, loc: Locations) -> int | None:

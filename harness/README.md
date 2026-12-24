@@ -39,7 +39,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 
 | 설정 | 뜻 |
 |---|---|
-| `support.class_tab` | `all`, `saber`, `archer`, `lancer`, `rider`, `caster`, `assassin`, `berserker`, `extra`, `mix` |
+| `support.class_tab` | `recommended`, `all`, `saber`, `archer`, `lancer`, `rider`, `caster`, `assassin`, `berserker`, `extra`, `mix`. `recommended`는 스토리 퀘스트의 `[추천]` 탭이고, 그 탭이 없는 퀘스트에서는 `all`로 처리 |
 | `support.mode` | `first`: 첫 번째 서포트. `template`: `template_path` 그림과 같은 서포트를 스크롤과 목록 갱신으로 찾음 |
 | `support.template_path` | **같은 기기**에서 `harness capture`로 찍은 화면에서 서번트 얼굴이나 예장을 잘라 낸 그림. 설정 파일 기준 경로 |
 | `support.auto_backtrack` | `true`면 파티 확인 화면을 먼저 보고, 파티에 맞는 클래스의 서포트를 다시 고름. 아래 참고 |
@@ -218,9 +218,22 @@ print(Navigator(cfg, Executor(open_device(), cfg), "story", on_unknown=ask_vlm).
 ## 턴 진행
 
 1. 웨이브, 서번트 교체, 스킬 상태를 읽습니다. 처음 보는 서번트는 상세 창을 열어 카드 얼굴을 저장합니다.
-2. `Attack`으로 카드를 미리 읽고 돌아옵니다. `read_cards_first: false`로 끌 수 있습니다.
+2. 스킬을 계획하기 전에 카드를 미리 읽습니다. 방법은 아래 두 설정으로 정합니다.
 3. 스킬을 실행합니다. 오더체인지 뒤에는 화면을 다시 읽고 다시 요청합니다(턴당 최대 3회 요청).
-4. `Attack` 후 `cards_only`로 카드 3장을 받아 누릅니다.
+4. `Attack` 후 카드 화면을 다시 읽고, `cards_only`로 카드 3장을 받아 누릅니다.
+
+| `mini_card_peek` | `read_cards_first` | 미리 읽는 방법 |
+|---|---|---|
+| `false`(기본) | `true`(기본) | `Attack`을 눌러 읽고 돌아옴 |
+| `true` | `true` | `Attack` 버튼 위의 작은 카드를 읽고, 못 읽으면 `Attack`을 눌러 읽음 |
+| `true` | `false` | 작은 카드만 읽음. 못 읽으면 카드 없이 스킬을 계획 |
+| `false` | `false` | 미리 읽지 않음 |
+
+작은 카드에서는 색과 주인만 읽습니다. 보구 사용 가능 여부는 NP 숫자(100% 이상)로 판단하고, 상성과 스턴은 카드 화면에서만 읽습니다.
+한국 서버 16:9 화면에서만 확인했습니다.
+
+마스터 스킬이나 오더체인지가 실패하면(스토리 전용 마술예장 등) 경고를 남기고, 그 전투가 끝날 때까지 마스터 스킬을 쓰지 않습니다.
+서버에는 쿨타임을 `[99, 99, 99]`로 보냅니다.
 
 서버 오류, 타임아웃, 잘못된 응답이면 그 턴의 남은 스킬은 건너뜁니다. 카드는 보구 → 상성 → B > A > Q 순으로 고릅니다.
 스턴이나 인식 실패로 5장을 다 알 수 없을 때도 카드는 이 방식으로 고릅니다.
@@ -234,7 +247,7 @@ print(Navigator(cfg, Executor(open_device(), cfg), "story", on_unknown=ask_vlm).
 | 아군 HP·NP%, 적 HP, 스타, 웨이브 번호 | 자동(한국 서버 글꼴). 가려져서 확실하지 않으면 추측하지 않고, 아래에서 학습한 영역이 있으면 그 값을, 없으면 기본값을 사용 |
 | 카드별 크리율 | 숫자 학습 후 사용. 그전에는 기본값 전송 |
 | 적 남은 브레이크, 차지, 현재 타겟 | 자동. 가려져서 확실하지 않으면 마지막 값과 턴 수로 추정 |
-| 적 클래스, 최대 HP, 브레이크별 HP | 설정의 `waves` (화면 **왼쪽 적부터** 순서대로) |
+| 적 클래스, 최대 HP, 브레이크별 HP | 설정의 `waves` (화면 **왼쪽 적부터** 순서대로). 화면에 적이 더 많으면 경고를 남기고 자동으로 추가함. HP는 읽은 값, 클래스는 그 웨이브 첫 번째 적과 같다고 가정 |
 | 마스터 스킬 쿨타임 | 사용 기록으로 추정 |
 
 `visual_gauges: false`로 적 게이지 인식을 끄면 설정과 턴 수만 사용합니다.

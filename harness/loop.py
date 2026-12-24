@@ -6,7 +6,7 @@ from typing import Callable
 
 from .client import BridgeClient, BridgeError, CardChain, MasterSkill, OrderChange, ServantSkill, SetTarget
 from .config import Config
-from .executor import Executor, ScreenLost
+from .executor import Executor, MasterSkillFailed, ScreenLost
 from .fallback import choose_cards
 from .logging_fmt import emit, emit_action, emit_hand, emit_plan, emit_turn
 from .recorder import FrameRecorder
@@ -16,6 +16,7 @@ from .vision import Frame
 log = logging.getLogger("harness")
 
 MAX_REPLANS = 3
+MINI_PEEKS = 3  # looks at the small cards, which may still be moving or covered by an effect
 
 # Called with a frame the battle loop does not know and the seconds it has waited for a known one. Returns "wait" if
 # it dealt with the screen, an outcome to end the battle, or None to leave the screen to the timeout.
@@ -33,6 +34,7 @@ class BattleLoop:
         self.recorder = recorder
         self.fallback_turns = 0
         self._warned: set[str] = set()
+        self._battle_frame: Frame | None = None  # the one that `state` was last read from
 
     # -- bridge --------------------------------------------------------------------------------
     def _decide(self, hand: Hand | None, cards_only: bool):
@@ -88,7 +90,7 @@ class BattleLoop:
         for slot in range(3):
             if self.state.check_slot(slot, frame, self.ex.loc):
                 self.state.faces[self.state.field[slot]] = self.ex.capture_face(slot)
-        frame = self.ex.frame()
+        frame = self._battle_frame = self.ex.frame()
         self.state.read_battle(frame, self.ex.loc)
         if self.recorder:
             self.recorder.battle(frame, self.state, self.ex.loc)
@@ -111,6 +113,12 @@ class BattleLoop:
 
     def _peek(self) -> Hand | None:
         """Read the hand before using skills: without it the server plans around made-up cards."""
+        if self.cfg.mini_card_peek:
+            hand = self._mini_peek()
+            if hand is not None:
+                return hand
+            log.warning("The small cards were not recognised; %s", "opening the card screen"
+                        if self.cfg.read_cards_first else "planning skills without the hand")
         if not self.cfg.read_cards_first:
             return None
         hand = self._read_hand("peek")
@@ -118,6 +126,23 @@ class BattleLoop:
         if not hand.complete:
             log.warning("Some cards were not recognised; planning skills without the hand")
         return hand
+
+    def _mini_peek(self) -> Hand | None:
+        """The hand from the cards over the Attack button, without a tap. None unless all of it is recognised."""
+        frame = self._battle_frame
+        for attempt in range(MINI_PEEKS):
+            if attempt:
+                self.ex.sleep(self.cfg.delays.poll)
+                frame = self.ex.frame()
+            hand = self.state.read_mini_hand(frame, self.ex.loc)
+            if hand is not None and hand.complete:
+                break
+        if hand is None:
+            return None
+        if self.recorder:
+            self.recorder.mini_hand(frame, hand, self.state, self.ex.loc)
+        emit_hand(self.state, "mini", hand)
+        return hand if hand.complete else None
 
     @staticmethod
     def _this_round(actions: list) -> list:
@@ -144,7 +169,14 @@ class BattleLoop:
                 replan = False
                 for action in actions:
                     self._check(action)
-                    self._perform(action)
+                    try:
+                        self._perform(action)
+                    except MasterSkillFailed as exc:
+                        log.warning("%s. This quest may have its own mystic code, so master skills are off for the "
+                                    "rest of the battle", exc)
+                        self.state.disable_master_skills()
+                        replan = True  # the plan counted on it
+                        break
                     if isinstance(action, OrderChange):
                         replan = True
                         break

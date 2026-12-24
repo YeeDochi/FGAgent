@@ -10,7 +10,9 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -18,7 +20,7 @@ import pytest
 
 from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
 from bridge_server import decide, make_handler
-from harness import device, logging_fmt
+from harness import battle_ocr, device, logging_fmt
 from harness.__main__ import main
 from harness.choices import resolve_choices
 from harness.client import (
@@ -38,9 +40,10 @@ from harness.party_reader import (
     parse_skill_bar_text, party_support_slot, read_party_from_frames, support_tab,
 )
 from harness.recorder import FrameRecorder
-from harness.state import BattleState, Hand, HandCard
+from harness.state import CARD_TEMPLATES, BattleState, Hand, HandCard
 from harness.vision import (
-    ASSETS, DigitReader, Frame, dialog_kind, is_apple, load_template, party_dot, read_enemy_gauge, screen_name,
+    ASSETS, DigitReader, Frame, dialog_kind, has_recommended_support_tab, is_apple, load_template, party_dot,
+    read_enemy_gauge, read_mini_hand_colors, screen_name, support_tabs_shown,
 )
 from servant_lookup import find_servant
 from simulator import MYSTIC_CODES, BattleEngine, CardChoice, Enemy
@@ -1321,8 +1324,9 @@ class FakeWorld(FakeGame):
     APPLES = {"gold": (28, 240, 250), "silver": (0, 10, 240), "cobalt": (97, 190, 240), "bronze": (15, 100, 250)}
 
     def __init__(self, size=(1280, 720), mode="support", turns=1, after=("drops", "repeat"), ap=99, lists=((0, 1, 2),),
-                 scenes=(), lose=False, **kw):
+                 scenes=(), lose=False, story_bar=False, **kw):
         super().__init__(size, turns, **kw)
+        self.story_bar = story_bar  # eleven class tabs on the support screen instead of ten
         self.lose = lose
         self.mode, self.after, self.ap = mode, after, ap
         self.queue: list = []
@@ -1381,7 +1385,11 @@ class FakeWorld(FakeGame):
         elif mode in ("support", "refresh"):
             self._center(img, "support_screen", loc.support_screen)
             if mode == "support":
-                self._center(img, "support_extra", loc.support_extra)
+                for name in ("all", "extra"):
+                    icon, at = load_template(f"support_{name}", self.server), loc.support_class(name, self.story_bar)
+                    if self.story_bar:
+                        icon = cv2.resize(icon, None, fx=0.9, fy=0.9, interpolation=cv2.INTER_AREA)
+                    self._paste(img, icon, at.x - icon.shape[1], at.y - icon.shape[0])
                 self._center(img, "support_refresh", loc.support_refresh_icon)
                 if not self.lists[0]:
                     self._center(img, "support_not_found", loc.support_not_found)
@@ -1433,7 +1441,7 @@ class FakeWorld(FakeGame):
             self._enter_quest()
         elif mode == "support":
             for tab in SUPPORT_TABS:
-                if hit(loc.support_class(tab)):
+                if hit(loc.support_class(tab, self.story_bar)):
                     self.tab, self.scroll = tab, 0
             picked = next((i for i, ry in self._rows() if ry >= 340 and
                            self._hit(x, y, Point(loc.support_list.x + 130, ry + 70))), None)
@@ -2564,3 +2572,349 @@ def test_opencv_and_libpng_are_quiet():
     env = {k: v for k, v in os.environ.items() if k != "OPENCV_LOG_LEVEL"}
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=ASSETS.parents[1])
     assert (done.stdout.strip(), done.stderr) == ("True", "")
+
+
+# -- story quests: eleven support tabs ---------------------------------------------------------
+def real_screen(sample, x, y, size=(1920, 1080)):
+    """A crop of a real 1920x1080 screenshot at its place on an otherwise black screen."""
+    crop = cv2.imdecode(np.frombuffer((ASSETS / "samples" / f"{sample}.png").read_bytes(), np.uint8), 1)
+    img = np.zeros((1080, 1920, 3), np.uint8)
+    img[y : y + crop.shape[0], x : x + crop.shape[1]] = crop
+    return img if size == (1920, 1080) else cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
+@pytest.mark.parametrize("bar,story", [("story", True), ("usual", False)])
+def test_recommended_tab_on_real_support_screens(size, bar, story):
+    img = real_screen(f"support_tabs_{bar}", 0, 130, size)
+    loc = Locations(Geometry(*size))
+    assert has_recommended_support_tab(img, loc) is story and has_recommended_support_tab(Frame(img, "Kr"), loc) is story
+    assert support_tabs_shown(Frame(img, "Kr"), loc)
+    img[:, : size[0] * 2 // 3] //= 3  # dimmed behind a dialog, which covers the right end of the tabs
+    img[:, size[0] * 47 // 100 :] = 200
+    assert not support_tabs_shown(Frame(img, "Kr"), loc)
+
+
+@pytest.mark.parametrize("tab", [t for t in SUPPORT_TABS if t not in ("recommended", "assassin")])  # not the lit one
+def test_story_tab_positions_on_a_real_screen(tab):
+    loc = Locations(Geometry(1920, 1080))
+    usual, story = (Frame(real_screen(f"support_tabs_{bar}", 0, 130), "Kr") for bar in ("usual", "story"))
+    p, want = loc.support_class(tab), loc.support_class(tab, recommended=True)
+    icon = usual.crop(loc.support_all_search()._replace(x=p.x - 34, y=p.y - 26, w=68, h=68))
+    icon = cv2.resize(icon, None, fx=0.9, fy=0.9, interpolation=cv2.INTER_AREA)
+    score, at = story.score(icon, loc.support_all_search()._replace(x=want.x - 60, y=want.y - 60, w=120, h=120))
+    assert score > 0.7 and abs(at.x - want.x) <= 12
+
+
+def test_no_recommended_tab_on_other_screens():
+    game = FakeGame((1280, 720), np_slots=(0,))
+    assert not has_recommended_support_tab(game.screenshot(), game.loc)
+    assert not has_recommended_support_tab(np.zeros((720, 1280, 3), np.uint8), game.loc)
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2400, 1080)])
+@pytest.mark.parametrize("tab", SUPPORT_TABS)
+def test_support_tabs_of_a_story_quest(size, tab):
+    world = FakeWorld(size, lists=[(4, 5)], story_bar=True)
+    assert support_only(world, class_tab=tab)
+    assert world.log == [f"{tab}:4"]
+
+
+def test_recommended_tab_means_all_in_other_quests(tmp_path):
+    world = FakeWorld(lists=[(4, 5)])
+    assert support_only(world, class_tab="recommended") and world.log == ["all:4"]
+    # A story quest without the wanted support takes the first one of the moved "all" tab
+    world = FakeWorld(after=["withdraw"], story_bar=True)
+    over = {"mode": "template", "max_scrolls": 0, "max_refreshes": 0, "class_tab": "saber",
+            "template_path": support_image(world, 9, tmp_path / "s.png")}
+    assert navigate(world, "story", support=over).run().outcome == "defeated"
+    assert world.log == ["all:0", "battle"]
+
+
+# -- enemies that are not in the config --------------------------------------------------------
+LISTED = [{"name": n, "class_name": "lancer", "max_hp": 14515, "charge_max": 4} for n in ("left", "right")]
+
+
+@pytest.fixture
+def enemies_on_screen(monkeypatch):
+    """Returns see(state, {slot: (hp, gauge)}, new_turn): what the battle screen shows. Both can be None."""
+    game, loc = FakeGame(), Locations(Geometry(1920, 1080))
+
+    def see(state, enemies, new_turn=False):
+        img = game.screenshot()
+        for slot, (_, gauge) in enemies.items():
+            if gauge is not None:
+                draw_enemy(img, slot, **gauge)
+        monkeypatch.setattr(battle_ocr, "read_enemy_hp", lambda *a: [enemies.get(s, (None,))[0] for s in range(3)])
+        if new_turn:
+            state.begin_turn(Frame(img, "Kr"), loc)
+        state.read_battle(Frame(img, "Kr"), loc)
+        return [(e["name"], e["class_name"], e["alive"], e["hp"], e["max_hp"], e["charge_max"])
+                for e in state.request()["enemies"]]
+
+    return see
+
+
+def test_every_living_enemy_is_sent(enemies_on_screen, caplog):
+    s = BattleState(make_config(waves=[LISTED, LISTED[:1]]))
+    shown = {0: (13364, {"pips": 4}), 1: (12575, {"pips": 4}), 2: (12948, {"pips": 3, "charge": 1, "targeted": True})}
+    third = ("Enemy 3", "lancer", True, 12948, 12948, 3)  # the class is a guess, its HP and gauge are read
+    assert enemies_on_screen(s, shown, new_turn=True) == [
+        ("left", "lancer", True, 13364, 14515, 4), ("right", "lancer", True, 12575, 14515, 4), third]
+    assert s.enemy_slots == [0, 1, 2] and s.target == 2 and s.request()["enemies"][2]["charge"] == 1
+    assert "slot 3 is not in the config" in caplog.text
+    out = decide(s.request(), PolicyRunner(resolve_default_model(None)))
+    assert not [w for w in out["warnings"] if "enemies" in w]
+    # Buffs can be put on it, and the next turn does not add it again
+    s.buffs_cast(ServantSkill(0, 0, None))
+    assert enemies_on_screen(s, {**shown, 2: (900, {"pips": 3})}, new_turn=True)[2] == ("Enemy 3", "lancer", True, 900, 12948, 3)
+    assert enemies_on_screen(s, {0: shown[0]})[1:] == [
+        ("right", "lancer", False, 0, 14515, 4), ("Enemy 3", "lancer", False, 0, 12948, 3)]
+    assert len(s.cfg.waves[0]) == 2  # the config serves the next battles as well
+
+    # The next wave starts from its own config: one enemy there, two on the screen
+    s._stage = 255 - s._stage
+    assert [e[:4] for e in enemies_on_screen(s, {1: (20000, {}), 2: (30000, {})}, new_turn=True)] == [
+        ("left", "lancer", True, 20000), ("Enemy 3", "lancer", True, 30000)]
+    assert s.wave == 1 and s.enemy_slots[:2] == [1, 2]
+    s._stage = 255 - s._stage  # one more wave than configured, so the last one is used again, without the extra enemy
+    assert [e[0] for e in enemies_on_screen(s, {0: (5000, {})}, new_turn=True)] == ["left"]
+
+
+def test_enemies_that_appear_later_or_without_a_number(enemies_on_screen):
+    s = BattleState(make_config(waves=[LISTED]))
+    two = {0: (13364, {}), 1: (12575, {})}
+    assert len(enemies_on_screen(s, two, new_turn=True)) == 2
+    assert enemies_on_screen(s, {**two, 2: (None, {})})[2][2:5] == (True, 14515, 14515)  # only its bar is visible
+    assert enemies_on_screen(s, {**two, 2: (9000, {})})[2][2:5] == (True, 9000, 9000)
+    # The numbers alone are enough, and an enemy at 0 HP is not a living one
+    s = BattleState(make_config(waves=[LISTED], visual_gauges=False))
+    assert len(enemies_on_screen(s, {0: (13364, None), 1: (12575, None), 2: (0, None)}, new_turn=True)) == 2
+    assert [e[3] for e in enemies_on_screen(s, {0: (13364, None), 1: (12575, None), 2: (12948, None)})] == [13364, 12575, 12948]
+
+
+def test_fewer_enemies_than_configured_keep_their_entries(enemies_on_screen):
+    s = BattleState(make_config(waves=[LISTED]))
+    seen = enemies_on_screen(s, {2: (12948, {"targeted": True})}, new_turn=True)
+    assert [e[2:4] for e in seen] == [(False, 0), (True, 12948)] and s.enemy_slots[:2] == [1, 2] and s.target == 1
+
+
+def test_an_enemy_that_is_not_in_the_config_can_be_targeted(enemies_on_screen):
+    game = FakeGame(turns=1)
+    loop = make_loop(game, StubClient(), waves=[LISTED])
+    frame = loop.ex.frame()
+    loop.state.begin_turn(frame, loop.ex.loc)
+    enemies_on_screen(loop.state, {s: (10000 + s, {}) for s in range(3)})
+    loop._check(SetTarget(2))
+    taps = []
+    game.tap = lambda x, y: taps.append((x, y))
+    loop.ex.perform(SetTarget(2), loop.state)
+    assert taps[0] == game.geo.to_screen(game.loc.enemy(2)) and loop.state.target == 2
+
+
+# -- mystic codes that are not what the config says --------------------------------------------
+class GimmickGame(FakeGame):
+    """The mystic code of some story quests: its buttons do nothing, open some skill's dialog, or lead nowhere."""
+
+    def __init__(self, how, **kw):
+        super().__init__(**kw)
+        self.how, self.master_taps = how, 0
+
+    def tap(self, x, y):
+        if self.mode == "master" and any(self._hit(x, y, self.loc.master_skill(i)) for i in range(3)):
+            self.taps += 1
+            self.master_taps += 1
+            self.mode = {"nothing": "battle", "dialog": "dialog", "lost": "lost"}[self.how]
+            self.pending = [("portraits", [])]
+        else:
+            super().tap(x, y)
+
+
+CHAIN = CardChain((CardPick("card", 4), CardPick("card", 0), CardPick("card", 1)))
+
+
+@pytest.mark.parametrize("how,action", [("nothing", OrderChange(2, 0)), ("dialog", OrderChange(2, 0)),
+                                        ("dialog", MasterSkill(0, None))])
+def test_failed_master_skill_locks_them_for_the_battle(how, action, caplog):
+    client = StubClient([ServantSkill(0, 0, None), action, ServantSkill(1, 0, None), CHAIN], [ServantSkill(2, 2, None), CHAIN],
+                        [CHAIN], [CHAIN], [CHAIN])
+    game = GimmickGame(how, turns=2)
+    loop = make_loop(game, client)
+    assert loop.run() == "won"
+    assert game.skills == [(0, 0), (2, 2)] and game.plays == [[4, 0, 1]] * 2 and loop.fallback_turns == 0
+    assert game.master_taps == 1 and game.cancelled == (how == "dialog") and not game.orders
+    assert loop.state.master_skills_disabled_for_battle and loop.state.field == [0, 1, 2]
+    assert [r["master_cooldowns"] for r in client.requests] == [[0, 0, 0]] + [[99] * 3] * 4
+    assert client.requests[1]["party"][2]["name"] == "cu_chulainn"
+    assert [r.getMessage() for r in caplog.records if "master skills are off" in r.getMessage()]
+    assert make_loop(game, StubClient()).state.master_cd == [0, 0, 0]  # the next battle starts afresh
+
+
+@pytest.mark.parametrize("action", [OrderChange(2, 0), MasterSkill(0, None)])
+def test_locked_master_skills_are_refused_and_never_planned(action):
+    client = StubClient([OrderChange(1, 1)], [action], [CHAIN])
+    game = GimmickGame("nothing", turns=1)
+    loop = make_loop(game, client)
+    assert loop.run() == "won"
+    assert game.master_taps == 1 and game.plays == [[4, 0, 1]]
+    out = decide(client.requests[1], PolicyRunner(resolve_default_model(None)))  # the real server understands 99
+    assert not {"master_skill", "order_change"} & {a["type"] for a in out["actions"]}
+
+
+def test_battle_that_does_not_come_back_after_a_master_skill_still_stops():
+    for action in (OrderChange(2, 0), MasterSkill(1, None)):
+        with pytest.raises(ScreenLost):
+            make_loop(GimmickGame("lost"), StubClient([action])).run()
+
+
+def test_order_change_between_copies_of_a_servant_is_not_doubted():
+    party = ["artoria", "cu_chulainn", "koyan", "koyan", "heracles", "mash"]
+    game = FakeGame(turns=1)
+    game.portrait[3] = game.portrait[2]
+    loop = make_loop(game, StubClient([OrderChange(2, 0)], [], [CHAIN]), party=party)
+    assert loop.run() == "won"
+    assert game.orders == [(2, 0)] and loop.state.field == [0, 1, 3] and not loop.state.master_skills_disabled_for_battle
+
+
+def test_attack_is_tapped_again_if_the_first_tap_only_closed_a_menu():
+    game = FakeGame(turns=1)
+    loop, tap = make_loop(game, StubClient([], [CHAIN]), read_cards_first=False), game.tap
+    ignored = []
+
+    def closes_a_menu(x, y):
+        if game._hit(x, y, game.loc.attack) and not ignored:
+            ignored.append((x, y))
+        else:
+            tap(x, y)
+
+    game.tap = closes_a_menu
+    assert loop.run() == "won" and ignored and game.plays == [[4, 0, 1]]
+
+
+# -- small cards over the Attack button --------------------------------------------------------
+MINI_HANDS = ("AAAQB", "QBQBQ", "BQABA")
+
+
+def mini_screen(sample, size=(1920, 1080)):
+    return real_screen(f"mini_hand_{sample}", 1440, 600, size)
+
+
+def real_faces():
+    """Artoria's slot gets Arcueid's face, the next Waver's, the third Koyanskaya's."""
+    faces = cv2.imread(str(ASSETS / "samples" / "mini_hand_faces.png"), cv2.IMREAD_GRAYSCALE)
+    return [faces[30 * i : 30 * i + 30] for i in range(3)]
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440)])
+def test_mini_card_colours_on_real_screens(size):
+    loc = Locations(Geometry(*size))
+    for hand in MINI_HANDS:
+        img = mini_screen(hand, size)
+        assert read_mini_hand_colors(img, loc) == list(hand) == read_mini_hand_colors(Frame(img, "Kr"), loc)
+    assert read_mini_hand_colors(mini_screen("dealing", size), loc) is None  # the last card is still on its way
+
+
+def test_unclear_mini_cards_read_as_none():
+    loc = Locations(Geometry(1920, 1080))
+    assert read_mini_hand_colors(np.zeros((1080, 1920, 3), np.uint8), loc) is None
+    assert read_mini_hand_colors(FakeGame().screenshot(), loc) is None
+    img = mini_screen("AAAQB")
+    x, y = loc.geo.to_screen(loc.mini_card(1)[0])
+    img[y - 10 : y + 110, x - 60 : x + 60] = 128  # an effect covers one of them
+    assert read_mini_hand_colors(img, loc) is None
+
+
+@pytest.mark.parametrize("turn", range(1, 7))
+def test_mini_cards_match_the_card_screen_of_a_recorded_battle(turn):
+    root = Path(__file__).parents[1] / "debug_run2"
+    paths = [root / f"turn_{turn:02d}_{name}.png" for name in ("battle", "peek")]
+    if not all(p.exists() for p in paths):
+        pytest.skip("The recording is personal and not in the repository")
+    age = [p.stat().st_mtime for p in paths]
+    if time.time() - max(age) < 600 or not 0 <= age[1] - age[0] < 120:
+        pytest.skip("A battle is being recorded, or the files are from different ones")
+    battle, cards = (Frame(cv2.imread(str(p)), "Kr") for p in paths)
+    loc = Locations(battle.geo)
+    seen = read_mini_hand_colors(battle, loc)
+    if screen_name(battle, loc) != "battle":
+        assert seen is None
+        return
+    assert seen == [next((c for t, c in CARD_TEMPLATES if cards.has(t, loc.card_type(i))), None) for i in range(5)]
+
+
+class MiniGame(FakeGame):
+    """Shows a real fan of cards over its Attack button. Counts how often the card screen is opened."""
+
+    def __init__(self, sample="AAAQB", **kw):
+        super().__init__(**kw)
+        self.sample, self.opened = sample, 0
+        self.face[:3] = real_faces()
+
+    def screenshot(self):
+        img, battle = super().screenshot(), self.mode == "battle" and not self.busy
+        if battle:
+            img[600:900, 1440:] = mini_screen(self.sample)[600:900, 1440:]
+        return img
+
+    def tap(self, x, y):
+        before = self.mode
+        super().tap(x, y)
+        self.opened += before == "battle" and self.mode == "cards"
+
+
+def sent_hand(request):
+    return [(c["card"], c["servant_idx"]) for c in request["hand"]]
+
+
+CARD_SCREEN = [("B", 0), ("Q", 2), ("B", 2), ("A", 1), ("A", 0)]
+
+
+def test_mini_peek_plans_skills_with_the_hand_and_without_taps(monkeypatch, tmp_path):
+    monkeypatch.setattr(battle_ocr, "read_ally_np", lambda *a: [100, 30, None])
+    client, game = StubClient([ServantSkill(0, 0, None)], [CHAIN]), MiniGame(turns=1)
+    loop = make_loop(game, client, mini_card_peek=True, read_cards_first=False)
+    loop.recorder = FrameRecorder(tmp_path)
+    assert loop.run() == "won" and game.opened == 1
+    skills, cards = client.requests
+    assert sent_hand(skills) == [("A", 2), ("A", 1), ("A", 0), ("Q", 2), ("B", 1)]
+    assert [p["np"] for p in skills["party"]] == [100.0, 30.0, 0.0]
+    assert cards["cards_only"] and sent_hand(cards) == CARD_SCREEN  # the card screen has the last word
+    assert {"turn_01_mini.png", "turn_01_mini_overlay.png"} <= {p.name for p in tmp_path.iterdir()}
+
+
+@pytest.mark.parametrize("first,opened", [(True, 2), (False, 1)])
+def test_unreadable_mini_cards_fall_back(first, opened, caplog):
+    client, game = StubClient([], [CHAIN]), MiniGame("dealing", turns=1)
+    assert make_loop(game, client, mini_card_peek=True, read_cards_first=first).run() == "won"
+    assert game.opened == opened and "small cards were not recognised" in caplog.text
+    assert sent_hand(client.requests[0]) == CARD_SCREEN if first else "hand" not in client.requests[0]
+
+
+def test_mini_peek_waits_for_the_cards_and_is_off_by_default():
+    game = MiniGame(turns=1)
+    loop = make_loop(game, StubClient([], [CHAIN]), mini_card_peek=True)
+    loop.state.begin_turn(loop.ex.frame(), loop.ex.loc)
+    loop._sync()
+    loop._battle_frame = Frame(mini_screen("dealing"), "Kr")
+    assert [c.card for c in loop._mini_peek().cards] == list("AAAQB") and not game.opened
+    game = MiniGame(turns=1)
+    client = StubClient([], [CHAIN])
+    assert make_loop(game, client).run() == "won" and game.opened == 2 and sent_hand(client.requests[0]) == CARD_SCREEN
+    with pytest.raises(ConfigError):
+        make_config(mini_card_peek="auto")
+
+
+def test_mini_cards_of_two_copies_are_told_apart_by_the_ribbon():
+    """Slots 2 and 3 hold the same servant; the one in slot 3 is the support."""
+    arcueid, _, koyan = real_faces()
+    s, loc = make_state(), Locations(Geometry(1920, 1080))
+    s.faces, s.np = {0: arcueid, 1: koyan, 2: koyan}, {0: 120.0, 1: 99.0}
+    frame = Frame(mini_screen("QBQBQ"), "Kr")
+    s.support = 2
+    hand = s.read_mini_hand(frame, loc)
+    assert [(c.card, c.slot) for c in hand.cards] == [("Q", 0), ("B", 1), ("Q", 2), ("B", 0), ("Q", 1)]
+    assert hand.np_ready == [True, False, False]
+    s.support = None  # nothing tells them apart, so nothing is guessed
+    assert [c.slot for c in s.read_mini_hand(frame, loc).cards] == [0, None, None, 0, None]
+    s.support, s.field[0] = 2, None  # the owner is not known
+    assert [c.slot for c in s.read_mini_hand(frame, loc).cards] == [None, 1, 2, None, 1]

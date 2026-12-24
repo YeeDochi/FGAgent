@@ -8,6 +8,7 @@ from pathlib import Path
 
 import cv2
 
+from .geometry import Region
 from .locations import Locations
 from .state import BattleState, Hand
 from .vision import MAX_PIPS, Box, Frame, draw_boxes
@@ -73,6 +74,16 @@ def hand_boxes(state: BattleState, hand: Hand, loc: Locations) -> list[Box]:
     return boxes + _ocr_boxes(state, ("crit",))
 
 
+def mini_hand_boxes(state: BattleState, hand: Hand, loc: Locations) -> list[Box]:
+    boxes = []
+    for c in hand.cards:
+        p, member = loc.mini_card(c.index)[0], None if c.slot is None else state.field[c.slot]
+        owner = "?" if member is None else f"s{c.slot} {state.cfg.party[member]}"
+        boxes.append(Box(Region(p.x - 40, p.y - 40, 80, 80), f"{c.index}: {_show(c.card)} {owner}",
+                         GREEN if c.card and member is not None else RED))
+    return boxes
+
+
 class FrameRecorder:
     """Writes `turn_XX_*.png` and `turn_XX.json`. A write error is logged and never stops the battle."""
 
@@ -116,6 +127,9 @@ class FrameRecorder:
 
     def hand(self, tag: str, frame: Frame, hand: Hand, state: BattleState, loc: Locations) -> None:
         self._frame(tag, frame, hand_boxes(state, hand, loc), asdict(hand))
+
+    def mini_hand(self, frame: Frame, hand: Hand, state: BattleState, loc: Locations) -> None:
+        self._frame("mini", frame, mini_hand_boxes(state, hand, loc), asdict(hand))
 
     def exchange(self, phase: str, request: dict, response, error: str | None = None) -> None:
         self.data["exchanges"].append({"phase": phase, "request": request, "response": response, "error": error})

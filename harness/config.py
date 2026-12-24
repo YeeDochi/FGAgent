@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .geometry import Region
+from .locations import STORY_TABS
 from .vision import SERVERS
 
 # OCR field -> number of regions it takes
@@ -15,7 +16,7 @@ OCR_FIELDS = {"party_hp": 3, "party_np": 3, "enemy_hp": 3, "crit": 5, "stars": 1
 # Choice-skill layout -> number of options. "np*" shows NP cards, "choice*" shows buttons, "none" turns a default off.
 CHOICE_KINDS = {"np2": 2, "np3": 3, "choice2": 2, "choice3": 3, "transform": 1, "none": 1}
 
-SUPPORT_TABS = ("all", "saber", "archer", "lancer", "rider", "caster", "assassin", "berserker", "extra", "mix")
+SUPPORT_TABS = STORY_TABS  # "recommended" means "all" where there is no such tab
 LOG_LEVELS = ("quiet", "normal", "verbose")
 APPLES = ("none", "bronze", "silver", "gold", "cobalt")
 
@@ -192,7 +193,10 @@ class Config:
     append5: list[int] = field(default_factory=list)
     ces: list[str] = field(default_factory=list)  # keys of simulator.CRAFT_ESSENCES, "" = none or not listed there
     treat_support_like_own: bool = False
-    read_cards_first: bool = True
+    read_cards_first: bool = True  # look at the card screen before using skills, to plan them with the real hand
+    # Read the hand from the small cards over the Attack button instead, without a tap. If that fails, the card screen
+    # is opened when read_cards_first is on; when it is off, the skills are planned without the hand.
+    mini_card_peek: bool = False
     visual_gauges: bool = True  # read enemy break and charge gauges from the screen
     max_turns: int = 50
     screen_timeout_s: float = 120.0
@@ -227,6 +231,7 @@ class Config:
                 _count(name, level)
                 if level > 10:
                     raise ConfigError(f"{name} levels go from 0 (locked) to 10: {level}")
+        _flag("mini_card_peek", self.mini_card_peek)
         _flag("read_party_on_confirm", self.read_party_on_confirm)
         if not all(isinstance(ce, str) for ce in self.ces):
             raise ConfigError('ces must list craft essence keys, "" for none')

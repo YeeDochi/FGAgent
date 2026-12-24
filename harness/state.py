@@ -10,9 +10,9 @@ import numpy as np
 from . import battle_ocr
 from .choices import resolve_choices
 from .client import SCHEMA_VERSION, CardChain, MasterSkill, ServantSkill, wave_specs
-from .config import ChoiceSkill, Config
+from .config import ChoiceSkill, Config, EnemyConfig
 from .locations import Locations
-from .vision import DigitReader, EnemyGauge, Frame, read_enemy_gauge
+from .vision import DigitReader, EnemyGauge, Frame, mini_card_owner, read_enemy_gauge, read_mini_hand_colors
 
 log = logging.getLogger("harness")
 
@@ -22,6 +22,8 @@ PRESENT_SIMILARITY = 0.70
 STAGE_SIMILARITY = 0.85
 NP_FACE_SIMILARITY = 0.80
 FACE_SIMILARITY = 0.50
+MINI_FACE_SIMILARITY = 0.60  # with a clear lead. The owner's face scores at least 0.94 there, others at most 0.67
+NEVER_READY = 99  # reported as the cooldown of master skills that must not be used
 
 
 @dataclass
@@ -79,7 +81,7 @@ class BuffTracker:
 
     def __init__(self, cfg: Config) -> None:
         from advisor import _find_servant
-        from simulator import MYSTIC_CODES, BattleEngine, Enemy, load_preset
+        from simulator import MYSTIC_CODES, BattleEngine, load_preset
 
         party = []
         for name in cfg.party:
@@ -87,8 +89,8 @@ class BuffTracker:
                 party.append(_find_servant(name))
             except ValueError:  # its skills are unknown, but it can still receive buffs
                 party.append(replace(load_preset("mash"), name=name, skills=(), passives=()))
-        waves = [[Enemy(name=e.name, class_name=e.class_name or "shielder", max_hp=e.max_hp, atk=0) for e in wave]
-                 for wave in cfg.waves]
+        waves = [[self._enemy(e) for e in wave] for wave in cfg.waves]
+        self.configured = [len(wave) for wave in waves]
         self.engine = BattleEngine(enable_logging=False)
         self.engine.reset(party, waves, seed=0, mystic_code=MYSTIC_CODES.get(cfg.mystic_code))
         self.engine.rng = _BestGuess()
@@ -98,6 +100,22 @@ class BuffTracker:
         """Go to `wave` (0-based, the last configured one at most)."""
         self.engine.wave_idx = min(max(wave, 0), len(self.engine.waves) - 1)
         return self.engine.enemies
+
+    def start_wave(self, wave: int) -> None:
+        """Its configured enemies, without any buffs. The last wave can start again if the config lists too few."""
+        enemies = self.enemies(wave)
+        del enemies[self.configured[self.engine.wave_idx]:]
+        for enemy in enemies:
+            enemy.buffs.clear()
+
+    def add_enemy(self, wave: int, enemy: EnemyConfig) -> None:
+        self.enemies(wave).append(self._enemy(enemy))
+
+    @staticmethod
+    def _enemy(e: EnemyConfig):
+        from simulator import Enemy
+
+        return Enemy(name=e.name, class_name=e.class_name or "shielder", max_hp=e.max_hp, atk=0)
 
     def tick(self, front: list[int]) -> None:
         """One turn passes, our half and the enemy's. Buffs in the back line stand still."""
@@ -190,6 +208,7 @@ class BattleState:
         self.max_cooldowns = {i: skill_cooldowns(name) for i, name in enumerate(cfg.party)}
         self.master_max = master_skill_cooldowns(cfg.mystic_code)
         self.master_cd = [0] * 3
+        self.master_skills_disabled_for_battle = False
         self.hp: dict[int, int] = {}
         self.np: dict[int, float] = {}
         self.played: set[int] = set()  # members who were in the front line when a turn ended
@@ -207,7 +226,8 @@ class BattleState:
         self._stage: np.ndarray | None = None
 
     def _reset_gauges(self) -> None:
-        self.enemy_slots = [0, 1, 2]  # config index -> screen slot
+        self.extra_enemies: list[EnemyConfig] = []  # on the screen, but not in the config
+        self.enemy_slots = [0, 1, 2]  # index in `wave_enemies` -> screen slot
         self._slots_known = False
         self.enemy_breaks: list[int | None] = [None] * 3
         self.enemy_charge: list[tuple[int, int]] = [(0, 0)] * 3  # (last known charge, wave turn it was read)
@@ -235,20 +255,25 @@ class BattleState:
             self.target = 0
             self.enemy_hp, self.enemy_seen, self.enemy_alive = [None] * 3, [False] * 3, [True] * 3
             self._reset_gauges()
-            for enemy in self.buffs.enemies(self.wave):
-                enemy.buffs.clear()
+            self.buffs.start_wave(self.wave)
             self._stage = frame.crop(loc.stage_count)
             if self.wave >= len(self.cfg.waves):
                 log.warning("Wave %d is not in the config; reusing the last configured wave", self.wave + 1)
         if self.turn > 1:
             self.buffs.tick([m for m in self.field if m is not None])
-            self.master_cd = [max(c - 1, 0) for c in self.master_cd]
+            if not self.master_skills_disabled_for_battle:
+                self.master_cd = [max(c - 1, 0) for c in self.master_cd]
             for i in (p for p in self.field if p is not None):
                 self.cooldowns[i] = [max(c - 1, 0) for c in self.cooldowns[i]]
 
     @property
-    def wave_enemies(self):
+    def configured_enemies(self) -> list[EnemyConfig]:
         return self.cfg.waves[min(max(self.wave, 0), len(self.cfg.waves) - 1)]
+
+    @property
+    def wave_enemies(self) -> list[EnemyConfig]:
+        """The configured enemies of this wave, then those that only the screen shows."""
+        return [*self.configured_enemies, *self.extra_enemies]
 
     # -- servants ------------------------------------------------------------------------------
     @property
@@ -271,8 +296,7 @@ class BattleState:
             "servant_check_support", loc.servant_support_check(slot)
         )
         if member in self.portraits:
-            same = frame.score(self.portraits[member], loc.servant_change_check(slot))[0] >= 0.80
-            if same and (self.support == member) == is_support:
+            if self.looks_unchanged(slot, frame, loc) and (self.support == member) == is_support:
                 return False
             if not self.queue:
                 log.warning("Slot %d shows an unexpected servant; keeping %s", slot + 1, self.cfg.party[member])
@@ -287,6 +311,11 @@ class BattleState:
         if is_support and self.support is None:
             self.support = member
         return member not in self.faces
+
+    def looks_unchanged(self, slot: int, frame: Frame, loc: Locations) -> bool:
+        """Whether the slot still shows the servant who was seen there."""
+        portrait = self.portraits.get(self.field[slot])
+        return portrait is not None and frame.score(portrait, loc.servant_change_check(slot))[0] >= 0.80
 
     def _capture(self, member: int, slot: int, frame: Frame, loc: Locations) -> None:
         self.portraits[member] = frame.crop(loc.servant_change_check(slot))
@@ -325,17 +354,10 @@ class BattleState:
         """
         if self.cfg.visual_gauges:
             self.gauges = [read_enemy_gauge(frame, loc, s) for s in range(3)]
-        enemies = self.wave_enemies
-        present = [s for s, g in enumerate(self.gauges) if g.present or enemy_hp[s] is not None]
-        if present and not self._slots_known:
-            # A lone enemy is not always drawn in the first slot, so match the config from left to right.
-            self._slots_known = True
-            if len(present) == len(enemies):
-                self.enemy_slots = present + [s for s in range(3) if s not in present]
-            else:
-                log.warning("The screen shows %d enemies but the config lists %d", len(present), len(enemies))
+        self._match_slots([s for s, g in enumerate(self.gauges) if g.present or enemy_hp[s] is not None], enemy_hp)
         if not self.cfg.visual_gauges:
             return
+        enemies = self.wave_enemies
         for i, enemy in enumerate(enemies):
             gauge = self.gauges[self.enemy_slots[i]]
             if gauge.breaks is not None and gauge.breaks != self.enemy_breaks[i]:
@@ -344,12 +366,45 @@ class BattleState:
                 self.enemy_breaks[i] = gauge.breaks
                 self.enemy_hp[i] = None  # belongs to the previous bar
             # Fewer arrows than configured means that part of the gauge is hidden.
-            if gauge.charge is not None and gauge.charge_max >= enemy.charge_max:
+            # The configured number is only a guess for an enemy that is not in the config.
+            guessed = i >= len(self.configured_enemies)
+            if gauge.charge is not None and (guessed or gauge.charge_max >= enemy.charge_max):
                 self.enemy_charge[i] = (gauge.charge, self.wave_turn)
                 self.enemy_charge_max[i] = gauge.charge_max
         targeted = [i for i in range(len(enemies)) if self.gauges[self.enemy_slots[i]].targeted]
         if len(targeted) == 1:
             self.target = targeted[0]
+
+    def _match_slots(self, present: list[int], enemy_hp: list[int | None]) -> None:
+        """Find out which enemy is drawn in which slot, so that every living one on the screen has an entry."""
+        if present and not self._slots_known:
+            # A lone enemy is not always drawn in the first slot, so match the config from left to right.
+            self._slots_known = True
+            known = len(self.wave_enemies)
+            if len(present) != known:
+                log.warning("The screen shows %d enemies but the config lists %d", len(present), known)
+            if len(present) >= known:
+                self._use_slots(present[:known])
+            elif not set(present) <= set(self.enemy_slots[:known]):
+                empty = [s for s in (2, 1, 0) if s not in present]
+                self._use_slots(sorted(present + empty[: known - len(present)]))
+        for slot in present:
+            if slot not in self.enemy_slots[: len(self.wave_enemies)] and enemy_hp[slot] != 0:
+                self._add_enemy(slot, enemy_hp[slot])
+
+    def _use_slots(self, slots: list[int]) -> None:
+        self.enemy_slots = slots + [s for s in range(3) if s not in slots]
+
+    def _add_enemy(self, slot: int, hp: int | None) -> None:
+        """An entry for an enemy that the config does not list. Its class is a guess: that of the wave's first enemy."""
+        like = self.configured_enemies[0]
+        enemy = EnemyConfig(name=f"Enemy {slot + 1}", class_name=like.class_name or "berserker",
+                            max_hp=hp or like.max_hp, charge_max=like.charge_max or 3)
+        log.warning("The enemy in slot %d is not in the config; planning with HP %s, class %s", slot + 1,
+                    f"{hp:,}" if hp else "unknown", enemy.class_name)
+        self._use_slots([*self.enemy_slots[: len(self.wave_enemies)], slot])
+        self.extra_enemies.append(enemy)
+        self.buffs.add_enemy(self.wave, enemy)
 
     def read_battle(self, frame: Frame, loc: Locations) -> None:
         ally_hp, ally_np = battle_ocr.read_ally_hp(frame, loc), battle_ocr.read_ally_np(frame, loc)
@@ -378,6 +433,10 @@ class BattleState:
                    for s, hp in enumerate(battle_ocr.read_enemy_hp(frame, loc))]
         self._read_gauges(frame, loc, by_slot)
         reads = [by_slot[self.enemy_slots[i]] for i in range(len(self.wave_enemies))]
+        known = len(self.configured_enemies)
+        for i, hp in enumerate(reads[known:]):
+            if hp and not self.enemy_seen[known + i]:  # the first look at its HP is the best guess of the maximum
+                self.extra_enemies[i] = replace(self.extra_enemies[i], max_hp=hp)
         if any(r is not None for r in reads):  # otherwise the whole read failed; keep the last known values
             for i, hp in enumerate(reads):
                 if hp is not None:
@@ -421,6 +480,21 @@ class BattleState:
         ]
         return Hand(cards, self.np_ready)
 
+    def read_mini_hand(self, frame: Frame, loc: Locations) -> Hand | None:
+        """The hand from the small cards on the battle screen, or None if their colours are unclear.
+
+        They do not show affinities and stuns as the card screen does. Call it after `read_battle`, which reads the NP.
+        """
+        colours = read_mini_hand_colors(frame, loc)
+        if colours is None:
+            return None
+        slots = {m: s for s, m in enumerate(self.field) if m is not None}
+        faces = {m: f for m, f in self.faces.items() if m in slots}
+        support = self.support if self.support in slots else None
+        owners = [mini_card_owner(frame, loc, i, faces, support, MINI_FACE_SIMILARITY) for i in range(5)]
+        self.np_ready = [m is not None and self.np.get(m, 0.0) >= 100 for m in self.field]
+        return Hand([HandCard(i, c, slots.get(m)) for i, (c, m) in enumerate(zip(colours, owners))], self.np_ready)
+
     # -- bookkeeping after taps ----------------------------------------------------------------
     def skill_used(self, slot: int, skill: int) -> None:
         member = self.field[slot]
@@ -435,6 +509,11 @@ class BattleState:
     def master_skill_used(self, skill: int) -> None:
         self.master_cd[skill] = self.master_max[skill] if skill < len(self.master_max) else 13
         self.np_ready = None
+
+    def disable_master_skills(self) -> None:
+        """For the rest of this battle. The server only leaves them alone if they are on cooldown."""
+        self.master_skills_disabled_for_battle = True
+        self.master_cd = [NEVER_READY] * 3
 
     def buffs_cast(self, action: ServantSkill | MasterSkill) -> None:
         """Record what a skill has put on everyone. Call it after the cast, before anything else changes."""

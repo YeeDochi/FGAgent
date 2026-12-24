@@ -25,7 +25,9 @@ from .party_reader import (
     PartySlotRead, choose_best_support_class, party_support_slot, read_party_from_frames, support_tab,
 )
 from .recorder import FrameRecorder
-from .vision import MIN_SIMILARITY, Frame, is_apple, party_dot, screen_name
+from .vision import (
+    MIN_SIMILARITY, Frame, has_recommended_support_tab, is_apple, party_dot, screen_name, support_tabs_shown,
+)
 
 log = logging.getLogger("harness")
 
@@ -465,7 +467,7 @@ class Navigator:
         end = self.ex.clock() + SUPPORT_TIMEOUT_S
         while True:
             frame, loc = self._look(), self.ex.loc
-            if frame.has("support_extra", loc.support_extra):  # otherwise a dialog covers the screen
+            if support_tabs_shown(frame, loc):  # otherwise a dialog covers the screen
                 some = (frame.has("support_region_tool", loc.support_setup_button, 0.75)
                         or frame.has("guest", loc.support_guest))
                 if some or frame.has("support_not_found", loc.support_not_found):
@@ -476,10 +478,16 @@ class Navigator:
             self.ex.sleep(self.cfg.delays.poll)
 
     def _pick_class(self, tab: str | None = None) -> tuple[Frame, bool]:
-        self._wait_supports()
-        self.ex.tap(self.ex.loc.support_class(tab or self.cfg.support.class_tab))
-        self.ex.sleep(0.5)
+        frame, _ = self._wait_supports()
+        self._tap_class(frame, tab or self.cfg.support.class_tab)
         return self._wait_supports()
+
+    def _tap_class(self, frame: Frame, tab: str) -> None:
+        """The tabs of story quests are at other places, because there is one more of them."""
+        recommended = has_recommended_support_tab(frame, self.ex.loc)
+        log.debug("Support tab: %s (%s bar)", tab, "story" if recommended else "usual")
+        self.ex.tap(self.ex.loc.support_class(tab, recommended))
+        self.ex.sleep(0.5)
 
     def _refresh_supports(self) -> None:
         end = self._list_loaded_at + REFRESH_COOLDOWN_S
@@ -515,8 +523,7 @@ class Navigator:
         if self.mode == "story" and not first:
             # Story quests often offer only their own guests, which the template cannot match.
             log.info("The configured support is not here; taking the first one")
-            self.ex.tap(self.ex.loc.support_class("all"))
-            self.ex.sleep(0.5)
+            self._tap_class(frame, "all")
             if self._wait_supports()[1]:
                 self.ex.tap(self.ex.loc.first_support)
                 return True
