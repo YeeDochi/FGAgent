@@ -176,6 +176,7 @@ class BattleState:
         n = len(cfg.party)
         self.turn = 0
         self.wave = -1  # 0-based once the first turn starts
+        self.total_waves = len(cfg.waves)  # corrected by the wave counter on the screen
         self.wave_turn = 0
         self.target = 0
         self.field: list[int | None] = [i if i < n else None for i in range(3)]  # slot -> party index
@@ -222,7 +223,7 @@ class BattleState:
         counter = battle_ocr.read_wave_counter(frame, loc)
         self.reads["wave"] = counter and counter[0]
         if counter:
-            wave = counter[0] - 1
+            wave, self.total_waves = counter[0] - 1, counter[1]
             if self.turn == 1 and counter[1] != len(self.cfg.waves):
                 log.warning("The quest has %d wave(s) but the config lists %d", counter[1], len(self.cfg.waves))
         else:  # not readable, but it may still have changed

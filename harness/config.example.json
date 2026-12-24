@@ -22,6 +22,7 @@
   "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 2.0, "lookahead": false, "api_key": "" },
   "read_cards_first": true,
   "visual_gauges": true,
+  "log_level": "normal",
   "adb_path": "",
   "adb_serial": "",
   "choice_skills": {},

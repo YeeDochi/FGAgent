@@ -158,6 +158,47 @@ print(Navigator(cfg, Executor(open_device(), cfg), "story", on_unknown=ask_vlm).
 - **`--auto-connect`** (`check`, `plan`, `run`, `farm`, `story`와 자유 조작): 이미 연결된 기기가 있어도 에뮬레이터를 찾아 우선 사용합니다.
 - 기기가 여러 대이거나 포트가 특이하면 `adb_serial`에 `"127.0.0.1:16384"`처럼 적으세요.
 
+## 로그
+
+```powershell
+.\.venv\Scripts\python.exe -m harness --log-level quiet run --execute
+.\.venv\Scripts\python.exe -m harness --json-log farm --runs 5 --execute
+```
+
+`--log-level`이 없으면 설정의 `log_level`(기본 `normal`)을 씁니다. 두 옵션 모두 명령 앞뒤 어디에 적어도 됩니다.
+
+| 단계 | 내용 |
+|---|---|
+| `quiet` | 턴마다 한 줄, 전투 종료, 오류. 경고는 나오지 않음 |
+| `normal` | 턴 시작 상태(적 HP, NP, 스타), 스킬과 카드 계획, 안내와 경고 |
+| `verbose` | 위 내용에 시각, 화면 전환, 숫자 인식 결과, 쿨타임, 버프, 읽은 카드, 실행한 행동을 추가 |
+
+```text
+[T1 W1/3] arcueid S2, koyan S1(arcueid) -> ★NP(arcueid), C3, C4 (lookahead 87ms)
+
+[Turn 1 | Wave 1/3] Enemies: 13,364 / 12,575 / 12,948 | NP: 0% / 0% / 10% | Stars: 0
+  Skills: arcueid S2, koyan S1 -> arcueid [Lookahead 43ms]
+  Cards: ★arcueid NP -> koyan B -> arcueid A [Lookahead 44ms]
+```
+
+`C3`은 왼쪽에서 세 번째 카드, `?`는 읽지 못한 값, `down`은 쓰러진 적입니다. 시간은 서버가 계산한 시간이고 `quiet`에서는 그 턴의 합계입니다.
+`Fallback`은 서버의 답을 쓰지 못했다는 뜻이며 뒤에 이유가 붙습니다.
+
+**`--json-log`**: stdout에 한 줄에 하나씩 JSON 객체만 출력합니다(ASCII). 모든 줄에 `event`와 `ts`(유닉스 시각)가 있습니다. 번호(`*_idx`, `slot`)는
+`/v1/decide`처럼 0부터, `turn`과 `wave`는 1부터 셉니다.
+
+| `event` | 내용 |
+|---|---|
+| `screen` | 전투 밖 화면이 바뀜(`farm`, `story`): `name`, `step` |
+| `turn_state` | 턴 시작 상태: `enemies`, `party`, `stars`, `target_idx`, `master_cooldowns`. 읽지 못한 값은 `null` |
+| `plan` | `phase`(`skills`, `cards`, `plan` 명령은 `preview`), `source`(`lookahead`, `policy`, `fallback`), `latency_ms`, `actions`. `fallback`이면 `reason` |
+| `action` | 지금 누르는 행동 하나. 사람이 읽을 `text` 포함 |
+| `battle_end` | `outcome`, `turns`, `fallback_turns`, `battle`(`farm`, `story`의 전투 번호) |
+| `error` | 실행을 멈춘 오류: `type`, `message` |
+| `log` | 그 밖의 안내와 경고, 명령이 출력한 글: `level`, `message` |
+
+이벤트는 단계와 상관없이 모두 나옵니다. `--log-level`은 `log`의 양만 정하고, `verbose`는 `turn_state.detail`과 `hand`(읽은 카드)를 추가합니다.
+
 ## 문제 확인용 기록
 
 ```powershell

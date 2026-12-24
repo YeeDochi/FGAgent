@@ -19,6 +19,7 @@ from .config import Config, ConfigError
 from .device import Device
 from .executor import Executor, ScreenLost
 from .geometry import SCRIPT_TO_IMAGE
+from .logging_fmt import emit
 from .loop import BattleLoop
 from .party_reader import (
     PartySlotRead, choose_best_support_class, party_support_slot, read_party_from_frames, support_tab,
@@ -127,7 +128,7 @@ class Navigator:
                 self._step()
         except _Stop as stop:
             self.result.outcome = stop.outcome
-            log.info("Stopped: %s", stop.outcome)
+            log.debug("Stopped: %s", stop.outcome)  # the caller reports it
             return self.result
         except ScreenLost as exc:
             if self.recorder:
@@ -183,7 +184,7 @@ class Navigator:
         if name != self.last:
             self._count_step()
             self.last, self._visits, self._handled, self._previous = name, 0, 0, None
-            log.info("Screen: %s", name)
+            emit("screen", logging.DEBUG, name=name, step=self.result.steps)
             if self.recorder:
                 self.recorder.screen(self.result.steps, name, frame)
         self._visits += 1
@@ -225,13 +226,12 @@ class Navigator:
         number = self.result.runs + 1
         recorder = FrameRecorder(self.root / f"battle_{number:02d}") if self.root else None
         self._battle_screen, self._battle_scenes = None, 0
-        loop = BattleLoop(self.cfg, self.ex, self.client, recorder, self._in_battle)
+        loop = BattleLoop(self.cfg, self.ex, self.client, recorder, self._in_battle, number)
         outcome = loop.run()
         self.result.fallback_turns += loop.fallback_turns
         if outcome not in ("won", "ended"):
             raise _Stop(outcome)
         self.result.runs += 1
-        log.info("Battle %d finished in %d turn(s)", number, loop.state.turn)
 
     def _in_battle(self, frame: Frame, waited: float) -> str | None:
         """Story scenes can interrupt a battle or replace its result screen."""

@@ -11,12 +11,13 @@ from pathlib import Path
 import cv2
 
 from .battle_ocr import read_battle_hud
-from .client import BridgeClient, BridgeError, CardChain
+from .client import BridgeClient, BridgeError
 from .choices import resolve_choices
-from .config import OCR_FIELDS, Config, ConfigError, load_config
+from .config import LOG_LEVELS, OCR_FIELDS, Config, ConfigError, load_config
 from .device import Device, DeviceError, ImageDevice, find_adb, list_devices, open_device
 from .executor import Executor, ScreenLost
 from .geometry import NORM, Point, Region, norm_to_screen
+from .logging_fmt import emit, emit_plan, emit_turn, output
 from .loop import BattleLoop
 from .navigator import NavResult, Navigator
 from .recorder import FrameRecorder
@@ -141,6 +142,7 @@ def cmd_plan(cfg: Config, args) -> int:
     if recorder:
         recorder.begin_turn(state)
         recorder.battle(frame, state, loc)
+    emit_turn(state)
     print("[!] One still frame: skill cooldowns are unknown and assumed ready")
     request = state.request()
     if args.show_request:
@@ -155,8 +157,7 @@ def cmd_plan(cfg: Config, args) -> int:
         if recorder:
             recorder.exchange("plan", request, client.last_response, error)
             print(f"Saved the frames and turn_{state.turn:02d}.json to {recorder.root}")
-    for a in actions:
-        print("(cards are decided on the card screen)" if isinstance(a, CardChain) else a)
+    emit_plan(state, "preview", actions, client.last_response)
     for w in warnings:
         print(f"[!] {w}")
     return 0
@@ -167,9 +168,7 @@ def cmd_run(cfg: Config, args) -> int:
         print("Dry run: showing the plan only. Add --execute to let the harness tap.")
         return cmd_plan(cfg, args)
     loop = BattleLoop(cfg, Executor(_device(cfg, args, still=False), cfg), recorder=_recorder(args))
-    outcome = loop.run()
-    print(f"Battle finished: {outcome} (turns: {loop.state.turn}, fallback turns: {loop.fallback_turns})")
-    return 0 if outcome == "won" else 1
+    return 0 if loop.run() == "won" else 1
 
 
 # -- outside battle ----------------------------------------------------------------------------
@@ -348,9 +347,16 @@ def cmd_teach(cfg: Config, args) -> int:
     return 0
 
 
+def _log_flags(parser: argparse.ArgumentParser, **default) -> None:
+    parser.add_argument("--log-level", choices=LOG_LEVELS, help="Default: log_level of the config", **default)
+    parser.add_argument("--json-log", action="store_true", help="Print one JSON object per line, for other programs",
+                        **default)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="harness", description=__doc__)
     parser.add_argument("--config", default="harness_config.json")
+    _log_flags(parser)
     sub = parser.add_subparsers(dest="cmd", required=True)
     shot = {"help": "Use this image instead of the device"}
     auto = {"action": "store_true", "help": "Look for a running emulator on the usual ADB ports"}
@@ -415,16 +421,26 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--screenshot", **shot)
     p.set_defaults(func=cmd_teach)
 
+    for p in sub.choices.values():  # also accepted after the command, without undoing what stands before it
+        _log_flags(p, default=argparse.SUPPRESS)
+
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")  # consoles without Korean must not crash the harness
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    try:
-        return args.func(load_config(args.config), args)
-    except (ConfigError, DeviceError, BridgeError, ScreenLost, ValueError, OSError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 2
+    with output(args.log_level or "normal", args.json_log) as handler:
+        try:
+            cfg = load_config(args.config)
+            handler.log_level = args.log_level or cfg.log_level
+            return args.func(cfg, args)
+        except Exception as exc:
+            if args.json_log:
+                emit("error", logging.ERROR, type=type(exc).__name__, message=str(exc))
+            if not isinstance(exc, (ConfigError, DeviceError, BridgeError, ScreenLost, ValueError, OSError)):
+                raise
+            if not args.json_log:
+                print(f"Error: {exc}", file=sys.stderr)
+            return 2
 
 
 if __name__ == "__main__":

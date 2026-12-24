@@ -1,9 +1,14 @@
 """Harness tests: geometry, protocol validation, and full battles against a synthetic game screen."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import logging
 import os
+import re
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -13,7 +18,7 @@ import pytest
 
 from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
 from bridge_server import decide, make_handler
-from harness import device
+from harness import device, logging_fmt
 from harness.__main__ import main
 from harness.choices import resolve_choices
 from harness.client import (
@@ -2273,3 +2278,289 @@ def test_farm_and_story_commands(remote, monkeypatch, capsys):
     world = FakeWorld(mode="menu", scenes=["quest"], ap=1, after=[])
     assert remote(world, "story", "--execute", "--no-skip") == 0
     assert world.log[0] == "read"
+
+
+# -- battle trace ------------------------------------------------------------------------------
+TRACE_PARTY = ["arcueid", "koyan", "koyan", "mash", "arash", "waver"]
+TRACE_WAVES = [[{"name": f"Wolf {i}", "class_name": "lancer", "max_hp": 14515} for i in "CBA"]] * 3
+TRACE_HAND = Hand([HandCard(0, "B", 1), HandCard(1, "A", 0), HandCard(2, "Q", 0, 1), HandCard(3, None, 2, stunned=True),
+                   HandCard(4, None, None)], [True, False, False])
+TRACE_CHAIN = CardChain((CardPick("np", 0), CardPick("card", 0), CardPick("card", 1)))
+
+
+def trace_state():
+    state = BattleState(make_config(party=TRACE_PARTY, waves=TRACE_WAVES))
+    state.turn, state.wave, state.stars = 1, 0, 0
+    state.enemy_hp, state.np = [13364, 12575, 12948], {0: 0.0, 1: 0.0, 2: 10.0}
+    return state
+
+
+@pytest.fixture
+def trace():
+    """Runs `send` with the harness log going to a string, and returns its lines."""
+    def run(send, level="normal", json_log=False):
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream), logging_fmt.output(level, json_log):
+            send()
+        return stream.getvalue().splitlines()
+
+    return run
+
+
+def play_trace_turn(state):
+    lookahead, skills = {"latency_ms": 43.4, "lookahead_used": True}, [ServantSkill(0, 1, None), ServantSkill(1, 0, 0)]
+    logging_fmt.emit("screen", logging.DEBUG, name="battle", step=1)
+    logging_fmt.emit_turn(state)
+    logging_fmt.emit_hand(state, "peek", TRACE_HAND)
+    logging_fmt.emit_plan(state, "skills", skills, lookahead)
+    for action in skills:
+        logging_fmt.emit_action(state, action)
+    logging_fmt.emit_plan(state, "cards", [TRACE_CHAIN], lookahead, TRACE_HAND)
+    logging_fmt.emit_action(state, TRACE_CHAIN, TRACE_HAND)
+    logging_fmt.emit("battle_end", battle=None, outcome="won", turns=3, fallback_turns=0)
+
+
+def test_log_level_config():
+    assert make_config().log_level == "normal"
+    for level in ("quiet", "normal", "verbose"):
+        assert make_config(log_level=level).log_level == level
+    for bad in ("loud", "QUIET", "", None, 1, ["quiet"]):
+        with pytest.raises(ConfigError, match="log_level"):
+            make_config(log_level=bad)
+
+
+@pytest.mark.parametrize("action,text,short", [
+    (ServantSkill(0, 1, None), "arcueid S2", "arcueid S2"),
+    (ServantSkill(1, 0, 0), "koyan S1 -> arcueid", "koyan S1(arcueid)"),
+    (MasterSkill(0, None), "Master S1", "Master S1"),
+    (MasterSkill(1, 0), "Master S2 -> arcueid", "Master S2(arcueid)"),
+    (OrderChange(0, 2), "OrderChange: arcueid <-> waver", "arcueid<->waver"),
+    (SetTarget(1), "Target: Wolf B", "Target: Wolf B"),
+    (TRACE_CHAIN, "★arcueid NP -> koyan B -> arcueid A", "★NP(arcueid), C1, C2"),
+    (CardChain((CardPick("card", 3), CardPick("card", 4), CardPick("card", 2))),
+     "koyan ? -> ? ? -> arcueid Q", "C4, C5, C3"),
+])
+def test_action_text(action, text, short):
+    described, = logging_fmt.describe([action], trace_state(), TRACE_HAND)
+    assert described["text"] == text and logging_fmt.action_short(described) == short
+
+
+def test_actions_after_an_order_change_name_the_new_servant():
+    state = trace_state()
+    plan = [ServantSkill(1, 0, 0), OrderChange(1, 2), ServantSkill(1, 2, 1), OrderChange(1, 2)]
+    assert [a["text"] for a in logging_fmt.describe(plan, state)] == [
+        "koyan S1 -> arcueid", "OrderChange: koyan <-> waver", "waver S3 -> waver", "OrderChange: waver <-> koyan"]
+    assert state.field == [0, 1, 2] and state.queue == [3, 4, 5]
+
+
+def test_impossible_actions_can_still_be_described():
+    """A plan is logged before its actions are checked against the board."""
+    state = trace_state()
+    state.field[1], state.queue = None, []
+    plan = [ServantSkill(1, 0, 1), OrderChange(0, 2), MasterSkill(0, 1)]
+    assert [a["text"] for a in logging_fmt.describe(plan, state)] == [
+        "? S1 -> ?", "OrderChange: arcueid <-> ?", "Master S1 -> ?"]
+
+
+def test_quiet_trace(trace):
+    assert trace(lambda: play_trace_turn(trace_state()), "quiet") == [
+        "[T1 W1/3] arcueid S2, koyan S1(arcueid) -> ★NP(arcueid), C1, C2 (lookahead 87ms)",
+        "[END] Battle finished in 3T",
+    ]
+
+
+def test_normal_trace(trace):
+    assert trace(lambda: play_trace_turn(trace_state())) == [
+        "[Turn 1 | Wave 1/3] Enemies: 13,364 / 12,575 / 12,948 | NP: 0% / 0% / 10% | Stars: 0",
+        "  Skills: arcueid S2, koyan S1 -> arcueid [Lookahead 43ms]",
+        "  Cards: ★arcueid NP -> koyan B -> arcueid A [Lookahead 43ms]",
+        "[END] Battle finished in 3T",
+    ]
+
+
+def test_unread_and_missing_values_in_the_header(trace):
+    state = trace_state()
+    state.stars, state.np, state.field[2] = None, {0: 105.0}, None
+    state.enemy_hp[0], state.enemy_alive[1] = None, False
+    assert trace(lambda: logging_fmt.emit_turn(state)) == [
+        "[Turn 1 | Wave 1/3] Enemies: ? / down / 12,948 | NP: 105% / ? / - | Stars: ?"]
+
+
+def test_verbose_trace(trace):
+    state = trace_state()
+    state.reads, state.cooldowns[0], state.hp[0] = {"party_np2": 10, "stars0": None}, [0, 7, 3], 15175
+    state.buffs_cast(ServantSkill(0, 1, None))
+    lines = trace(lambda: play_trace_turn(state), "verbose")
+    assert all(re.match(r"\d\d:\d\d:\d\d ", line) for line in lines)
+    text = "\n".join(line[9:] for line in lines)
+    for part in ("Screen: battle", "[Turn 1 | Wave 1/3]", "arcueid HP 15,175 CD 0/7/3", "Master CD 0/0/0",
+                 "OCR: party_np2=10, stars0=?", "Buffs of arcueid: ", "[Lookahead 43ms]", "> koyan S1 -> arcueid",
+                 "Hand (peek): C1 koyan B | C2 arcueid A | C3 arcueid Q weak | C4 koyan stunned | C5 ? ? | "
+                 "NP ready: arcueid", "[END] Battle finished in 3T"):
+        assert part in text
+
+
+def test_policy_and_fallback_tags(trace):
+    state = trace_state()
+
+    def turn(**source):
+        logging_fmt.emit_turn(state)
+        logging_fmt.emit_plan(state, "cards", [TRACE_CHAIN], hand=TRACE_HAND, **source)
+        logging_fmt.emit_action(state, TRACE_CHAIN, TRACE_HAND)
+
+    for source, normal, quiet in (({"response": {"latency_ms": 6.2}}, "[Policy 6ms]", "(policy 6ms)"),
+                                  ({}, "[Policy]", "(policy)"),
+                                  ({"fallback": "timeout"}, "[Fallback: timeout]", "(fallback)")):
+        assert trace(lambda: turn(**source))[1].endswith("arcueid A " + normal)
+        assert trace(lambda: turn(**source), "quiet") == [f"[T1 W1/3] ★NP(arcueid), C1, C2 {quiet}"]
+    assert trace(lambda: logging_fmt.emit_plan(state, "skills", [], fallback="timeout")) == [
+        "  Skills: no more this turn [Fallback: timeout]"]
+    assert trace(lambda: logging_fmt.emit_plan(state, "skills", [], {"latency_ms": 6})) == [
+        "  Skills: none [Policy 6ms]"]
+
+
+@pytest.mark.parametrize("data,text", [
+    ({"battle": 2, "outcome": "ended", "fallback_turns": 1}, "[END] Battle 2 finished in 4T (1 with local card choice)"),
+    ({"battle": None, "outcome": "defeated", "fallback_turns": 0}, "[END] Battle lost in 4T"),
+    ({"battle": None, "outcome": "max_turns", "fallback_turns": 0}, "[END] Battle stopped (max_turns) in 4T"),
+])
+def test_battle_end_text(data, text):
+    assert logging_fmt.render("battle_end", {"turns": 4, **data}) == text
+
+
+def test_json_trace(trace):
+    def send():
+        play_trace_turn(trace_state())
+        logging.getLogger("harness").warning("한글\nsecond line")
+        logging.getLogger("harness").info("detail")
+        print("printed")
+        logging_fmt.emit("error", logging.ERROR, type="ScreenLost", message="gone")
+
+    lines = trace(send, "normal", True)
+    assert all(line.isascii() for line in lines)
+    events = [json.loads(line) for line in lines]
+    assert [e["event"] for e in events] == ["screen", "turn_state", "plan", "action", "action", "plan", "action",
+                                            "battle_end", "log", "log", "log", "error"]
+    turn, skills, cards = events[1], events[2], events[5]
+    assert [e["hp"] for e in turn["enemies"]] == [13364, 12575, 12948] and "detail" not in turn
+    assert [(p["name"], p["np"]) for p in turn["party"]] == [("arcueid", 0), ("koyan", 0), ("koyan", 10)]
+    assert (skills["phase"], skills["source"], skills["latency_ms"]) == ("skills", "lookahead", 43.4)
+    assert skills["actions"][1] == {
+        "type": "servant_skill", "servant_idx": 1, "skill_idx": 0, "ally_target_idx": 0, "servant": "koyan",
+        "target": "arcueid", "text": "koyan S1 -> arcueid"}
+    assert cards["actions"][0]["cards"][:2] == [
+        {"kind": "np", "servant_idx": 0, "servant": "arcueid"},
+        {"kind": "card", "hand_idx": 0, "servant_idx": 1, "servant": "koyan", "card": "B"}]
+    assert (events[7]["outcome"], events[7]["turns"]) == ("won", 3)
+    assert (events[8]["level"], events[8]["message"]) == ("warning", "한글\nsecond line")
+    assert events[10]["message"] == "printed" and events[11]["message"] == "gone"
+
+    quiet = [json.loads(line) for line in trace(send, "quiet", True)]  # every event, but only printed messages
+    assert [e.get("message") for e in quiet if e["event"] == "log"] == ["printed"] and len(quiet) == 10
+    verbose = [json.loads(line) for line in trace(send, "verbose", True)]
+    assert "ocr" in verbose[1]["detail"] and verbose[2]["event"] == "hand"
+
+
+def test_whole_battle_trace(trace):
+    class Timed(StubClient):
+        def decide(self, state):
+            self.last_response = {"latency_ms": 20, "lookahead_used": True}
+            return super().decide(state)
+
+    def play():
+        plans = ([ServantSkill(0, 0, None), OrderChange(1, 0), ServantSkill(2, 0, None)], [ServantSkill(1, 0, 0), CHAIN],
+                 [CHAIN], [ServantSkill(0, 0, None), ServantSkill(0, 0, None)], BridgeError("timeout"))
+        assert make_loop(FakeGame(turns=2, np_slots=(0,)), Timed(*plans)).run() == "won"
+
+    quiet = trace(play, "quiet")
+    assert len(quiet) == 3 and quiet[2] == "[END] Battle finished in 2T (1 with local card choice)"
+    assert quiet[0].startswith("[T1 W1/1] artoria S1, zhuge_liang<->altria_caster, altria_caster S1(artoria) -> ")
+    assert quiet[0].endswith(" (lookahead 60ms)") and quiet[1].endswith(" (fallback)")
+    normal = trace(play)
+    assert normal[1] == "  Skills: artoria S1, OrderChange: zhuge_liang <-> altria_caster [Lookahead 20ms]"
+    assert normal[2] == "  Skills: altria_caster S1 -> artoria [Lookahead 20ms]"
+    assert any("no more this turn [Fallback: " in line for line in normal)  # S1 is still on cooldown in turn 2
+    events = [json.loads(line) for line in trace(play, "quiet", True)]
+    assert events[0]["event"] == "turn_state" and events[-1]["event"] == "battle_end"
+
+
+def test_the_log_is_silent_without_the_command_line(capfd):
+    assert make_loop(FakeGame(turns=1), StubClient([CHAIN], [CHAIN])).run() == "won"
+    assert capfd.readouterr().out == ""
+    logger = logging.getLogger("harness")
+    before = logger.level, list(logger.handlers)
+    with pytest.raises(RuntimeError), logging_fmt.output():
+        raise RuntimeError
+    assert (logger.level, logger.handlers) == before
+
+
+@pytest.mark.parametrize("args,expected", [
+    ((), ("verbose", False)),  # from the config
+    (("--log-level", "quiet", "back"), ("quiet", False)),
+    (("back", "--log-level", "normal"), ("normal", False)),
+    (("--json-log", "back"), ("verbose", True)),
+    (("--json-log", "--log-level", "quiet", "back"), ("quiet", True)),
+    (("back", "--json-log", "--log-level", "quiet"), ("quiet", True)),
+    (("--log-level", "quiet", "back", "--json-log"), ("quiet", True)),
+])
+def test_log_flags(tmp_path, monkeypatch, args, expected):
+    config, seen = tmp_path / "cfg.json", []
+    config.write_text(json.dumps({"party": PARTY, "waves": [[ENEMY]], "log_level": "verbose"}), encoding="utf-8")
+
+    def back(cfg, args):
+        handler = logging.getLogger("harness").handlers[-1]
+        seen.append((handler.log_level, handler.json_log))
+        return 0
+
+    monkeypatch.setattr("harness.__main__.cmd_back", back)
+    assert main(["--config", str(config), *(args or ("back",))]) == 0
+    assert seen == [expected]
+
+
+def test_bad_log_level_flag(capsys):
+    with pytest.raises(SystemExit):
+        main(["--log-level", "loud", "back"])
+    assert "--log-level" in capsys.readouterr().err
+
+
+def json_events(capsys):
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    return [json.loads(line) for line in captured.out.splitlines()]
+
+
+def test_json_log_of_a_plan_and_an_error(cli, tmp_path, capsys):
+    shot = save_png(tmp_path / "s.png", FakeGame().screenshot())
+    assert cli("--json-log", "plan", "--show-request", "--screenshot", shot) == 0
+    seen = json_events(capsys)
+    plan, = (e for e in seen if e["event"] == "plan")
+    assert {e["event"] for e in seen} == {"turn_state", "plan", "log"}
+    assert plan["phase"] == "preview" and plan["source"] == "policy" and plan["latency_ms"] > 0
+
+    assert main(["--config", str(tmp_path / "missing.json"), "--json-log", "back"]) == 2
+    error, = json_events(capsys)
+    assert error["event"] == "error" and error["type"] == "ConfigError" and "missing.json" in error["message"]
+
+
+def test_json_log_of_a_farm(remote, monkeypatch, capsys):
+    clock = Clock()
+    monkeypatch.setattr("harness.__main__.Executor", lambda dev, cfg: Executor(dev, cfg, clock.sleep, clock))
+    assert remote(FakeWorld(), "--json-log", "--log-level", "quiet", "farm", "--runs", "2", "--execute") == 0
+    seen = json_events(capsys)
+    assert [e["battle"] for e in seen if e["event"] == "battle_end"] == [1, 2]
+    assert "support" in {e["name"] for e in seen if e["event"] == "screen"}
+
+
+def test_quiet_plan_still_shows_the_plan(cli, tmp_path, capsys):
+    shot = save_png(tmp_path / "s.png", FakeGame().screenshot())
+    assert cli("--log-level", "quiet", "plan", "--screenshot", shot) == 0
+    line, = (x for x in capsys.readouterr().out.splitlines() if x.startswith("[T1 W1/1] "))
+    assert re.search(r"\(policy \d+ms\)$", line)
+
+
+def test_opencv_and_libpng_are_quiet():
+    code = ("import harness.vision as v; import cv2; v.load_template('buster', 'Kr'); v.load_template('resist', 'Jp'); "
+            "print(cv2.utils.logging.getLogLevel() == cv2.utils.logging.LOG_LEVEL_ERROR)")
+    env = {k: v for k, v in os.environ.items() if k != "OPENCV_LOG_LEVEL"}
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=ASSETS.parents[1])
+    assert (done.stdout.strip(), done.stderr) == ("True", "")

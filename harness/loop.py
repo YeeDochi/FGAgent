@@ -8,6 +8,7 @@ from .client import BridgeClient, BridgeError, CardChain, MasterSkill, OrderChan
 from .config import Config
 from .executor import Executor, ScreenLost
 from .fallback import choose_cards
+from .logging_fmt import emit, emit_action, emit_hand, emit_plan, emit_turn
 from .recorder import FrameRecorder
 from .state import BattleState, Hand
 from .vision import Frame
@@ -23,12 +24,15 @@ Interrupt = Callable[[Frame, float], "str | None"]
 
 class BattleLoop:
     def __init__(self, cfg: Config, executor: Executor, client: BridgeClient | None = None,
-                 recorder: FrameRecorder | None = None, interrupt: Interrupt | None = None) -> None:
+                 recorder: FrameRecorder | None = None, interrupt: Interrupt | None = None,
+                 number: int | None = None) -> None:
         self.cfg, self.ex, self.interrupt = cfg, executor, interrupt
+        self.number = number  # of the battle in a farm, for the log
         self.client = client or (BridgeClient(cfg.bridge) if cfg.bridge.enabled else None)
         self.state = BattleState(cfg)
         self.recorder = recorder
         self.fallback_turns = 0
+        self._warned: set[str] = set()
 
     # -- bridge --------------------------------------------------------------------------------
     def _decide(self, hand: Hand | None, cards_only: bool):
@@ -44,10 +48,17 @@ class BattleLoop:
         finally:
             if self.recorder:
                 phase = "cards" if cards_only else "skills"
-                self.recorder.exchange(phase, request, getattr(self.client, "last_response", None), error)
+                self.recorder.exchange(phase, request, self._response, error)
         for w in warnings:
-            log.info("Bridge: %s", w)
+            if w not in self._warned:  # most of them come back with every request
+                self._warned.add(w)
+                log.info("Bridge: %s", w)
         return actions
+
+    @property
+    def _response(self):
+        """The raw answer to the last request, if the client keeps it."""
+        return getattr(self.client, "last_response", None)
 
     def _check(self, action) -> None:
         """Reject well-formed actions that do not fit the current board."""
@@ -87,10 +98,11 @@ class BattleLoop:
         hand = self.state.read_hand(frame, self.ex.loc)
         if self.recorder:
             self.recorder.hand(tag, frame, hand, self.state, self.ex.loc)
+        emit_hand(self.state, tag, hand)
         return hand
 
     def _perform(self, action) -> None:
-        log.info("Turn %d: %s", self.state.turn, action)
+        emit_action(self.state, action)
         if self.recorder:
             self.recorder.action(action)
         self.ex.perform(action, self.state)
@@ -107,15 +119,30 @@ class BattleLoop:
             log.warning("Some cards were not recognised; planning skills without the hand")
         return hand
 
+    @staticmethod
+    def _this_round(actions: list) -> list:
+        """The skills up to an Order Change, after which the rest is planned again.
+
+        Never the cards: they are decided again once the real hand is on screen.
+        """
+        out = []
+        for action in actions:
+            if isinstance(action, CardChain):
+                break
+            out.append(action)
+            if isinstance(action, OrderChange):
+                break
+        return out
+
     def _skill_phase(self) -> None:
         for _ in range(MAX_REPLANS):
             try:
                 hand = self._peek() if self.client else None
                 actions = self._decide(hand, cards_only=False)
+                actions = self._this_round(actions)
+                emit_plan(self.state, "skills", actions, self._response)
                 replan = False
                 for action in actions:
-                    if isinstance(action, CardChain):
-                        break  # cards are decided again once the real hand is on screen
                     self._check(action)
                     self._perform(action)
                     if isinstance(action, OrderChange):
@@ -124,7 +151,7 @@ class BattleLoop:
                     if self.state.needs_capture:  # a servant transformed
                         self._sync()
             except BridgeError as exc:
-                log.warning("Skill phase falls back (no more skills this turn): %s", exc)
+                emit_plan(self.state, "skills", [], fallback=str(exc))
                 return
             if not replan:
                 return
@@ -141,11 +168,12 @@ class BattleLoop:
             for pick in chain.cards:
                 if pick.kind == "np" and not self.state.alive[pick.index]:
                     raise BridgeError("chain uses the NP of an empty slot")
+            emit_plan(self.state, "cards", [chain], self._response, hand)
         except BridgeError as exc:
             self.fallback_turns += 1
             chain = choose_cards(hand)
-            log.warning("Card phase falls back to local priority: %s", exc)
-        log.info("Turn %d: %s", self.state.turn, chain)
+            emit_plan(self.state, "cards", [chain], hand=hand, fallback=str(exc))
+        emit_action(self.state, chain, hand)
         if self.recorder:
             self.recorder.action(chain)
         self.ex.play_cards(chain)
@@ -159,7 +187,7 @@ class BattleLoop:
         if self.recorder:
             self.recorder.begin_turn(self.state)
         self._sync()
-        log.info("Turn %d, wave %d", self.state.turn, self.state.wave + 1)
+        emit_turn(self.state)
         self._skill_phase()
         self._card_phase()
         self.ex.sleep(0.5)
@@ -193,11 +221,14 @@ class BattleLoop:
 
     def run(self) -> str:
         try:
-            return self._run()
+            outcome = self._run()
         except ScreenLost as exc:
             if self.recorder:
                 self.recorder.lost(self.ex.last_frame, str(exc))
             raise
+        emit("battle_end", battle=self.number, outcome=outcome, turns=self.state.turn,
+             fallback_turns=self.fallback_turns)
+        return outcome
 
     def _run(self) -> str:
         while True:

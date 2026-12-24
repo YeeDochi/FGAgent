@@ -17,13 +17,20 @@ SERVERS = ("En", "Jp", "Kr", "Cn", "Tw")
 MIN_SIMILARITY = 0.80
 
 
+def _without_sbit(png: bytes) -> bytes:
+    """Drop the "sBIT" note that is malformed in some of FGA's templates. libpng prints a warning for each of them,
+    which OpenCV's log level does not stop. The pixels do not depend on it."""
+    at = png.find(b"sBIT", 0, png.find(b"IDAT")) - 4  # a chunk is: length, name, data, checksum
+    return png if at < 0 else png[:at] + png[at + 12 + int.from_bytes(png[at : at + 4], "big"):]
+
+
 @lru_cache(maxsize=None)
 def load_template(name: str, server: str) -> np.ndarray:
     """Server-specific template, falling back to En exactly like FGA's ImageLoader."""
     path = ASSETS / server / f"{name}.png"
     if not path.exists():
         path = ASSETS / "En" / f"{name}.png"
-    img = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
+    img = cv2.imdecode(np.frombuffer(_without_sbit(path.read_bytes()), np.uint8), cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise ValueError(f"Unreadable template: {path}")
     return img

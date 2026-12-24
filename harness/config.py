@@ -16,6 +16,7 @@ OCR_FIELDS = {"party_hp": 3, "party_np": 3, "enemy_hp": 3, "crit": 5, "stars": 1
 CHOICE_KINDS = {"np2": 2, "np3": 3, "choice2": 2, "choice3": 3, "transform": 1, "none": 1}
 
 SUPPORT_TABS = ("all", "saber", "archer", "lancer", "rider", "caster", "assassin", "berserker", "extra", "mix")
+LOG_LEVELS = ("quiet", "normal", "verbose")
 APPLES = ("none", "bronze", "silver", "gold", "cobalt")
 
 
@@ -195,6 +196,7 @@ class Config:
     visual_gauges: bool = True  # read enemy break and charge gauges from the screen
     max_turns: int = 50
     screen_timeout_s: float = 120.0
+    log_level: str = "normal"
     adb_path: str = ""
     adb_serial: str = ""
     digits_dir: str = "harness_digits"
@@ -213,6 +215,7 @@ class Config:
             raise ConfigError("party must list 1 to 6 servant names, front line first")
         if self.server not in SERVERS:
             raise ConfigError(f"server must be one of {', '.join(SERVERS)}")
+        _choice("log_level", self.log_level, LOG_LEVELS)
         if len(self.np_levels) < len(self.party):
             raise ConfigError("np_levels needs one entry per party member")
         for name in ("append2", "append5", "ces"):
