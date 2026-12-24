@@ -403,6 +403,22 @@ class Combatant:
             self.hp = self.effective_max_hp
 
 
+def check_append_level(level: int) -> int:
+    if level not in range(11):
+        raise ValueError(f"append skill levels must be 0 (locked) to 10, not {level}")
+    return level
+
+
+def append2_np(level: int) -> float:
+    """Append 2, Mana Loading: starting NP %, 10 to 18 at levels 1 to 9 and 20 at level 10."""
+    return 0.0 if check_append_level(level) == 0 else 20.0 if level == 10 else 9.0 + level
+
+
+def append5_uses(level: int) -> int:
+    """Append 5, Skill Reloading: how many skills per battle come back a turn earlier, each skill once at most."""
+    return 0 if check_append_level(level) == 0 else 1 + (level >= 6) + (level == 10)
+
+
 @dataclass(kw_only=True)
 class Servant(Combatant):
     deck: tuple[CardType, ...]
@@ -416,8 +432,12 @@ class Servant(Combatant):
     noble_phantasm: NoblePhantasm
     np_level: int = 1  # sets the gauge limit; the NP's own numbers are in noble_phantasm
     skill_levels: tuple[int, ...] = (10, 10, 10)  # for information; the numbers are already in skills
+    append2_level: int = 0  # Mana Loading, see append2_np; 0 = locked
+    append5_level: int = 0  # Skill Reloading, see append5_uses; 0 = locked
     np: float = 0.0
     cooldowns: list[int] = field(default_factory=list)
+    append5_uses_left: int = 0  # set by BattleEngine.reset, like the two fields around it
+    append5_used_skills: set[int] = field(default_factory=set)  # skills that already had their turn off
     ce: CraftEssence | None = None  # BattleEngine.reset adds its stats to the battle copy
 
     @property

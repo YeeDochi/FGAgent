@@ -15,7 +15,7 @@ from pathlib import Path
 from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD
 from .models import (
     ATTACK_TRAITS, CARD_BUFF, CARD_TRAIT, DEBUFF_STATE, DEBUFF_TRAITS, DEBUFFS, POSITIVE_TRAITS, TRACKED_STATES, CardType, Effect, EffectType as E,
-    NoblePhantasm, Servant, Skill, TargetType as T, type_traits,
+    NoblePhantasm, Servant, Skill, TargetType as T, check_append_level, type_traits,
 )
 
 _CARDS = {"1": CardType.ARTS, "2": CardType.BUSTER, "3": CardType.QUICK, "4": CardType.EXTRA}
@@ -324,7 +324,7 @@ def _parse_skill(data: dict, level: int, skipped: list[str]) -> Skill:
 
 def parse_servant(
     data: dict, skipped: list[str] | None = None, np_level: int = 1, skill_levels: Sequence[int] = (10, 10, 10),
-    fou_atk: int = 0, fou_hp: int = 0, level_scale: float = 1.0,
+    fou_atk: int = 0, fou_hp: int = 0, level_scale: float = 1.0, append2_level: int = 0, append5_level: int = 0,
 ) -> Servant:
     """Build a Servant from one Atlas Academy "nice servant" object.
 
@@ -332,7 +332,7 @@ def parse_servant(
     model (conditions on HP or fields, NP type change, ...) are appended to `skipped`.
 
     `level_scale` multiplies the stats of the natural max level: below 1 for a servant still being raised, up to
-    1.25 for grails. Fous are added afterwards.
+    1.25 for grails. Fous are added afterwards. Append skills are locked at level 0.
     """
     if not 1 <= np_level <= 5:
         raise ValueError(f"np_level must be 1 to 5, not {np_level}")
@@ -369,6 +369,7 @@ def parse_servant(
         star_rate=data["starGen"] / 1000, star_weight=data["starAbsorb"],
         skills=tuple(_parse_skill(s, skill_levels[min(num, 3) - 1], skipped) for num, s in sorted(skills.items())),
         noble_phantasm=noble_phantasm, np_level=np_level, skill_levels=skill_levels,
+        append2_level=check_append_level(append2_level), append5_level=check_append_level(append5_level),
         passives=tuple(e for p in data["classPassive"] for e in parse_effects(p["functions"], _PASSIVE_TARGETS, skipped)),
     )
 
@@ -376,7 +377,7 @@ def parse_servant(
 def load_servants(path: str | Path, np_level: int = 1, **growth) -> list[Servant]:
     """Load a downloaded nice_servant.json, skipping classes and card layouts the simulator does not support.
 
-    `growth`: skill_levels, fou_atk, fou_hp and level_scale of parse_servant, the same for everyone.
+    `growth`: skill_levels, fou_atk, fou_hp, level_scale and append levels of parse_servant, the same for everyone.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     return [parse_servant(d, np_level=np_level, **growth) for d in data
@@ -387,7 +388,7 @@ _PRESETS: dict[str, dict] = json.loads(Path(__file__).with_name("data").joinpath
 
 
 def load_preset(key: str, np_level: int = 1, **growth) -> Servant:
-    """`growth`: skill_levels, fou_atk, fou_hp and level_scale of parse_servant."""
+    """`growth`: skill_levels, fou_atk, fou_hp, level_scale, append2_level and append5_level of parse_servant."""
     return parse_servant(_PRESETS[key], np_level=np_level, **growth)
 
 

@@ -7,10 +7,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from env.fgo_sim_env import OBS_DIM, FGOSimEnv, _encode_effects
+from simulator.craft_essences import equip_ce
 from simulator.engine import BattleEngine, CardChoice, TurnResult
 from simulator.features import effect_features
 from simulator.models import (
-    DEBUFFS, Buff, CardType, Effect, EffectType as E, Enemy, NoblePhantasm, Servant, Skill, TargetType as T,
+    DEBUFFS, Buff, CardType, Effect, EffectType as E, Enemy, NoblePhantasm, Servant, Skill, TargetType as T, append2_np,
+    append5_uses,
 )
 from simulator.quests import load_quest, parse_enemy
 from simulator.servant_pool import SERVANT_POOL, load_preset, load_servants, parse_effects, parse_servant
@@ -1136,3 +1139,140 @@ def test_random_battles_with_real_servants_and_enemy_skills():
         return history
     for seed in range(25):
         assert play(seed) == play(seed)
+
+
+# ---------- append skills ----------
+
+def test_append_levels_follow_the_game_data():
+    assert [append2_np(lv) for lv in range(11)] == [0, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20]
+    assert [append5_uses(lv) for lv in range(11)] == [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3]
+    s = load_preset("artoria", append2_level=3, append5_level=7)
+    assert (s.append2_level, s.append5_level) == (3, 7)
+    assert replace(s, append2_level=0, append5_level=0) == SERVANT_POOL["artoria"]  # locked by default
+    for bad in (-1, 11, 2.5):
+        for key in ("append2_level", "append5_level"):
+            with pytest.raises(ValueError, match="append"):
+                load_preset("artoria", **{key: bad})
+
+
+@pytest.mark.parametrize("append2, ce, np_level, expected", [
+    (0, None, 1, 0), (1, None, 1, 10), (9, None, 1, 18), (10, None, 1, 20),
+    (10, "golden_sumo", 1, 70), (10, "kaleidoscope", 1, 100),
+    (10, "kaleidoscope_mlb", 1, 100), (10, "kaleidoscope_mlb", 2, 120),  # NP1 stops at 100%
+])
+def test_append2_starting_np_stacks_with_the_ce(append2, ce, np_level, expected):
+    s = servant(append2_level=append2, np_level=np_level)
+    eng = engine([equip_ce(s, ce) if ce else s])
+    assert eng.party[0].np == expected
+    assert s.np == 0
+
+
+@pytest.mark.parametrize("level, expected", [(0, [5, 5, 5]), (1, [4, 5, 5]), (6, [4, 4, 5]), (10, [4, 4, 4])])
+def test_append5_shortens_one_skill_per_charge(level, expected):
+    eng = engine([servant(skills=(skill(),) * 3, append5_level=level), servant("other", skills=(skill(),))])
+    for k in range(3):
+        eng.use_skill(0, k)
+    eng.use_skill(1, 0)
+    assert eng.party[0].cooldowns == expected
+    assert eng.party[1].cooldowns == [5]  # only its owner
+
+
+def test_append5_counts_each_skill_once_and_starts_anew_every_battle():
+    s = servant(skills=(skill(cooldown=2), skill(cooldown=1), skill(cooldown=0)), append5_level=10)
+    eng = engine([s])
+    for k in range(3):
+        eng.use_skill(0, k)
+    # Nothing to shorten at one turn or none, so those skills keep their charges
+    assert eng.party[0].cooldowns == [1, 1, 1] and eng.party[0].append5_used_skills == {0}
+    eng.execute_cards(pick(0, 1, 2))
+    eng.use_skill(0, 0)
+    assert eng.party[0].cooldowns[0] == 2 and eng.party[0].append5_uses_left == 2
+    eng.reset([s], [[enemy()]], 0)
+    assert eng.party[0].append5_uses_left == 3 and eng.party[0].append5_used_skills == set()
+    assert s.append5_used_skills == set()
+
+
+def buster_loop(append5_level):
+    """Arcueid and two Koyanskayas of Light up to turn 3, one wave per turn; no reserve and no Mystic Code."""
+    arcueid = parse_servant(raw("Archetype: EARTH"), append5_level=append5_level)
+    koyan = parse_servant(raw("Koyanskaya of Light"))
+    eng = BattleEngine()
+    eng.reset([arcueid, koyan, koyan], [[enemy(name=f"w{w}e{i}", max_hp=hp, atk=5000, charge_max=5) for i in range(3)]
+                                        for w, hp in enumerate((15000, 20000, 25000))], seed=0)
+    arc = eng.party[0]
+    s2_cooldown = arc.skills[1].cooldown
+    assert s2_cooldown == 7
+
+    def np_clears_the_wave():
+        wave = eng.wave_idx
+        result = eng.execute_cards([CardChoice("np", 0), *pick(0, 1)])
+        assert result.wave == wave and result.wave_cleared
+        assert len(result.attacks) == 3 and all(a.is_np and a.actor_idx == 0 for a in result.attacks)
+
+    eng.use_skill(0, 1)
+    assert arc.np == 100 and arc.cooldowns[1] == s2_cooldown - (append5_level > 0)
+    eng.use_skill(1, 2, 0)  # Buster +50% for all three turns
+    np_clears_the_wave()
+
+    assert arc.np < 100
+    for k in (1, 2):
+        eng.use_skill(k, 0, 0)  # NP +50%, cooldowns -2
+    assert arc.np >= 100 and arc.cooldowns[1] == s2_cooldown - (append5_level > 0) - 1 - 4
+    np_clears_the_wave()
+    assert (eng.turn, eng.wave_idx, eng.state) == (3, 2, "ongoing")
+    return eng, np_clears_the_wave
+
+
+def test_arcueid_double_koyanskaya_three_turn_loop():
+    eng, np_clears_the_wave = buster_loop(append5_level=1)
+    arc = eng.party[0]
+    assert arc.cooldowns[1] == 0 and arc.np < 100
+    eng.use_skill(0, 1)
+    assert arc.np == 100 and arc.cooldowns[1] == 7  # the only charge went on turn 1
+    eng.use_skill(0, 0)  # ATK +30%, enemy DEF -20%
+    np_clears_the_wave()
+    assert eng.state == "win" and eng.turn - 1 <= 3
+
+
+def test_the_loop_needs_append5():
+    eng, _ = buster_loop(append5_level=0)
+    assert eng.party[0].cooldowns[1] == 1 and (0, 1) not in eng.get_valid_skills()
+    assert CardChoice("np", 0) not in eng.get_valid_cards()
+
+
+def test_cooldown_reduction_has_its_own_observation_channel():
+    down = _encode_effects((Effect(E.COOLDOWN_DOWN, 2, 0, T.ONE_ALLY),))
+    assert down[10] == pytest.approx(2 / 3) and down[12] == 1 and np.count_nonzero(down) == 2
+    assert _encode_effects((Effect(E.COOLDOWN_DOWN, 1, 0, T.ALL_ALLIES),))[[4, 10, 11, 13]] == pytest.approx([0, 1 / 3, 1, 0])
+    charge = _encode_effects((Effect(E.CHARGE_DOWN, 1, 0, T.ONE_ENEMY),))
+    assert charge[[10, 12, 13]].tolist() == [1, 0, 1]
+    assert not _encode_effects((Effect(E.COOLDOWN_DOWN, -1, 0, T.SELF),)).any()  # longer cooldowns are no reduction
+
+    koyan_s1 = _encode_effects(parse_servant(raw("Koyanskaya of Light")).skills[0].effects)
+    assert koyan_s1[[4, 10, 13]] == pytest.approx([0.5, 2 / 3, 0])
+    # No servant mixes the two meanings of the channel in one skill
+    for s in map(parse_servant, atlas()):
+        for sk in s.skills:
+            if any(e.effect_type is E.COOLDOWN_DOWN for e in sk.effects):
+                assert _encode_effects(sk.effects)[13] == 0, (s.name, sk.name)
+
+
+def test_env_append_prob():
+    def appends(prob, seeds=12):
+        env, found = FGOSimEnv(append_prob=prob), []
+        for seed in range(seeds):
+            obs, _ = env.reset(seed=seed)
+            assert obs.shape == (OBS_DIM,) == (338,)
+            found += [(s.append2_level, s.append5_level, s.np) for s in (*env.eng.party, *env.eng.reserve)]
+        return found
+    assert set(appends(0.0)) == {(0, 0, 0)}
+    always = appends(1.0)
+    assert {(a2, gauge) for a2, _, gauge in always} == {(10, 20)}
+    assert {a5 for _, a5, _ in always} == set(range(1, 11))
+    assert {(a2 > 0, a5 > 0) for a2, a5, _ in appends(0.5)} == {(x, y) for x in (True, False) for y in (True, False)}
+    assert appends(0.5) == appends(0.5)
+
+    own = load_preset("artoria", append2_level=1, append5_level=2)  # levels already set are kept
+    env = FGOSimEnv(custom_party=[own] * 3, append_prob=1.0)
+    env.reset(seed=0)
+    assert [(s.append2_level, s.append5_level) for s in env.eng.party] == [(1, 2)] * 3

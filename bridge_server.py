@@ -57,6 +57,12 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
                 p["hp"] = 1
             if "np" in p:
                 p["np"] = float(np.clip(float(p["np"]), 0.0, 300.0))
+            for key in ("append2", "append5"):
+                if p.get(key) is not None:
+                    level = int(p[key])
+                    p[key] = int(np.clip(level, 0, 10))
+                    if p[key] != level:
+                        warnings.append(f"{section}[{idx}].{key} {level} out of range; clamped to {p[key]}")
 
     # Normalize enemies (unknown class -> shielder neutral)
     living_enemies = []

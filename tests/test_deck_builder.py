@@ -61,7 +61,8 @@ def test_random_roster_is_reproducible():
 
 def test_load_roster_applies_growth_and_nicknames(tmp_path):
     data = {"_comment": "main account", "servants": [
-        {"name": "arcueid", "np_level": 2, "skill_levels": [10, 9, 1], "level_scale": 1.0, "fou_atk": 1000, "fou_hp": 990},
+        {"name": "arcueid", "np_level": 2, "skill_levels": [10, 9, 1], "level_scale": 1.0, "fou_atk": 1000, "fou_hp": 990,
+         "append2_level": 10, "append5_level": 1},
         {"name": "koyan", "np_level": 1, "skill_levels": [10, 8, 10], "level_scale": 0.9},
         {"name": "waver", "np_level": 5, "skill_levels": [1, 10, 6], "level_scale": 0.8, "fou_atk": 500},  # a preset
         {"name": 316},
@@ -78,6 +79,7 @@ def test_load_roster_applies_growth_and_nicknames(tmp_path):
     assert [s.name for s in (arc, koyan, waver, oberon)] == [s.name for s in full.values()]
     assert [s.np_level for s in (arc, koyan, waver)] == [2, 1, 5]
     assert [s.skill_levels for s in (arc, koyan, waver)] == [(10, 9, 1), (10, 8, 10), (1, 10, 6)]
+    assert [(s.append2_level, s.append5_level) for s in (arc, koyan, waver)] == [(10, 1), (0, 0), (0, 0)]
     assert (arc.atk, arc.max_hp) == (full["arcueid"].atk + 1000, full["arcueid"].max_hp + 990)
     assert (koyan.atk, koyan.max_hp) == (round(full["koyan"].atk * 0.9), round(full["koyan"].max_hp * 0.9))
     assert waver.atk == round(full["waver"].atk * 0.8) + 500
@@ -101,6 +103,8 @@ def test_load_roster_knows_two_names_of_one_servant():
     ({"servants": [{"name": "waver", "skill_levels": [10, 10]}]}, "skill_levels"),
     ({"servants": [{"name": "waver", "skill_levels": [10, 10, 11]}]}, "skill_levels"),
     ({"servants": [{"name": "waver", "np_level": 6}]}, "np_level"),
+    ({"servants": [{"name": "waver", "append2_level": 11}]}, "append"),
+    ({"servants": [{"name": "waver", "append5_level": 1.0}]}, "whole numbers"),
     ({"servants": [{"name": "waver", "np_level": "5"}]}, "whole numbers"),
     ({"servants": [{"name": "waver", "level_scale": 90}]}, "level_scale"),
     ({"servants": [{"name": "600710"}]}, "cannot be owned"),  # Hyde

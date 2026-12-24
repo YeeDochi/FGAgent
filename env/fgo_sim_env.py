@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -132,8 +133,8 @@ def _encode_effects(effects: tuple[Effect, ...] | list[Effect]) -> np.ndarray:
         elif et in (E.CRIT_DMG_UP, E.STAR_GAIN, E.STAR_REGEN, E.STAR_WEIGHT_UP, E.STAR_DROP_UP):
             scale = 30.0 if et in (E.STAR_GAIN, E.STAR_REGEN) else (5.0 if et is E.STAR_WEIGHT_UP else 1.0)
             v[3] += (val / scale if val else 0.5) * prob
-        elif et in (E.NP_CHARGE, E.NP_REGEN, E.NP_GAIN_UP, E.COOLDOWN_DOWN):
-            scale = 100.0 if et in (E.NP_CHARGE, E.NP_REGEN) else (3.0 if et is E.COOLDOWN_DOWN else 1.0)
+        elif et in (E.NP_CHARGE, E.NP_REGEN, E.NP_GAIN_UP):
+            scale = 100.0 if et in (E.NP_CHARGE, E.NP_REGEN) else 1.0
             v[4] += (val / scale) * prob
         elif et in (E.HEAL, E.HP_REGEN, E.MAX_HP_UP):
             v[5] += (val / 4000.0) * prob
@@ -147,6 +148,9 @@ def _encode_effects(effects: tuple[Effect, ...] | list[Effect]) -> np.ndarray:
             v[9] = max(v[9], prob)
         elif et is E.CHARGE_DOWN and val > 0:
             v[10] = max(v[10], prob)
+        elif et is E.COOLDOWN_DOWN and val > 0:
+            # Shares v[10] with CHARGE_DOWN: that one targets enemies (v[13] = 1), this one never does
+            v[10] = max(v[10], val / 3.0 * prob)
 
         if ef.target in (T.ALL_ALLIES, T.OTHER_ALLIES):
             v[11] = 1.0
@@ -194,6 +198,8 @@ class FGOSimEnv(gym.Env):
         include_break_obs: bool = False,
         ce_prob: float = 0.0,
         speed_clear_mode: bool = False,
+        append_prob: float = 0.0,
+        farming_prob: float = 0.0,
     ) -> None:
         super().__init__()
         self.max_turns = max_turns
@@ -210,6 +216,8 @@ class FGOSimEnv(gym.Env):
         self.include_break_obs = include_break_obs
         self.ce_prob = float(np.clip(ce_prob, 0.0, 1.0))
         self.speed_clear_mode = speed_clear_mode
+        self.append_prob = float(np.clip(append_prob, 0.0, 1.0))
+        self.farming_prob = float(np.clip(farming_prob, 0.0, 1.0))
         self.turns_in_wave: int = 0
 
         self.servant_pool: list[Servant] = get_servant_pool(pool_mode)
@@ -249,14 +257,25 @@ class FGOSimEnv(gym.Env):
                     ce_key = TRAINING_CE_KEYS[int(self.np_random.integers(len(TRAINING_CE_KEYS)))]
                     s = equip_ce(s, CRAFT_ESSENCES[ce_key])
                 equipped.append(s)
-            return equipped
+            party = equipped
+
+        if self.append_prob > 0.0:
+            party = [self._roll_appends(s) for s in party]
         return party
 
-    def _make_enemy(self, kind: str, idx: int, cls: str) -> Enemy:
+    def _roll_appends(self, s: Servant) -> Servant:
+        """Unlock Append 2 (level 10) and Append 5 (level 1-10), each with chance append_prob, where still locked."""
+        if s.append2_level == 0 and self.np_random.random() < self.append_prob:
+            s = replace(s, append2_level=10)
+        if s.append5_level == 0 and self.np_random.random() < self.append_prob:
+            s = replace(s, append5_level=int(self.np_random.integers(1, 11)))
+        return s
+
+    def _make_enemy(self, kind: str, idx: int, cls: str, farming: bool = False) -> Enemy:
         attr = ENEMY_ATTRS[int(self.np_random.integers(len(ENEMY_ATTRS)))]
         if kind == "mob":
-            hp = int(self.np_random.integers(32000, 48001))
-            atk = int(self.np_random.integers(7200, 9201))
+            hp = int(self.np_random.integers(18000, 32001) if farming else self.np_random.integers(32000, 48001))
+            atk = int(self.np_random.integers(5500, 7501) if farming else self.np_random.integers(7200, 9201))
             return Enemy(
                 name=f"잡몹{idx + 1}({cls})",
                 class_name=cls,
@@ -266,8 +285,8 @@ class FGOSimEnv(gym.Env):
                 charge_max=3,
             )
         if kind == "midboss":
-            hp = int(self.np_random.integers(85000, 120001))
-            atk = int(self.np_random.integers(10000, 12501))
+            hp = int(self.np_random.integers(45000, 75001) if farming else self.np_random.integers(85000, 120001))
+            atk = int(self.np_random.integers(8000, 10001) if farming else self.np_random.integers(10000, 12501))
             return Enemy(
                 name=f"중보스({cls})",
                 class_name=cls,
@@ -277,10 +296,10 @@ class FGOSimEnv(gym.Env):
                 charge_max=3,
             )
         # boss
-        hp = int(self.np_random.integers(170000, 240001))
-        atk = int(self.np_random.integers(12500, 15501))
+        hp = int(self.np_random.integers(90000, 145001) if farming else self.np_random.integers(170000, 240001))
+        atk = int(self.np_random.integers(9500, 12001) if farming else self.np_random.integers(12500, 15501))
         break_bars: tuple[int, ...] = ()
-        if self.break_bar_prob > 0.0 and self.np_random.random() < self.break_bar_prob:
+        if not farming and self.break_bar_prob > 0.0 and self.np_random.random() < self.break_bar_prob:
             bar1 = int(hp * 0.55)
             bar2 = int(hp * 0.65)
             hp, break_bars = bar1, (bar2,)
@@ -301,6 +320,8 @@ class FGOSimEnv(gym.Env):
         else:
             total = int(self.np_random.integers(1, MAX_WAVES + 1))
 
+        farming = self.farming_prob > 0.0 and self.np_random.random() < self.farming_prob
+
         # Pick 1-2 dominant classes per quest (authentic FGO quest feel)
         quest_classes = [
             ENEMY_CLASSES[int(i)]
@@ -312,24 +333,24 @@ class FGOSimEnv(gym.Env):
             is_final = w == total - 1
             enemies: list[Enemy] = []
             if is_final:
-                enemies.append(self._make_enemy("boss", 0, quest_classes[0]))
+                enemies.append(self._make_enemy("boss", 0, quest_classes[0], farming=farming))
                 extra = int(self.np_random.integers(0, 3))
                 for i in range(extra):
-                    enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)]))
+                    enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)], farming=farming))
             elif w == 0 and total == 3:
                 n_mobs = int(self.np_random.integers(2, 4))
                 for i in range(n_mobs):
-                    enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)]))
+                    enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)], farming=farming))
             else:
                 if self.np_random.random() < 0.65:
-                    enemies.append(self._make_enemy("midboss", 0, quest_classes[0]))
+                    enemies.append(self._make_enemy("midboss", 0, quest_classes[0], farming=farming))
                     extra = int(self.np_random.integers(1, 3))
                     for i in range(extra):
-                        enemies.append(self._make_enemy("mob", i, quest_classes[1]))
+                        enemies.append(self._make_enemy("mob", i, quest_classes[1], farming=farming))
                 else:
                     n_mobs = int(self.np_random.integers(2, 4))
                     for i in range(n_mobs):
-                        enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)]))
+                        enemies.append(self._make_enemy("mob", i, quest_classes[i % len(quest_classes)], farming=farming))
             waves.append(enemies)
         return waves
 

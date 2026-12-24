@@ -10,7 +10,7 @@ import numpy as np
 from . import formulas as F
 from .models import (
     CARD_BUFF, CARD_TRAIT, DOT_AMP, SHORT_BUFFS, Buff, CardType, Combatant, CommandCard, Effect, EffectType as E, Enemy, MysticCode,
-    NoblePhantasm, Servant, Skill, TargetType as T, is_debuff,
+    NoblePhantasm, Servant, Skill, TargetType as T, append2_np, append5_uses, is_debuff,
 )
 
 HAND_SIZE = 5
@@ -106,8 +106,9 @@ class BattleEngine:
     def _battle_copy(s: Servant) -> Servant:
         ce_hp, ce_atk, ce_np = (s.ce.hp, s.ce.atk, s.ce.starting_np) if s.ce else (0, 0, 0.0)
         max_hp = s.max_hp + ce_hp
-        return replace(s, max_hp=max_hp, hp=max_hp, atk=s.atk + ce_atk, np=min(ce_np, s.max_np), buffs=[],
-                       cooldowns=[0] * len(s.skills))
+        return replace(s, max_hp=max_hp, hp=max_hp, atk=s.atk + ce_atk,
+                       np=min(ce_np + append2_np(s.append2_level), s.max_np), buffs=[], cooldowns=[0] * len(s.skills),
+                       append5_uses_left=append5_uses(s.append5_level), append5_used_skills=set())
 
     @staticmethod
     def _passive_targets(e: Effect, source: Combatant, members: Sequence[Combatant]) -> list[Combatant]:
@@ -222,7 +223,12 @@ class BattleEngine:
         # A skill without cooldown can be repeated only if it used up some of what it needs. Otherwise nothing
         # would ever stop it, so it rests until the next turn.
         paid = (skill.min_np > 0 and actor.np < np_before) or (skill.min_stars > 0 and self._held_stars() < stars_before)
-        actor.cooldowns[skill_idx] = skill.cooldown or (0 if paid else 1)
+        cd = skill.cooldown or (0 if paid else 1)
+        if cd > 1 and actor.append5_uses_left > 0 and skill_idx not in actor.append5_used_skills:
+            cd -= 1
+            actor.append5_uses_left -= 1
+            actor.append5_used_skills.add(skill_idx)
+        actor.cooldowns[skill_idx] = cd
         return log
 
     def get_valid_master_skills(self) -> list[int]:

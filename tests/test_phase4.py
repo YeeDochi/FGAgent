@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, recommend_turn
-from bridge_server import decide
+from bridge_server import _normalize_request, decide
 from env.fgo_sim_env import FGOSimEnv, OBS_DIM
 from simulator.quests import load_quest
 
@@ -205,4 +205,26 @@ def test_bridge_server_telemetry_hot_reload_and_api_key(tmp_path):
         server.server_close()
 
 
+def test_state_dict_append_skills():
+    def state(**kw):
+        return dict(SAMPLE_STATE, party=[{"name": "artoria", **kw}, *SAMPLE_STATE["party"][1:]],
+                    reserve=[{"name": "mash", "append2": 1, "append5": 6}])
 
+    eng = build_env_from_state_dict(state(append2=10, append5=10)).eng
+    s = eng.party[0]
+    assert (s.append2_level, s.append5_level, s.np, s.append5_uses_left) == (10, 10, 20, 3)
+    assert (eng.party[1].append2_level, eng.party[1].append5_level) == (0, 0)
+    assert (eng.reserve[0].np, eng.reserve[0].append5_uses_left) == (10, 2)
+
+    # A gauge that was read wins over the starting NP, and skills on cooldown have spent their charges
+    s = build_env_from_state_dict(state(append2=10, append5=6, np=55, cooldowns=[0, 3, 0])).eng.party[0]
+    assert (s.np, s.append5_uses_left, s.append5_used_skills) == (55, 1, {1})
+    s = build_env_from_state_dict(state(append5=1, cooldowns=[2, 3, 0])).eng.party[0]
+    assert s.append5_uses_left == 0
+    with pytest.raises(ValueError, match="append"):
+        build_env_from_state_dict(state(append5=11))
+
+    data, warnings = _normalize_request(state(append2=99, append5=None))
+    assert data["party"][0]["append2"] == 10 and any("append2 99" in w for w in warnings)
+    s = build_env_from_state_dict(data).eng.party[0]
+    assert (s.append2_level, s.append5_level) == (10, 0)

@@ -13,6 +13,7 @@ import argparse
 import copy
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -219,14 +220,25 @@ def print_plan(plan: list[dict[str, Any]]) -> None:
             print(f"       └ 대안: {alt['label']} ({alt['prob'] * 100:.1f}%)")
 
 
+def _party_member(p: dict[str, Any]) -> Servant:
+    """Servant of a party / reserve entry; "append2" and "append5" are append skill levels (0 or absent = locked)."""
+    s = _find_servant(p.get("servant_id") or p.get("collection_no") or p["name"], np_level=int(p.get("np_level", 1)))
+    return replace(s, append2_level=int(p.get("append2") or 0), append5_level=int(p.get("append5") or 0))
+
+
+def _set_cooldowns(s: Servant, cooldowns: list[int]) -> None:
+    """Skills on cooldown were used, so they are taken to have spent Append 5 charges already."""
+    s.cooldowns = [int(cd) for cd in cooldowns[: len(s.skills)]]
+    if s.append5_uses_left:
+        s.append5_used_skills = {k for k, cd in enumerate(s.cooldowns) if cd > 0}
+        s.append5_uses_left = max(s.append5_uses_left - len(s.append5_used_skills), 0)
+
+
 def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     """Construct an FGOSimEnv positioned at the exact battle state described in `data`."""
     party_specs = data["party"]
     reserve_specs = data.get("reserve", [])
-    all_servants = [
-        _find_servant(p.get("servant_id") or p.get("collection_no") or p["name"], np_level=int(p.get("np_level", 1)))
-        for p in (*party_specs, *reserve_specs)
-    ]
+    all_servants = [_party_member(p) for p in (*party_specs, *reserve_specs)]
 
     enemies = []
     for e in data["enemies"]:
@@ -270,7 +282,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
         if "np" in p:
             s.np = float(p["np"])
         if "cooldowns" in p:
-            s.cooldowns = [int(cd) for cd in p["cooldowns"][: len(s.skills)]]
+            _set_cooldowns(s, p["cooldowns"])
 
     for i, r in enumerate(reserve_specs):
         if i < len(eng.reserve):
@@ -280,7 +292,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
             if "np" in r:
                 s.np = float(r["np"])
             if "cooldowns" in r:
-                s.cooldowns = [int(cd) for cd in r["cooldowns"][: len(s.skills)]]
+                _set_cooldowns(s, r["cooldowns"])
 
     for i, e in enumerate(data["enemies"]):
         en = eng.enemies[i]

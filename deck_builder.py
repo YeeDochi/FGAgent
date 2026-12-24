@@ -82,10 +82,12 @@ def default_model() -> str:
 
 # --- Roster -----------------------------------------------------------------------------------------------------
 
-GROWTH_KEYS = {"np_level", "skill_levels", "level_scale", "fou_atk", "fou_hp"}  # arguments of parse_servant
+# Arguments of parse_servant
+GROWTH_KEYS = {"np_level", "skill_levels", "level_scale", "fou_atk", "fou_hp", "append2_level", "append5_level"}
 ROSTER_TEMPLATE: dict[str, Any] = {
     "servants": [
-        {"name": "arcueid", "np_level": 1, "skill_levels": [10, 10, 10], "level_scale": 1.0, "fou_atk": 1000, "fou_hp": 1000},
+        {"name": "arcueid", "np_level": 1, "skill_levels": [10, 10, 10], "level_scale": 1.0, "fou_atk": 1000, "fou_hp": 1000,
+         "append2_level": 10, "append5_level": 1},
         {"name": "koyan", "np_level": 1, "skill_levels": [10, 8, 10], "level_scale": 0.9},
         {"name": "waver", "np_level": 1, "skill_levels": [10, 10, 10]},
         {"name": "castoria", "np_level": 1, "skill_levels": [10, 10, 10]},
@@ -119,7 +121,8 @@ def _source(spec: str | int) -> tuple[Callable[..., Servant], int]:
 def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry], list[str]]:
     """(servants, CE inventory) of a roster JSON file or its content; ROSTER_TEMPLATE shows the format.
 
-    "name" is anything find_servant takes. Growth left out means NP1, skills 10/10/10, natural max level, no Fous.
+    "name" is anything find_servant takes. Growth left out means NP1, skills 10/10/10, natural max level, no Fous, append
+    skills locked (level 0).
     List a servant or CE once per copy. Keys starting with "_" are comments; other unknown keys are errors, so that a
     typo does not silently leave a servant at the defaults. Raises ValueError.
     """
@@ -148,10 +151,10 @@ def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry],
         where = f"servant {i} ({name})"
         if isinstance(name, bool) or not isinstance(name, (str, int)):
             raise ValueError(f'servant {i}: "name" must be a name, nickname or collection number')
-        whole = [growth.get("np_level", 1), growth.get("fou_atk", 0), growth.get("fou_hp", 0)]
+        whole = [growth.get("np_level", 1), *(growth.get(k, 0) for k in ("fou_atk", "fou_hp", "append2_level", "append5_level"))]
         levels = growth.get("skill_levels", [])
         if not isinstance(levels, list) or any(type(n) is not int for n in (*whole, *levels)):
-            raise ValueError(f"{where}: np_level, fou_atk, fou_hp and the three skill_levels must be whole numbers")
+            raise ValueError(f"{where}: np_level, fou_atk, fou_hp, append levels and the three skill_levels must be whole numbers")
         if type(growth.get("level_scale", 1.0)) not in (int, float):
             raise ValueError(f"{where}: level_scale must be a number")
         try:

@@ -124,6 +124,7 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
 | `mode` | `"turn_plan"` \| `"next_action"` | 선택 (기본 `"turn_plan"`) | `"turn_plan"`: 이번 턴 스킬~카드 3장 전체 시퀀스 반환. `"next_action"`: 단일 행동 1개만 반환 (오더체인지 직후 화면을 다시 읽고 싶을 때 유용) |
 | `party[].name` | `string` | 필수 | 프리셋 키(`"artoria"` 등) 또는 Atlas Academy 영문명(`"Altria Pendragon"`). 정적 스탯·스킬 효과는 FGAgent가 자동 조회 |
 | `party[].cooldowns` | `int[3]` | 선택 | `0` = 사용 가능, `>0` = 남은 쿨타임. FGA에서 스킬 아이콘 활성 여부만 읽을 때는 `[0, 1, 0]`처럼 0/1로 넘겨도 동작 |
+| `party[].append2`, `party[].append5` | `int` | 선택 (기본 `0`) | 어펜드 스킬 레벨 `0`(미해금) ~ `10`. `append2` = 마력장전(`np`를 생략했을 때의 시작 NP), `append5` = 스킬 재장전. `reserve[]`에도 사용 가능 |
 | `party[].np` | `float` | 선택 (기본 `0`) | `0.0 ~ 300.0` (100 이상이면 보구 활성화) |
 | `enemies[].class_name` | `string` | 필수 | `"saber"`, `"archer"`, `"lancer"`, `"rider"`, `"caster"`, `"assassin"`, `"berserker"`, `"ruler"`, `"avenger"`, `"shielder"`, `"alterEgo"`, `"moonCancer"`, `"foreigner"`, `"pretender"` |
 | `enemies[].hp`, `name` | `int`, `string` | 선택 | 화면에서 못 읽으면 생략 가능. `hp`는 `max_hp`(없으면 100,000)로 가정하고 `warnings`에 표시 |
