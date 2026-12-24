@@ -49,7 +49,7 @@ HALF_ABSENT = 0.6
 MARGIN = 0.03  # lead over the second best digit
 
 DIGITS = "0123456789"
-FILES = {",": "comma", "%": "percent", "/": "slash", "(": "open", ")": "close"}
+FILES = {",": "comma", "%": "percent", "/": "slash", "(": "open", ")": "close", "-": "dash"}
 
 
 @dataclass(frozen=True)
@@ -67,8 +67,8 @@ class BattleHud:
 class _Glyphs:
     """Templates of one width, prepared for masked, normalised cross-correlation. Black pixels are "do not care"."""
 
-    def __init__(self, chars: str, rows: slice) -> None:
-        images = [cv2.imdecode(np.frombuffer((ASSETS / "battle_digits" / f"{FILES.get(c, c)}.png").read_bytes(),
+    def __init__(self, chars: str, rows: slice, font: str) -> None:
+        images = [cv2.imdecode(np.frombuffer((ASSETS / font / f"{FILES.get(c, c)}.png").read_bytes(),
                                              np.uint8), cv2.IMREAD_GRAYSCALE) for c in chars]
         t = np.array([img[rows].ravel() for img in images], np.float32)
         mask = (t > 0).astype(np.float32)
@@ -99,8 +99,8 @@ PARTS = {"whole": slice(None), "upper": slice(0, CELL_H // 2 + 1), "lower": slic
 
 
 @lru_cache(maxsize=None)
-def _glyphs(chars: str, part: str = "whole") -> _Glyphs:
-    return _Glyphs(chars, PARTS[part])
+def _glyphs(chars: str, part: str = "whole", font: str = "battle_digits") -> _Glyphs:
+    return _Glyphs(chars, PARTS[part], font)
 
 
 def _digit(strip: np.ndarray, x: float) -> tuple[str | None, float]:
@@ -112,6 +112,46 @@ def _digit(strip: np.ndarray, x: float) -> tuple[str | None, float]:
     if scores[first] < PRESENT or scores[first] - scores[second] < MARGIN:
         return None, x
     return DIGITS[first], float(xs[first])
+
+
+def char_scores(chars: str, strip: np.ndarray, x: float, y: float, font: str) -> np.ndarray:
+    """For other screens: how well each character fits near `x`, `y`, up to 1. `font` is a folder of templates in
+    `assets`, and `strip` is grey, float32 and as big as they are."""
+    return _glyphs(chars, font=font).scores(strip, x, y)[0]
+
+
+COUNT_PITCH, COUNT_COMMA = 20.25, 11.0
+COUNT_PRESENT, COUNT_LEAD, COUNT_ABSENT = 0.80, 0.08, 0.60  # right ones scored 0.90 or more, and where there is none up to 0.5
+APPLES_LEFT_AT = 1022, -64  # last digit of "165개 보유" in the AP list, from the middle of the apple, in script units
+
+
+def read_count(gray: np.ndarray, x: float, y: float) -> int | None:
+    """For menus: the number like "1,316" in the font of item counts, on a screen 1080 high, whose last digit has its middle at `x`, `y`. 
+    None if it is not certain."""
+    text = ""
+    for place in range(10):
+        look = cv2.getRectSubPix(gray, (31, 45), (x - COUNT_PITCH * place - COUNT_COMMA * (place // 3), y)).astype(np.float32)
+        scores = char_scores("0123456789", look, 15, 22, "item_digits")
+        second, first = np.argsort(scores)[-2:]
+        if scores[first] < COUNT_ABSENT:
+            break
+        if scores[first] < COUNT_PRESENT or scores[first] - scores[second] < COUNT_LEAD:
+            return None
+        text = str(first) + text
+    return int(text) if text and (text[0] != "0" or text == "0") else None
+
+
+def read_apples_left(frame: Frame, loc: Locations, kind: str) -> int | None:
+    """How many of these apples there are, from the AP list scrolled so that `loc.apple(kind)` shows them.
+
+    None if it is not certain, which is always so on servers that write it in another way than the Korean one."""
+    p, (dx, dy) = loc.apple(kind), APPLES_LEFT_AT
+    look = frame.crop_full(Region(p.x + dx - 400, p.y + dy - 50, 460, 100))
+    if not look.size:
+        return None
+    size = 0.75 / frame.geo.scale  # to a screen 1080 high
+    look = cv2.resize(look, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_CUBIC)
+    return read_count(look, 300, 37.5)
 
 
 def _hidden_digit(strip: np.ndarray, x: float) -> bool:

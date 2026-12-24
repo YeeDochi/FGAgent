@@ -55,9 +55,14 @@ class Frame:
         return cv2.resize(img, size, interpolation=interp)
 
     @cached_property
+    def colour(self) -> np.ndarray:
+        """`gray` in colour (BGR)."""
+        return self._to_image_space(self._area)
+
+    @cached_property
     def hsv(self) -> np.ndarray:
-        """Colour version of `gray` (H 0-179), for gauges whose state is a colour."""
-        return cv2.cvtColor(self._to_image_space(self._area), cv2.COLOR_BGR2HSV)
+        """`gray` in colour (H 0-179), for gauges whose state is a colour."""
+        return cv2.cvtColor(self.colour, cv2.COLOR_BGR2HSV)
 
     @staticmethod
     def _crop(img: np.ndarray, r: Region, scale: float) -> np.ndarray:
@@ -72,6 +77,9 @@ class Frame:
 
     def crop(self, r: Region) -> np.ndarray:
         return self._crop(self.gray, r, SCRIPT_TO_IMAGE).copy()
+
+    def crop_colour(self, r: Region) -> np.ndarray:
+        return self._crop(self.colour, r, SCRIPT_TO_IMAGE)
 
     def crop_hsv(self, r: Region) -> np.ndarray:
         return self._crop(self.hsv, r, SCRIPT_TO_IMAGE)
@@ -330,6 +338,10 @@ def mini_card_owner(frame: Frame, loc: Locations, idx: int, faces: Mapping[int, 
     return best if top >= similarity and top - second >= lead else None
 
 
+# FGA's Korean sample is 5% larger than the button on a 1920x1080 screen of December 2026, where it scores 0.62
+START_QUEST = {"Kr": ("start_quest", "start_quest_small")}
+
+
 # -- screens outside battle --------------------------------------------------------------------
 def screen_name(frame: Frame, loc: Locations) -> str | None:
     """Which known screen this is, or None. Popups come before the screens that stay visible behind them."""
@@ -350,11 +362,19 @@ def screen_name(frame: Frame, loc: Locations) -> str | None:
         ("rank_up", "rank_up", loc.rank_up, MIN_SIMILARITY),
         ("support", "support_screen", loc.support_screen, 0.85),  # other screens reach 0.80
         ("interlude", "close", loc.interlude_close, MIN_SIMILARITY),
+        ("notice", "notice_close", loc.notice_close, MIN_SIMILARITY),
         ("menu", "menu", loc.menu, MIN_SIMILARITY),
-        ("party", "start_quest", loc.start_quest_search, MIN_SIMILARITY),
+        ("party", START_QUEST.get(frame.server, "start_quest"), loc.start_quest_search, MIN_SIMILARITY),
         ("story", "storyskip", loc.story_skip_search, 0.70),
     )
-    return next((name for name, template, region, least in screens if frame.has(template, region, least)), None)
+    return next((name for name, template, region, least in screens
+                 if (name != "notice" or frame.server == "Kr") and frame.has(template, region, least)), None)
+
+
+def is_loading(frame: Frame, loc: Locations) -> bool:
+    """Whether to wait for what comes next: the "TIPS" screen, which scores 1.00 and others up to 0.26, or an almost
+    black one like "BATTLE 1/3" before a battle. 97% of that one is black, of 730 others at most 71%."""
+    return frame.has("loading_tips", loc.loading_tips) or float((frame.gray < 24).mean()) > 0.9
 
 
 def _tab_score(frame: Frame, name: str, r: Region, recommended: bool) -> float:

@@ -25,10 +25,12 @@ from .loop import BattleLoop
 from .party_reader import (
     PartySlotRead, choose_best_support_class, party_support_slot, read_party_from_frames, support_tab,
 )
+from .policy import may_eat
 from .recorder import FrameRecorder
 from .roster_scanner import sync_from_party_read
+from .support_ces import CeFilter
 from .vision import (
-    MIN_SIMILARITY, Frame, has_recommended_support_tab, is_apple, party_dot, screen_name, support_tabs_shown,
+    MIN_SIMILARITY, Frame, has_recommended_support_tab, is_apple, is_loading, party_dot, screen_name, support_tabs_shown,
 )
 
 log = logging.getLogger("harness")
@@ -95,13 +97,16 @@ class Navigator:
         self.root = Path(save_frames) if save_frames else None
         self.recorder = FrameRecorder(self.root) if self.root else None
         self.template = self._load_template() if cfg.support.mode == "template" else None
+        self.ces = self._load_ces() if cfg.support.ces else None
         self.result = NavResult()
         self.last: str | None = None  # last known screen
         self._visits = 0
         self._previous: np.ndarray | None = None  # last dialogue, to notice that it does not advance
         self._from_menu = False
+        self._reason: str | None = None  # one of policy.stop_on that has happened
         self._repeat_run: int | None = None  # last battle that offered to repeat the quest
         self._unknown_since: float | None = None
+        self._loading_since: float | None = None
         self._unknown_polls = 0
         self._unknown_file: Path | None = None  # screenshot of the current run of unknown screens
         self._asked_at = 0.0
@@ -123,10 +128,16 @@ class Navigator:
             raise ConfigError(f"support.template_path is not a readable image: {path}")
         return img
 
+    def _load_ces(self) -> CeFilter:
+        try:
+            return CeFilter(self.cfg.support.ces, self.cfg.support.ces_mlb)
+        except FileNotFoundError as exc:
+            raise ConfigError(f"support.ces: {exc}") from exc
+
     # -- main loop -----------------------------------------------------------------------------
     @property
     def finished(self) -> bool:
-        return self.mode == "farm" and 0 < self.cfg.farm.runs <= self.result.runs
+        return self._reason is not None or self.mode == "farm" and 0 < self.cfg.farm.runs <= self.result.runs
 
     def run(self) -> NavResult:
         """Play until a stop condition; `outcome` says which. Raises ScreenLost on a screen nobody can handle."""
@@ -148,10 +159,11 @@ class Navigator:
         if name is None:
             self._wait_unknown(frame)
             return
-        self._unknown_since = None
+        self._unknown_since = self._loading_since = None
         self._unknown_over()
+        self._note_reason(name, frame)
         if self.finished and name in ("menu", "stamina", "support", "party"):
-            raise _Stop("done")
+            raise _Stop(self._reason or "done")
         if self._enter(name, frame):
             getattr(self, f"_on_{name}")(frame)
         self.ex.sleep(self.cfg.delays.poll)
@@ -181,6 +193,15 @@ class Navigator:
                 if frame.has("ce_details", loc.ce_details):
                     return "ce_details"
         return name
+
+    def _note_reason(self, name: str | None, frame: Frame) -> None:
+        what = {"ce_reward": "bond10", "ce_details": "new_ce"}.get(name)
+        if name == "results" and "first_reward" in self.cfg.policy.stop_on \
+                and frame.has("questreward", self.ex.loc.quest_reward):
+            what = "first_reward"
+        if self._reason is None and what in self.cfg.policy.stop_on:
+            log.info("Stopping after this battle: %s", what)
+            self._reason = what
 
     def _count_step(self) -> None:
         if self.mode == "story" and self.result.steps >= self.cfg.story.max_steps:
@@ -239,6 +260,16 @@ class Navigator:
             log.info("Unknown screen; screenshot %s: %s", "updated" if again else "saved", path)
 
     def _wait_unknown(self, frame: Frame) -> None:
+        if is_loading(frame, self.ex.loc):  # known, but there is nothing to do; it only must not last forever
+            self._unknown_over()
+            now = self.ex.clock()
+            self._loading_since = now if self._loading_since is None else self._loading_since
+            if now - self._loading_since >= self.cfg.screen_timeout_s:
+                raise ScreenLost(f"The game was still loading after {self.cfg.screen_timeout_s:.0f}s")
+            self._unknown_since = None  # what comes next gets its full time
+            self.ex.sleep(self.cfg.delays.poll)
+            return
+        self._loading_since = None
         self._unknown_polls += 1
         if self._unknown_polls >= UNKNOWN_POLLS:
             self._save_unknown(frame)
@@ -249,7 +280,7 @@ class Navigator:
             self._unknown_since = None
         elif now - self._unknown_since >= self.cfg.screen_timeout_s:
             if self.finished:
-                raise _Stop("done")
+                raise _Stop(self._reason or "done")
             self._save_unknown(frame, again=True)  # the first one may show the loading screen before the popup
             raise ScreenLost(f"No known screen for {self.cfg.screen_timeout_s:.0f}s")
         self.ex.sleep(self.cfg.delays.poll)
@@ -274,6 +305,8 @@ class Navigator:
         name, before = screen_name(frame, self.ex.loc), self._battle_screen
         self._battle_screen = name
         if name is None:
+            if waited >= UNKNOWN_IN_BATTLE_S and is_loading(frame, self.ex.loc):
+                return None
             if waited >= UNKNOWN_IN_BATTLE_S:  # attack animations are unknown too, so not after a few polls
                 self._save_unknown(frame)
             if waited >= UNKNOWN_IN_BATTLE_S and self.ex.clock() - self._asked_at >= UNKNOWN_AFTER_S:
@@ -312,6 +345,9 @@ class Navigator:
         if not is_apple(frame, loc, kind):
             log.warning("The %s apple is not at its place in the AP list; not tapping anything", kind)
             raise _Stop("refill_failed")
+        if not may_eat(frame, loc, kind, self.cfg.policy):
+            log.warning("policy.keep_apples keeps %d %s apples", self.cfg.policy.keep_apples[kind], kind)
+            raise _Stop("apples_kept")
         ok = loc.stamina_ok
         area = loc.repeat._replace(x=ok.x - 200, y=ok.y - 60, w=400, h=120)
         before = frame.crop(area)
@@ -561,7 +597,7 @@ class Navigator:
 
     def _select_support(self) -> bool:
         cfg = self.cfg.support
-        first = self.template is None
+        first = self.template is None and self.ces is None
         for refresh in range(cfg.max_refreshes + 1):
             if refresh:
                 log.info("No matching support; refreshing the list (%d of %d)", refresh, cfg.max_refreshes)
@@ -572,7 +608,7 @@ class Navigator:
                     self.ex.tap(self.ex.loc.first_support)
                 return True
         if self.mode == "story" and not first:
-            # Story quests often offer only their own guests, which the template cannot match.
+            # Story quests often offer only their own guests, who match neither the template nor the craft essences.
             log.info("The configured support is not here; taking the first one")
             self._tap_class(frame, "all")
             if self._wait_supports()[1]:
@@ -581,26 +617,47 @@ class Navigator:
         return False
 
     def _scan_supports(self, frame: Frame) -> bool:
-        """Look for the template from the top of the list, scrolling down, and tap it."""
+        """Look for the wanted support from the top of the list, scrolling down, and tap it."""
         loc = self.ex.loc
-        factor = SCRIPT_TO_IMAGE / loc.geo.scale  # the template was cropped at device resolution
-        interp = cv2.INTER_AREA if factor <= 1 else cv2.INTER_CUBIC
-        template = cv2.resize(self.template, None, fx=factor, fy=factor, interpolation=interp)
+        if (point := self._find_support(frame)) is None:  # the list may have been left scrolled down
+            self.ex.tap(loc.support_list_top)
+            self.ex.sleep(0.5)
+            frame = self._look()
         for scroll in range(self.cfg.support.max_scrolls + 1):
             if scroll:
                 self.ex.swipe(*loc.support_swipe, LIST_SWIPE_MS)
                 self.ex.sleep(0.5)
                 frame = self._look()
-            score, centre = frame.score(template, loc.support_list)
-            if score >= MIN_SIMILARITY:
-                self.ex.tap(centre)
+            if point := point or self._find_support(frame):
+                self.ex.tap(point)
                 return True
         return False
+
+    def _find_support(self, frame: Frame) -> Point | None:
+        """A support in view with one of the wanted craft essences, the template, or both, whatever is asked for."""
+        loc = self.ex.loc
+        areas = [loc.support_list] if self.ces is None else [loc.support_row(y) for y in self.ces.rows(frame, loc)]
+        if self.template is None:
+            return areas[0].center if areas else None
+        factor = SCRIPT_TO_IMAGE / loc.geo.scale  # the template was cropped at device resolution
+        interp = cv2.INTER_AREA if factor <= 1 else cv2.INTER_CUBIC
+        template = cv2.resize(self.template, None, fx=factor, fy=factor, interpolation=interp)
+        for area in areas:
+            score, centre = frame.score(template, area)
+            if score >= MIN_SIMILARITY:
+                return centre
+        return None
 
     # -- after the battle ----------------------------------------------------------------------
     def _on_results(self, frame: Frame) -> None:
         for _ in range(3):  # the first taps only finish the counting animations
             self.ex.tap(self.ex.loc.result_next)
+            if self.cfg.policy.stop_on:  # the next tap could close a reward that nobody has seen
+                frame = self._look()
+                name = self._recognise(frame)
+                self._note_reason(name, frame)
+                if name != "results":
+                    return
 
     def _on_drops(self, frame: Frame) -> None:
         self.ex.tap(self.ex.loc.drops_next.center)
@@ -616,6 +673,10 @@ class Navigator:
     def _on_interlude(self, frame: Frame) -> None:
         self.ex.tap(self.ex.loc.interlude_close.center)
 
+    def _on_notice(self, frame: Frame) -> None:
+        self.ex.tap(frame.find("notice_close", self.ex.loc.notice_close))
+        self.ex.sleep(self.cfg.delays.navigation)
+
     def _on_friend_request(self, frame: Frame) -> None:
         if self.cfg.farm.decline_friend_request:
             self.ex.tap(self.ex.loc.friend_request_reject)
@@ -630,7 +691,7 @@ class Navigator:
             self.ex.tap(self.ex.loc.repeat_close(button))
         self.ex.sleep(self.cfg.delays.navigation)
         if self.finished:
-            raise _Stop("done")
+            raise _Stop(self._reason or "done")
         if self.mode == "story" and self._visits == 1:
             # Story quests cannot be repeated. Two free quests in a row mean that no story quest is on top.
             if self._repeat_run is not None and self._repeat_run == self.result.runs - 1:

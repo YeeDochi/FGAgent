@@ -27,32 +27,37 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from copy import deepcopy
 from dataclasses import asdict, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from . import formation, menus
+from .account_scan import ScanError, changes
+from .account_walk import PARTS as ACCOUNT_PARTS, scan_into_roster
 from .battle_ocr import read_battle_hud, read_wave_counter
 from .client import BridgeClient, BridgeError, CardChain, CardPick, MasterSkill, OrderChange, ServantSkill, SetTarget, wave_specs
 from .config import APPLES, Config, ConfigError, load_config, parse_config
+from .daily_quests import CLASSES as DAILY_CLASSES, KINDS as DAILY_KINDS, LEVELS as DAILY_LEVELS, DailyWalk
 from .device import MAX_SWIPE_MS, Device, DeviceError, open_device
 from .executor import Executor, MasterSkillFailed, ScreenLost
 from .formation import PARTIES, PARTY_SIZE
 from .geometry import SCRIPT_TO_IMAGE, Geometry, Point, Region
-from .locations import ENHANCE_CARD_Y, ESTIMATED, FORMATION_CARD_Y, Locations
+from .locations import ENHANCE_CARD_Y, FORMATION_CARD_Y, Locations
 from .logging_fmt import describe
 from .loop import MINI_PEEKS, BattleLoop
 from .menus import SECTIONS, MenuStep
 from .navigator import RECOMMEND_TIMEOUT_S, Navigator
 from .party_reader import party_support_slot, read_party_from_frames
+from .policy import GuardedDevice, allowed_apples, check_spending
 from .roster_scanner import load_roster
 from .state import BattleState
 from .vision import Frame, dialog_kind, locations_for, party_dot, screen_name
 
 log = logging.getLogger("harness")
 
-EXPECTED_ERRORS = (ConfigError, DeviceError, BridgeError, ScreenLost, MasterSkillFailed, ValueError, OSError)
+EXPECTED_ERRORS = (ConfigError, DeviceError, BridgeError, ScreenLost, MasterSkillFailed, ScanError, ValueError, OSError)
 DRY_RUN_SCREEN = 1920, 1080  # for the points of a dry run without a device
 
 # Names of `vision.screen_name` -> those of get_screen_state; the others are the same
@@ -296,7 +301,8 @@ class FGOToolbox:
         if self._ex is None:
             if self.device is None:
                 self.device = open_device(self.cfg.adb_serial, self.cfg.adb_path)
-            self._ex = Executor(_LookOnly(self.device) if self.dry_run else self.device, self.cfg, self._sleep, self._clock)
+            device = _LookOnly(self.device) if self.dry_run else GuardedDevice(self.device, self.cfg, self._clock)
+            self._ex = Executor(device, self.cfg, self._sleep, self._clock)
         return self._ex
 
     def _start(self, *screens: str) -> tuple[Device | None, Locations]:
@@ -315,6 +321,15 @@ class FGOToolbox:
                 raise ScreenLost(f"Nothing was tapped: this is the {name} screen, but the tool starts on: {', '.join(screens)}")
         return ex.device, ex.loc
 
+    def _spend(self, what: str) -> None:
+        """Refuse a tool that would spend what the config does not allow. A dry run spends nothing, but says so."""
+        try:
+            check_spending(self.cfg.policy, what)
+        except ValueError as exc:
+            if not self.dry_run:
+                raise
+            log.warning("Would be refused: %s", exc)
+
     def _report(self, loc: Locations, steps: Iterable[MenuStep]) -> dict[str, Any]:
         """What was tapped, or would be, in device pixels. Repeated steps are listed once with "times"."""
         out = []
@@ -325,16 +340,14 @@ class FGOToolbox:
                 entry["x2"], entry["y2"] = loc.geo.to_screen(step.end)
             if (times := len(list(same))) > 1:
                 entry["times"] = times
-            if step.label in ESTIMATED:
-                entry["estimated"] = True  # never checked on a real screen
             out.append(entry)
         return {"dry_run": self.dry_run, "screen_size": [loc.geo.screen_w, loc.geo.screen_h], "steps": out}
 
     # -- perception ----------------------------------------------------------------------------
     @_tool("Look at the game and name the screen: menu (Terminal or quest list), support, party, battle, results, drops, "
            "ap_refill, story_cutscene, story_choice, friend_request, repeat, retry (connection lost), rank_up, interlude, "
-           "inventory_full, defeated, or unknown (also while loading and during attack animations). On story_choice, "
-           "\"choices\" has the places to pass to `tap`. On defeated and ap_refill some buttons spend Saint Quartz.")
+           "inventory_full, notice (login bonus or news; tap its button at the bottom), defeated, or unknown (also "
+           "while loading and during attack animations). On story_choice, \"choices\" has the places to pass to `tap`. On defeated and ap_refill some buttons spend Saint Quartz.")
     def get_screen_state(self) -> dict[str, Any]:
         image = self._executor().device.screenshot()
         h, w = image.shape[:2]
@@ -438,7 +451,35 @@ class FGOToolbox:
     @_tool("The servants and craft essences of this account from the roster file. Levels that are not known are left out.")
     def get_roster(self) -> dict[str, Any]:
         file = self._roster_file()
-        return {"path": str(file), **load_roster(file)}
+        return {"path": str(file), **{k: v for k, v in load_roster(file).items() if k not in ("_items", "_resources")}}
+
+    @_tool("QP, apples, embers and all other items of this account as of the last scan. scanned_at says when the roster file "
+           "was last changed. scan_account reads them again. Touches no device.")
+    def get_resources(self) -> dict[str, Any]:
+        file = self._roster_file()
+        roster = load_roster(file)
+        if "_resources" not in roster:
+            raise ValueError("Items were not read yet. Call scan_account with parts [\"resources\"]")
+        return {**roster["_resources"], "items": roster["_items"], "embers": roster.get("_materials", {}).get("embers"),
+                "scanned_at": datetime.fromtimestamp(file.stat().st_mtime).isoformat(timespec="minutes")}
+
+    @_tool("Read the account from the lists of the game into the roster file. It opens lists, sorts and scrolls them, and never "
+           "presses a button that enhances, sells or uses something. Start on the Terminal, My Room, Formation or Enhance menu. "
+           "Blocks: servants take 9 minutes, ces (craft essences) 4, resources (QP and items) 2. A part that cannot be read with "
+           "certainty is not saved.",
+           parts={"type": "array", "items": {"type": "string", "enum": list(ACCOUNT_PARTS)}, "minItems": 1,
+                  "description": "What to read. Left out: everything"})
+    def scan_account(self, parts: list[str] | None = None) -> dict[str, Any]:
+        parts = [p for p in ACCOUNT_PARTS if p in (parts or ACCOUNT_PARTS)]
+        if self.dry_run:
+            return {"dry_run": True, "parts": parts, "path": str(self.roster_path)}
+        out: dict[str, Any] = {"dry_run": False, "path": str(self.roster_path)}
+        device = self._executor().device
+        for part, old, new in scan_into_roster(self.roster_path, device, parts, sleep=self._sleep):
+            out[part] = ({"owned": len(new["servants"]), "changes": changes(old, new)} if part == "servants" else
+                         {"kinds": len(new["_ces"]), "cards": sum(c["copies"] for c in new["_ces"])} if part == "ces" else
+                         {**new["_resources"], "items": len(new["_items"])})
+        return out
 
     # -- battle --------------------------------------------------------------------------------
     def _act(self, steps: Callable[[Locations], list[MenuStep]], plan: Callable[[BattleState], Any]) -> dict[str, Any]:
@@ -574,6 +615,27 @@ class FGOToolbox:
         device, loc = self._start("menu", "unknown")
         return self._report(loc, menus.go_to_menu(device, loc, section, sub, dry_run=self.dry_run))
 
+    @_tool("Go to a daily quest of the Chaldea Gate and open it, up to its support screen. Spends nothing: AP is spent when the "
+           "quest starts, e.g. by run_farm, which can go on from there. Start on the Terminal, another menu or the list of daily "
+           "quests. Fails if there is no such quest today. If there is too little AP, it ends on the AP list. Korean server only.",
+           kind={"type": "string", "enum": list(DAILY_KINDS), "description": "embers = ember gathering, training = training "
+                 "grounds with gems and pieces of a class, qp = treasure vault"},
+           class_name={"type": "string", "enum": list(DAILY_CLASSES), "description": "Class of the training ground"},
+           level={"type": "integer", "minimum": DAILY_LEVELS[0], "maximum": DAILY_LEVELS[-1], "description":
+                  f"Recommended level: {', '.join(map(str, DAILY_LEVELS))}. Left out: the hardest one"})
+    def open_daily_quest(self, kind: str, class_name: str | None = None, level: int | None = None) -> dict[str, Any]:
+        if (kind == "training") != (class_name is not None):
+            raise ValueError("class_name is needed for a training ground, and only there")
+        if level is not None and level not in DAILY_LEVELS:
+            raise ValueError(f"level must be one of {', '.join(map(str, DAILY_LEVELS))}")
+        if self.cfg.server != "Kr":
+            raise ValueError("The daily quests are only known on the Korean server")
+        if self.dry_run:
+            return {"dry_run": True, "kind": kind, "class_name": class_name, "level": level}
+        quest = DailyWalk(self._executor().device, sleep=self._sleep).open(kind, class_name, level)
+        return {"dry_run": False, "kind": quest.kind, "class_name": quest.class_name, "level": quest.level,
+                "screen": self.get_screen_state().get("data", {}).get("screen")}
+
     @_tool("Switch to a saved party. Start on a party screen.", party_index=_index("0 = party 1", PARTIES))
     def switch_party_preset(self, party_index: int) -> dict[str, Any]:
         device, loc = self._start("party", "unknown")
@@ -597,9 +659,12 @@ class FGOToolbox:
         return self._report(loc, steps)
 
     @_tool("Level a servant with the embers that the game's Auto-Select picks. Uses up embers and QP, never cards chosen by "
-           "hand. Start on the servant enhancement screen with the servant already chosen.",
+           "hand. Start on the servant enhancement screen with the servant already chosen. Needs \"embers\" and \"qp\" in "
+           "policy.spend of the config.",
            rounds=_count("How often to enhance", 100))
     def enhance_servant_embers(self, rounds: int = 1) -> dict[str, Any]:
+        for what in ("embers", "qp"):
+            self._spend(what)
         device, loc = self._start("unknown")  # that screen has no name yet, but no other known one is right
         return self._report(loc, menus.enhance_servant_auto_embers(device, loc, rounds=rounds, dry_run=self.dry_run))
 
@@ -607,6 +672,7 @@ class FGOToolbox:
            "Saint Quartz: every screen is checked before the tap, and it stops on any other banner or a full inventory.",
            multis=_count("How many summons of ten", 500))
     def roll_fp_summon(self, multis: int = 1) -> dict[str, Any]:
+        self._spend("friend_points")
         device, loc = self._start()  # checks the screen by itself
         return self._report(loc, menus.roll_fp_summon(device, loc, multis=multis, fp_only=True, dry_run=self.dry_run))
 
@@ -620,24 +686,32 @@ class FGOToolbox:
 
     @_tool("Repeat a quest on autopilot: support, battles, results, repeat. Spends AP. Start on the quest list, whose top "
            "quest is taken, or on the support screen. Blocks until it stops, minutes per run. \"outcome\" says why: done, "
-           "out_of_ap, defeated, inventory_full, support_not_found, refill_failed, quest_list, friend_request or max_turns. "
+           "out_of_ap, defeated, inventory_full, support_not_found, refill_failed, "
+           "apples_kept (policy.keep_apples), quest_list, friend_request, max_turns, or "
+           "what policy.stop_on of the config asks for: bond10, new_ce or first_reward. "
            "Never uses Saint Quartz.",
            runs=_count("Number of battles", 1000),
            refill_apple={"type": "string", "enum": list(APPLES), "description": "Apple to eat when AP runs out, none = never. "
                          "Left out: as in the config. farm.max_refills of the config limits how many"})
     def run_farm(self, runs: int = 1, refill_apple: str | None = None) -> dict[str, Any]:
         farm = replace(self.cfg.farm, runs=runs, refill_apple=refill_apple or self.cfg.farm.refill_apple)
+        self._spend("ap")
         if refill_apple not in (None, "none") and not farm.max_refills:
             log.warning("farm.max_refills is 0 in the config, so no apple will be used")
+        elif farm.refill_apple != "none" and farm.max_refills and farm.refill_apple not in allowed_apples(self.cfg.policy, farm):
+            raise ValueError(f"The config does not allow to eat {farm.refill_apple} apples, only: "
+                             f"{', '.join(self.cfg.policy.apples) or 'none'}")
         if self.dry_run:
             return {"dry_run": True, "runs": farm.runs, "refill_apple": farm.refill_apple, "max_refills": farm.max_refills}
         return self._navigate(replace(self.cfg, farm=farm), "farm")
 
     @_tool("Go on with the story on autopilot: scenes, supports, battles, results, and the top quest of the list. Spends AP. "
            "Blocks until it stops. \"outcome\" says why: max_steps (call again to go on), no_story_quest, support, "
-           "support_not_found, out_of_ap, defeated, inventory_full, friend_request or max_turns. Never uses Saint Quartz.",
+           "support_not_found, out_of_ap, defeated, inventory_full, friend_request, max_turns, or what policy.stop_on of the "
+           "config asks for: bond10, new_ce or first_reward. Never uses Saint Quartz.",
            max_steps=_count("Number of screens to handle", 10_000))
     def advance_story(self, max_steps: int = 30) -> dict[str, Any]:
+        self._spend("ap")
         story = replace(self.cfg.story, max_steps=max_steps)
         if self.dry_run:
             return {"dry_run": True, **asdict(story)}

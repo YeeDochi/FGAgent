@@ -72,10 +72,10 @@
 | 주회와 스토리 진행. 스토리의 `[추천]` 탭이 있는 11칸 서포트 화면 지원 | `navigator.py` |
 | 전투 밖 메뉴 이동, 파티와 마술예장 전환 | `menus.py`, `formation.py` |
 | 모르는 화면을 `unknown_screens/`에 저장 | `navigator.py` |
-| LLM이 쓸 도구 23개와 MCP 서버. 기본은 탭하지 않는 연습 모드 | `tools.py`, `mcp_server.py` |
+| LLM이 쓸 도구 26개와 MCP 서버. 기본은 탭하지 않는 연습 모드 | `tools.py`, `mcp_server.py` |
 | 로그 단계 `quiet`, `normal`, `verbose`와 `--json-log` | `logging_fmt.py` |
 
-인식 속도와 95/95는 커밋에 기록된 값이며 이번에 다시 재지 않았습니다. `menus.py`와 `formation.py`는 화면을 확인하지 않고 정해진 위치를 누릅니다. 일부 좌표는 실제 화면이 없어 추정했으며 실행하면 `[!]`로 표시됩니다.
+인식 속도와 95/95는 커밋에 기록된 값이며 이번에 다시 재지 않았습니다. `menus.py`와 `formation.py`는 화면을 확인하지 않고 정해진 위치를 누릅니다. 좌표는 한국 서버 1920x1080 화면에서 확인했습니다.
 
 ### 모니터링
 

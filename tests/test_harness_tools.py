@@ -13,7 +13,9 @@ import numpy as np
 import pytest
 
 from harness import mcp_server, menus, tools
+from harness.account_scan import ScanError
 from harness.client import BridgeClient
+from harness.daily_quests import Quest
 from harness.config import BridgeConfig, load_config
 from harness.formation import open_party_slot, select_mystic_code, switch_party_preset
 from harness.geometry import Geometry, Point
@@ -28,11 +30,13 @@ from test_harness import (
 from test_out_of_battle import Recorder, Screen, SummonGame, expected_calls
 
 ROOT = Path(__file__).parents[1]
-OFF = {"bridge": {"enabled": False}}
+OFF = {"bridge": {"enabled": False}, "policy": {"spend": ["ap", "friend_points", "embers", "qp"]}}
 
 # Every tool that was asked for: required arguments, and all others with a valid value
 TOOLS = {
     "get_screen_state": ({}, {}), "read_battle_state": ({}, {}), "read_party_screen": ({}, {}), "get_roster": ({}, {}),
+    "get_resources": ({}, {}), "scan_account": ({}, {"parts": ["resources"]}),
+    "open_daily_quest": ({"kind": "embers"}, {"level": 60}),
     "use_servant_skill": ({"servant_idx": 0, "skill_idx": 2}, {"ally_target_idx": 1}),
     "use_master_skill": ({"skill_idx": 0}, {"ally_target_idx": None}),
     "order_change": ({"front_idx": 0, "back_idx": 2}, {}),
@@ -53,7 +57,7 @@ TOOLS = {
     "recommend_support": ({"my_servants": ["arcueid"]}, {"candidates": [{"name": "koyan", "np_level": 2}], "use_lookahead": False}),
     "check_quest_readiness": ({"quest_key": "camelot_gawain"}, {"roster_path": "r.json", "friends": ["waver"], "n_eval": 1}),
 }
-PERCEPTION = {"get_screen_state", "read_battle_state", "read_party_screen", "get_roster"}
+PERCEPTION = {"get_screen_state", "read_battle_state", "read_party_screen", "get_roster", "get_resources", "scan_account", "open_daily_quest"}
 ACTIONS = [name for name in TOOLS if name not in PERCEPTION | {"recommend_support", "check_quest_readiness"}]
 
 
@@ -125,7 +129,7 @@ def error(result: dict) -> str:
 # -- schemas -----------------------------------------------------------------------------------
 def test_every_tool_that_was_asked_for_exists():
     assert [t["name"] for t in TOOL_SCHEMAS] and {t["name"] for t in TOOL_SCHEMAS} == set(TOOLS)
-    assert len(TOOL_SCHEMAS) == len(TOOLS) == 23
+    assert len(TOOL_SCHEMAS) == len(TOOLS) == 26
 
 
 def check_schema(schema, where):
@@ -384,6 +388,57 @@ def test_get_roster(tmp_path):
     assert "not valid JSON" in error(t.get_roster())
 
 
+def test_get_resources(tmp_path):
+    file = tmp_path / "r.json"
+    t = box(roster_path=str(file))
+    file.write_text(json.dumps({"servants": [], "ces": []}), encoding="utf-8")
+    assert "scan_account" in error(t.get_resources())
+    items = [{"key": "bone", "name": "흉골", "count": 33}]
+    file.write_text(json.dumps({"servants": [], "ces": [], "_items": items, "_resources": {"qp": 5, "apples": {"gold": 1}},
+                                "_materials": {"embers": {"5*/ALL": 3}}}), encoding="utf-8")
+    seen = data(t.get_resources())
+    assert (seen["qp"], seen["apples"], seen["items"], seen["embers"]) == (5, {"gold": 1}, items, {"5*/ALL": 3})
+    assert "_items" not in data(t.get_roster())
+
+
+def test_open_daily_quest(monkeypatch):
+    asked = []
+
+    class Walk:
+        def __init__(self, device, sleep):
+            pass
+
+        def open(self, *args):
+            asked.append(args)
+            return Quest("training", "rider", 80, 200)
+
+    monkeypatch.setattr(tools, "DailyWalk", Walk)
+    t = box(FakeWorld(mode="support"))
+    assert data(t.open_daily_quest("training", "rider")) == {
+        "dry_run": False, "kind": "training", "class_name": "rider", "level": 80, "screen": "support"}
+    assert asked == [("training", "rider", None)]
+    for wrong in (("training",), ("embers", "rider"), ("quartz",), ("embers", None, 61)):
+        assert error(t.open_daily_quest(*wrong))
+    assert "Korean" in error(box(FakeWorld(), server="Jp").open_daily_quest("embers"))
+    assert data(box(dry_run=True).open_daily_quest("embers"))["dry_run"] and len(asked) == 1
+
+
+def test_scan_account(tmp_path, monkeypatch):
+    file, asked = tmp_path / "r.json", []
+
+    def scan(path, device, parts, **options):
+        asked.append((path, type(device).__name__, tuple(parts)))
+        yield "resources", {}, {"_resources": {"qp": 5, "apples": {}}, "_items": [{}] * 3}
+        raise ScanError("one card is missing")
+
+    monkeypatch.setattr(tools, "scan_into_roster", scan)
+    assert data(box(dry_run=True, roster_path=str(file)).scan_account())["parts"] == ["servants", "ces", "resources"] and not asked
+    t = box(FakeWorld(mode="menu"), roster_path=str(file))
+    assert "missing" in error(t.scan_account(parts=["resources", "ces"]))
+    assert asked == [(file, "GuardedDevice", ("ces", "resources"))]
+    assert not t.scan_account(parts=["quartz"])["ok"] and len(asked) == 1
+
+
 # -- battle ------------------------------------------------------------------------------------
 def test_servant_skills():
     game = FakeGame()
@@ -525,12 +580,6 @@ def test_menu_and_formation_taps(size):
         assert done["dry_run"] is False and sum(s.get("times", 1) for s in done["steps"]) == len(steps)
 
 
-def test_estimated_places_are_marked():
-    result = box(Phone()).go_to_menu("formation", "party_setup")
-    assert [s.get("estimated", False) for s in data(result)["steps"]] == [False, False, True]
-    assert "never checked" in result["warnings"][0] and "warnings" not in box(Phone()).go_to_menu("shop")
-
-
 @pytest.mark.parametrize("name,mode", [
     ("go_to_menu", "party"), ("go_to_menu", "battle"), ("switch_party_preset", "menu"), ("open_party_slot", "support"),
     ("select_mystic_code", "battle"), ("enhance_servant_embers", "party"), ("enhance_servant_embers", "menu"),
@@ -560,7 +609,10 @@ def test_run_farm():
     assert (result["outcome"], result["runs"], result["dry_run"]) == ("done", 2, False) and world.log.count("battle") == 2
     assert t.cfg.farm.runs == 1  # the config stays as it is
     assert data(box(FakeWorld(lose=True)).run_farm())["outcome"] == "defeated"
-    assert "No known screen for 5s" in error(box(Phone(), screen_timeout_s=5).run_farm())
+    assert "still loading after 5s" in error(box(Phone(), screen_timeout_s=5).run_farm())  # a black screen
+    strange = Phone()
+    strange.screenshot = lambda: np.full((1080, 1920, 3), 90, np.uint8)
+    assert "No known screen for 5s" in error(box(strange, screen_timeout_s=5).run_farm())
 
 
 def test_farm_eats_apples_only_within_the_limit_of_the_config():

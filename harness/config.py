@@ -19,6 +19,8 @@ CHOICE_KINDS = {"np2": 2, "np3": 3, "choice2": 2, "choice3": 3, "transform": 1, 
 SUPPORT_TABS = STORY_TABS  # "recommended" means "all" where there is no such tab
 LOG_LEVELS = ("quiet", "normal", "verbose")
 APPLES = ("none", "bronze", "silver", "gold", "cobalt")
+STOPS = ("bond10", "new_ce", "first_reward")  # what the player may want to look at before going on
+SPENDABLE = ("ap", "friend_points", "embers", "qp")  # what the player can allow. The rest is in policy.NEVER
 
 
 class ConfigError(ValueError):
@@ -122,6 +124,8 @@ class SupportConfig:
     class_tab: str = "all"
     mode: str = "first"
     template_path: str = ""
+    ces: list[int] = field(default_factory=list)  # collection numbers; the support must have one of them. Empty = any
+    ces_mlb: bool = False  # ... and it must be limit broken to the end
     max_scrolls: int = 4  # per refresh
     max_refreshes: int = 3
     auto_backtrack: bool = False  # farm: look at the party first, then come back for the class that suits it
@@ -135,6 +139,9 @@ class SupportConfig:
         _choice("support.mode", self.mode, ("first", "template"))
         if not isinstance(self.template_path, str) or (self.mode == "template" and not self.template_path):
             raise ConfigError("support.template_path must name an image when support.mode is 'template'")
+        if not isinstance(self.ces, list) or not all(type(n) is int and n > 0 for n in self.ces):
+            raise ConfigError(f"support.ces must be a list of collection numbers of craft essences: {self.ces!r}")
+        _flag("support.ces_mlb", self.ces_mlb)
         _count("support.max_scrolls", self.max_scrolls)
         _count("support.max_refreshes", self.max_refreshes)
         _flag("support.auto_backtrack", self.auto_backtrack)
@@ -167,6 +174,28 @@ class FarmConfig:
         _choice("farm.refill_apple", self.refill_apple, APPLES)
         _count("farm.max_refills", self.max_refills)
         _flag("farm.decline_friend_request", self.decline_friend_request)
+
+
+@dataclass
+class PolicyConfig:
+    """What the harness may spend. The rules that no setting can lift are in `policy.NEVER`."""
+
+    spend: list[str] = field(default_factory=lambda: ["ap", "friend_points"])
+    apples: list[str] = field(default_factory=lambda: [a for a in APPLES if a != "none"])  # with farm.max_refills
+    keep_apples: dict[str, int] = field(default_factory=dict)  # kind -> how many have to be left, by the AP list (Kr only)
+    stop_on: list[str] = field(default_factory=list)  # finish the screens after the battle, then stop
+
+    def __post_init__(self) -> None:
+        for name, options in (("spend", SPENDABLE), ("apples", APPLES[1:]), ("stop_on", STOPS)):
+            if not isinstance(getattr(self, name), list):
+                raise ConfigError(f"policy.{name} must be a list")
+            for value in getattr(self, name):
+                _choice(f"policy.{name}", value, options)
+        if not isinstance(self.keep_apples, dict):
+            raise ConfigError('policy.keep_apples must be an object such as {"gold": 10}')
+        for kind, least in self.keep_apples.items():
+            _choice("policy.keep_apples", kind, APPLES[1:])
+            _count(f"policy.keep_apples.{kind}", least)
 
 
 @dataclass
@@ -215,6 +244,7 @@ class Config:
     roster_path: str = ""  # save the own servants there whenever the party screen is read, "" = off
     farm: FarmConfig = field(default_factory=FarmConfig)
     story: StoryConfig = field(default_factory=StoryConfig)
+    policy: PolicyConfig = field(default_factory=PolicyConfig)
 
     def __post_init__(self) -> None:
         if not 1 <= len(self.party) <= 6 or not all(isinstance(n, str) and n.strip() for n in self.party):
@@ -259,7 +289,7 @@ class Config:
 
 
 SECTIONS = {"bridge": BridgeConfig, "delays": DelayConfig, "support": SupportConfig, "farm": FarmConfig,
-            "story": StoryConfig, "party_read": PartyReadConfig}
+            "story": StoryConfig, "party_read": PartyReadConfig, "policy": PolicyConfig}
 
 
 def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:

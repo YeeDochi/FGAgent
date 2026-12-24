@@ -38,3 +38,6 @@ harness_config.json
 roster.json
 roster.json.*.tmp
 harness_digits/
+
+# Portraits of Atlas Academy for the roster scanner (python -m harness.face_cache)
+harness_cache/

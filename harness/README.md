@@ -32,7 +32,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 시작하세요. 목록에서 시작하면 맨 위 퀘스트를 고릅니다. 편성은 게임에 저장된 파티를 그대로 쓰므로 설정의 `party`, `waves`와 맞춰 두세요.
 
 ```json
-"support": { "class_tab": "caster", "mode": "template", "template_path": "castoria.png", "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false, "use_bridge_recommend": true, "update_runtime_support_name": false },
+"support": { "class_tab": "caster", "mode": "template", "template_path": "castoria.png", "ces": [910], "ces_mlb": true, "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false, "use_bridge_recommend": true, "update_runtime_support_name": false },
 "read_party_on_confirm": false,
 "farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true }
 ```
@@ -42,6 +42,8 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 | `support.class_tab` | `recommended`, `all`, `saber`, `archer`, `lancer`, `rider`, `caster`, `assassin`, `berserker`, `extra`, `mix`. `recommended`는 스토리 퀘스트의 `[추천]` 탭이고, 그 탭이 없는 퀘스트에서는 `all`로 처리 |
 | `support.mode` | `first`: 첫 번째 서포트. `template`: `template_path` 그림과 같은 서포트를 스크롤과 목록 갱신으로 찾음 |
 | `support.template_path` | **같은 기기**에서 `harness capture`로 찍은 화면에서 서번트 얼굴이나 예장을 잘라 낸 그림. 설정 파일 기준 경로 |
+| `support.ces` | 이 중 하나를 낀 서포트만 고름. 개념예장 번호 목록, 예: `[910, 988]`(칼데아 티타임, 벨라리자). 비우면 가리지 않음. 그림을 자를 필요 없이 `harness_cache/`의 아이콘으로 찾고, `template`과 함께 쓰면 둘 다 맞아야 함. 확실하지 않으면 고르지 않고 다음 서포트를 봄 |
+| `support.ces_mlb` | `true`면 `support.ces`의 예장이 최대 한계돌파(별 표시)여야 함 |
 | `support.auto_backtrack` | `true`면 파티 확인 화면을 먼저 보고, 파티에 맞는 클래스의 서포트를 다시 고름. 아래 참고 |
 | `support.use_bridge_recommend` | `true`(기본)면 `auto_backtrack`이 브리지 서버의 시뮬레이션 추천으로 클래스를 정함. `false`면 보구 색으로만 정함 |
 | `support.update_runtime_support_name` | `true`면 서포트를 고른 뒤, 실행 중에만 `party`의 서포트 칸을 추천된 서번트로 바꿔 전투를 계획함. 기본 `false`. 아래 참고 |
@@ -110,6 +112,28 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 설정의 `ces`를 저장합니다. 이름과 예장은 화면이 아니라 설정의 `party`, `ces` 순서를 따르므로 실제 편성과 맞춰 두세요. 캐릭터 레벨은 이 화면에서 읽지 않습니다.
 `SUPPORT` 표시가 있는 칸은 빼고, 그 표시를 찾지 못하면 저장하지 않습니다. 저장에 실패해도 경고만 남기고 계속 진행합니다.
 
+### 게임에서 읽어 오기: `roster --scan`
+
+보유 서번트의 레벨, 보구, 스킬, 어펜드 스킬(마력장전과 스킬 재장전), 종화·포우 개수, 개념예장의 종류, 레벨, 한계돌파, 그리고 QP, 사과와 소지 아이템 전부를 게임에서 읽어 `roster.json`에 저장합니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m harness.face_cache                 # 처음 한 번: 공식 그림 약 4,000장을 harness_cache/에 저장
+.\.venv\Scripts\python.exe -m harness roster --scan              # 무엇을 할지만 출력
+.\.venv\Scripts\python.exe -m harness roster --scan --execute    # 실제로 읽고 저장. 약 15분
+.\.venv\Scripts\python.exe -m harness roster --scan ces --execute    # 개념예장만(약 4분). servants는 9분, resources(QP·아이템)는 2분
+```
+
+- 시작 화면은 터미널, 마이룸, 편성(파티 편성 포함), 강화 메뉴, 또는 거기서 연 목록이면 됩니다. 로그인 보상이나 공지 창이 떠 있으면 닫고 시작합니다. 영기일람의 두 탭은 미리 **필터 없음**으로 맞추세요. 한 줄 8칸으로 바꾸는 것과 정렬은 알아서 하고, 서번트 정렬은 끝나면 `Lv.` 순으로 되돌립니다.
+- 목록을 열고, 정렬하고, 스크롤하고, 닫기만 합니다. 누르기 전후로 화면 제목을 확인하고, 다르면 멈춥니다.
+- 한 장이라도 빠졌거나, 확실하지 않거나, 두 화면에서 다르게 읽히면 **저장하지 않습니다**.
+- 스캔하는 동안 PC에서 무거운 작업을 돌리면 에뮬레이터가 느려져 스크롤이 어긋날 수 있습니다.
+- QP와 사과는 `_resources`, 아이템은 게임 순서대로 `_items`에 들어갑니다. 그림이 없는 새 아이템은 이름을 비워 둡니다.
+- 밑줄로 시작하는 항목(`_materials`, `_unsupported_servants` 등)은 하네스용입니다. 모델 쪽 데이터에 없는 서번트는 `_unsupported_servants`에 들어갑니다.
+- 개념예장은 모두 `_ces`에 들어가고, 시뮬레이터가 아는 16종은 가진 장수만큼 `ces`에도 들어갑니다. 풀돌 수치만 있는 예장(골든 스모 등)은 풀돌인 것만 셉니다. 시뮬레이터는 예장 레벨을 최대로 보고 계산하므로 실제보다 조금 강하게 나옵니다.
+- 그림은 Atlas Academy의 한국 서버 자료이며 git에는 올라가지 않습니다. 새 서번트가 나오면 `face_cache`를 다시 실행하세요.
+
+`--save-frames 폴더`를 붙이면 읽은 화면을 모두 남깁니다. 캡처 한 장만 읽어 보려면 `python -m harness.spirit_list a.png`를 쓰세요.
+
 ## 스토리 진행: `story`
 
 ```powershell
@@ -139,12 +163,12 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 
 | 메뉴 | `--sub` |
 |---|---|
-| `formation` | `party_setup`, `support_setup`, `master_equip`, `spirit_origin_list` |
-| `enhance` | `servant_level`, `servant_ascension`, `servant_skill`, `np_upgrade`, `ce_enhance` |
+| `formation` | `party_setup`(파티 편성), `support_setup`(서포트 편성), `spirit_origin_list`(영기일람), `second_archive`(영기 보관실) |
+| `enhance` | `servant_level`(서번트 강화), `servant_skill`(스킬 강화), `ce_enhance`(개념예장 강화), `servant_ascension`(영기재림) |
 | `summon`, `shop`, `friend`, `my_room`, `terminal` | 없음 |
 
-- **`[!]`가 붙은 위치는 추정입니다.** 편성·강화 메뉴의 목록, `terminal` 아이콘, 마술예장 선택은 확인할 실제 화면이 없었습니다. 그 화면을
-  `harness inspect grid.png`로 저장해 좌표를 읽고 `locations.py`의 `MENU_ICON_X`, `FORMATION_CARD_Y`, `ENHANCE_CARD_Y`, `mystic_code_*`를 고친 뒤 `ESTIMATED`에서 빼세요.
+- 메뉴 위치와 마술예장 바꾸기는 한국 서버 1920x1080 화면에서 직접 눌러 확인했습니다. 목록의 앞 네 항목만 바로 열 수 있고, 보구 강화처럼
+  스크롤해야 보이는 항목은 없습니다.
 - `--mc-from`은 지금 장착한 마술예장, `--mc-to`는 바꿀 마술예장이 목록에서 몇 번째인지입니다(0부터).
 - `--confirm`은 마지막에 결정 버튼도 누릅니다. **파티 확인 화면에서는 같은 자리가 `퀘스트 개시`라서 AP를 씁니다.**
 
@@ -170,6 +194,57 @@ apply_formation_preset(device, loc, plan_from_orchestrator(result, party_index=2
 - `apply_formation_preset`은 파티와 마술예장만 바꿉니다. 서번트와 예장은 게임 목록에서 찾아야 하므로 놓지 않고 이름만 로그에 남깁니다.
 - `clear_party=True`는 `파티 편집` 창을 여는 데까지만 합니다. 해제는 직접 하세요.
 
+### 요일 퀘스트 열기
+
+도구 `open_daily_quest`(`harness/daily_quests.py`)는 터미널 → 칼데아 게이트 → 요일 퀘스트로 가서 종화, 수련장, 보물창고 퀘스트를 찾아 **서포트 선택 화면까지**
+엽니다. 난이도를 빼면 가장 어려운 것을 고릅니다. AP는 출격할 때 쓰이므로 여기까지는 아무것도 쓰지 않습니다. 이어서 `run_farm`을 부르면 그대로
+돕니다. 퀘스트 이름은 캠페인마다 바뀌므로 띠의 색, 직업 그림, 추천 레벨로 구분합니다. 한국 서버 전용입니다.
+
+## 컨트롤러 앱: `app`
+
+실행, 내 계정, 모의전, 설정을 한 화면에서 다룹니다. 휴대폰 크기를 먼저 생각해 만들었고 PC에서도 씁니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m harness.app          # http://127.0.0.1:8770
+.\.venv\Scripts\python.exe -m harness.app --lan    # 같은 공유기의 휴대폰에서도. 키가 들어간 주소를 출력
+```
+
+| 탭 | 하는 일 |
+|---|---|
+| 실행 | 배틀, 반복 파밍, 스토리, 계정 스캔을 시작하고 멈춤. 로그 보기 |
+| 내 계정 | `roster.json`의 서번트, 개념예장, 아이템을 클래스, 등급, 정렬로 보기 |
+| 모의전 | 내 서번트로 스토리 보스를 이길 수 있는지, 아니면 누구부터 키울지 |
+| 설정 | 반복, AP 회복, 서포트, 전투, 안전 규칙. 바꾸면 바로 `harness_config.json`에 저장 |
+
+- 화면(`harness/ui/`)은 JSON API(`harness/app.py`의 `App`)만 부릅니다. `App`은 HTTP를 모르므로 다른 껍데기에서도 같은 화면을 쓸 수 있습니다.
+- **시작을 누르면 실제로 터치합니다.** 하네스를 따로 실행한 프로그램으로 돌리며, 한 번에 하나만 돕니다.
+- `bridge.enabled`가 `true`인데 모델 서버가 꺼져 있으면 `bridge_server.py`를 함께 켭니다(약 1초). 켜지 못하면 화면에 알리고 정해진 규칙으로 싸웁니다.
+  이때는 스킬을 쓰지 않습니다. 이미 켜져 있는 서버는 그대로 쓰고, 앱을 끌 때도 직접 켠 서버만 끕니다.
+- `--lan`은 암호화되지 않습니다. 믿을 수 있는 네트워크에서만 쓰세요.
+
+## 안전 규칙: `policy`
+
+파밍, 스토리, 메뉴, 도구 호출, 자유 조작까지 모든 탭은 기기로 가기 전에 `policy.py`를 거칩니다.
+
+**설정으로도 풀 수 없는 것**: 성정석 소비, 과금, 매각, 성배, 전승결정, 컨티뉴.
+
+- 전투에서 진 화면에서는 `철수하기`만 누를 수 있습니다.
+- AP 회복 목록에서는 허용한 사과, 그 사과의 확인 버튼, 스크롤, 닫기만 누를 수 있습니다. 성정석 줄은 언제나 막힙니다.
+- 다른 화면은 막지 않으므로, 누르는 쪽도 화면을 확인해야 합니다.
+
+**직접 정하는 것**
+
+```json
+"policy": { "spend": ["ap", "friend_points"], "apples": ["bronze", "silver", "gold", "cobalt"], "keep_apples": { "gold": 100 }, "stop_on": ["bond10"] }
+```
+
+| 설정 | 뜻 |
+|---|---|
+| `policy.spend` | 써도 되는 것: `ap`, `friend_points`, `embers`(종화), `qp`. 기본값은 앞의 두 개라서 종화 강화는 `embers`와 `qp`를 더해야 실행됨 |
+| `policy.apples` | 먹어도 되는 사과. `farm.max_refills`가 0이면 여기에 있어도 쓰지 않음 |
+| `policy.keep_apples` | 종류별로 남겨 둘 사과 수. 먹기 직전에 AP 회복 목록에서 남은 수를 읽어, 그 수까지만 쓰고 멈춤(`apples_kept`). 숫자를 확실히 읽지 못하면 먹지 않음. 한국 서버 화면만 읽을 수 있음 |
+| `policy.stop_on` | 이 일이 생기면 그 전투의 보상까지 받고 멈춤: `bond10`(인연 10 달성), `new_ce`(처음 얻은 예장), `first_reward`(첫 클리어 보상) |
+
 ## 멈추는 경우
 
 패배(`defeated`), AP 부족(`out_of_ap`), 소지품 가득 참, 서포트 없음, 모르는 화면, 같은 화면에서 진행되지 않을 때 멈추고 이유를 출력합니다.
@@ -177,7 +252,7 @@ apply_formation_preset(device, loc, plan_from_orchestrator(result, party_index=2
 
 `farm`과 `story`는 모르는 화면이 두 번 연속 보이면 `unknown_screens/unknown_날짜_시각_모드.png`로 저장하고 경로를 로그에 남깁니다.
 같은 화면이 이어지는 동안에는 한 장만 저장하고, 끝내 멈추면 그 파일을 마지막 화면으로 바꿉니다. 전투 중에는 공격 연출과 구분하려고 30초 뒤에 저장합니다.
-긴 로딩 화면도 저장될 수 있습니다. 폴더는 설정의 `save_unknown_dir`(설정 파일 기준 경로)로 바꾸고, `""`이면 저장하지 않습니다.
+`TIPS` 로딩 화면과 전투 앞의 까만 `BATTLE 1/3` 화면은 알아보고 기다립니다. 저장 폴더는 설정의 `save_unknown_dir`(설정 파일 기준 경로)로 바꾸고, `""`이면 저장하지 않습니다.
 
 `--save-frames DIR`은 새 화면마다 `nav_XXX_이름.png`를, 전투마다 `battle_XX/`를 저장합니다.
 

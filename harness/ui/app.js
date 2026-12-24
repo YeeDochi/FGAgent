@@ -1,0 +1,479 @@
+// The controller's four screens. Everything they show and do goes through the JSON API of harness/app.py.
+
+// -- helpers ------------------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const screen = $("screen"), sheet = $("sheet"), toast = $("toast");
+
+const key = new URLSearchParams(location.search).get("key") ?? "";
+
+async function api(path, body) {
+  let answer;
+  try {
+    const response = await fetch(`api/${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "X-Key": key, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    answer = await response.json();
+  } catch {
+    throw new Error("PC의 FGAgent에 연결하지 못했습니다. 프로그램이 켜져 있는지 확인하세요");
+  }
+  if (answer.error && !("decision" in answer)) throw new Error(answer.error);
+  return answer;
+}
+
+/** h("p", { class: "x", onclick: f }, "text", child, null). Text is never read as HTML. */
+function h(tag, props = {}, ...children) {
+  const svg = tag === "svg" || tag === "path";
+  const el = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (value == null || value === false) continue;
+    if (name.startsWith("on")) el.addEventListener(name.slice(2), value);
+    else if (name in el && !svg && !["list", "style"].includes(name)) el[name === "class" ? "className" : name] = value;
+    else el.setAttribute(name, value === true ? "" : value);
+  }
+  el.append(...children.flat(9).filter((c) => c != null && c !== false).map((c) => (c instanceof Node ? c : String(c))));
+  return el;
+}
+
+let toastTimer;
+function say(text) {
+  toast.textContent = text;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
+}
+
+/** Runs what a tap asks for, and says why if it did not work. */
+const attempt = (action) => async (...args) => {
+  try { return await action(...args); } catch (error) { say(error.message); }
+};
+
+const top_ = (title, text) => h("header", { class: "top" }, h("h1", {}, title), text && h("p", {}, text));
+const group = (title, ...rows) => h("section", { class: "group" }, title && h("h2", {}, title), ...rows);
+const what = (label, summary) => h("span", { class: "what" }, label, summary && h("small", {}, summary));
+
+function stepper({ value, min = 0, max = 999, label, onchange }) {
+  let now = value;
+  const input = h("input", { type: "number", inputMode: "numeric", enterKeyHint: "done", min, max, value, "aria-label": label });
+  const less = h("button", { type: "button", "aria-label": `${label} 줄이기`, onclick: () => set(now - 1) }, "−");
+  const more = h("button", { type: "button", "aria-label": `${label} 늘리기`, onclick: () => set(now + 1) }, "+");
+  const show = () => { input.value = now; less.disabled = now <= min; more.disabled = now >= max; };
+  async function set(next) {
+    const before = now;
+    now = Math.min(max, Math.max(min, Number.isFinite(next) ? Math.round(next) : before));
+    show();
+    if (now !== before && (await onchange(now)) === false) { now = before; show(); }
+  }
+  input.addEventListener("change", () => set(input.value === "" ? NaN : Number(input.value)));
+  show();
+  return h("span", { class: "stepper" }, less, input, more);
+}
+
+const APPLE = { bronze: "#b5723f", silver: "#aebac2", gold: "#e3b024", cobalt: "#3f7fd0" };
+const appleIcon = (kind) => APPLE[kind] && h("svg", { viewBox: "0 0 24 24", class: "apple", "aria-hidden": "true" },
+  h("path", { fill: APPLE[kind], d: "M12 8c-3-2.4-8-1.4-8 4.6C4 17.6 7.4 22 9.8 22c1 0 1.4-.6 2.2-.6s1.200.6 2.200.6C16.600 22 20 17.600 20 12.600 20 6.600 15 5.600 12 8z" }),
+  h("path", { fill: "none", stroke: APPLE[kind], "stroke-width": 2, "stroke-linecap": "round", d: "M12 7c0-2.200.8-4 3-5" }));
+
+/** One of several, or some of them. `picked` is a value or a list. */
+function chips({ options, picked, many, label, scroll, onpick }) {
+  let now = picked;
+  const isOn = (v) => (many ? now.includes(v) : now === v);
+  const attr = many ? "aria-pressed" : "aria-checked";
+  const buttons = options.map((o) => h("button", {
+    type: "button", class: "chip", role: many ? null : "radio", [attr]: String(isOn(o.value)),
+    onclick: async () => {
+      const before = now;
+      if (many) now = isOn(o.value) ? now.filter((v) => v !== o.value) : [...now, o.value];
+      else if (now === o.value) return;
+      else now = o.value;
+      show();
+      if ((await onpick(now)) === false) { now = before; show(); }
+    },
+  }, o.icon, o.label));
+  const show = () => buttons.forEach((b, i) => b.setAttribute(attr, String(isOn(options[i].value))));
+  return h("div", { class: `chips${scroll ? " scroll" : ""}`, role: many ? "group" : "radiogroup", "aria-label": label }, buttons);
+}
+
+const CLASSES = {
+  saber: "세이버", archer: "아처", lancer: "랜서", rider: "라이더", caster: "캐스터", assassin: "어새신", berserker: "버서커",
+  shielder: "실더", ruler: "룰러", avenger: "어벤저", mooncancer: "문캔서", alterego: "얼터에고", foreigner: "포리너",
+  pretender: "프리텐더", beast: "비스트",
+};
+const MAIN = ["saber", "archer", "lancer", "rider", "caster", "assassin", "berserker"];
+const className = (c) => CLASSES[c.toLowerCase().replace(/[^a-z]/g, "")] ?? c;
+const faceUrl = (file) => `api/face/${file}${key ? `?key=${encodeURIComponent(key)}` : ""}`;
+const itemUrl = (name) => `api/item/${name}.png${key ? `?key=${encodeURIComponent(key)}` : ""}`;
+const art = (item, band) => h("span", { class: `art m${item.rarity ?? 0}` },
+  item.face || item.key ? h("img", { src: item.face ? faceUrl(item.face) : itemUrl(item.key), alt: "", loading: "lazy", decoding: "async" }) : null, h("b", {}, band));
+const itemCard = (i) => h("div", { class: "card" }, art({ key: i.key, rarity: 3 }, number(i.count)), h("span", { class: "name" }, i.name || "이름 모름"));
+const number = (n) => n.toLocaleString("ko-KR");
+const percent = (x) => `${Math.round(x * 100)}%`;
+
+function openSheet(title, ...content) {
+  sheet.replaceChildren(...content, h("button", { type: "button", class: "close", onclick: () => sheet.close() }, "닫기"));
+  title.id = "sheet-title";
+  sheet.showModal();
+}
+sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.close(); });
+
+const facts = (pairs) => h("dl", { class: "facts" }, pairs.filter(([, v]) => v || v === 0)
+  .map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+
+// -- settings that several screens change -------------------------------------------------------
+async function saveSetting(name, value) {
+  try {
+    await api("settings", { changes: { [name]: value } });
+    return true;
+  } catch (error) {
+    say(error.message);
+    return false;
+  }
+}
+
+// What players look for most: bond, QP, drops and the usual damage ones, by collection number
+const WANTED = [910, 988, 1410, 330, 80, 1121, 2020, 34, 48, 1458, 2233];
+let everyCe = null;
+
+/** The chosen craft essences, and a sheet to search for more of them. */
+function cePicker(item, save) {
+  let now = item.chosen;
+  const list = h("div", { class: "chips picks" });
+  async function set(next) {
+    const before = now;
+    now = next;
+    show();
+    if (!(await save(now.map((c) => c.collection_no)))) { now = before; show(); }
+  }
+  const thumb = (c) => c.face && h("img", { class: "thumb", src: faceUrl(c.face), alt: "", loading: "lazy", decoding: "async" });
+  function show() {
+    list.replaceChildren(...now.map((c) => h("button", { type: "button", class: "chip", "aria-label": `${c.name} 빼기`,
+      onclick: () => set(now.filter((o) => o !== c)) }, thumb(c), c.name, h("span", { class: "x", "aria-hidden": "true" }, "×"))),
+    h("button", { type: "button", class: "chip add", onclick: attempt(search) }, "예장 추가"));
+  }
+  async function search() {
+    everyCe ??= (await api("ces")).ces;
+    if (!everyCe.length) return say("예장 그림이 없습니다. PC에서 python -m harness.face_cache 를 실행하세요");
+    const title = h("h2", {}, "예장 추가"), found = h("ul", { class: "found" });
+    const plain = (text) => text.toLowerCase().replace(/\s/g, "");
+    const input = h("input", { type: "search", class: "search", placeholder: "이름으로 찾기", "aria-label": "예장 이름", enterKeyHint: "search",
+      autocomplete: "off", oninput: () => fill() });
+    function fill() {
+      const text = plain(input.value);
+      const hits = (text ? everyCe.filter((c) => plain(c.name).includes(text))
+        : WANTED.map((n) => everyCe.find((c) => c.collection_no === n)).filter(Boolean));
+      found.replaceChildren(...hits.slice(0, 40).map((c) => {
+        const has = now.some((o) => o.collection_no === c.collection_no);
+        return h("li", {}, h("button", { type: "button", class: "row", "aria-pressed": String(has), onclick: async () => {
+          await set(has ? now.filter((o) => o.collection_no !== c.collection_no) : [...now, c]);
+          fill();
+        } }, thumb(c), what(c.name, `${"★".repeat(c.rarity)} No.${c.collection_no}`), h("span", { class: "tick", "aria-hidden": "true" }, has ? "✓" : "")));
+      }));
+      if (!hits.length) found.replaceChildren(h("li", { class: "empty" }, "그런 이름의 예장이 없습니다"));
+      else if (hits.length > 40) found.append(h("li", { class: "empty" }, `${number(hits.length - 40)}종이 더 있습니다. 이름을 더 입력하세요`));
+    }
+    fill();
+    openSheet(title, title, input, found);
+  }
+  show();
+  return h("div", { class: "row stack" }, what(item.label, item.summary), list);
+}
+
+function settingRow(item) {
+  const save = (value) => saveSetting(item.key, value);
+  if (item.kind === "switch") {
+    const box = h("input", { type: "checkbox", class: "switch", role: "switch", checked: item.value,
+      onchange: async () => { if (!(await save(box.checked))) box.checked = !box.checked; } });
+    return h("label", { class: "row" }, what(item.label, item.summary), box);
+  }
+  if (item.kind === "number") {
+    return h("div", { class: "row" }, what(item.label, item.summary),
+      stepper({ value: item.value, min: item.min, max: item.max, label: item.label, onchange: save }));
+  }
+  if (item.kind === "ces") return cePicker(item, save);
+  if (item.kind === "counts") {
+    const now = { ...item.value };
+    return h("div", { class: "row stack" }, what(item.label, item.summary),
+      h("div", { class: "counts" }, ...item.options.map((o) => h("div", {}, h("span", {}, appleIcon(o.value), o.label),
+        stepper({ value: now[o.value] ?? 0, min: item.min, max: item.max, label: `${item.label}: ${o.label}`,
+          onchange: async (n) => { const before = now[o.value]; now[o.value] = n; const ok = await save(now); if (!ok) now[o.value] = before; return ok; } })))));
+  }
+  const options = item.options.map((o) => ({ ...o, icon: appleIcon(o.value) }));
+  return h("div", { class: "row stack" }, what(item.label, item.summary),
+    chips({ options, picked: item.value, many: item.kind === "choices", label: item.label, onpick: save }));
+}
+
+// -- 1. run -------------------------------------------------------------------------------------
+const MODES = {
+  battle: ["배틀", "지금 화면의 전투를 끝까지 진행합니다", "전투 중"],
+  farm: ["반복 파밍", "고른 퀘스트를 정한 횟수만큼 반복합니다", "파밍 중"],
+  story: ["스토리 진행", "다음 스토리를 찾아 전투와 대화를 이어 갑니다", "스토리 진행 중"],
+  scan: ["계정 스캔", "서번트, 개념예장, 아이템을 읽어 옵니다 (약 15분)", "계정을 읽는 중"],
+};
+let picked = "farm";
+
+async function runScreen(view) {
+  const settings = await api("settings").catch(() => null);
+  const head = h("p"), notice = h("p", { class: "notice", role: "alert", hidden: true });
+  const log = h("ul", { class: "log" }), go = h("button", { type: "button", class: "go" });
+  const logGroup = group("로그", log);
+  const rows = Object.entries(MODES).map(([mode, [label, summary]]) => h("button", {
+    type: "button", class: "row", role: "radio", onclick: () => { picked = mode; show(); },
+  }, what(label, summary), h("span", { class: "radio" })));
+  const items = settings?.groups.flatMap((g) => g.items) ?? [];
+  const limits = group("이번 실행", ["farm.runs", "farm.refill_apple", "farm.max_refills", "policy.stop_on"]
+    .map((name) => items.find((i) => i.key === name)).filter(Boolean).map(settingRow));
+  let state = await api("state");
+
+  function show() {
+    if (state.running) picked = state.mode;
+    Object.keys(MODES).forEach((mode, i) => {
+      rows[i].setAttribute("aria-checked", String(mode === picked));
+      rows[i].disabled = state.running;
+    });
+    limits.hidden = picked !== "farm" || state.running || !items.length;
+    head.textContent = state.running ? MODES[state.mode][2] : "쉬는 중";
+    notice.textContent = state.problem ?? state.warning ?? "";
+    notice.hidden = !notice.textContent;
+    go.textContent = state.running ? "중지" : "시작";
+    go.classList.toggle("stop", state.running);
+    go.disabled = !state.running && Boolean(state.problem) && picked !== "scan";
+    logGroup.hidden = !state.lines.length;
+    if (log.childElementCount !== state.lines.length || log.lastChild?.textContent !== state.lines.at(-1)) {
+      const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      log.replaceChildren(...state.lines.map((line) => h("li", {
+        class: /error|실패|\[!\]/i.test(line) ? "bad" : /^\$|^\[대시보드\]/.test(line) ? "end" : "",
+      }, line)));
+      if (atEnd) log.scrollTop = log.scrollHeight;
+    }
+  }
+  go.addEventListener("click", attempt(async () => {
+    go.disabled = true;
+    try { state = state.running ? await api("stop", {}) : await api("run", { mode: picked }); } finally { show(); }
+  }));
+  view.replaceChildren(
+    h("header", { class: "top" }, h("h1", {}, "실행"), head), notice,
+    h("div", { class: "split" },
+      h("div", {}, h("div", { role: "radiogroup", "aria-label": "할 일" }, group("할 일", rows)), limits),
+      h("div", {}, h("div", { class: "dock" }, go), logGroup)));
+  show();
+  log.scrollTop = log.scrollHeight;
+  return { every: () => (state.running ? 1500 : 5000), refresh: async () => { state = await api("state"); show(); } };
+}
+
+// -- 2. my account ------------------------------------------------------------------------------
+const seen = { kind: "servants", cls: "all", stars: "all", sort: "level" };
+const SKILL = (levels, locked = []) => levels?.map((n, i) => (locked.includes(i + 1) || !n ? "잠김" : n)).join(" / ");
+
+function servantSheet(s) {
+  const title = h("h2", {}, s.name);
+  openSheet(title,
+    h("div", { class: "who" }, art(s, `Lv.${s.level ?? "?"}`),
+      h("div", {}, title, h("p", {}, className(s.class)), s.rarity ? h("p", { class: "stars", "aria-label": `${s.rarity}성` }, "★".repeat(s.rarity)) : null)),
+    facts([
+      ["레벨", s.level && (s.max_level ? `${s.level} / ${s.max_level}` : s.level)],
+      ["보구", s.np_level && `${s.np_level}단계`],
+      ["스킬", SKILL(s.skill_levels, s.locked_skills)],
+      ["어펜드 스킬", SKILL(s.append_skills)],
+      ["보유 수", s.cards > 1 && `${s.cards}기`],
+      ["모의전", s.simulated ? null : "아직 쓸 수 없습니다"],
+    ]));
+}
+
+function ceSheet(c) {
+  const title = h("h2", {}, c.name);
+  openSheet(title,
+    h("div", { class: "who" }, art(c, `Lv.${c.level}`),
+      h("div", {}, title, h("p", { class: "stars", "aria-label": `${c.rarity}성` }, "★".repeat(c.rarity)))),
+    facts([["레벨", c.level], ["한계돌파", c.limit_breaks === 4 ? "최대 (4회)" : `${c.limit_breaks}회`], ["보유 수", `${c.copies}장`],
+      ["최대 돌파한 것", c.copies > 1 && c.mlb_copies ? `${c.mlb_copies}장` : null]]));
+}
+
+const EMBERS = { embers: "종화", fous: "포우 카드", np_up: "보구 강화용 카드", ce_exp: "개념예장 EXP 카드" };
+const count = (value) => (typeof value === "number" ? value : Object.values(value ?? {}).reduce((a, b) => a + count(b), 0));
+
+async function accountScreen(view) {
+  const account = await api("account");
+  if (!account.exists) {
+    view.replaceChildren(top_("내 계정"), group(null, h("div", { class: "empty" }, h("strong", {}, "아직 읽어 온 계정이 없습니다"),
+      h("p", {}, "게임에서 편성 화면을 띄우고 계정 스캔을 시작하세요."),
+      h("a", { class: "link", href: "#run", onclick: () => { picked = "scan"; } }, "계정 스캔으로 가기"))));
+    return {};
+  }
+  const stacks = new Map();  // the game splits an item by the date it expires
+  account.items.forEach((i, n) => {
+    const id = i.key || `?${n}`, same = stacks.get(id);
+    stacks.set(id, same ? { ...same, count: same.count + i.count } : { ...i, order: -n });
+  });
+  account.items = [...stacks.values()];
+  const list = h("ul", { class: "cards" }), found = h("span"), classLine = h("div"), starLine = h("div");
+  const isCe = () => seen.kind === "ces";
+  const SORTS = {
+    servants: { level: ["레벨순", (s) => [s.level ?? 0, s.rarity ?? 0]], np: ["보구 단계순", (s) => [s.np_level ?? 0, s.level ?? 0]],
+      rarity: ["등급순", (s) => [s.rarity ?? 0, s.level ?? 0]], skill: ["스킬 합계순", (s) => [count(s.skill_levels), s.level ?? 0]] },
+    ces: { rarity: ["등급순", (c) => [c.rarity, c.limit_breaks, c.level]], level: ["레벨순", (c) => [c.level, c.rarity]],
+      breaks: ["돌파순", (c) => [c.limit_breaks, c.rarity]], copies: ["보유 수순", (c) => [c.copies, c.rarity]] },
+    items: { order: ["게임 순서", (i) => [i.order]], count: ["많은 순", (i) => [i.count, i.order]], least: ["적은 순", (i) => [-i.count, i.order]] },
+  };
+  const sort = h("select", { "aria-label": "정렬", onchange: () => { seen.sort = sort.value; show(); } });
+
+  function show() {
+    const sorts = SORTS[seen.kind];
+    if (!(seen.sort in sorts)) seen.sort = Object.keys(sorts)[0];
+    sort.replaceChildren(...Object.entries(sorts).map(([v, [label]]) => h("option", { value: v, selected: v === seen.sort }, label)));
+    const plain = seen.kind === "items";
+    classLine.hidden = isCe() || plain;
+    starLine.hidden = plain;
+    const by = sorts[seen.sort][1];
+    const items = account[seen.kind].filter((i) => plain || (seen.stars === "all" || String(i.rarity) === seen.stars)
+      && (isCe() || seen.cls === "all" || i.class === seen.cls || (seen.cls === "extra" && !MAIN.includes(i.class))))
+      .map((i) => [by(i), i])
+      .sort(([a, x], [b, y]) => { const n = a.findIndex((v, i) => v !== b[i]); return n < 0 ? x.collection_no - y.collection_no : b[n] - a[n]; })
+      .map(([, i]) => i);
+    found.textContent = plain ? `${number(items.length)}종` : isCe() ? `${number(items.length)}종 ${number(items.reduce((n, c) => n + c.copies, 0))}장` : `${number(items.length)}기`;
+    list.replaceChildren(...items.map((i) => h("li", {}, plain ? itemCard(i) : h("button", { type: "button", class: "card", onclick: () => (isCe() ? ceSheet(i) : servantSheet(i)) },
+      art(i, isCe() ? (i.limit_breaks === 4 ? "풀돌" : `${i.limit_breaks}돌`) : `Lv.${i.level ?? "?"}`), h("span", { class: "name" }, i.name)))));
+    if (!items.length) list.replaceChildren(h("li", { class: "empty", style: "grid-column: 1 / -1" }, account[seen.kind].length ? "고른 조건에 맞는 것이 없습니다" : "아직 읽어 오지 않았습니다. 계정 스캔을 하면 채워집니다"));
+  }
+  const pick = (name) => (v) => { seen[name] = v; show(); };
+  classLine.append(chips({ label: "클래스", scroll: true, picked: seen.cls, onpick: pick("cls"),
+    options: [["all", "전체"], ...MAIN.map((c) => [c, CLASSES[c]]), ["extra", "엑스트라"]].map(([value, label]) => ({ value, label })) }));
+  starLine.append(chips({ label: "등급", scroll: true, picked: seen.stars, onpick: pick("stars"),
+    options: [["all", "모든 등급"], ...["5", "4", "3", "2", "1"].map((n) => [n, `${n}성`])].map(([value, label]) => ({ value, label })) }));
+  const have = [...Object.entries(EMBERS).map(([k, label]) => [label, account.materials[k] && `${number(count(account.materials[k]))}장`]),
+    ["QP", account.resources.qp && number(account.resources.qp)]].filter(([, v]) => v);
+  view.replaceChildren(
+    top_("내 계정", `${new Date(account.updated * 1000).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}에 읽음`),
+    have.length ? group(null, h("div", { class: "row" }, h("div", { class: "what" }, facts(have)))) : null,
+    h("div", { class: "filters" },
+      chips({ label: "종류", scroll: true, picked: seen.kind, onpick: pick("kind"), options: [
+        { value: "servants", label: `서번트 ${account.servants.length}` }, { value: "ces", label: `개념예장 ${account.ces.length}` },
+        { value: "items", label: `아이템 ${account.items.length}` }] }),
+      classLine, starLine, h("div", { class: "line" }, found, sort)),
+    list);
+  show();
+  return {};
+}
+
+// -- 3. mock battle -----------------------------------------------------------------------------
+const plan = { quest: null, effort: "normal" };
+const EFFORTS = { quick: "빠르게", normal: "보통", thorough: "꼼꼼하게" };
+
+const partyList = (party) => h("ol", { class: "party", "aria-label": "추천 파티" }, party.map((m) => h("li", {},
+  h("button", { type: "button", class: "card", onclick: () => {
+    const title = h("h2", {}, m.label);
+    openSheet(title, h("div", { class: "who" }, art(m, `Lv.${m.level ?? "?"}`), h("div", {}, title, h("p", {}, className(m.class_name)))),
+      facts([["자리", m.position === "front" ? "선발" : "후열"], ["개념예장", m.ce ? `${m.ce.label}${m.ce.mlb ? " (풀돌)" : ""}` : "없음"],
+        ["보구", `${m.np_level}단계`], ["스킬", m.skill_levels.join(" / ")]]));
+  } }, art(m, m.position === "front" ? "선발" : "후열"), h("span", { class: "name" }, m.label)))));
+
+function resultView(r, quest) {
+  if (r.error) return group(null, h("div", { class: "verdict" }, h("strong", {}, "모의전을 끝내지 못했습니다"), h("p", {}, r.error)));
+  const fight = r.decision === "FIGHT", rate = fight ? r.win_rate : r.current_win_rate;
+  const progress = fight ? r.avg_progress : r.current_progress;
+  const wins = (share) => `${r.battles}판 중 ${Math.round(share * r.battles)}판 승리`; // a few battles are no percentage
+  return h("div", {},
+    group(null, h("div", { class: "verdict", role: "status" },
+      h("strong", {}, fight ? "지금 도전해도 됩니다" : "먼저 키우는 게 좋습니다"),
+      h("p", {}, `${quest.title}: ${wins(rate)}${fight && r.avg_turns ? `, 평균 ${r.avg_turns}턴` : ""}`),
+      h("div", { class: "meter", role: "img", "aria-label": `적 HP를 평균 ${percent(progress)} 깎음` }, h("i", { style: `width: ${percent(progress)}` })),
+      h("p", { class: "hint" }, `적 HP를 평균 ${percent(progress)} 깎았습니다`)),
+    partyList(r.best_party)),
+    !fight && group("먼저 키울 서번트", r.upgrade_plan.length ? r.upgrade_plan.map((u) => h("div", { class: "row" },
+      h("span", { style: "width: 56px; flex: none" }, art(u, `Lv.${u.from_level}`)),
+      what(u.label, [upgradeText(u), u.delta_win_rate ? `키우면 ${wins(u.projected_win_rate)}` : `적 HP를 ${percent(u.delta_progress)} 더 깎음`].join(", "))))
+      : h("p", { class: "row hint" }, "한 명만 키워서 달라지는 경우는 찾지 못했습니다. 더 꼼꼼하게 다시 해 보거나 다른 보스를 먼저 도전하세요.")));
+}
+
+function upgradeText(u) {
+  const parts = [];
+  if (u.to_level !== u.from_level) parts.push(`레벨 ${u.from_level}에서 ${u.to_level}까지`);
+  if (String(u.to_skill_levels) !== String(u.from_skill_levels)) parts.push(`스킬 ${u.to_skill_levels.join("/")}까지`);
+  if (u.to_append2 !== u.from_append2) parts.push(`어펜드 2를 ${u.to_append2}까지`);
+  if (u.grails) parts.push(`성배 ${u.grails}개 필요`);
+  return parts.join(", ");
+}
+
+async function mockScreen(view) {
+  let state = await api("mock");
+  plan.quest ??= state.quest || state.quests[0].key;
+  const about = h("div", { class: "row" }), result = h("div"), go = h("button", { type: "button", class: "go" });
+  const select = h("select", { "aria-label": "보스", onchange: () => { plan.quest = select.value; show(); } },
+    [...new Set(state.quests.map((q) => q.chapter))].map((chapter) => h("optgroup", { label: chapter },
+      state.quests.filter((q) => q.chapter === chapter).map((q) => h("option", { value: q.key, selected: q.key === plan.quest }, q.title)))));
+  let shown = null;
+
+  function show() {
+    const quest = state.quests.find((q) => q.key === plan.quest);
+    about.replaceChildren(h("div", { class: "what" }, quest.notes,
+      h("small", {}, `유리한 클래스: ${quest.classes.map(className).join(", ")}`),
+      quest.order_change ? null : h("small", {}, "오더 체인지를 쓸 수 없습니다"),
+      quest.left_out && h("small", {}, `모의전에 없는 것: ${quest.left_out}. 실제는 더 어렵습니다`)));
+    select.disabled = state.running;
+    go.textContent = state.running ? "모의전 그만하기" : "모의전 시작";
+    go.classList.toggle("stop", state.running);
+    const stamp = JSON.stringify([state.running, state.quest, state.result]);
+    if (stamp === shown) return;
+    shown = stamp;
+    const fought = state.quests.find((q) => q.key === state.quest);
+    result.replaceChildren(...(state.running ? [group(null, h("div", { class: "empty", role: "status" }, h("strong", {}, "덱을 바꿔 가며 싸워 보는 중"),
+      h("p", {}, "이 화면을 떠나도 계속됩니다.")))] : state.result ? [resultView(state.result, fought)] : []));
+  }
+  go.addEventListener("click", attempt(async () => {
+    go.disabled = true;
+    try {
+      state = state.running ? await api("mock/stop", {}) : await api("mock", { quest: plan.quest, effort: plan.effort });
+    } finally { go.disabled = false; show(); }
+  }));
+  view.replaceChildren(top_("모의전", "내 서번트로 스토리 보스와 미리 싸워 봅니다"),
+    h("div", { class: "split" },
+      h("div", {}, group("보스", h("div", { class: "row pick" }, select), about,
+        h("div", { class: "row stack" }, what("계산", "꼼꼼할수록 오래 걸립니다"),
+          chips({ label: "계산", picked: plan.effort, onpick: (v) => { plan.effort = v; }, options: Object.entries(EFFORTS).map(([value, label]) => ({ value, label })) }))),
+      h("div", { class: "dock" }, go)),
+      result));
+  show();
+  return { every: () => (state.running ? 2000 : 0), refresh: async () => { state = await api("mock"); show(); } };
+}
+
+// -- 4. settings --------------------------------------------------------------------------------
+async function settingsScreen(view) {
+  const { groups, locked } = await api("settings");
+  view.replaceChildren(top_("설정", "바꾸면 바로 저장되고, 다음 실행부터 적용됩니다"),
+    h("div", { class: "columns" }, groups.map((g) => group(g.title, g.items.map(settingRow))),
+      group("항상 막혀 있는 것", h("div", { class: "row" }, h("p", { class: "what" }, `${locked.join(", ")}`,
+        h("small", {}, "어떤 설정으로도 풀 수 없습니다. 필요하면 게임에서 직접 하세요"))))));
+  return {};
+}
+
+// -- frame --------------------------------------------------------------------------------------
+const SCREENS = { run: runScreen, account: accountScreen, mock: mockScreen, settings: settingsScreen };
+let turn = 0;
+
+async function open() {
+  const name = location.hash.slice(1) in SCREENS ? location.hash.slice(1) : "run", mine = ++turn;
+  if (sheet.open) sheet.close();
+  document.querySelectorAll(".tabs a").forEach((a) => (a.hash === `#${name}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  const view = h("div");
+  let live = {};
+  try {
+    live = await SCREENS[name](view);
+  } catch (error) {
+    view.replaceChildren(top_("열지 못했습니다"), h("p", { class: "notice", role: "alert" }, error.message),
+      h("div", { class: "dock" }, h("button", { type: "button", class: "go", onclick: open }, "다시 시도")));
+  }
+  if (mine !== turn) return; // another tab was opened meanwhile
+  screen.replaceChildren(view);
+  scrollTo(0, 0);
+  const log = view.querySelector(".log");
+  if (log) log.scrollTop = log.scrollHeight;
+  (async () => {
+    while (mine === turn && live.refresh) {
+      await new Promise((done) => setTimeout(done, live.every() || 1000));
+      if (mine !== turn || document.hidden || !live.every()) continue;
+      await live.refresh().catch(() => {});
+    }
+  })();
+}
+addEventListener("hashchange", open);
+open();

@@ -1,0 +1,2 @@
+{ "name": "FGAgent", "short_name": "FGAgent", "start_url": "./", "display": "standalone", "background_color": "#001f25",
+  "theme_color": "#001f25", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

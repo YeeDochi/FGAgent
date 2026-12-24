@@ -16,7 +16,7 @@ from harness.formation import (
     switch_party_preset,
 )
 from harness.geometry import Geometry, Point
-from harness.locations import ENHANCE_CARD_Y, ESTIMATED, FORMATION_CARD_Y, MENU_ICON_X, Locations
+from harness.locations import ENHANCE_CARD_Y, FORMATION_CARD_Y, MENU_ICON_X, Locations
 from harness.menus import SECTIONS, enhance_servant_auto_embers, go_to_menu, roll_fp_summon
 from harness.vision import ASSETS, Frame, fp_summon_screen
 
@@ -25,7 +25,7 @@ SIZES = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (2400, 1080),
 EMBERS = ["enhance_auto_select", "enhance_ok_button", "enhance_execute_button", "enhance_confirm_modal_ok"]
 SINGLE = [
     "menu_button", "back_button", "party_left_arrow", "party_right_arrow", "master_equip_button", "party_confirm_button",
-    "party_clear_button", "smart_sort_button", "mystic_code_equip", "enhance_target_slot", "enhance_material_select",
+    "party_clear_button", "smart_sort_button", "enhance_target_slot", "enhance_material_select",
     "enhance_skip", *EMBERS, "summon_prev_banner", "summon_next_banner", "summon_fp_10_roll", "summon_confirm_ok",
     "summon_continue", "summon_skip",
 ]
@@ -98,6 +98,11 @@ def test_points_match_real_1080p_screenshots():
         "enhance_execute_button": (1710, 1005, 150, 45), "enhance_confirm_modal_ok": (1260, 884, 180, 40),
         "summon_fp_10_roll": (960, 780, 150, 55), "summon_prev_banner": (470, 984, 35, 30),
         "summon_next_banner": (1450, 984, 35, 30),
+        "terminal": (206, 880, 60, 60), "formation": (458, 880, 60, 60), "enhance": (708, 880, 60, 60),
+        "summon": (966, 880, 60, 60), "shop": (1212, 880, 60, 60), "friend": (1460, 880, 60, 60), "my_room": (1712, 880, 60, 60),
+        "party_setup": (1430, 260, 380, 60), "spirit_origin_list": (1430, 710, 380, 60),
+        "servant_level": (1430, 260, 380, 60), "servant_skill": (1430, 485, 380, 60), "ce_enhance": (1430, 710, 380, 60),
+        "servant_ascension": (1330, 935, 280, 60),
     }
     found = points(loc)
     for name, (x, y, dx, dy) in seen.items():
@@ -127,8 +132,8 @@ def test_go_to_menu(section, sub):
 
 def test_menus_cover_what_was_asked_for():
     assert set(SECTIONS) == {"formation", "enhance", "summon", "shop", "my_room", "friend", "terminal"}
-    assert set(SECTIONS["formation"]) == {"party_setup", "support_setup", "master_equip", "spirit_origin_list"}
-    assert set(SECTIONS["enhance"]) == {"servant_level", "servant_skill", "servant_ascension", "ce_enhance", "np_upgrade"}
+    assert set(SECTIONS["formation"]) == {"party_setup", "support_setup", "spirit_origin_list", "second_archive"}
+    assert set(SECTIONS["enhance"]) == {"servant_level", "servant_skill", "servant_ascension", "ce_enhance"}
 
 
 @pytest.mark.parametrize("args", [("nope",), ("",), ("Formation",), ("formation", "servant_level"), ("shop", "party_setup"),
@@ -148,20 +153,6 @@ def test_waits_after_every_tap(monkeypatch):
     go_to_menu(Recorder(), locations(), "formation", "party_setup")
     go_to_menu(Recorder(), locations(), "shop", delay_s=2)
     assert waits == [1.2] * 3 + [2] * 2
-
-
-def test_warns_before_tapping_an_unverified_position(caplog):
-    with caplog.at_level(logging.WARNING, "harness"):
-        go_to_menu(Recorder(), locations(), "summon", delay_s=0)
-        go_to_menu(Recorder(), locations(), "formation", "party_setup", dry_run=True)
-        assert not caplog.records
-        go_to_menu(Recorder(), locations(), "formation", "party_setup", delay_s=0)
-    assert "party_setup" in caplog.text
-
-
-def test_estimated_names_are_labels_that_exist():
-    mystic = {s.label for a, b in ((0, 1), (1, 0)) for s in select_mystic_code(None, locations(), a, b, dry_run=True)}
-    assert ESTIMATED <= set(points(locations())) | mystic
 
 
 # -- enhancement -------------------------------------------------------------------------------
@@ -340,7 +331,7 @@ def test_open_party_slot(slot, ce):
 def test_select_mystic_code(now, want, swipes):
     loc, dev = locations(), Recorder()
     steps = select_mystic_code(dev, loc, now, want, dry_run=True)
-    assert labels(steps) == ["master_equip_button", *swipes, "mystic_code_equip", "back_button"] and not dev.calls
+    assert labels(steps) == ["master_equip_button", *swipes, "back_button"] and not dev.calls
     select_mystic_code(dev, loc, now, want, delay_s=0)
     assert dev.calls == expected_calls(loc, steps)
     moved = {np.sign(c[3] - c[1]) for c in dev.calls if c[0] == "swipe"}
@@ -376,7 +367,7 @@ def test_party_slot_6_is_refused():
 def test_apply_formation_preset(caplog):
     loc, dev = locations(), Recorder()
     action = FormationAction(party_index=3, mystic_code_index=1, target_party=["mash"])
-    mystic = ["master_equip_button", "mystic_code_next", "mystic_code_equip", "back_button"]
+    mystic = ["master_equip_button", "mystic_code_next", "back_button"]
     assert labels(apply_formation_preset(dev, loc, action, dry_run=True)) == ["party_dot_3", *mystic]
     assert not dev.calls and not caplog.records
     with caplog.at_level(logging.WARNING, "harness"):
@@ -475,7 +466,7 @@ FORMATION = ("formation", "--party-index", "2", "--mc-from", "0", "--mc-to", "2"
 def test_cli_is_a_dry_run_by_default(cli, capsys, flag):
     assert cli(*MENU, *flag) == 0
     out = capsys.readouterr().out
-    assert "(1777, 977) menu_button" in out and "party_setup [!]" in out and "nothing was tapped" in out
+    assert "(1777, 977) menu_button" in out and "party_setup" in out and "nothing was tapped" in out
     assert cli(*FORMATION, *flag) == 0
     out = capsys.readouterr().out
     assert "(772, 75) party_dot_2" in out and out.count("mystic_code_next") == 2 and "nothing was tapped" in out
@@ -493,7 +484,7 @@ def test_cli_execute(cli, capsys, size):
     dev = Screen(size)
     assert cli(*FORMATION, "--execute", dev=dev) == 0
     steps = apply_formation_preset(None, loc, FormationAction(2, 2), dry_run=True)
-    assert dev.calls == expected_calls(loc, steps) and len(steps) == 6
+    assert dev.calls == expected_calls(loc, steps) and len(steps) == 5
     dev = Screen(size)
     assert cli("formation", "--party-index", "0", "--confirm", "--execute", dev=dev) == 0
     assert dev.calls[-1] == ("tap", *loc.geo.to_screen(loc.party_confirm_button))

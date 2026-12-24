@@ -1,0 +1,179 @@
+"""Reads how many of each item the account has, from the list in My Room (소지 아이템 목록) of the Korean server.
+
+`assets/items` has a picture of every material, from FGA, and of a few other items, with the names of the Korean server.
+An item without a picture is still counted, but has no name.
+"""
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Any
+
+import cv2
+import numpy as np
+
+from .account_scan import ScanError
+from .battle_ocr import read_count
+from .device import Device
+from .spirit_list import normalized
+from .vision import ASSETS
+
+# On a screen of 1920x1080
+COLUMNS = 278, 943  # left edges of the two cards in a row
+VIEW = 150, 1075
+LABEL_AT, MIN_LABEL = (208, 84), 0.90  # "소지" on a card
+PICTURE = slice(0, 170), slice(0, 172)
+CARD_H = 188
+COUNT_AT = 551, 137  # middle of the last digit on a card
+
+SCALES = 1.84, 1.88  # of the pictures in `assets/items`
+MIN_ITEM, MIN_ITEM_LEAD = 0.90, 0.02  # right ones scored 0.94 or more; gems of another class 0.03 less, others up to 0.8
+SAME_PICTURE = 0.985  # the same one scored 0.987 or more, gems of another class up to 0.97
+APPLE_ITEMS = {"gold": "golden_apple", "silver": "silver_apple", "cobalt": "cobalt_apple", "bronze": "bronze_apple"}
+
+SWIPE = 1700, 900, 1700, 500, 1000  # less than two rows, because only three are always complete
+SETTLE_LOOKS, SETTLE_S = 12, 0.3
+MAX_PAGES = 100
+
+
+@dataclass(frozen=True)
+class Item:
+    key: str  # file in `assets/items`, or "" for an item without a picture there
+    name: str
+    count: int
+    picture: np.ndarray = field(repr=False, compare=False)
+
+
+@lru_cache(maxsize=1)
+def item_names() -> dict[str, str]:
+    return json.loads((ASSETS / "items" / "names.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def _pictures() -> list[tuple[str, list[np.ndarray]]]:
+    out = []
+    for key in item_names():
+        image = cv2.imdecode(np.frombuffer((ASSETS / "items" / f"{key}.png").read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        out.append((key, [cv2.resize(image, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC) for s in SCALES]))
+    return out
+
+
+def which_item(picture: np.ndarray) -> str:
+    """Its key, or "" if it is none of the known ones."""
+    scores = [max(float(cv2.matchTemplate(picture, p, cv2.TM_CCOEFF_NORMED).max()) for p in sizes) for _, sizes in _pictures()]
+    second, first = np.argsort(scores)[-2:]
+    sure = scores[first] >= MIN_ITEM and scores[first] - scores[second] >= MIN_ITEM_LEAD
+    return _pictures()[first][0] if sure else ""
+
+
+@lru_cache(maxsize=1)
+def _label() -> np.ndarray:
+    return cv2.imdecode(np.frombuffer((ASSETS / "account" / "item_label.png").read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
+
+
+def _cards(gray: np.ndarray) -> list[tuple[int, int]]:
+    """Upper left corners of the cards that are completely in view, in the order of the list."""
+    out, (dx, dy) = [], LABEL_AT
+    for x in COLUMNS:
+        scores = cv2.matchTemplate(gray[:, x + dx - 8 : x + dx + _label().shape[1] + 8], _label(), cv2.TM_CCOEFF_NORMED).max(axis=1)
+        for y in np.flatnonzero(scores >= MIN_LABEL):
+            if scores[y] == scores[max(0, y - 60) : y + 60].max() and VIEW[0] <= y - dy and y - dy + CARD_H <= VIEW[1]:
+                out.append((round(int(y - dy) / 10), x, int(y - dy)))  # both cards of a row may differ by a pixel
+    rows = sorted({row for row, _, _ in out})
+    row_of = {row: next(r for r in rows if row - r <= 1) for row in rows}
+    return [(x, y) for _, x, y in sorted((row_of[row], x, y) for row, x, y in out)]
+
+
+def read_items(image: np.ndarray, known: list[Item] | None = None) -> list[Item]:
+    """The items on the screen. Raises ScanError if a number cannot be read. `known`: they need no look at all pictures."""
+    gray, out = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), []
+    for x, y in _cards(gray):
+        picture = image[y : y + PICTURE[0].stop, x : x + PICTURE[1].stop]
+        count = read_count(gray, x + COUNT_AT[0], y + COUNT_AT[1])
+        same = next((i for i in known or () if same_picture(i.picture, picture)), None)
+        key = same.key if same else which_item(picture)
+        if count is None:
+            raise ScanError(f"The number of {item_names().get(key, 'an unknown item')} cannot be read")
+        out.append(Item(key, item_names().get(key, ""), count, picture.copy()))
+    return out
+
+
+def same_picture(a: np.ndarray, b: np.ndarray) -> bool:
+    """The list can stop between two pixels, so half a pixel up and down is tried too."""
+    h, w = b.shape[:2]
+    for dy in (0, -0.5, 0.5):
+        look = b if not dy else cv2.warpAffine(b, np.float32([[1, 0, 0], [0, 1, dy]]), (w, h), borderMode=cv2.BORDER_REPLICATE)
+        for base in (a,) if not dy else (a, cv2.blur(a, (1, 2))):
+            if float(cv2.matchTemplate(base, look[4:-4, 4:-4], cv2.TM_CCOEFF_NORMED).max()) >= SAME_PICTURE:
+                return True
+    return False
+
+
+def same_item(a: Item, b: Item) -> bool:
+    return a.key == b.key if a.key and b.key else same_picture(a.picture, b.picture)
+
+
+def join(items: list[Item], page: list[Item]) -> list[Item]:
+    """The list so far, and a page that overlaps with its end. Raises ScanError if something may lie between them."""
+    if not items:
+        return page
+    starts = [n for n, i in enumerate(items) if page and same_item(i, page[0])]
+    if not starts:
+        raise ScanError("Some items were skipped while scrolling")
+    for start in starts:  # one item can be there twice, with different dates until it expires
+        if all(same_item(a, b) and a.count == b.count for a, b in zip(items[start:], page)):
+            return items + page[len(items) - start :]
+    a, b = next((a, b) for a, b in zip(items[starts[-1] :], page) if not same_item(a, b) or a.count != b.count)
+    raise ScanError(f"{a.name or 'An item'} was read in two ways: {a.count} and {b.count} of {b.name or 'another'}")
+
+
+def scan_items(device: Device, sleep: Callable[[float], None] = time.sleep,
+               seen: Callable[[np.ndarray], None] = lambda image: None) -> list[Item]:
+    """All items, from the top of the list. `seen` gets every page."""
+    scale = device.screenshot().shape[0] / 1080
+
+    def settled() -> np.ndarray:
+        before = None
+        for _ in range(SETTLE_LOOKS):
+            image = normalized(device.screenshot())
+            places = _cards(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
+            if places and places == before:
+                return image
+            before = places
+            sleep(SETTLE_S)
+        raise ScanError("The list of items is not there, or it does not stand still")
+
+    image = settled()
+    items, ends = join([], read_items(image)), 0
+    seen(image)
+    for _ in range(MAX_PAGES):
+        device.swipe(*(round(v * scale) for v in SWIPE[:4]), SWIPE[4])
+        image = settled()
+        longer = join(items, read_items(image, items[-12:]))
+        # The game ignores a swipe now and then, so one page without anything new is not the end yet
+        ends = ends + 1 if len(longer) == len(items) else 0
+        if ends == 2:
+            return items
+        if not ends:
+            seen(image)
+        items = longer
+    raise ScanError("The list of items has no end")
+
+
+def merge_resources(roster: dict[str, Any], qp: int, items: list[Item]) -> dict[str, Any]:
+    """Put QP and the items into the roster, in place of those of the last scan. Returns it.
+
+    "_items" has all of them in the order of the game. "_resources" has QP, and how many apples of each kind there are;
+    a kind is left out if it could be one of the items without a name.
+    """
+    count: dict[str, int] = {}
+    for item in items:
+        count[item.key] = count.get(item.key, 0) + item.count
+    unknown = any(not i.key for i in items)
+    apples = {kind: count.get(key, None if unknown else 0) for kind, key in APPLE_ITEMS.items()}
+    roster["_items"] = [{"key": i.key, "name": i.name, "count": i.count} for i in items]
+    roster["_resources"] = {"qp": qp, "apples": {k: n for k, n in apples.items() if n is not None}}
+    return roster

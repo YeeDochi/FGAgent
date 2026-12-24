@@ -28,11 +28,12 @@
   "adb_serial": "",
   "save_unknown_dir": "unknown_screens",
   "choice_skills": {},
-  "support": { "class_tab": "all", "mode": "first", "template_path": "", "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false, "use_bridge_recommend": true, "update_runtime_support_name": false },
+  "support": { "class_tab": "all", "mode": "first", "template_path": "", "ces": [], "ces_mlb": false, "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false, "use_bridge_recommend": true, "update_runtime_support_name": false },
   "read_party_on_confirm": false,
   "party_read": { "interval_s": 2.2, "max_frames": 4 },
   "roster_path": "",
   "farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true },
+  "policy": { "spend": ["ap", "friend_points"], "apples": ["bronze", "silver", "gold", "cobalt"], "keep_apples": {}, "stop_on": [] },
   "story": { "skip_cutscenes": true, "max_steps": 200, "auto_pick_support": true },
   "ocr": {}
 }

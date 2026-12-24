@@ -15,7 +15,7 @@ from typing import NamedTuple
 from .device import Device
 from .executor import ScreenLost
 from .geometry import Point
-from .locations import ENHANCE_CARD_Y, ESTIMATED, FORMATION_CARD_Y, MENU_ICON_X, Locations
+from .locations import ENHANCE_CARD_Y, FORMATION_CARD_Y, MENU_ICON_X, Locations
 from .vision import Frame, fp_summon_screen
 
 log = logging.getLogger("harness")
@@ -44,8 +44,6 @@ def run_steps(device: Device | None, loc: Locations, steps: Iterable[MenuStep], 
     steps = list(steps)
     if dry_run:
         return steps
-    if guessed := [s.label for s in steps if s.label in ESTIMATED]:
-        log.warning("These positions were never checked on a real screen: %s", ", ".join(dict.fromkeys(guessed)))
     for step in steps:
         if step.end is None:
             device.tap(*loc.geo.to_screen(step.point))
@@ -69,7 +67,7 @@ def go_to_menu(device: Device | None, loc: Locations, section: str, sub: str | N
                delay_s: float = 1.2) -> list[MenuStep]:
     """Open a section of the menu bar, and optionally one of its entries (see SECTIONS).
 
-    Start on the Terminal with the bar closed: the icons were measured there and may stand elsewhere on other screens.
+    Start on a screen with the MENU button, with the bar closed.
     Raises ValueError for unknown names.
     """
     if section not in SECTIONS:

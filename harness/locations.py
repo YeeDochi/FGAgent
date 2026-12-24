@@ -12,20 +12,14 @@ STORY_TAB_SCALE = 0.9  # size of their icons compared to the usual ten
 MINI_CARDS = ((-289, -110, -64.8), (-213, -215, -41.1), (-113, -267, -18.2), (7, -275, 7.6), (127, -241, 28.3))
 MINI_CARD_SCALE = 0.5  # compared to the card screen
 
-# Menus outside battle. x of the icons relative to the middle, for the bar as the Terminal shows it, measured on a
-# Japanese screenshot. The Terminal has no icon for itself there, so the last place is a guess.
-MENU_ICON_X = {"formation": -929, "enhance": -566, "summon": -205, "shop": 159, "friend": 522, "my_room": 886,
-               "terminal": -1110}
-# y of the entries of the Formation and Enhance lists. No screenshot of either was available: the rows are those of the
-# list in My Room, the order is that of the official guide. A fifth row would start below the screen, so CE enhancement
-# most likely needs scrolling first.
-FORMATION_CARD_Y = {"party_setup": 341, "support_setup": 640, "master_equip": 939, "spirit_origin_list": 1238}
-ENHANCE_CARD_Y = {"servant_level": 341, "servant_ascension": 640, "servant_skill": 939, "np_upgrade": 1238,
-                  "ce_enhance": 1390}
+# Menus outside battle, measured on Korean 1920x1080 screenshots. x of the icons relative to the middle; the bar is the
+# same on every screen.
+MENU_ICON_X = {"terminal": -1005, "formation": -669, "enhance": -336, "summon": 8, "shop": 336, "friend": 667,
+               "my_room": 1003}
+# y of the first four entries of the Formation and Enhance lists; the others need scrolling
+FORMATION_CARD_Y = {"party_setup": 345, "support_setup": 645, "spirit_origin_list": 945, "second_archive": 1245}
+ENHANCE_CARD_Y = {"servant_level": 345, "servant_skill": 645, "ce_enhance": 945, "servant_ascension": 1245}
 PARTY_COUNT = 15  # dots on the party screen
-# Tap points that no screenshot confirms. `menus` warns before it taps one of them.
-ESTIMATED = frozenset({"terminal", *FORMATION_CARD_Y, *ENHANCE_CARD_Y, "mystic_code_next", "mystic_code_prev",
-                       "mystic_code_equip"})
 
 
 class Locations:
@@ -386,6 +380,17 @@ class Locations:
     def support_setup_button(self) -> Region:
         return Region(self._support_x + 2006, 0, 370, 1440)
 
+    # One support, by the height of its "Confirm Support Setup" button; measured on a Korean support list
+    def support_row(self, button_y: float) -> Region:
+        return Region(self._support_x, button_y - 33, 2030, 354)
+
+    def support_ce(self, button_y: float) -> Region:
+        """The strip with the craft essence under the portrait, without the star at its right end."""
+        return Region(self._support_x + 26, button_y + 232, 240, 78)
+
+    def support_ce_star(self, button_y: float) -> Region:
+        return Region(self._support_x + 250, button_y + 254, 80, 68)
+
     @property
     def support_guest(self) -> Region:
         return Region(self._support_x + 2140, 332, 120, 1091)
@@ -393,6 +398,11 @@ class Locations:
     @property
     def support_not_found(self) -> Region:
         return self._rc(-180, 810, 360, 166)
+
+    @property
+    def support_list_top(self) -> Point:
+        """The upper end of the scroll bar."""
+        return Point(self.geo.right - (218 if self.wide else 80), 360)
 
     @property
     def support_swipe(self) -> tuple[Point, Point]:
@@ -468,6 +478,16 @@ class Locations:
     def interlude_close(self) -> Region:
         return self._rc(-515, 1080, 230, 90)
 
+    @property
+    def notice_close(self) -> Region:
+        """The only button of a notice over the Terminal, e.g. for a login bonus. Measured on the Korean server."""
+        return self._rc(-270, 1050, 540, 190)
+
+    # -- loading -------------------------------------------------------------------------------
+    @property
+    def loading_tips(self) -> Region:
+        return self._rc(-200, 300, 416, 172)
+
     # -- story ---------------------------------------------------------------------------------
     @property
     def story_skip_search(self) -> Region:
@@ -504,7 +524,7 @@ class Locations:
 
     def menu_icon(self, name: str) -> Point:
         """An icon of the bar that MENU opens. Not checked on a wide screen."""
-        return self._pc(MENU_ICON_X[name], 1299)
+        return self._pc(MENU_ICON_X[name], 1187)
 
     def _menu_row(self, y: float) -> Point:
         return self._pr(-851 if self.wide else -661, y)
@@ -558,16 +578,11 @@ class Locations:
         """OK of Party Setup. Before a quest the same place holds Start Quest, which spends AP!"""
         return self.start_quest
 
-    # Master Equipment; measured on an English screenshot of an account with a single Mystic Code
+    # Master Equipment; tried on a Korean account with three Mystic Codes
     def mystic_code_swipe(self, forward: bool) -> tuple[Point, Point]:
-        """Swipe over the description, to the next or the previous Mystic Code."""
+        """Swipe over the description, to the next or the previous Mystic Code. That equips it at once."""
         right, left = self._pc(800, 600), self._pc(170, 600)
         return (right, left) if forward else (left, right)
-
-    @property
-    def mystic_code_equip(self) -> Point:
-        """Icon at the bottom; tapping it equips the Mystic Code."""
-        return self._pc(484, 1304)
 
     # Servant enhancement; the buttons are from FGA and agree with the screenshots
     @property
