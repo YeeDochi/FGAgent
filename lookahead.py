@@ -13,6 +13,10 @@ never played, so [NP, card, card] is a much shorter animation than [card, card, 
 
 The planner never sees hidden information: every copy gets its own dice, and the cards still in the deck are reshuffled.
 All candidates of one scenario roll the same dice when their cards are played, so they are compared on equal terms.
+
+Our own attacks always roll `damage_roll_floor` (0.90, the worst the game can do): a wave that only falls to an average
+roll counts as still standing, so the planner spends the buff that makes sure of it. Crits, stars, effect chances and
+the damage of enemies stay random.
 """
 from __future__ import annotations
 
@@ -29,7 +33,8 @@ from env import fgo_sim_env
 from env.fgo_sim_env import NUM_ACTIONS, FGOSimEnv
 from simulator import BattleEngine, EffectType as E, Servant, Skill, TargetType as T
 from simulator.engine import TurnResult
-from simulator.formulas import CARD_DAMAGE, FULL_NP, RAND_MAX, RAND_MIN, class_advantage
+from simulator.formulas import (
+    CARD_DAMAGE, CRIT_MULT, FULL_NP, MAX_CARD_STARS, RAND_MAX, RAND_MIN, class_advantage, crit_chance)
 from simulator.models import CARD_BUFF, Buff, Combatant
 
 # Discrete(56) layout, see env/fgo_sim_env.py
@@ -40,6 +45,7 @@ MAX_NON_CARD_ACTIONS = 20  # per turn, after that only cards
 SCENARIOS = 3  # different dice and deck orders; the finalists have to do well in all of them
 FINALISTS = 3
 LINE_BUDGET = 60  # turns the search for lines may try
+DAMAGE_ROLL_FLOOR = RAND_MIN / 1000  # 0.90
 
 _CARDS_ONLY = np.arange(NUM_ACTIONS) >= CARD
 _NO_NP = _CARDS_ONLY & (np.arange(NUM_ACTIONS) < NP)
@@ -57,23 +63,62 @@ ALLY, ALLY_HP = 4.0, 2.0
 GAUGE, SUPPORT_GAUGE, LASTING_BUFF = 3.0, 1.0, 0.4
 SAVED, LAST_WAVE_SAVED = 2.0, 0.25  # x _resources() after the plan; less when no other wave follows
 WASTE, PER_ACTION = 2.0, 0.05
+# Lost when a turn that needs face cards has no critical stars, see _Planner._star_shortage. Stars for the next turn are a
+# by-product of the cards and partly luck, so they must stay cheaper than a saved skill (SAVED). Of the 20 stars of a skill
+# about 11 end up on the cards that are played, and those have to be worth a little more than one.
+CRITS_NOW, CRITS_NEXT, USEFUL_STARS = 10.0, 1.5, 50
 PER_CARD = 0.2  # per card played until the wave fell, 3 if it did not; a tie-breaker, see also _Planner._speed_up
 
 
 # ---------- private copies of the battle ----------
 
 
+def _is_damage_roll(low: Any, high: Any) -> bool:
+    """formulas.damage_roll draws integers(RAND_MIN, RAND_MAX), in permille; nothing else asks for that range."""
+    return (low, high) == (RAND_MIN, RAND_MAX)
+
+
+class _LowRollRNG(np.random.Generator):
+    """The dice of `rng`, except that every damage roll is `floor`.
+
+    Both share one bit generator, and the roll is still drawn before it is replaced. So everything else (crits, stars,
+    shuffles, effect chances) comes out exactly as it would from `rng` itself.
+    """
+
+    def __init__(self, rng: np.random.Generator, floor: float = DAMAGE_ROLL_FLOOR) -> None:
+        super().__init__(rng.bit_generator)
+        self.full = rng
+        self.roll = round(floor * 1000)
+
+    def integers(self, low, high=None, *args, **kwargs):
+        value = super().integers(low, high, *args, **kwargs)
+        return self.roll if _is_damage_roll(low, high) else value
+
+
 class _WorstDice(np.random.Generator):
     """Lowest damage rolls, no crits, and nothing that depends on luck works: what clears a wave now always does."""
 
-    def __init__(self, scenario: tuple[int, ...]) -> None:
+    def __init__(self, scenario: tuple[int, ...], floor: float = DAMAGE_ROLL_FLOOR) -> None:
         super().__init__(np.random.PCG64(scenario))
+        self.roll = round(floor * 1000)
 
     def random(self, size=None, *args, **kwargs):
         return 1 - 1e-9 if size is None else super().random(size, *args, **kwargs)
 
     def integers(self, low, high=None, *args, **kwargs):
-        return low if (low, high) == (RAND_MIN, RAND_MAX) else super().integers(low, high, *args, **kwargs)
+        return self.roll if _is_damage_roll(low, high) else super().integers(low, high, *args, **kwargs)
+
+
+class _PlanEngine(BattleEngine):
+    """Enemies draw from the same damage roll, but a low one would be good luck there: they keep the full range."""
+
+    def _enemy_turn(self, result: TurnResult) -> None:
+        dice = self.rng
+        self.rng = dice.full if isinstance(dice, _LowRollRNG) else dice
+        try:
+            super()._enemy_turn(result)
+        finally:
+            self.rng = dice
 
 
 _ATOMS = frozenset({int, float, str, bool, tuple, frozenset, type(None)})
@@ -124,8 +169,10 @@ class _PlanEnv(FGOSimEnv):
 
     scenario: tuple[int, ...]
     worst: bool
+    damage_roll_floor: float | None = DAMAGE_ROLL_FLOOR  # of our attacks, None = random rolls; copies inherit it
     waste: int  # skill effects that did nothing so far
     cards_played: int  # in the last turn, up to the one that cleared the wave; 3 if the wave still stands
+    crit_stars: int  # on the face cards of the last turn
     build_obs: Callable[[FGOSimEnv], np.ndarray]  # shared by all copies made for one decision
 
     @classmethod
@@ -133,13 +180,14 @@ class _PlanEnv(FGOSimEnv):
         new = cls.__new__(cls)
         new.__dict__.update(vars(env))
         new.scenario, new.worst, new.waste, new.cards_played = scenario, worst, 0, NUM_CARDS
+        new.crit_stars = 0
         if not isinstance(env, _PlanEnv):
             new.build_obs = _fast_observation()
         new.selected_cards = list(env.selected_cards)
         new.battle_log = []
         new.enable_logging = new.record_replay = False
         # A plain engine, even for a RecordingEngine: its frames are neither needed nor cheap
-        new.eng = BattleEngine(enable_logging=False)
+        new.eng = _PlanEngine(enable_logging=False)
         memo: dict[int, Any] = {}
         new.eng.__dict__.update((k, _copy_state(v, memo)) for k, v in vars(env.eng).items()
                                 if k not in ("rng", "frames", "enable_logging"))
@@ -147,7 +195,11 @@ class _PlanEnv(FGOSimEnv):
         return new
 
     def _dice(self, *key: int) -> np.random.Generator:
-        return _WorstDice(key) if self.worst else np.random.default_rng(key)
+        floor = self.damage_roll_floor
+        if self.worst:
+            return _WorstDice(key, DAMAGE_ROLL_FLOOR if floor is None else floor)
+        rng = np.random.default_rng(key)
+        return rng if floor is None else _LowRollRNG(rng, floor)
 
     def step(self, action: int):
         self.waste += _waste(self, action)
@@ -157,6 +209,7 @@ class _PlanEnv(FGOSimEnv):
         return super().step(action)
 
     def _execute_cards(self) -> tuple[TurnResult, int]:
+        self.crit_stars = sum(self.eng.hand[c.index].stars for c in self.selected_cards if c.kind == "card")
         result, sacrifices = super()._execute_cards()
         self.cards_played = result.cards_executed if result.wave_cleared else NUM_CARDS
         return result, sacrifices
@@ -240,6 +293,15 @@ def _skill_value(skill: Skill) -> float:
     return value
 
 
+def _card_strength(eng: BattleEngine, i: int) -> float:
+    """Rough damage of a hand card against the current target, without crits."""
+    card = eng.hand[i]
+    s = eng.party[card.servant_idx]
+    if s.stunned or not s.alive:
+        return 0.0
+    return s.atk * class_advantage(s.class_name, eng.enemies[eng.target_idx].class_name) * CARD_DAMAGE[card.card_type][0]
+
+
 def _readiness(skills: Sequence[Skill], cooldowns: Sequence[int]) -> float:
     return sum(_skill_value(sk) * (1.0 if cd <= 0 else 0.5 * max(1 - cd / max(sk.cooldown, 1), 0))
                for sk, cd in zip(skills, cooldowns))
@@ -275,7 +337,7 @@ class _Result(NamedTuple):
 
 class _Planner:
     def __init__(self, env: FGOSimEnv, runner: PolicyRunner, num_candidates: int, horizon_turns: int, seed: int,
-                 cards_only: bool) -> None:
+                 cards_only: bool, damage_roll_floor: float | None = DAMAGE_ROLL_FLOOR) -> None:
         self.runner = runner
         self.num_candidates = num_candidates
         self.horizon = horizon_turns
@@ -284,6 +346,7 @@ class _Planner:
         self.roots = []
         for k in range(SCENARIOS):
             root = _PlanEnv.fork(self.roots[0] if k else env, (seed, k))
+            root.damage_roll_floor = damage_roll_floor  # nothing is played on a root, only on its copies
             deck = root.eng._deck
             root.eng._deck = [deck[i] for i in root.eng.rng.permutation(len(deck))]
             self.roots.append(root)
@@ -294,6 +357,7 @@ class _Planner:
         self.found: dict[Plan, _PlanEnv | None] = {}  # candidates -> scenario 0 after the plan, if already played
         self.lines: dict[Plan, list[Plan]] = {}  # first turn of a line -> the turns after it
         self.line_budget = LINE_BUDGET
+        self.star_skills: Plan = ()  # worth a try in this turn
         self.results: dict[tuple[Plan, int], _Result] = {}  # (plan, scenario), filled by _result()
 
     def _fork(self, k: int = 0, worst: bool = False) -> _PlanEnv:
@@ -403,15 +467,7 @@ class _Planner:
     def _np_chain(env: _PlanEnv, slot: int) -> Plan:
         """The dealer's NP and the two hardest hitting cards."""
         eng = env.eng
-        foe = eng.enemies[eng.target_idx].class_name
-
-        def strength(i: int) -> float:
-            card = eng.hand[i]
-            s = eng.party[card.servant_idx]
-            return 0.0 if s.stunned or not s.alive else (
-                s.atk * class_advantage(s.class_name, foe) * CARD_DAMAGE[card.card_type][0])
-
-        cards = sorted(range(len(eng.hand)), key=strength, reverse=True)[:2]
+        cards = sorted(range(len(eng.hand)), key=lambda i: _card_strength(eng, i), reverse=True)[:2]
         return NP + slot, CARD + cards[0], CARD + cards[1]
 
     def _np_turns(self, start: _PlanEnv) -> Iterator[tuple[Plan, _PlanEnv, bool]]:
@@ -464,6 +520,31 @@ class _Planner:
         self.found.setdefault(plan, env)
         return plan
 
+    def _star_turn(self) -> Plan | None:
+        """Star skills first, then the three face cards that hit hardest with those stars; None without such skills.
+
+        The engine deals the stars of a skill to the hand at once, so they are for the cards of this very turn.
+        """
+        env, plan = self._fork(), []
+        while len(plan) < MAX_NON_CARD_ACTIONS:
+            eng = env.eng
+            uses = [u for u in self._skill_uses(env) if any(e.effect_type is E.STAR_GAIN for e in u.skill.effects)]
+            if not uses or sum(c.stars for c in eng.hand) >= MAX_CARD_STARS * NUM_CARDS:
+                break
+            strength = [0.0] * len(eng.party)  # what comes with the stars goes to the servant with the best cards
+            for i, card in enumerate(eng.hand):
+                strength[card.servant_idx] += _card_strength(eng, i)
+            action = max(uses, key=lambda u: (strength[u.action % 3], -u.action)).action
+            env.step(action)
+            plan.append(action)
+        if not plan or env.over:
+            return None
+        self.star_skills = tuple(plan)
+        hand = env.eng.hand
+        best = sorted(range(len(hand)), reverse=True, key=lambda i: (
+            _card_strength(env.eng, i) * (1 + crit_chance(hand[i].stars) * (CRIT_MULT - 1))))
+        return (*plan, *(CARD + i for i in best[:NUM_CARDS]))
+
     def _find_candidates(self) -> None:
         """Fill `found`, without duplicates and with the greedy policy turn first."""
         found = self.found
@@ -486,6 +567,8 @@ class _Planner:
             if self._clears(greedy):
                 for cheap_first in (False, True):
                     found.setdefault(self._prune(greedy, cheap_first), None)
+            elif not any(self._clears(p) for p in found) and (stars := self._star_turn()):
+                found.setdefault(stars, None)
 
         if self.last_wave and (winners := [p for p in found if self._clears(p)]):
             shortest = min(map(len, winners))
@@ -523,6 +606,32 @@ class _Planner:
         return value + sum(ALLY + ALLY_HP * min(s.hp / max(s.max_hp, 1), 1.0)
                            for s in (*eng.party, *eng.reserve) if s.alive)
 
+    def _star_shortage(self, env: _PlanEnv) -> float:
+        """What the critical stars missing on this turn's cards and on the next hand cost, right after the plan.
+
+        Only counts where face cards have to do the work: this turn if the wave still stands, the next one unless an NP
+        that is ready ends its wave alone. So stars are worth nothing on waves that are easy anyway. The crits are also
+        played out, but in a few scenarios their luck says little about what the stars were worth.
+        """
+        cost = 0.0
+        if env.eng.wave_idx == self.wave:
+            cost += CRITS_NOW * (1 - min(env.crit_stars, USEFUL_STARS) / USEFUL_STARS)
+        if not self._np_ends_wave(env):
+            banked = sum(c.stars for c in env.eng.hand)  # not eng.stars: the engine has already dealt them to the hand
+            cost += CRITS_NEXT * (1 - min(banked, USEFUL_STARS) / USEFUL_STARS)
+        return cost
+
+    def _np_ends_wave(self, env: _PlanEnv) -> bool:
+        """Whether an NP that is ready now ends the wave without any skill, even with the worst dice."""
+        mask = env.action_masks()
+        for slot, servant in enumerate(env.eng.party):
+            if mask[NP + slot] and servant.noble_phantasm.damage_mult > 0:
+                after = _PlanEnv.fork(env, env.scenario, worst=True)
+                if (self._play(after, self._np_chain(env, slot))
+                        and (after.eng.state == "win" or after.eng.wave_idx > env.eng.wave_idx)):
+                    return True
+        return False
+
     def _progress(self, env: _PlanEnv) -> float:
         """Waves cleared; a win counts more the sooner it comes."""
         eng = env.eng
@@ -545,6 +654,7 @@ class _Planner:
         score = -WASTE * env.waste - PER_ACTION * len(plan) - PER_CARD * cards
         if not env.over:
             score += (LAST_WAVE_SAVED if self.last_wave else SAVED) * _resources(env.eng)
+            score -= self._star_shortage(env)
         cleared_now = env.eng.wave_idx - self.wave
         outcomes = []
         if line := self.lines.get(plan):
@@ -581,25 +691,40 @@ class _Planner:
             return fast
         return plan
 
+    def _add_stars(self, plan: Plan) -> Plan:
+        """Use the star skills as well if the very same cards are worth more with them."""
+        used = {a // 3 for a in plan if a < ORDER}
+        stars = tuple(a for a in self.star_skills if a // 3 not in used)
+        if not stars or any(ORDER <= a < TARGET for a in plan):  # Order Change: the skills may belong to someone else
+            return plan
+        skills = sum(a < CARD for a in plan)
+        return max(plan, (*plan[:skills], *stars, *plan[skills:]), key=self._total)
+
+    def _total(self, plan: Plan) -> float:
+        return sum(self._result(plan, k).score for k in range(SCENARIOS))
+
     def best(self) -> Plan:
         self._find_candidates()
         plans = list(self.found)
         if len(plans) == 1:
             return plans[0]
         finalists = sorted(plans, key=lambda p: self._result(p, 0).score, reverse=True)[:FINALISTS]
-        return self._speed_up(max(finalists, key=lambda p: sum(self._result(p, k).score for k in range(SCENARIOS))))
+        return self._speed_up(self._add_stars(max(finalists, key=self._total)))
 
 
 def plan_turn_with_lookahead(
     env: FGOSimEnv, runner: PolicyRunner, *, num_candidates: int = 16, horizon_turns: int = 2, seed: int = 0,
-    cards_only: bool = False,
+    cards_only: bool = False, damage_roll_floor: float | None = DAMAGE_ROLL_FLOOR,
 ) -> list[int]:
     """Raw Discrete(56) actions for the rest of this turn, ending with the 3rd card. `env` is left untouched.
 
     `num_candidates` limits how many different turns are scored, `horizon_turns` (1 to 3) how far each is played.
-    `cards_only` plans no skills. The result only depends on the state, the model and the arguments; it is empty if
-    the battle is over. Skill effects with a chance to fail can go differently in the real battle, so a caller that
-    replays the plan there should check `env.action_masks()` if the party has any.
+    `cards_only` plans no skills. `damage_roll_floor` (0.9 to 1.1) is the damage roll of all our attacks in the
+    simulation, by default the lowest one of the game; None plays candidates out with random rolls.
+
+    The result only depends on the state, the model and the arguments; it is empty if the battle is over. Skill effects
+    with a chance to fail can go differently in the real battle, so a caller that replays the plan there should check
+    `env.action_masks()` if the party has any.
     """
     if num_candidates < 1:
         raise ValueError("num_candidates must be at least 1")
@@ -607,6 +732,8 @@ def plan_turn_with_lookahead(
         raise ValueError(f"horizon_turns must be 1 to {MAX_HORIZON}")
     if seed < 0:
         raise ValueError("seed must not be negative")
+    if damage_roll_floor is not None and not RAND_MIN / 1000 <= damage_roll_floor <= RAND_MAX / 1000:
+        raise ValueError(f"damage_roll_floor must be {RAND_MIN / 1000} to {RAND_MAX / 1000}, or None")
     if env.eng.state != "ongoing" or env.terminated or env.truncated:
         return []
-    return list(_Planner(env, runner, num_candidates, horizon_turns, seed, cards_only).best())
+    return list(_Planner(env, runner, num_candidates, horizon_turns, seed, cards_only, damage_roll_floor).best())

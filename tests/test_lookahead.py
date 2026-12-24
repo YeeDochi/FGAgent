@@ -15,9 +15,10 @@ import pytest
 from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, resolve_default_model
 from bridge_server import BridgeContext, decide, make_handler
 from env.fgo_sim_env import FGOSimEnv
-from lookahead import _PlanEnv, _Planner, plan_turn_with_lookahead
+from lookahead import _LowRollRNG, _PlanEngine, _PlanEnv, _Planner, plan_turn_with_lookahead
 from servant_lookup import find_servant
-from simulator import Enemy
+from simulator import Effect, EffectType as E, Enemy, Skill, TargetType as T
+from simulator.formulas import damage_roll
 
 ORDER_CHANGE = range(36, 45)
 
@@ -95,7 +96,8 @@ def test_whole_battles_stay_legal(runner, seed):
 
 def test_arguments(runner):
     env = build_env_from_state_dict(SAMPLE_STATE)
-    for bad in ({"num_candidates": 0}, {"horizon_turns": 0}, {"horizon_turns": 4}, {"seed": -1}):
+    for bad in ({"num_candidates": 0}, {"horizon_turns": 0}, {"horizon_turns": 4}, {"seed": -1},
+                {"damage_roll_floor": 0.89}, {"damage_roll_floor": 1.2}):
         with pytest.raises(ValueError):
             plan_turn_with_lookahead(env, runner, **bad)
     for horizon in (1, 3):
@@ -201,6 +203,132 @@ def test_faster_order_does_not_spend_an_np_that_was_not_needed(runner):
     slow = next((a, b, 53) for a in range(48, 53) for b in range(48, 53) if a != b and planner._clears((a, b, 53)) == 2)
     assert planner._fastest(slow)[0] == 53  # one card less, but it costs the NP
     assert planner._speed_up(slow) == slow
+
+
+# ---------- damage roll floor ----------
+
+
+def test_low_roll_rng_only_changes_the_damage_roll():
+    plain, low = np.random.default_rng(7), _LowRollRNG(np.random.default_rng(7), 0.9)
+    rolls = []
+    for _ in range(50):
+        rolls.append(damage_roll(plain))  # also proves that the engine's own damage roll is the one that is caught
+        assert damage_roll(low) == 0.9
+        assert low.random() == plain.random()
+        assert low.uniform(0.0, 1.0) == plain.uniform(0.0, 1.0)
+        assert low.uniform(0.9, 1.1) == plain.uniform(0.9, 1.1)
+        assert low.integers(5) == plain.integers(5) and low.integers(900, 1000) == plain.integers(900, 1000)
+        assert low.random(4).tolist() == plain.random(4).tolist()
+        assert low.permutation(15).tolist() == plain.permutation(15).tolist()
+        a, b = list(range(15)), list(range(15))
+        low.shuffle(a)
+        plain.shuffle(b)
+        assert a == b
+    assert len(set(rolls)) > 10
+    assert low.bit_generator.state == plain.bit_generator.state
+    assert damage_roll(_LowRollRNG(np.random.default_rng(7), 0.95)) == 0.95
+
+
+@pytest.mark.parametrize("floor", [0.9, None])
+def test_floor_is_for_our_attacks_and_not_for_the_enemies(monkeypatch, floor):
+    rolls = {True: [], False: []}  # by an enemy?
+    battle_mods = _PlanEngine._battle_mods
+
+    def spy(self, attacker, *args, **kwargs):
+        mods = battle_mods(self, attacker, *args, **kwargs)
+        rolls[isinstance(attacker, Enemy)].append(mods["rand"])
+        return mods
+
+    monkeypatch.setattr(_PlanEngine, "_battle_mods", spy)
+    env = make_env([find_servant(n) for n in ("arcueid", "koyan", "koyan")], quest(300_000))
+    root = _PlanEnv.fork(env, (0,))
+    root.damage_roll_floor = floor
+    copy = _PlanEnv.fork(root, (0,))  # copies inherit it
+    for action in (48, 49, 50) * 3:
+        copy.step(action)
+    assert len(rolls[True]) == 9 and len(set(rolls[True])) > 3
+    assert set(rolls[False]) == {0.9} if floor else len(set(rolls[False])) > 3
+
+
+@pytest.mark.parametrize("hp", [14_500, 15_500])
+def test_buffs_when_only_a_low_roll_would_leave_the_wave_alive(runner, hp):
+    env = make_env([find_servant(n) for n in ("arcueid", "koyan", "koyan")], quest(hp, 60_000, 90_000))
+    env.eng.party[0].np = 100.0
+
+    def survives(plan, floor):
+        return not _Planner(env, runner, 16, 2, 0, False, floor)._clears(tuple(plan))
+
+    risky = plan_turn_with_lookahead(env, runner, damage_roll_floor=None)
+    assert skills(risky) == [] and 53 in risky
+    assert not survives(risky, 1.0) and survives(risky, 0.9)  # fine on average, not with a low roll
+
+    safe = plan_turn_with_lookahead(env, runner)
+    assert safe == plan_turn_with_lookahead(env, runner, damage_roll_floor=0.9)
+    assert skills(safe) and not survives(safe, 0.9)
+    damage_buffs = {E.ATK_UP, E.BUSTER_UP, E.POWER_UP, E.NP_DMG_UP, E.DEF_DOWN}
+    used = [env.eng.party[a // 9].skills[a % 9 // 3] for a in safe if a < 27]
+    assert any(e.effect_type in damage_buffs for sk in used for e in sk.effects)
+
+
+def test_np_first_only_if_a_low_roll_is_enough():
+    """An NP that ends the wave on an average roll but not on a low one gets no credit for ending it alone."""
+    env = make_env([find_servant(n) for n in ("arcueid", "koyan", "koyan")], quest(5_000, 60_000))
+    env.eng.party[0].np = 100.0
+    for e in env.eng.enemies[1:]:
+        e.hp = 1
+
+    def cards_needed(hp, floor):
+        env.eng.enemies[0].hp = hp
+        return _Planner(env, CardsBeforeNP(), 16, 2, 0, False, floor)._clears((53, 48, 49))
+
+    most = {f: max(hp for hp in range(9_000, 20_000, 100) if cards_needed(hp, f) == 1) for f in (0.9, 1.0)}
+    assert most[0.9] / most[1.0] == pytest.approx(0.9, abs=0.01)
+    assert cards_needed(most[1.0], None) != 1  # None keeps the proof that a clear is certain at the game's lowest roll
+
+
+# ---------- critical stars ----------
+
+
+def star_env(waves, star_gain=20, seed=0):
+    """Three servants with nothing but one skill that makes stars."""
+    stars = Skill("Stars", 7, (Effect(E.STAR_GAIN, star_gain, T.SELF),))
+    party = [replace(find_servant("arcueid"), skills=(stars,)), *[replace(find_servant("koyan"), skills=())] * 2]
+    return make_env(party, waves, seed=seed, mystic_code_key=None)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_star_skill_is_used_when_face_cards_have_to_do_the_work(seed):
+    boss = [[Enemy(name="boss", class_name="saber", max_hp=600_000, atk=5000)]]
+    for waves in (boss, boss + quest(20_000)):
+        plan = plan_turn_with_lookahead(star_env(waves, seed=seed), CardsBeforeNP())
+        assert skills(plan) == [0]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_star_skill_is_saved_when_it_is_not_needed(seed):
+    env = star_env(quest(5_000, 60_000, 90_000), seed=seed)
+    env.eng.party[0].np = 100.0
+    assert skills(plan_turn_with_lookahead(env, CardsBeforeNP())) == []  # the NP ends the wave
+    # One star does nothing for the cards
+    boss = [[Enemy(name="boss", class_name="saber", max_hp=600_000, atk=5000)]] + quest(20_000)
+    assert skills(plan_turn_with_lookahead(star_env(boss, star_gain=1, seed=seed), CardsBeforeNP())) == []
+
+
+def test_stars_for_the_next_turn_only_count_if_no_np_is_ready():
+    def shortage(np_, stars, wave_hp=8_000):
+        env = star_env([quest(1)[0][:1], *quest(wave_hp)])
+        planner = _Planner(env, CardsBeforeNP(), 16, 2, 0, False)
+        after = planner._fork()
+        for action in (48, 49, 50):
+            after.step(action)
+        assert after.eng.wave_idx == 1
+        after.eng.party[0].np = np_
+        after.eng.hand = [replace(c, stars=stars) for c in after.eng.hand]
+        return planner._star_shortage(after)
+
+    assert shortage(0.0, 0) > shortage(0.0, 5) > shortage(0.0, 10) == 0
+    assert shortage(100.0, 0) == 0  # the NP is enough
+    assert shortage(100.0, 0, wave_hp=200_000) > 0  # it is not
 
 
 # ---------- bridge ----------
