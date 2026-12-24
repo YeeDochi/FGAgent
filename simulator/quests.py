@@ -12,6 +12,7 @@ from pathlib import Path
 from .formulas import CLASS_ATK_MOD
 from .models import CardType, Enemy, Skill
 from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, BLANK, FIELD_TRAITS, _names, at_level, merge_damage, parse_effects, parse_identity, parse_special
+from .story_quests import STORY_QUESTS, StoryQuestSpec, get_story_quest, list_story_quests, sample_story_quest  # noqa: F401
 
 FIELD_SIZE = 3
 
@@ -61,14 +62,21 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
 
 
 def load_quest_field(path: str | Path) -> tuple[str, ...]:
-    """What the battlefield of a downloaded quest phase is, for the `field_traits` of BattleEngine.reset."""
+    """What the battlefield of a downloaded quest phase is, for the `field_traits` of BattleEngine.reset.
+
+    `path` can also be a key of STORY_QUESTS.
+    """
+    if str(path) in STORY_QUESTS:
+        return get_story_quest(str(path)).field_traits
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     names = _names(data.get("phaseIndividuality") or data.get("individuality") or [])  # a phase can have its own
     return tuple(n for n in names if n in FIELD_TRAITS)
 
 
 def load_quest(path: str | Path, skipped: list[str] | None = None) -> list[list[Enemy]]:
-    """Enemy waves of a downloaded quest phase, ready for BattleEngine.reset."""
+    """Enemy waves of a downloaded quest phase or of a key of STORY_QUESTS, ready for BattleEngine.reset."""
+    if str(path) in STORY_QUESTS:
+        return get_story_quest(str(path)).build_waves()
     waves = []
     for stage in json.loads(Path(path).read_text(encoding="utf-8"))["stages"]:
         shifts = {e["npcId"]: e for e in stage["enemies"] if e.get("deck") == "shift" and "npcId" in e}
