@@ -250,7 +250,7 @@ def recommend(payload: dict[str, Any], runner: PolicyRunner) -> dict[str, Any]:
 
     # `decide` reports only the chosen actions; `recommend_turn` repeats them on the same seeded state and ranks the others.
     state, _ = _normalize_request(payload)
-    env = build_env_from_state_dict(state)
+    env = build_env_from_state_dict(state, runner.rich_obs)
     for units, specs in ((env.eng.party, state["party"]), (env.eng.enemies, state["enemies"])):
         for unit, spec in zip(units, specs):
             if spec.get("alive") is False:

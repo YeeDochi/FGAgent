@@ -171,8 +171,8 @@ def _reload_model(bridge_url: str, name: Any) -> tuple[int, dict[str, Any]]:
         return 502, {"ok": False, "error": f"브릿지 서버에 연결할 수 없습니다: {exc}"}
 
 
-def _read_training_history(limit: int = 300) -> dict[str, Any]:
-    csv_path = ROOT / "logs" / "training_history.csv"
+def _read_training_history(log_dir: Path, limit: int = 300) -> dict[str, Any]:
+    csv_path = log_dir / "training_history.csv"
     if not csv_path.exists():
         return {"exists": False, "rows": []}
     rows: list[dict[str, Any]] = []
@@ -183,7 +183,7 @@ def _read_training_history(limit: int = 300) -> dict[str, Any]:
                 rows.append(row)
     except Exception:
         return {"exists": True, "rows": []}
-    tail = rows[-limit:] if len(rows) > limit else rows
+    shown = rows[::-max(1, -(-len(rows) // limit))][::-1]  # thinned out, so that a long run is shown from its start
     latest = rows[-1] if rows else {}
     mtime = csv_path.stat().st_mtime
     return {
@@ -191,7 +191,7 @@ def _read_training_history(limit: int = 300) -> dict[str, Any]:
         "total_rows": len(rows),
         "latest": latest,
         "updated_ago_s": round(max(0.0, time.time() - mtime), 1),
-        "rows": tail,
+        "rows": shown,
     }
 
 
@@ -785,7 +785,8 @@ setInterval(refreshLog, 1000);
 """
 
 
-def make_handler(bridge_url: str, watch_dir: Path, harness: HarnessRunner | None = None):
+def make_handler(bridge_url: str, watch_dir: Path, harness: HarnessRunner | None = None,
+                 log_dir: Path = ROOT / "logs"):
     harness = harness or HarnessRunner()
 
     class Handler(BaseHTTPRequestHandler):
@@ -869,7 +870,7 @@ def make_handler(bridge_url: str, watch_dir: Path, harness: HarnessRunner | None
                 ov = _latest_overlay_path(watch_dir)
                 payload = {
                     "bridge": _fetch_bridge_health(bridge_url),
-                    "training": _read_training_history(),
+                    "training": _read_training_history(log_dir),
                     "models": _list_models(),
                     "onnx_models": [p.name for p in _onnx_models()],
                     "unknown_screens": _unknown_summary(),
@@ -886,7 +887,7 @@ def make_handler(bridge_url: str, watch_dir: Path, harness: HarnessRunner | None
                 except (IndexError, FileNotFoundError):
                     self._send(404, b"not found", "text/plain")
             elif path == "/img/training_curve.png":
-                fp = ROOT / "logs" / "training_curve.png"
+                fp = log_dir / "training_curve.png"
                 if fp.exists():
                     self._send(200, fp.read_bytes(), "image/png")
                 else:
@@ -909,11 +910,12 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--bridge-url", default="http://127.0.0.1:8765")
     parser.add_argument("--watch-dir", default="debug_run2")
+    parser.add_argument("--log-dir", default="logs", help="--log-dir of the train.py run to show")
     args = parser.parse_args()
 
     harness = HarnessRunner()
     server = ThreadingHTTPServer(
-        (args.host, args.port), make_handler(args.bridge_url, ROOT / args.watch_dir, harness)
+        (args.host, args.port), make_handler(args.bridge_url, ROOT / args.watch_dir, harness, ROOT / args.log_dir)
     )
     print(f"FGAgent Mission Control running at http://{args.host}:{args.port}")
     try:

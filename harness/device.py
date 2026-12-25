@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Iterator, Protocol
@@ -110,6 +111,11 @@ def find_adb(explicit: str = "") -> str:
     for cand in adb_candidates():
         if cand.is_file():
             return str(cand)
+    if sys.platform == "darwin":
+        raise DeviceError(
+            "adb를 찾지 못했습니다. 터미널에서 `brew install --cask android-platform-tools`를 실행하거나, "
+            "adb 경로를 설정의 adb_path에 적어 주세요."
+        )
     raise DeviceError(
         "adb를 찾지 못했습니다. 에뮬레이터를 설치했다면 그 폴더의 adb.exe(BlueStacks는 HD-Adb.exe) 경로를 "
         "설정의 adb_path에 적고, 휴대폰이라면 Android platform-tools를 C:\\platform-tools에 풀어 주세요."

@@ -5,19 +5,23 @@ import csv
 import os
 import time
 from collections import deque
+from functools import partial
 from typing import Any
 
 import gymnasium as gym
 import numpy as np
+import torch
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.wrappers import ActionMasker
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
+from stable_baselines3.common.vec_env import VecEnv
 from tqdm import tqdm
 
 from env.fgo_env import FGOCombatEnv
 from env.fgo_sim_env import FGOSimEnv
+from grouped_vec_env import GroupedVecEnv
+from token_policy import TokenPolicy
 
 
 def mask_fn(env: gym.Env) -> np.ndarray:
@@ -38,10 +42,19 @@ def make_env(
     field_prob: float = 0.0,
     story_boss_prob: float = 0.0,
     newbie_prob: float = 0.0,
+    rich_obs: bool = False,
+    draft: bool = False,
+    box_seed: int = 0,
 ):
     def _init() -> gym.Env:
+        if draft:
+            from draft_env import DraftEnv
+
+            SimEnv = partial(DraftEnv, box_seed=box_seed)
+        else:
+            SimEnv = FGOSimEnv
         env = (
-            FGOSimEnv(
+            SimEnv(
                 enable_logging=False,
                 pool_mode=pool_mode,
                 break_bar_prob=break_bar_prob,
@@ -54,6 +67,7 @@ def make_env(
                 field_prob=field_prob,
                 story_boss_prob=story_boss_prob,
                 newbie_prob=newbie_prob,
+                rich_obs=rich_obs,
             )
             if env_mode == "sim"
             else FGOCombatEnv(enable_logging=False)
@@ -74,20 +88,20 @@ def linear_schedule(initial_value: float, final_value: float = 5e-5):
 
 
 def new_model(env: gym.Env | VecEnv, lr: float = 3e-4, ent_coef: float = 0.015, seed: int = 42,
-              device: str = "auto") -> MaskablePPO:
-    """Untrained model. The network layout has to stay as it is for export_onnx.py and bridge_server.py."""
+              device: str = "auto", arch: str = "mlp", n_steps: int = 512, batch_size: int = 256) -> MaskablePPO:
+    """Untrained model. The layout of the MLP has to stay as it is for export_onnx.py and bridge_server.py."""
     return MaskablePPO(
-        policy="MlpPolicy",
+        policy=TokenPolicy if arch == "token" else "MlpPolicy",
         env=env,
         learning_rate=linear_schedule(lr, final_value=5e-5),
-        n_steps=512,
-        batch_size=256,
+        n_steps=n_steps,
+        batch_size=batch_size,
         n_epochs=10,
         gamma=0.99,
         gae_lambda=0.95,
         clip_range=0.2,
         ent_coef=ent_coef,
-        policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256])),
+        policy_kwargs={} if arch == "token" else dict(net_arch=dict(pi=[256, 256], vf=[256, 256])),
         seed=seed,
         device=device,
         verbose=0,
@@ -385,6 +399,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--log-dir", type=str, default="logs", help="Directory for CSV/plot logs")
     parser.add_argument("--break-bar-prob", type=float, default=0.0, help="Probability of break bar on final boss")
     parser.add_argument("--include-break-obs", action="store_true", help="Include break-bar count in observation (341d)")
+    parser.add_argument("--rich-obs", action="store_true",
+                        help="Append expected damage, break bars, reserve skills, ... to the observation (env/rich_obs.py)")
+    parser.add_argument("--draft", action="store_true",
+                        help="Form every party for its quest from a random part of the pool and offered supports (draft_env.py)")
+    parser.add_argument("--arch", choices=("mlp", "token"), default="mlp",
+                        help="Network of a new model: mlp, or attention over servants, enemies and cards (token_policy.py)")
+    parser.add_argument("--n-processes", type=int, default=6,
+                        help="Processes that share the environments; about 400 MB each, more than the CPU has cores is a waste")
+    parser.add_argument("--n-steps", type=int, default=512, help="Steps per env between updates of a new model")
+    parser.add_argument("--batch-size", type=int, default=256, help="Minibatch of a new model; --arch token wants 1024 or more")
     parser.add_argument("--ce-prob", type=float, default=0.0, help="Probability of equipping a random Craft Essence")
     parser.add_argument("--append-prob", type=float, default=0.0,
                         help="Probability per servant of Append 2 (Lv.10), and separately of Append 5 (Lv.1-10)")
@@ -428,7 +452,9 @@ def main() -> None:
         + (f" | resume={args.resume}" if args.resume else "")
     )
 
-    vec_env = DummyVecEnv(
+    torch.set_num_threads(1)  # the envs need the cores, and the MLP is no faster with more
+    n_processes = min(args.n_envs, args.n_processes)
+    vec_env = GroupedVecEnv(
         [
             make_env(
                 args.seed + i,
@@ -444,9 +470,13 @@ def main() -> None:
                 args.field_prob,
                 args.story_boss_prob,
                 args.newbie_prob,
+                args.rich_obs,
+                args.draft,
+                i * n_processes // args.n_envs,
             )
             for i in range(args.n_envs)
-        ]
+        ],
+        n_processes,
     )
 
     if args.resume:
@@ -454,7 +484,8 @@ def main() -> None:
         print(f"  Resumed {args.resume} ({model.num_timesteps:,} steps so far) | new stage of {args.timesteps:,} steps, "
               f"lr {args.lr:g} -> 5e-05, ent_coef={args.ent_coef}")
     else:
-        model = new_model(vec_env, args.lr, args.ent_coef, args.seed, args.device)
+        model = new_model(vec_env, args.lr, args.ent_coef, args.seed, args.device, args.arch,
+                          args.n_steps, args.batch_size)
 
     callback = FGOTrainingCallback(
         total_timesteps=args.timesteps,

@@ -19,7 +19,7 @@
       }
     ]
   ],
-  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 2.0, "lookahead": false, "api_key": "",
+  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 30.0, "lookahead": false, "api_key": "",
               "model": "models/fgo_sim_ppo_v9_best.onnx" },
   "delays": { "multiplier": 1.0, "before_turn": 0.5, "skill_target": 0.5, "before_cards": 2.0, "after_order_change": 1.0, "master_menu": 1.5, "servant_details": 0.25, "navigation": 2.0, "poll": 0.3 },
   "read_cards_first": true,

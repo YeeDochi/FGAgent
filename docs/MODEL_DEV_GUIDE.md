@@ -345,7 +345,7 @@ v8은 653.8 KB이고, 변환했을 때 PyTorch와 100/100 같은 행동을 골�
 
 - **API**: `POST /v1/reload`에 `{"model": "models/....onnx"}`. 경로는 브리지를 실행한 폴더 기준입니다. 파일이 없으면 404를 돌려주고, 실패하면 기존 모델을 계속 씁니다. `--api-key`를 켰다면 `X-API-Key` 헤더가 필요합니다.
 - **대시보드**: `http://127.0.0.1:8768`에서 모델을 고르고 교체합니다. `models/*.onnx`만 나옵니다.
-- **확인**: `Invoke-RestMethod http://127.0.0.1:8765/v1/health`의 `model` 값을 보세요. `obs_dim: 338`은 고정된 값이라 모델 검사에는 쓸 수 없습니다.
+- **확인**: `Invoke-RestMethod http://127.0.0.1:8765/v1/health`의 `model` 값을 보세요. `obs_dim`은 모델의 입력 크기일 뿐이라 모델 검사에는 쓸 수 없습니다.
 
 > `/v1/reload`는 입력 크기를 검사하지 않습니다. 규격이 다른 모델도 교체는 성공하고 다음 `/v1/decide`에서 실패합니다. 먼저 `export_onnx.py`의 검증을 통과시키세요.
 
@@ -448,7 +448,6 @@ print(f"{sum(p.numel() for p in model.policy.parameters()):,} parameters")
 |---|---|
 | `env/fgo_sim_env.py` | `OBS_DIM`, `_get_obs`. 기존 338개 뒤에 붙이면 이전 모델은 앞부분만 잘라 쓸 수 있음 |
 | `advisor.py` | `build_env_from_state_dict`가 새 정보를 채우도록. `PolicyRunner`가 모델의 입력 크기에 맞추도록 |
-| `bridge_server.py` | `/v1/health`의 고정된 `obs_dim` |
 | `bc_pretrain.py` | 새 `OBS_DIM`으로 데이터셋을 다시 만들기 |
 | `export_onnx.py` | 새 관측 크기로 검증 |
 
@@ -466,7 +465,7 @@ AlphaZero 방식으로 바꿀 때 참고할 점입니다.
 - **정책 반복**: `bc_pretrain.py`는 플래너가 고른 행동 하나만 정답으로 씁니다. 방문 횟수나 후보 점수의 분포를 목표로 바꾸고, 새 정책으로 데이터를 다시 모으면 전문가 반복이 됩니다. 이긴 판만 남기는 필터도 바꿔야 보스전을 배울 수 있습니다.
 - **지킬 것**: 실제 전투의 난수는 0.90까지 낮아집니다. 웨이브를 끝내는 판단은 `DAMAGE_ROLL_FLOOR`(0.90) 기준을 유지하세요.
 
-브리지는 기본으로 후보 12개, 2턴을 봅니다. `--lookahead`로 켜고 `--lookahead-candidates`, `--lookahead-horizon`(1~3)으로 조절합니다.
+브리지는 기본으로 후보 12개, 2턴을 봅니다. `--lookahead`로 켜고 `--lookahead-candidates`, `--lookahead-horizon`(1~3)으로 조절합니다. `--to-the-end`를 더하면 [`rollout_search.py`](../rollout_search.py)로 전투가 끝날 때까지 둡니다.
 
 ### D. DeckNet: 덱 시너지 모델
 

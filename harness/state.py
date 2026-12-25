@@ -740,6 +740,8 @@ class BattleState:
         }
         if self.found and self.found.field:
             req["field_traits"] = list(self.found.field)
+        if self.cfg.quest:
+            req["quest"] = self.cfg.quest
         if self.cfg.bridge.lookahead:
             req["lookahead"] = True
         if hand is not None and hand.complete:
