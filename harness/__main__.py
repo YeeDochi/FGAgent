@@ -11,7 +11,7 @@ from pathlib import Path
 
 import cv2
 
-from .account_walk import PARTS as ACCOUNT_PARTS
+from .account_walk import PARTS as ACCOUNT_PARTS, UPDATE
 from .battle_ocr import read_battle_hud
 from .client import BridgeClient, BridgeError
 from .choices import resolve_choices
@@ -20,11 +20,12 @@ from .device import Device, DeviceError, ImageDevice, find_adb, list_devices, op
 from .executor import Executor, ScreenLost
 from .formation import PARTIES, FormationAction, apply_formation_preset
 from .geometry import NORM, Geometry, Point, Region, norm_to_screen
-from .locations import Locations
+from .locations import PARTY_COUNT, Locations
 from .logging_fmt import emit, emit_plan, emit_turn, output
 from .loop import BattleLoop
 from .menus import SECTIONS, MenuStep, go_to_menu
 from .navigator import NavResult, Navigator
+from .party_setup import PartyWalk, cost_limit, planned_members
 from .policy import guarded
 from .recorder import FrameRecorder
 from .roster_scanner import (
@@ -274,6 +275,29 @@ def cmd_formation(cfg: Config, args) -> int:
     return _show_steps(steps, loc, args)
 
 
+def cmd_party(cfg: Config, args) -> int:
+    """Let the simulator choose the best party for a quest, and put it into a saved party."""
+    import orchestrator
+
+    walk = PartyWalk(_device(cfg, args), say=print) if args.execute else None
+    limit = args.max_cost or (walk.limit() if walk else None)
+    if limit is None:
+        raise ValueError("Without --execute the cost limit is not read from the game, so give it with --max-cost")
+    plan = orchestrator.plan_quest_attempt(args.roster or cfg.roster_path or Path(args.config).parent / "roster.json", args.quest,
+                                           friends=[args.friend], cost_limit=cost_limit(limit), must_borrow=True)
+    print(f"예상 승률 {plan.get('win_rate', plan.get('current_win_rate')):.0%} (코스트 한도 {limit})")
+    for m in plan["best_party"]:
+        what = "서포트" if m["friend"] else f"Lv.{m['level']}"
+        print(f"  {'앞' if m['position'] == 'front' else '뒤'} {m['name']} ({what}){' + ' + m['ce'] if m['ce'] else ''}")
+    members = planned_members(plan["best_party"])
+    if walk is None:
+        print("Dry run: nothing was tapped. Add --execute to put it into the party.")
+        return 0
+    done = walk.set_party(members, args.party_index, overwrite=args.overwrite)
+    print(f"[저장] 파티 {args.party_index + 1}, 코스트 {done['cost']}/{done['limit']}")
+    return 0
+
+
 # -- freeform control --------------------------------------------------------------------------
 def _pixels(device: Device, values: list[float], norm: bool) -> list[int]:
     """Turn x, y, x, y, ... into device pixels, checking that every point is on the screen."""
@@ -400,13 +424,16 @@ WIN_THRESHOLD = 0.8  # expected win rate from which `roster --check-quest` says 
 
 def _scan_account(cfg: Config, args, path: Path) -> bool:
     """Whether the roster was updated from the game's lists."""
-    from .account_scan import ScanError, changes
+    from .account_scan import ScanError, changes, is_scanned
     from .account_walk import scan_into_roster
 
     parts = ACCOUNT_PARTS if args.scan == "all" else (args.scan,)
+    if UPDATE in parts and not is_scanned(load_roster(path)):
+        raise ValueError("서번트를 한 번은 전부 읽어야 바뀐 것만 읽을 수 있습니다: roster --scan servants --execute")
     if not args.execute:
         print("[드라이런] 목록을 차례로 열어 끝까지 스크롤하며 읽습니다. 강화·매각은 누르지 않습니다.")
-        for part, text in (("servants", "서번트: 영기일람(레벨·보구), 스킬 강화, 어펜드 스킬 강화 (약 9분)"),
+        for part, text in ((UPDATE, "바뀐 서번트만: 새로 생긴 서번트와 레벨이나 보구가 1보다 높은 서번트 (약 2분)"),
+                           ("servants", "서번트: 영기일람(레벨·보구), 스킬 강화, 어펜드 스킬 강화 (약 9분)"),
                            ("ces", "개념예장: 영기일람 (약 4분)"),
                            ("resources", "자원: 스킬 강화 화면의 QP, 마이룸의 소지 아이템 목록 (약 2분)")):
             if part in parts:
@@ -525,12 +552,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--confirm", action="store_true",
                    help="Also press OK. Before a quest that button is Start Quest, which spends AP!")
     p.set_defaults(func=cmd_formation)
-    for name in ("menu", "formation"):
+    p = sub.add_parser("party", help="Let the AI choose a party for a quest, and put it into a saved party. Start on the party "
+                       "screen before a battle, with the support chosen. Does not start the quest")
+    p.add_argument("--quest", required=True, help="Story battle such as 1000011/1 or camelot_gawain, or an Atlas quest JSON")
+    p.add_argument("--friend", required=True, help="The servant that was borrowed")
+    p.add_argument("--party-index", type=int, required=True, help=f"0 to {PARTY_COUNT - 1}, 0 = party 1")
+    p.add_argument("--roster", help="Roster file (default: the one of the config)")
+    p.add_argument("--max-cost", type=int, help="Highest party cost of the account (default: read from the game)")
+    p.add_argument("--overwrite", action="store_true", help="Replace the servants of a party that is not empty")
+    p.set_defaults(func=cmd_party)
+    for name in ("menu", "formation", "party"):
         p = sub.choices[name]
         mode = p.add_mutually_exclusive_group()
         mode.add_argument("--execute", action="store_true", help="Actually tap the device")
         mode.add_argument("--dry-run", action="store_true", help="Only show the taps (default)")
-        p.add_argument("--screenshot", help="Show the taps for the size of this image")
+        if name != "party":
+            p.add_argument("--screenshot", help="Show the taps for the size of this image")
         p.add_argument("--auto-connect", **auto)
     for name, func, text, points in (("tap", cmd_tap, "Tap a point", ("x", "y")),
                                      ("swipe", cmd_swipe, "Swipe between two points", ("x1", "y1", "x2", "y2")),
@@ -567,7 +604,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("roster", help="Manage the list of your servants and craft essences")
     p.add_argument("--file", metavar="JSON", help="Default: roster_path of the config, or roster.json next to it")
     p.add_argument("--init", action="store_true", help="Start from the party of the config; keeps what the file has")
-    p.add_argument("--scan", nargs="?", const="all", choices=("all", *ACCOUNT_PARTS),
+    p.add_argument("--scan", nargs="?", const="all", choices=("all", *ACCOUNT_PARTS, UPDATE),
                    help="Read the servants, craft essences and items from the lists of the game (with --execute)")
     p.add_argument("--save-frames", metavar="DIR", help="With --scan: keep the pages that were read, to find mistakes")
     p.add_argument("--execute", action="store_true", help="With --scan: actually tap and scroll on the device")

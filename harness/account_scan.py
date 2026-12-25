@@ -17,6 +17,10 @@ from typing import Any
 from .roster_scanner import canonical_name, upsert_servant
 from .spirit_list import SPIRIT_LIST, Layout, Tile
 
+FIRST_MAX_LEVEL = {5: 50, 4: 40, 3: 30, 2: 25, 1: 20, 0: 25}  # rarity -> before the first ascension
+SAME_CARDS = 8  # so many cards in the same order are the same cards
+NEWEST = 30  # how many of the newest cards the roster remembers, to know next time which ones came after them
+
 Cards = dict[int, Tile]  # place in the list, from 0, -> card
 
 
@@ -42,11 +46,11 @@ def _describe(place: int, t: Tile, columns: int) -> str:
 
 
 def collect(pages: Iterable[tuple[int, list[Tile]]], total: int | None = None, *, servants_only: bool = False,
-            layout: Layout = SPIRIT_LIST) -> Cards:
+            layout: Layout = SPIRIT_LIST, dated: bool = False) -> Cards:
     """The cards of the whole list from (first row, tiles) of every page.
 
     `total` is the number of cards that the game shows. `servants_only` is for a scan that stops after the last servant:
-    the materials behind it may be unreadable. Raises ScanError.
+    the materials behind it may be unreadable. `dated` is for a list that shows dates instead of levels. Raises ScanError.
     """
     seen: dict[int, list[Tile]] = defaultdict(list)
     columns = layout.columns
@@ -65,11 +69,39 @@ def collect(pages: Iterable[tuple[int, list[Tile]]], total: int | None = None, *
     elif total is not None and len(cards) != total:
         raise ScanError(f"{len(cards)} cards were seen, but the game says {total}")
     unclear = [_describe(place, t, columns) for place, t in cards.items()
-               if t.face is None or t.level is None or layout.skills and t.skill_levels is None
+               if t.face is None or t.level is None and not dated or layout.skills and t.skill_levels is None
                or t.material in ("ember", "fou") and not t.class_name]
     if unclear:
         raise ScanError(f"{len(unclear)} cards are not certain, e.g. {unclear[0]}")
     return cards
+
+
+def collect_top(pages: Iterable[tuple[int, list[Tile]]], layout: Layout = SPIRIT_LIST) -> Cards:
+    """The cards above level 1 from the first pages of a list that begins with the highest level. All behind them are at
+    level 1, so nobody has to look at them. Raises ScanError if the list is in another order."""
+    pages = list(pages)
+    places = {(first_row + t.row) * layout.columns + t.column: t for first_row, tiles in pages for t in tiles}
+    end = min((p for p, t in places.items() if t.material or t.level == 1), default=max(places, default=0) + 1)
+    levels = [t.level for p, t in sorted(places.items()) if p < end and t.level is not None]
+    if levels != sorted(levels, reverse=True):
+        raise ScanError("The list does not begin with the highest level")
+    if end == 0:
+        return {}
+    return collect([(row, [t for t in tiles if (row + t.row) * layout.columns + t.column < end]) for row, tiles in pages],
+                   layout=layout)
+
+
+def newer_than(numbers: list[int], known: list[int]) -> tuple[int, int] | None:
+    """Where `numbers` (servants, the newest first) meets `known`, the beginning of the same list at an earlier time: the
+    place in both. All before it came later. None if they do not meet yet, so that more has to be read. Cards that are gone
+    since then only break one place of `known`."""
+    runs = {tuple(known[i : i + SAME_CARDS]): i for i in reversed(range(len(known) - SAME_CARDS + 1))}
+    return next(((i, runs[run]) for i in range(len(numbers) - SAME_CARDS + 1)
+                 if (run := tuple(numbers[i : i + SAME_CARDS])) in runs), None)
+
+
+def numbers_of(cards: Cards) -> list[int]:
+    return [t.face.collection_no for _, t in sorted(cards.items())]
 
 
 def _growth(t: Tile) -> tuple[int, int]:
@@ -158,47 +190,127 @@ def changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     return out
 
 
+def is_scanned(roster: dict[str, Any]) -> bool:
+    """Whether the servants come from a whole scan. Only then is it enough to read what changed."""
+    return any("_cards" in e for e in roster["servants"])
+
+
+def is_other_account(roster: dict[str, Any], cards: Cards) -> bool:
+    """Whether these cards, at least all above level 1, belong to somebody else than the roster. Levels never fall and
+    hardly anybody sells a servant with levels, so more than a third of them cannot be missing or lower."""
+    from .roster_scanner import _collection_no
+
+    saved = {_collection_no(e["name"]): e for e in roster["servants"]} | {
+        e["collection_no"]: e for e in roster.get("_unsupported_servants", [])}
+    grown = {n: e["level"] for n, e in saved.items() if "_cards" in e and e.get("level", 1) > 1}
+    now = {n: max(t.level for t in tiles) for n, tiles in servants_of(cards).items()}
+    return 3 * sum(now.get(n, 0) < level for n, level in grown.items()) > len(grown)
+
+
+def remember_newest(roster: dict[str, Any], newest: Cards) -> None:
+    """Keep the order of the newest cards. What was not read this time follows from the last time."""
+    numbers, known = numbers_of(newest), roster.get("_newest", [])
+    if meet := newer_than(numbers, known):
+        numbers += known[meet[1] + len(numbers) - meet[0] :]
+    roster["_newest"] = numbers[:NEWEST]
+
+
+def _skills_entry(shown: tuple[int, ...]) -> tuple[dict[str, Any], dict[str, Any]]:
+    return ({"skill_levels": [max(n, 1) for n in shown]}, {"_locked_skills": [i for i, n in enumerate(shown, start=1) if n == 0]})
+
+
+def _appends_entry(shown: tuple[int, ...]) -> tuple[dict[str, Any], dict[str, Any]]:
+    return {"append2": shown[1], "append5": shown[4]}, {"_append_skills": list(shown)}
+
+
+def _put(roster: dict[str, Any], face: Any, growth: dict[str, Any], extra: dict[str, Any]) -> None:
+    """Update one servant, among those that the simulator does not know if need be."""
+    from servant_lookup import find_servant
+
+    number = face.collection_no
+    extra = {"_name_kr": face.name} | extra
+    try:
+        find_servant(number)
+    except ValueError:
+        others = roster.setdefault("_unsupported_servants", [])
+        entry = next((e for e in others if e["collection_no"] == number), None)
+        if entry is None:
+            others.append(entry := {"collection_no": number, "class": face.class_name})
+        entry.update(growth | extra)
+        return
+    upsert_servant(roster, number, **growth)
+    name = canonical_name(number)
+    next(e for e in roster["servants"] if canonical_name(e["name"]) == name).update(extra)
+
+
+def merge_changes(roster: dict[str, Any], newest: Cards, by_skill: Cards, by_append: Cards, by_np: Cards) -> dict[str, Any]:
+    """Bring a scanned roster up to date with the tops of the lists. Returns it.
+
+    `newest`: the servants that came since the last time, and perhaps some more. The others: the cards above level 1 (for
+    `by_np`, NP level 1). Embers and other materials stay as they were. Raises ScanError if the lists contradict each other.
+    """
+    from .roster_scanner import _collection_no
+
+    known = {_collection_no(e["name"]): e for e in roster["servants"]} | {
+        e["collection_no"]: e for e in roster.get("_unsupported_servants", [])}
+    new, skills, appends, nps = (servants_of(c) for c in (newest, by_skill, by_append, by_np))
+    if differ := [n for n in skills.keys() | appends.keys() if len(skills.get(n, ())) != len(appends.get(n, ()))]:
+        raise ScanError(f"The lists do not show the same cards of {len(differ)} servants, e.g. No.{min(differ)}")
+    if lost := (skills.keys() | nps.keys()) - known.keys() - new.keys():
+        raise ScanError(f"No.{min(lost)} is new, but not among the newest servants. Read all servants again")
+    for number in skills.keys() | nps.keys() | (new.keys() - known.keys()):
+        cards = skills.get(number) or nps.get(number) or [replace(t, level=1, max_level=1) for t in new[number]]
+        best, growth, extra = max(cards, key=_growth), {}, {}
+        if number in skills or number not in known:
+            developed = number in skills  # all others are at level 1
+            skill = _skills_entry(_best_skills(cards) if developed else max(t.skill_levels for t in new[number]))
+            append = _appends_entry(_best_skills(appends[number]) if developed else (0,) * 5)
+            growth = {"level": best.level if developed else 1} | skill[0] | append[0]
+            extra = {"_max_level": best.max_level if developed else FIRST_MAX_LEVEL[best.face.rarity]} | skill[1] | append[1]
+        if number not in known:
+            growth["np_level"] = 1
+            extra["_cards"] = len(new.get(number, cards))
+        if number in nps:
+            growth["np_level"] = max(t.level for t in nps[number])
+        _put(roster, best.face, growth, extra)
+    # Levels never fall, so a servant that was above level 1 and is not there any more was sold, or added by hand
+    gone = {n for n, e in known.items() if e.get("level", 1) > 1 and n not in skills}
+    before = {canonical_name(n) for n in roster.get("_not_in_last_scan", [])}
+    roster["_not_in_last_scan"] = [e["name"] for e in roster["servants"] if (n := _collection_no(e["name"])) in gone
+                                   or canonical_name(e["name"]) in before and n not in skills.keys() | nps.keys() | new.keys()]
+    remember_newest(roster, newest)
+    return roster
+
+
 def merge_into_roster(roster: dict[str, Any], by_level: Cards, by_np: Cards | None = None,
-                      by_skill: Cards | None = None, by_append: Cards | None = None) -> dict[str, Any]:
+                      by_skill: Cards | None = None, by_append: Cards | None = None, newest: Cards | None = None,
+                      ) -> dict[str, Any]:
     """Bring the roster up to date with the scans. Returns it.
 
     A servant with several cards counts once, with the best of them. A skill that is not unlocked yet counts as level 1,
     the least that the other programs know, and is listed in "_locked_skills". Servants that are in the roster but not in
     the list stay, because they may have been added by hand; their names are in "_not_in_last_scan".
     """
-    from servant_lookup import find_servant
-
     levels = servants_of(by_level)
     nps, skills, appends = (servants_of(c) if c is not None else {} for c in (by_np, by_skill, by_append))
     for other in filter(None, (nps, skills, appends)):
         if differ := [n for n in levels.keys() | other.keys() if len(levels.get(n, ())) != len(other.get(n, ()))]:
             raise ScanError(f"The scans do not show the same cards of {len(differ)} servants, e.g. No.{min(differ)}")
-    unsupported, names = [], set()
+    roster["_unsupported_servants"], names = [], set()
     for number, tiles in levels.items():
         best = max(tiles, key=_growth)
         growth: dict[str, Any] = {"level": best.level}
         if number in nps:
             growth["np_level"] = max(t.level for t in nps[number])
         extra: dict[str, Any] = {}
-        if number in skills:
-            shown = _best_skills(skills[number])
-            growth["skill_levels"] = [max(n, 1) for n in shown]
-            extra["_locked_skills"] = [i for i, n in enumerate(shown, start=1) if n == 0]
-        if number in appends:
-            shown = _best_skills(appends[number])
-            growth |= {"append2": shown[1], "append5": shown[4]}
-            extra["_append_skills"] = list(shown)
-        extra |= {"_name_kr": best.face.name, "_max_level": best.max_level, "_cards": len(tiles)}
-        try:
-            find_servant(number)
-        except ValueError:
-            unsupported.append({"collection_no": number, "class": best.face.class_name, **growth, **extra})
-            continue
-        name = canonical_name(number)
-        names.add(name)
-        upsert_servant(roster, number, **growth)
-        next(e for e in roster["servants"] if canonical_name(e["name"]) == name).update(extra)
-    roster["_unsupported_servants"] = unsupported
+        for read, entry in ((skills, _skills_entry), (appends, _appends_entry)):
+            if number in read:
+                known, shown = entry(_best_skills(read[number]))
+                growth, extra = growth | known, extra | shown
+        _put(roster, best.face, growth, extra | {"_max_level": best.max_level, "_cards": len(tiles)})
+        names.add(canonical_name(number))
+    if newest is not None:
+        remember_newest(roster, newest)
     roster["_materials"] = count_materials(by_level)
     roster["_not_in_last_scan"] = [e["name"] for e in roster["servants"] if canonical_name(e["name"]) not in names]
     return roster

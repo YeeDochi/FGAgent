@@ -17,7 +17,7 @@ async function api(path, body) {
     });
     answer = await response.json();
   } catch {
-    throw new Error("PC의 FGAgent에 연결하지 못했습니다. 프로그램이 켜져 있는지 확인하세요");
+    throw new Error("PC의 라플라스에 연결하지 못했습니다. 프로그램이 켜져 있는지 확인하세요");
   }
   if (answer.error && !("decision" in answer)) throw new Error(answer.error);
   return answer;
@@ -215,25 +215,30 @@ function settingRow(item) {
 }
 
 // -- 1. my account ------------------------------------------------------------------------------
-/** Reads the account from the game. `reload` shows the new one. */
-async function scanRow(summary, reload) {
+/** Reads the account from the game. `reload` shows the new one. `updatable`: it was read before, so that reading what
+ *  changed is enough. */
+async function scanRow(summary, reload, updatable) {
   let state = await api("state");
-  const text = h("small"), go = h("button", { type: "button", class: "small", onclick: attempt(async () => {
-    go.disabled = true;
-    try { state = state.running ? await api("stop", {}) : await api("run", { mode: "scan" }); } finally { show(); }
+  const SCANS = ["scan", "update"], busy = (b) => { b.disabled = true; };
+  const button = (mode, look) => h("button", { type: "button", class: look, onclick: attempt(async () => {
+    [go, all].forEach(busy);
+    try { state = state.running ? await api("stop", {}) : await api("run", { mode }); } finally { show(); }
   }) });
-  const scanning = () => state.running && state.mode === "scan";
+  const text = h("small"), go = button(updatable ? "update" : "scan", "small"), all = button("scan", "small quiet");
+  const scanning = () => state.running && SCANS.includes(state.mode);
   function show() {
     const last = state.lines.findLast((line) => line.startsWith("[스캔]"));
     text.textContent = scanning() ? last?.slice(5) ?? "게임 화면을 찾는 중" : state.running ? "지금은 게임을 진행하는 중이라 읽을 수 없습니다"
-      : state.last_mode === "scan" && !/끝났습니다/.test(state.progress?.result ?? "") ? state.progress?.result ?? summary : summary;
-    go.textContent = scanning() ? "멈추기" : "계정 읽기";
+      : SCANS.includes(state.last_mode) && !/끝났습니다/.test(state.progress?.result ?? "") ? state.progress?.result ?? summary : summary;
+    go.textContent = scanning() ? "멈추기" : updatable ? "바뀐 서번트 읽기" : "계정 읽기";
     go.classList.toggle("stop", scanning());
-    go.disabled = state.running && !scanning();
+    all.textContent = "전부 다시 읽기";
+    all.hidden = !updatable || scanning();
+    go.disabled = all.disabled = state.running && !scanning();
   }
   show();
   return {
-    row: h("div", { class: "row" }, h("span", { class: "what" }, "게임에서 계정 읽기", text), go),
+    row: h("div", { class: updatable ? "row stack" : "row" }, h("span", { class: "what" }, "게임에서 계정 읽기", text), h("div", { class: "pair" }, go, all)),
     every: () => (state.running ? 1500 : 5000),
     refresh: async () => {
       const before = scanning();
@@ -243,6 +248,7 @@ async function scanRow(summary, reload) {
     },
   };
 }
+const UPDATE_HELP = "새로 생겼거나 레벨, 스킬, 보구가 오른 서번트만 읽습니다. 약 2분 걸립니다. 터미널 화면을 띄우고 누르세요";
 const SCAN_HELP = "서번트, 예장, 아이템을 목록에서 읽어 옵니다. 약 15분 걸립니다. 터미널이나 편성 화면을 띄우고 누르세요";
 
 const seen = { kind: "servants", cls: "all", stars: "all", sort: "level" };
@@ -276,7 +282,7 @@ const EMBERS = { embers: "종화", fous: "포우 카드", np_up: "보구 강화�
 const count = (value) => (typeof value === "number" ? value : Object.values(value ?? {}).reduce((a, b) => a + count(b), 0));
 
 async function accountScreen(view) {
-  const account = await api("account"), scan = await scanRow(SCAN_HELP, open);
+  const account = await api("account"), scan = await scanRow(account.updatable ? UPDATE_HELP : SCAN_HELP, open, account.updatable);
   if (!account.exists) {
     view.replaceChildren(top_("내 계정"), group(null, h("div", { class: "empty" }, h("strong", {}, "아직 읽어 온 계정이 없습니다"),
       h("p", {}, "모의전과 덱 추천에 쓸 서번트와 예장을 게임에서 읽어 옵니다.")), scan.row));

@@ -10,16 +10,18 @@ from harness import account_scan as scan, account_walk as walk
 from harness import list_scroll, spirit_list as sl
 from harness.executor import ScreenLost
 from harness.face_cache import Face
+from harness.party_setup import CES, SERVANTS
 from harness.roster_scanner import load_roster, save_roster
 from harness.spirit_list import APPEND_LIST, SKILL_LIST, SPIRIT_LIST, Tile
+from harness.vision import ASSETS
 
 
 # -- scrolling ----------------------------------------------------------------------------------
 class ListPhone:
     """A phone that shows a list of plain tiles and scrolls like the game."""
 
-    def __init__(self, layout, rows, scrolled=0.0, slide=list_scroll.SLIDE):
-        self.layout, self.rows, self.offset, self.slide = layout, rows, scrolled, slide
+    def __init__(self, layout, rows, scrolled=0.0, slide=list_scroll.SLIDE, ignored=()):
+        self.layout, self.rows, self.offset, self.slide, self.ignored = layout, rows, scrolled, slide, ignored
         self.row = sl.PITCH_Y * layout.zoom
         self.first = layout.view[0] + (24 if layout is SPIRIT_LIST else 3)  # upper end of the first tile
         self.longest = max(0.0, self.first + rows * self.row - layout.view[1] + 10)
@@ -43,18 +45,21 @@ class ListPhone:
         image[:start] = image[end:] = (120, 90, 40)
         bar = self.layout.bar_x
         image[start:end, 960 + bar.start - 6 : 960 + bar.stop + 6] = 30
-        self.bar_top = top = round(start + 5 + (end - start - 90) * (offset / self.longest if self.longest else 0))
-        image[top : top + 75, 960 + bar.start - 3 : 960 + bar.stop + 3] = 230
+        first, last = self.layout.bar_y
+        self.bar_top = top = round(first + (last - first - 75) * min(1, offset / self.longest if self.longest else 0))
+        image[top : top + 75 if self.longest else last, 960 + bar.start - 3 : 960 + bar.stop + 3] = 230
         return image
 
     def swipe(self, x1, y1, x2, y2, ms):
         bar = self.layout.bar_x
         if x1 == x2 == 960 + (bar.start + bar.stop) / 2:  # on the scroll bar
             assert abs(y1 - self.bar_top - 35) <= 5
-            self.offset = max(0.0, self.offset - (y1 - y2) * self.longest / (self.layout.view[1] - self.layout.view[0] - 90))
+            self.offset = max(0.0, self.offset - (y1 - y2) * self.longest / (self.layout.bar_y[1] - self.layout.bar_y[0] - 75))
             return
         assert x1 == x2 == 960 + self.layout.swipe_x and self.layout.view[0] < min(y1, y2) and max(y1, y2) < 1080
         by = y1 - y2
+        if len(self.swipes) in self.ignored:
+            return self.swipes.append(0)
         self.offset = float(np.clip(self.offset + by + np.sign(by) * self.slide, 0, self.longest))
         self.moving = 1
         self.swipes.append(by)
@@ -63,7 +68,7 @@ class ListPhone:
 @pytest.mark.parametrize("slide", [0, list_scroll.SLIDE, 45])
 @pytest.mark.parametrize("layout, rows, scrolled", [
     (SPIRIT_LIST, 14, 1200), (SPIRIT_LIST, 3, 0), (SKILL_LIST, 11, 900), (SKILL_LIST, 2, 0),
-    (APPEND_LIST, 5, 0)])
+    (APPEND_LIST, 5, 0), (SERVANTS, 9, 1100), (SERVANTS, 2, 0), (CES, 9, 0), (CES, 12, 1900)])
 def test_every_row_is_seen_and_known_by_its_number(layout, rows, scrolled, slide):
     phone, seen = ListPhone(layout, rows, scrolled, slide), set()
     for page in list_scroll.ListScroller(phone, layout, sleep=lambda s: None).pages():
@@ -72,6 +77,19 @@ def test_every_row_is_seen_and_known_by_its_number(layout, rows, scrolled, slide
             assert abs((phone.first - phone.offset) / layout.zoom + sl.PITCH_Y * row - t.y) <= 3
             seen.add(row)
     assert seen == set(range(rows))
+
+
+@pytest.mark.parametrize("scrolled, ignored", [(0, {4, 5, 6}), (700, {0, 1, 5}), (0, {1, 2})])
+def test_ignored_swipes_are_not_the_end_of_the_list(scrolled, ignored):
+    phone = ListPhone(SPIRIT_LIST, 14, scrolled, ignored=ignored)
+    pages = list(list_scroll.ListScroller(phone, SPIRIT_LIST, sleep=lambda s: None).pages())
+    assert {p.first_row + t.row for p in pages for t in p.tiles} == set(range(14)) and 0 in phone.swipes
+
+
+def test_a_list_that_stops_moving_is_not_taken_for_complete():
+    phone = ListPhone(SPIRIT_LIST, 14, ignored=range(4, 99))
+    with pytest.raises(ScreenLost, match="not its end"):
+        list(list_scroll.ListScroller(phone, SPIRIT_LIST, sleep=lambda s: None).pages())
 
 
 def test_nothing_is_swiped_where_there_is_no_list():
@@ -187,12 +205,12 @@ class MenuPhone:
 
     def __init__(self, screen="formation", dead=()):
         self.screen, self.order, self.picked, self.menu_y, self.dead, self.taps = screen, "sort_level", None, 0, dead, []
-        self.notices = 0  # login bonuses in front of everything
+        self.notices, self.helps = 0, 0  # login bonuses, and explanations with an X, in front of everything
         self.tab, self.sizes = walk.CE_TAB, {walk.SERVANT_TAB: 8, walk.CE_TAB: 6}  # icons in a row
 
     def _put(self, image, name, y=None):
         sample = walk._sample(name)
-        x0, y0 = walk.PLACES[name] or (min(1330, 1715 - sample.shape[1]), y - sample.shape[0] // 2)
+        x0, y0 = walk.PLACES[name] or (min(1510 - sample.shape[1] // 2, 1715 - sample.shape[1]), y - sample.shape[0] // 2)
         if y0 >= 0 and y0 + sample.shape[0] <= 1080:
             image[y0 : y0 + sample.shape[0], x0 : x0 + sample.shape[1]] = sample[:, :, None]
 
@@ -212,6 +230,8 @@ class MenuPhone:
             self._put(image, name, y - self.menu_y)
         if self.notices:
             self._put(image, "notice_close")
+        if self.helps:
+            self._put(image, "help_close")
         return image
 
     def swipe(self, x1, y1, x2, y2, ms):
@@ -222,6 +242,10 @@ class MenuPhone:
         self.taps.append((self.screen, x, y))
         near = lambda p: abs(x - p[0]) < 60 and abs(y - p[1]) < 30
         if self.screen in self.dead:
+            return
+        if self.helps:
+            assert near((1869, 51))
+            self.helps -= 1
             return
         if self.notices:
             assert near(walk.NOTICE_CLOSE)
@@ -254,11 +278,37 @@ class MenuPhone:
             self.tab = next(t for t in self.sizes if near(t))
 
 
+TITLES = [n for n in walk.PLACES if n.startswith("title_")]
+
+
+def titles_on(image):
+    return [n for n in TITLES if walk.find(image, n)]
+
+
+@pytest.mark.parametrize("title", ["terminal", "formation", "items"])
+def test_titles_of_the_first_part_of_the_story(title):
+    image = np.full((1080, 1920, 3), 90, np.uint8)
+    image[0:110, 1100:1920] = cv2.imread(str(ASSETS / "samples" / f"part1_{title}.png"))
+    assert titles_on(image) == [f"title_{title}"]
+
+
+@pytest.mark.parametrize("title", TITLES)
+def test_only_the_title_that_is_there_is_found(title):
+    """Some end with the same word, e.g. those of Formation and Party Setup."""
+    image = np.full((1080, 1920, 3), 90, np.uint8)
+    sample, (x, y) = walk._sample(title), walk.PLACES[title]
+    image[y : y + sample.shape[0], x : x + sample.shape[1]] = sample[:, :, None]
+    assert titles_on(image) == [title]
+    cv2.putText(image, "small text beside it", (x + walk.LETTERS[title][0][0] - 420, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (255,) * 3, 3)
+    assert titles_on(image) == [title]
+
+
 @pytest.fixture
 def menu_phone(monkeypatch):
     def make(*args):
         phone = MenuPhone(*args)
-        monkeypatch.setattr(walk, "find_tiles", lambda image, layout: phone.sizes[phone.tab] == layout.columns)
+        monkeypatch.setattr(walk, "find_tiles", lambda image, layout: (
+            phone.screen.endswith("_list") if layout.skills or layout == APPEND_LIST else phone.sizes[phone.tab] == layout.columns))
         return phone
     return make
 
@@ -289,10 +339,15 @@ def test_the_walk_opens_every_list_once(monkeypatch, menu_phone, start):
         return name
 
     monkeypatch.setattr(walk.AccountWalk, "_scan", read)
+    monkeypatch.setattr(walk.AccountWalk, "_check_account", lambda self, cards: seen.append(cards))
+    monkeypatch.setattr(walk.AccountWalk, "_scan_newest", lambda self, known, cards: (
+        seen.append((phone.screen, cards)), ("newest", ("sorted", ())))[1])
+    monkeypatch.setattr(walk.AccountWalk, "_set_sorting", lambda self, title, *before: seen.append((title, *before)))
     cards = walk.AccountWalk(phone, sleep=lambda s: None).servants()
-    assert seen == [("card", "sort_level", 8, False), ("card", "sort_np", 8, True),
+    assert seen == [("card", "sort_level", 8, False), "by_level", ("card", "sort_np", 8, True),
+                    ("skill_list", scan.NEWEST), ("title_skill", "sorted", ()),
                     ("skill_list", "sort_level", 5, False), ("append_list", "sort_level", 6, False)]
-    assert cards == {k: k for k in ("by_level", "by_np", "by_skill", "by_append")}
+    assert cards == {k: k for k in ("by_level", "by_np", "newest", "by_skill", "by_append")}
     assert phone.screen == "enhance" and phone.order == "sort_level"
 
 
@@ -307,6 +362,45 @@ def test_craft_essences_are_read_from_their_tab_with_eight_in_a_row(monkeypatch,
     monkeypatch.setattr(walk, "find_tiles", lambda image, layout: False)  # e.g. a filter that leaves nothing
     with pytest.raises(ScreenLost, match="eight icons"):
         walk.AccountWalk(phone, sleep=lambda s: None).ces()
+
+
+def test_only_the_tops_of_the_lists_are_read(monkeypatch, menu_phone):
+    phone, done = menu_phone("terminal"), []
+    sorting = {"skill_list": "smart", "append_list": "smart", "card": "sort_level"}
+
+    def set_sorting(self, title, key, on=(), switches=walk.ENHANCE_SWITCHES):
+        before, sorting[phone.screen] = sorting[phone.screen], key
+        return before, on
+
+    def top(self, name, title, key, layout=SPIRIT_LIST, switches=walk.ENHANCE_SWITCHES):
+        done.append((phone.screen, key, layout.columns))
+        return {0: card(2, 90)}, set_sorting(self, title, key)
+
+    monkeypatch.setattr(walk.AccountWalk, "_set_sorting", set_sorting)
+    monkeypatch.setattr(walk.AccountWalk, "_scan_top", top)
+    monkeypatch.setattr(walk.AccountWalk, "_scan_newest", lambda self, known: (
+        done.append((phone.screen, known)), (known, None))[1])
+    reader = walk.AccountWalk(phone, sleep=lambda s: None)
+    reader.saved = {"servants": [], "_newest": [7, 8]}
+    assert set(reader.changes()) == {"newest", "by_skill", "by_append", "by_np"}
+    assert done == [("skill_list", walk.BY_LEVEL, 5), ("skill_list", [7, 8]), ("append_list", walk.BY_LEVEL, 6), ("card", walk.BY_NP, 8)]
+    assert sorting == {"skill_list": "smart", "append_list": "smart", "card": "sort_level"}
+    done.clear()
+    reader.saved = {"servants": [{"name": "Arash", "level": 60, "_cards": 1}]}
+    with pytest.raises(walk.OtherAccount):
+        reader.changes()
+    assert len(done) == 1 and sorting["skill_list"] == "smart"
+
+
+def test_an_explanation_is_closed_by_its_x(menu_phone):
+    phone = menu_phone("terminal")
+    phone.helps = 2
+    walk.MenuWalk(phone, sleep=lambda s: None)._to_menu("title_formation", walk.FORMATION)
+    assert phone.screen == "formation" and not phone.helps
+    phone.helps = 999
+    with pytest.raises(ScreenLost, match="does not close"):
+        walk.MenuWalk(phone, sleep=lambda s: None)._to_menu("title_enhance", walk.ENHANCE)
+    assert phone.helps >= 999 - walk.MAX_HELPS - 1
 
 
 @pytest.mark.parametrize("start", ["terminal", "my_room", "items", "skill_list"])
@@ -387,6 +481,86 @@ def test_reading_stops_behind_the_last_servant(monkeypatch):
         Tile(0, c, 0, 0, "gold", **{k: getattr(t, k) for k in ("level", "max_level", "face", "material", "class_name")})
         for c, t in enumerate(read.get(image, read[3]))])
     assert len(walk.AccountWalk(None)._scan("by_np", servants_only=True)) == 8 and len(given) <= 4
+
+
+def test_new_cards_end_where_the_known_ones_begin():
+    known = list(range(100, 130))
+    assert scan.newer_than([7, 5, *known[:10]], known) == (2, 0)
+    assert scan.newer_than(known[:10], known) == (0, 0)
+    assert scan.newer_than([7, 5, *known[:7]], known) is None  # too few to be sure
+    assert scan.newer_than([7, *known[1:12]], known) == (1, 1)  # the newest of the known ones was sold
+    assert scan.newer_than([7, *known[:4], *known[5:20]], known) == (5, 5)
+    assert scan.newer_than([7, 5], []) is None
+
+
+def in_list(*tiles, layout=SKILL_LIST):
+    return [(row, [replace(t, row=0, column=c) for c, t in enumerate(tiles[row * layout.columns : (row + 1) * layout.columns])])
+            for row in range(-(-len(tiles) // layout.columns))]
+
+
+def test_a_list_is_read_down_to_level_1():
+    top = [card(2, 90, skill_levels=(4, 4, 4)), card(3, 60, skill_levels=(1, 1, 0))]
+    low = [card(4, 1, skill_levels=(1, 0, 0)), card(5, 1)]
+    cards = scan.collect_top(in_list(*top, *low), SKILL_LIST)
+    assert [t.level for t in cards.values()] == [90, 60]
+    assert scan.collect_top(in_list(*low), SKILL_LIST) == {}
+    for wrong in ([low[0], *top], [top[1], top[0]]):  # smart sorting, or the lowest first
+        with pytest.raises(scan.ScanError):
+            assert not scan.collect_top(in_list(*wrong), SKILL_LIST)
+            raise scan.ScanError("begins with level 1")
+
+
+def placed(*tiles):
+    return dict(enumerate(tiles))
+
+
+def test_only_what_changed_is_put_into_the_roster():
+    whole = placed(card(2, 50, skill_levels=(1, 1, 1)), card(5, 1), card(5, 1), card(11, 1))
+    skills = placed(*(replace(t, skill_levels=(1, 1, 1)) for t in whole.values()))
+    appends = placed(*(replace(t, skill_levels=(0,) * 5) for t in whole.values()))
+    roster = scan.merge_into_roster({"servants": [], "ces": []}, whole, placed(*(replace(t, level=1) for t in whole.values())),
+                                    skills, appends, newest=placed(*[card(n, None) for n in (5, 11, 2, 5)]))
+    assert roster["_newest"] == [5, 11, 2, 5] and scan.is_scanned(roster)
+    materials = roster["_materials"]
+    grown = card(2, 80, skill_levels=(6, 1, 1))
+    new = scan.merge_changes(roster, newest=placed(*[card(n, None, None, skill_levels=(1, 0, 0)) for n in (16, 5, 11, 2, 5)]),
+                             by_skill=placed(grown), by_append=placed(replace(grown, skill_levels=(0, 3, 0, 0, 0))),
+                             by_np=placed(card(5, 2, 5)))
+    by_number = {scan_number(e): e for e in new["servants"]}
+    assert set(by_number) == {2, 5, 11, 16} and new["_materials"] == materials and not new["_not_in_last_scan"]
+    assert (by_number[2]["level"], by_number[2]["skill_levels"], by_number[2]["append2"]) == (80, [6, 1, 1], 3)
+    assert (by_number[5]["level"], by_number[5]["np_level"], by_number[5]["_cards"]) == (1, 2, 2)
+    assert (by_number[16]["level"], by_number[16]["np_level"], by_number[16]["_locked_skills"]) == (1, 1, [2, 3])
+    assert new["_newest"] == [16, 5, 11, 2, 5]
+    gone = scan.merge_changes(new, newest=placed(card(16, None, None, skill_levels=(1, 0, 0))), by_skill={}, by_append={}, by_np={})
+    assert [scan_number(e) for e in gone["servants"] if e["name"] in gone["_not_in_last_scan"]] == [2]  # it had level 80
+    with pytest.raises(scan.ScanError, match="newest"):
+        scan.merge_changes(new, newest={}, by_skill={}, by_append={}, by_np=placed(card(17, 2, 5)))
+
+
+def test_two_accounts_are_not_mixed():
+    def roster(**levels):
+        return {"servants": [{"name": n, "level": v, "_cards": 1} for n, v in (("Altria Pendragon", levels["a"]), ("Mash Kyrielight", 70),
+                                                                              ("Arash", 60), ("Boudica", 50))]}
+
+    cards = placed(card(2, 90), card(1, 80), card(16, 60))
+    assert not scan.is_other_account(roster(a=80), cards)  # one was sold
+    assert scan.is_other_account(roster(a=100), cards)  # and one has a lower level
+    assert scan.is_other_account(roster(a=80), {})
+    assert not scan.is_other_account({"servants": []}, cards)
+    assert not scan.is_other_account({"servants": [{"name": "Arash", "level": 60}]}, {})  # entered by hand, perhaps wrong
+
+
+def scan_number(entry):
+    from harness.roster_scanner import _collection_no
+
+    return _collection_no(entry["name"])
+
+
+def test_changes_need_a_whole_scan_first(tmp_path):
+    save_roster(tmp_path / "roster.json", {"servants": [{"name": "Arash", "level": 60}], "ces": []})
+    with pytest.raises(scan.ScanError, match="once"):
+        next(walk.scan_into_roster(tmp_path / "roster.json", None, (walk.UPDATE,)))
 
 
 def test_what_changed_is_told():

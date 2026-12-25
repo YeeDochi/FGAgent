@@ -141,15 +141,22 @@ def test_every_digit_in_every_place(size):
         assert read_battle_hud(resized(draw_hud(background(d), hud), size), loc) == hud
 
 
+def test_wide_screen():
+    """The only wide Korean picture that FGA has, without the parts that are not read."""
+    img = cv2.imdecode(np.fromfile(ASSETS / "samples" / "battle_hud_wide_kr.png", np.uint8), cv2.IMREAD_COLOR)
+    loc = Locations(Geometry(img.shape[1], img.shape[0]))
+    assert loc.wide
+    assert read_battle_hud(img, loc) == BattleHud([16743, 16118, 20709], [50, 0, 0], [27220, 29589, 30188], 0, (1, 3))
+
+
 def test_regions_follow_the_wide_layout():
-    """Only that the reader and the regions agree: there is no wide capture to compare the places with."""
     geo = Geometry(2400, 1080)
     wide, flat = Locations(geo), Locations(Geometry(1920, 1080))
     assert wide.wide and not flat.wide
     for slot in range(3):
         for name in ("ally_hp", "ally_np"):
             a, b = getattr(wide, name)(slot), getattr(flat, name)(slot)
-            assert (a.x - b.x, a.y - b.y) == pytest.approx((108, -41))
+            assert (a.x - b.x, a.y - b.y) == pytest.approx((100, -43.5))
         assert wide.enemy_hp(slot).x - flat.enemy_hp(slot).x == 156
     for r in (*map(wide.ally_hp, range(3)), wide.star_total, wide.wave_counter):
         assert r.x >= 0 and r.y >= 0 and r.x + r.w <= geo.right and r.y + r.h <= geo.bottom
@@ -216,6 +223,19 @@ def test_half_covered_leading_digit_is_noticed(rows):
     assert read_ally_np(img, locations()) == [96] * 3
     img[rows[0] : rows[1], 370:387], img[rows[0] : rows[1], 387:395] = 255, 0
     assert read_ally_np(img, locations()) == [None, 96, 96]  # not 6
+
+
+@pytest.mark.parametrize("first, rows", [("1", (930, 947)), ("8", (944, 965))])
+def test_art_that_looks_like_half_a_digit_does_not_hide_five_digits(first, rows):
+    """The dress and the belt of a servant did, turn after turn."""
+    plain = background(3)
+    img = plain.copy()
+    for slot, value in enumerate((f"{first}14175", f"{first}7575", f"{first}14175")):
+        put_hp(img, slot, value)
+    for x in (345, 836):  # the first digit of two of them, but only one half of it
+        part = slice(*rows), slice(x - 9, x + 10)
+        img[part] = plain[part]
+    assert read_ally_hp(img, locations()) == [14175, None, int(f"{first}14175")]
 
 
 def test_numbers_of_the_wrong_form_read_as_none():
@@ -438,4 +458,4 @@ def test_loop_plays_on_with_numbers_on_screen():
     loop = make_loop(game, StubClient(), waves=TWO)
     loop.run()
     first = loop.client.requests[0]
-    assert first["stars"] == HUD.stars and [p["np"] for p in first["party"]] == [0.0, 68.0, 300.0]
+    assert sum(c["crit_pct"] for c in first["hand"]) == HUD.stars * 10 and [p["np"] for p in first["party"]] == [0.0, 68.0, 300.0]

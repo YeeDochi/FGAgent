@@ -23,12 +23,13 @@ from .geometry import SCRIPT_TO_IMAGE
 from .logging_fmt import emit
 from .loop import BattleLoop
 from .party_reader import (
-    PartySlotRead, choose_best_support_class, party_support_slot, read_party_from_frames, support_tab,
+    PartySlotRead, choose_best_support_class, party_places, party_support_slot, read_party_from_frames, support_tab,
 )
 from .policy import may_eat
 from .recorder import FrameRecorder
 from .roster_scanner import sync_from_party_read
 from .support_ces import CeFilter
+from .support_pick import ENOUGH, Support, good_tabs, read_supports
 from .vision import (
     MIN_SIMILARITY, Frame, has_recommended_support_tab, is_apple, is_loading, party_dot, screen_name, support_tabs_shown,
 )
@@ -47,9 +48,11 @@ MAX_HANDLED = 50  # consecutive screens left to the handler
 MAX_RETRIES = 20
 BACK_TIMEOUT_S = 10.0  # the support screen has a Back button at the same place, so do not tap twice in a hurry
 MAX_BACK_TAPS = 3
+GOOD_TABS, LOOKS_PER_TAB = 2, 2  # story: how many class tabs to look at besides "all", and how far down each list
 RECOMMEND_TIMEOUT_S = 60.0  # hard quests take the simulator longer than its default one; the party screen can wait
 
 AFTER_BATTLE = {"battle", "results", "drops", "rank_up", "ce_reward", "ce_details", "friend_request", "story"}
+PARTY_TRIES, PARTY_SWITCH_S = 4, 1.2
 BEFORE_PARTY = {"menu", "stamina", "support", "party", "story"}
 
 
@@ -119,6 +122,7 @@ class Navigator:
         self._backtrack = "pending" if cfg.support.auto_backtrack and mode == "farm" else "done"
         self._temporary_tab = ""
         self._new_support: tuple[int, str] | None = None  # party index and name, to apply once the support is picked
+        self._story_support: Support | None = None  # picked for a story quest; its slot shows on the party screen
 
     def _load_template(self) -> np.ndarray:
         path = Path(self.cfg.support.template_path)
@@ -363,15 +367,31 @@ class Navigator:
 
     # -- party ---------------------------------------------------------------------------------
     def _on_party(self, frame: Frame) -> None:
+        frame = self._select_party(frame)
+        known = self._place_story_support(frame)
         if self._backtrack == "inspect":
             self._backtrack = "back" if self._inspect_party(frame) else "done"
-        elif self._backtrack != "back" and self.cfg.read_party_on_confirm and self._visits == 1:
+        elif self._backtrack != "back" and (known or self.cfg.read_party_on_confirm and self._visits == 1):
             self._apply_party(self._read_party(frame))
         if self._backtrack == "back":
             self._leave_party()
             return
         self.ex.tap(self.ex.loc.start_quest)
         self.ex.sleep(self.cfg.delays.navigation)
+
+    def _select_party(self, frame: Frame) -> Frame:
+        """Switch to the party of the config, like FGA's PartySelection. The game shows the one that was used last."""
+        if self.mode != "farm" or not (wanted := self.cfg.farm.party):
+            return frame
+        for _ in range(PARTY_TRIES):
+            if (shown := party_dot(frame, self.ex.loc)) == wanted - 1:
+                return frame
+            if shown is not None:  # tapping the dot of the party that is shown would block Start Quest
+                log.info("Switching from party %d to party %d", shown + 1, wanted)
+                self.ex.tap(self.ex.loc.party_dot(wanted - 1))
+            self.ex.sleep(PARTY_SWITCH_S)
+            frame = self._look()
+        raise ScreenLost(f"Party {wanted} was not selected")
 
     def _read_party(self, frame: Frame) -> list[PartySlotRead]:
         """Look again after the status bars have changed, until both of their views were seen."""
@@ -382,7 +402,9 @@ class Navigator:
             frames.append(self._look())
             if self.recorder:
                 self.recorder.screen(self.result.steps, f"party{len(frames)}", frames[-1])
-            reads = read_party_from_frames(frames, self.ex.loc)
+            places = party_places(frame, self.ex.loc)
+            reads = [replace(read, slot=places.index(read.slot)) for read in read_party_from_frames(frames, self.ex.loc)
+                     if read.slot in places]
             both = any(r.np_level for r in reads) and any(r.append2 is not None for r in reads)
             if both or len(frames) >= cfg.max_frames:
                 break
@@ -391,8 +413,13 @@ class Navigator:
                      "/".join(map(str, r.skill_levels)) if r.skill_levels else "?",
                      *("?" if v is None else v for v in (r.np_level, r.append2, r.append5)))
         if self.cfg.roster_path:
-            self._sync_roster(reads, party_support_slot(frame, self.ex.loc))
+            self._sync_roster(reads, self._support_slot(frame))
         return reads
+
+    def _support_slot(self, frame: Frame) -> int | None:
+        """Place of the support in the party of the config, which has no gaps."""
+        slot, places = party_support_slot(frame, self.ex.loc), party_places(frame, self.ex.loc)
+        return places.index(slot) if slot in places else None
 
     def _sync_roster(self, reads: list[PartySlotRead], support: int | None) -> None:
         """Keep the roster file up to date. It is only a by-product, so nothing that goes wrong here stops the run."""
@@ -409,17 +436,18 @@ class Navigator:
     def _apply_party(self, reads: list[PartySlotRead], skip: int | None = None) -> None:
         """Use the levels that were read; the others keep their configured value."""
         size, update = len(self.cfg.party), {}
-        for name, attribute in (("np_levels", "np_level"), ("append2", "append2"), ("append5", "append5")):
+        for name, attribute, default in (("np_levels", "np_level", 1), ("skill_levels", "skill_levels", [10, 10, 10]),
+                                         ("append2", "append2", 0), ("append5", "append5", 0)):
             found = {r.slot: getattr(r, attribute) for r in reads if r.slot < size and r.slot != skip}
-            found = {slot: value for slot, value in found.items() if value is not None}
+            found = {slot: list(value) if isinstance(value, tuple) else value for slot, value in found.items() if value is not None}
             if found:
-                old = getattr(self.cfg, name) or [0] * size
+                old = getattr(self.cfg, name) or [default] * size
                 update[name] = [found.get(slot, value) for slot, value in enumerate(old)]
         self.cfg = replace(self.cfg, **update)
 
     def _inspect_party(self, frame: Frame) -> bool:
         """Read the party behind the temporary support. True if another support has to be picked."""
-        reads, support = self._read_party(frame), party_support_slot(frame, self.ex.loc)
+        reads, support = self._read_party(frame), self._support_slot(frame)
         tab = self._recommended_tab(reads, support) or choose_best_support_class(
             self.cfg.party, support, resolve_choices(self.cfg))
         if tab == "all":  # nothing to go by
@@ -500,6 +528,26 @@ class Navigator:
         self.cfg = replace(self.cfg, party=party, choice_skills=choices)
         log.info("Support in slot %d for this run: %s -> %s", slot + 1, old, name)
 
+    def _place_story_support(self, frame: Frame) -> bool:
+        """Plan the battle with the support that was picked for this story quest. True if the party has changed, so that
+        its levels have to be read."""
+        support, self._story_support = self._story_support, None
+        if support is None:
+            return False
+        if support.face is None:
+            log.warning("It is not certain who the support is; battles are planned with the configured one")
+            return False
+        slot = self._support_slot(frame)
+        if slot is None or slot >= len(self.cfg.party):
+            log.warning("The support's slot is %s; battles are planned with the configured party",
+                        "not recognisable" if slot is None else f"{slot + 1}, outside the configured party")
+            return False
+        self._new_support = slot, str(support.face.collection_no)
+        self._rename_support()
+        if self.cfg.ces and self.cfg.ces[slot]:  # that was the craft essence of another support
+            self.cfg = replace(self.cfg, ces=[ce if i != slot else "" for i, ce in enumerate(self.cfg.ces)])
+        return True
+
     def _own_servants(self, reads: list[PartySlotRead], support: int) -> list[dict]:
         """The party without the support, for the bridge. Levels that were not read keep their configured value."""
         cfg, seen, out = self.cfg, {r.slot: r for r in reads}, []
@@ -544,7 +592,8 @@ class Navigator:
                 self.ex.sleep(self.cfg.delays.navigation)
                 return
             self._backtrack = "done"  # nobody to go on with, so handle the empty list as usual
-        if not self._select_support():
+        plain = self.template is None and self.ces is None
+        if not (self.mode == "story" and plain and self._pick_strongest_support()) and not self._select_support():
             raise _Stop("support_not_found")
         self._rename_support()
         self.ex.sleep(self.cfg.delays.navigation)
@@ -594,6 +643,47 @@ class Navigator:
                 self._temporary_tab = tab
                 return True
         return False
+
+    def _pick_strongest_support(self) -> bool:
+        """For a story quest: the support that is most likely to win it, among the first ones on the class tabs that the
+        game marks as good and among all. False if none is readable, and nobody is picked then."""
+        loc = self.ex.loc
+        frame, some = self._pick_class("all")
+        if not some or not read_supports(frame, loc):
+            return False
+        best: tuple[Support, str, int] | None = None
+        for tab in [*good_tabs(frame, loc)[:GOOD_TABS], "all"]:
+            for depth in range(LOOKS_PER_TAB):
+                found = self._strongest_in_view(tab, depth)
+                if found is None and not depth:
+                    break  # an empty list
+                if found and (best is None or found.strength > best[0].strength):
+                    best = found, tab, depth
+                if best and best[0].strength >= ENOUGH:
+                    return self._take_support(best[0])
+        if best is None:
+            return False
+        _, tab, depth = best
+        for step in range(depth + 1):  # go back to where the best one was
+            found = self._strongest_in_view(tab, step)
+        return found is not None and self._take_support(found)
+
+    def _strongest_in_view(self, tab: str, depth: int) -> Support | None:
+        """Show the list of this tab, or the next part of it if `depth` is not 0, and read it."""
+        if depth:
+            self.ex.swipe(*self.ex.loc.support_swipe, LIST_SWIPE_MS)
+        else:
+            if not self._pick_class(tab)[1]:
+                return None
+            self.ex.tap(self.ex.loc.support_list_top)  # it may have been left scrolled down
+        self.ex.sleep(0.5)
+        return max(read_supports(self._look(), self.ex.loc), key=lambda s: s.strength, default=None)
+
+    def _take_support(self, support: Support) -> bool:
+        log.info("Support for this story quest: %s", support)
+        self._story_support = support
+        self.ex.tap(support.point)
+        return True
 
     def _select_support(self) -> bool:
         cfg = self.cfg.support

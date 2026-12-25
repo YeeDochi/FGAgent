@@ -1,0 +1,11 @@
+{"war":108,"battles":[
+{"key":"1000801/1","name":"짐승의 주역","field":[],"waves":[{"front":{"2":{"name":"Demon God Flauros","class_name":"demonGodPillar","max_hp":550000,"charge_max":4,"np_aoe":true}}}]},
+{"key":"1000802/1","name":"Ⅰ / 용광로 나베리우스","field":[],"waves":[{"front":{"2":{"name":"Melting Furnace Naberius","class_name":"saber","max_hp":480000,"charge_max":4,"np_aoe":true}}}]},
+{"key":"1000802/2","name":"Ⅰ / 용광로 나베리우스","field":[],"waves":[{"front":{"2":{"name":"Melting Furnace Naberius","class_name":"saber","max_hp":500000,"charge_max":4,"np_aoe":true}}}]},
+{"key":"1000802/3","name":"Ⅰ / 용광로 나베리우스","field":[],"waves":[{"front":{"2":{"name":"Melting Furnace Naberius","class_name":"saber","max_hp":550000,"charge_max":4,"np_aoe":true}}}]},
+{"key":"1000818/2","name":"빛의 띠의 옥좌","field":[],"waves":[{"front":{"2":{"name":"Solomon","class_name":"caster","max_hp":900000,"charge_max":5,"np_aoe":true}}}]},
+{"key":"1000819/1","name":"미래","field":[],"waves":[{"front":{"2":{"name":"King of Demon Gods Goetia","class_name":"beastI","max_hp":1000000,"charge_max":4,"np_aoe":true}}}]},
+{"key":"1000819/2","name":"미래","field":[],"waves":[{"front":{"2":{"name":"King of Demon Gods Goetia","class_name":"beastI","max_hp":1500000,"charge_max":4,"np_aoe":true}}}]},
+{"key":"1000821/1","name":"Fate / Grand Order","field":[],"waves":[{"front":{"2":{"name":"King of Men Goetia","class_name":"caster","max_hp":1000000,"charge_max":5,"np_aoe":true}}}]},
+{"key":"1000825/2","name":"미래","field":[],"waves":[{"front":{"2":{"name":"King of Demon Gods Goetia","class_name":"beastI","max_hp":1500000,"charge_max":4,"np_aoe":true}}}]}
+]}

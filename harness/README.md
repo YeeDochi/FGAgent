@@ -34,7 +34,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 ```json
 "support": { "class_tab": "caster", "mode": "template", "template_path": "castoria.png", "ces": [910], "ces_mlb": true, "max_scrolls": 4, "max_refreshes": 3, "auto_backtrack": false, "use_bridge_recommend": true, "update_runtime_support_name": false },
 "read_party_on_confirm": false,
-"farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true }
+"farm": { "runs": 1, "party": 0, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true }
 ```
 
 | 설정 | 뜻 |
@@ -50,6 +50,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 | `read_party_on_confirm` | `true`면 퀘스트 개시 전에 파티 확인 화면에서 보구·어펜드 레벨을 읽어 설정값 대신 사용. 아래 참고 |
 | `roster_path` | 파티 확인 화면을 읽을 때마다 내 서번트를 저장할 파일(예: `roster.json`). 설정 파일 기준 경로, 기본 `""`는 끔. [보유 서번트 목록](#보유-서번트-목록-roster) 참고 |
 | `farm.runs` | 전투 횟수. 0은 무제한. `--runs`가 우선 |
+| `farm.party` | 출격 전에 고를 파티, 1~15. 0은 게임에 떠 있는 파티(보통 마지막으로 출격한 파티)를 그대로 씀. 스토리에는 쓰지 않음 |
 | `farm.refill_apple` | `none`, `bronze`, `silver`, `gold`, `cobalt`(AP 40을 회복하는 파란 사과). **`max_refills`도 1 이상이어야** 사용함 |
 | `farm.max_refills` | 한 번 실행하는 동안 사과를 쓰는 최대 횟수 |
 | `farm.decline_friend_request` | `false`면 친구 신청 화면에서 멈춤 |
@@ -65,9 +66,11 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 | 노란색 | `7/10/1  2` | 액티브 스킬 1~3 레벨, 보구 레벨 |
 | 하늘색·파란색 | `-/10/-/-/1` | 어펜드 스킬 1~5 레벨. `-`는 미해금(0) |
 
-**`read_party_on_confirm: true`**: 퀘스트 개시를 누르기 전에 2.2초 간격으로 두 번 찍어 `np_levels`, `append2`, `append5`를 화면 값으로 바꿉니다.
+**`read_party_on_confirm: true`**: 퀘스트 개시를 누르기 전에 2.2초 간격으로 두 번 찍어 `np_levels`, `skill_levels`, `append2`, `append5`를 화면 값으로 바꿉니다.
 설정 파일은 고치지 않습니다. 한쪽 화면을 놓치면 `party_read.max_frames`(기본 4)장까지 더 찍습니다. 간격은 `party_read.interval_s`입니다.
-읽지 못했거나 두 번 읽은 값이 다르면 설정값을 그대로 씁니다. 액티브 스킬 레벨은 전투 판단(`/v1/decide`)에는 쓰지 않고, 아래의 서포트 추천에만 보냅니다.
+읽지 못했거나 두 번 읽은 값이 다르면 설정값을 그대로 씁니다. `skill_levels`를 비워 두면 서버가 모두 10/10/10으로 봅니다.
+
+**얼마나 키운 서번트인지**: 전투가 시작될 때의 HP를 최대 HP로 보내고, 서버는 같은 비율로 ATK를 낮춥니다. 보내지 않으면 Lv.1 서번트도 만렙으로 계산합니다.
 
 **`support.auto_backtrack: true`** (`farm`에서만, 실행당 한 번):
 
@@ -121,9 +124,13 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 .\.venv\Scripts\python.exe -m harness roster --scan              # 무엇을 할지만 출력
 .\.venv\Scripts\python.exe -m harness roster --scan --execute    # 실제로 읽고 저장. 약 15분
 .\.venv\Scripts\python.exe -m harness roster --scan ces --execute    # 개념예장만(약 4분). servants는 9분, resources(QP·아이템)는 2분
+.\.venv\Scripts\python.exe -m harness roster --scan changes --execute   # 전부 읽은 뒤로 바뀐 서번트만(약 2분)
 ```
 
-- 시작 화면은 터미널, 마이룸, 편성(파티 편성 포함), 강화 메뉴, 또는 거기서 연 목록이면 됩니다. 로그인 보상이나 공지 창이 떠 있으면 닫고 시작합니다. 영기일람의 두 탭은 미리 **필터 없음**으로 맞추세요. 한 줄 8칸으로 바꾸는 것과 정렬은 알아서 하고, 서번트 정렬은 끝나면 `Lv.` 순으로 되돌립니다.
+- `changes`는 목록을 정렬해서 앞부분만 읽습니다. 레벨 순과 보구 순 목록은 1이 나오면 그 뒤가 전부 1이므로 멈추고, 새 서번트는 획득 순 목록에서 지난번에 본 카드(`_newest`)가 나올 때까지 읽습니다. `_newest`가 없는 예전 파일이면 그 목록만 한 번 끝까지 읽습니다. 레벨 1인 서번트의 스킬만 올린 경우와 종화·포우 개수는 전부 읽을 때만 반영됩니다. 정렬 설정은 읽고 나서 원래대로 돌려놓습니다.
+- 저장된 계정과 다른 계정이 켜져 있으면(레벨이 있는 서번트의 3분의 1 넘게 없거나 레벨이 더 낮으면) 저장하지 않고 멈춥니다. 다른 계정은 `--file 다른파일.json`으로 따로 저장하세요. 예장이나 자원만 읽을 때는 이 확인을 하지 않습니다.
+
+- 시작 화면은 터미널, 마이룸, 편성(파티 편성 포함), 강화 메뉴, 또는 거기서 연 목록이면 됩니다. 로그인 보상이나 처음 들어간 화면의 안내 창이 떠 있으면 닫고 시작합니다. 영기일람의 두 탭은 미리 **필터 없음**으로 맞추세요. 한 줄 8칸으로 바꾸는 것과 정렬은 알아서 하고, 서번트 정렬은 끝나면 `Lv.` 순으로 되돌립니다.
 - 목록을 열고, 정렬하고, 스크롤하고, 닫기만 합니다. 누르기 전후로 화면 제목을 확인하고, 다르면 멈춥니다.
 - 한 장이라도 빠졌거나, 확실하지 않거나, 두 화면에서 다르게 읽히면 **저장하지 않습니다**.
 - 스캔하는 동안 PC에서 무거운 작업을 돌리면 에뮬레이터가 느려져 스크롤이 어긋날 수 있습니다.
@@ -144,9 +151,17 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 퀘스트 목록의 맨 위 퀘스트에 들어가 컷신, 서포트, 전투, 결과를 차례로 처리하고 다음 퀘스트로 넘어갑니다. 전투 중간에 나오는 컷신도 처리합니다.
 
 - 설정: `"story": { "skip_cutscenes": true, "max_steps": 200, "auto_pick_support": true }`. `max_steps`는 처리할 화면 수입니다.
-- `template` 서포트가 없으면 첫 번째 서포트(대개 스토리 게스트)를 고릅니다.
+- **서포트도 스스로 고릅니다.** 게임이 클래스 탭에 붙이는 화살표(유리하면 주황 ↑, 불리하면 파란 ↓)를 보고, 유리한 클래스와 전체 목록의 위쪽에서
+  레벨, 별 수, 상성을 합친 점수가 가장 높은 서포트를 고릅니다 (`harness/support_pick.py`). 어느 전투인지 몰라도 됩니다.
+  - 고른 서번트를 파티 확인 화면의 `SUPPORT` 자리에 넣고 레벨을 읽어 전투를 계획합니다. 설정의 `party`는 이번 실행에서만 바뀝니다.
+  - 누구인지 알아보려면 `python -m harness.face_cache`로 받은 얼굴 그림이 필요합니다. 없으면 레벨과 화살표만 보고 고르고, 전투는 설정의 `party`로 계획합니다.
+  - `support.mode: "template"`이나 `support.ces`로 원하는 서포트를 정해 두면 그쪽이 먼저입니다. `support.class_tab`은 스토리에서 이 두 가지와 함께 쓸 때만 봅니다.
+  - 읽을 수 있는 서포트가 없으면 전처럼 첫 번째 서포트를 고릅니다.
 - 반복 퀘스트가 두 번 연속 나오면 맨 위가 스토리 퀘스트가 아니라고 보고 멈춥니다. AP 설정은 `farm`과 같이 씁니다.
-- 적 구성은 설정의 `waves`를 그대로 서버에 보내므로 스토리 전투에서는 판단이 덜 정확합니다.
+- **적 구성은 스스로 알아봅니다.** 웨이브를 처음 볼 때의 적 HP로 메인 스토리 1,195전투 중 어느 것인지 찾아, 적의 클래스, 차지, 브레이크, 다음 웨이브, 증원과
+  필드를 서버에 보냅니다. 서버는 화면에 안 나오는 적의 ATK, 특성, 스킬도 압니다. 찾지 못하면 설정의 `waves`를 씁니다. 끄려면 `story.recognize_battles: false`.
+  - 자료는 `harness/assets/story/war_장번호.json`입니다. 새 장이 나오면 `data/story_quests`를 받은 뒤 `python -m harness.story_battles`로 다시 만듭니다.
+  - 적이 여섯 자리에 서는 전투(2부 7장)는 읽지 못합니다. 웨이브 2,102개 중 138개는 비슷한 전투가 여럿이라 하나로 정하지 못합니다.
 - 지도에서 다음 지점을 고르는 화면처럼 모르는 화면에서는 임의로 누르지 않습니다. `screen_timeout_s` 뒤에 멈추거나 아래 훅에 맡깁니다.
 
 ## 메뉴와 편성: `menu`, `formation`
@@ -191,8 +206,43 @@ apply_formation_preset(device, loc, plan_from_orchestrator(result, party_index=2
 ```
 
 - `roll_fp_summon`은 **성정석을 쓰지 않습니다.** 소환과 확인 버튼을 누르기 전마다 화면을 찍어 확인하고, 친구 포인트 소환이 아니거나 소지품이 가득 차면 `ScreenLost`로 멈춥니다.
-- `apply_formation_preset`은 파티와 마술예장만 바꿉니다. 서번트와 예장은 게임 목록에서 찾아야 하므로 놓지 않고 이름만 로그에 남깁니다.
+- `apply_formation_preset`은 파티와 마술예장만 바꿉니다. 서번트와 예장은 놓지 않고 이름만 로그에 남깁니다. 놓으려면 아래의 `party`를 쓰세요.
 - `clear_party=True`는 `파티 편집` 창을 여는 데까지만 합니다. 해제는 직접 하세요.
+
+### AI가 고른 파티를 게임에 넣기: `party`
+
+서포트를 고른 뒤 나오는 **파티 확인 화면**에서 시작합니다. 시뮬레이터로 그 퀘스트에 가장 좋은 파티를 고르고, 게임 목록에서 카드를 찾아 넣고 저장합니다.
+퀘스트는 시작하지 않으므로 AP를 쓰지 않습니다. 한국 서버 전용입니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m harness party --quest camelot_gawain --friend "Oda Nobunaga" --party-index 14 --max-cost 61   # 고르기만 함
+.\.venv\Scripts\python.exe -m harness party --quest camelot_gawain --friend "Oda Nobunaga" --party-index 14 --execute       # 파티 15에 넣기
+```
+
+- 파티 코스트 한도는 게임에서 읽고, 그 안에 드는 파티만 시험합니다. 서포트는 코스트가 0이고 항상 전열 한 자리를 차지합니다.
+- 서번트가 있는 파티는 `--overwrite`를 줘야 바꿉니다. 그때는 있던 서번트를 먼저 모두 뺍니다.
+- 게임은 `확인`을 눌러야 저장합니다. 그 전에 목록에 없는 카드, 다른 총 코스트처럼 예상과 다른 것이 보이면 `취소`로 원래대로 돌립니다.
+  `확인`과 `퀘스트 개시`는 같은 자리라서 `취소` 버튼이 보일 때만 누릅니다.
+- 같은 서번트가 여러 장이면 레벨로, 같은 예장이 여러 장이면 최대 돌파인지로 구분합니다. 계정을 읽은 뒤에 레벨이 바뀌었으면 다시 읽어야 합니다.
+- 목록을 거르는 필터가 켜져 있으면 카드를 못 찾을 수 있습니다. 필터는 건드리지 않습니다.
+- 서번트 한 명에 10~15초, 다섯 명을 새로 채우면 1분 반쯤 걸립니다.
+
+도구로는 `get_party_limit`(한도 읽기) → `check_quest_readiness`(`max_cost`, `must_borrow`를 주고 고르기) → `set_party`(넣기) 순서입니다.
+
+### 이름으로 화면 열기
+
+도구 `open_screen`(`harness/screens.py`)은 메뉴의 어느 화면에서 시작하든 말한 화면까지 가서, 제목을 보고 도착했는지 확인합니다. 서번트 이름을 함께 주면 그 서번트까지 골라 둡니다.
+
+```python
+toolbox.call("open_screen", {"screen": "servant_level", "servant": "헤라클레스"})   # 서번트 강화 창에서 헤라클레스 고르기
+```
+
+- 갈 수 있는 곳: `terminal`, `formation`, `enhance`, `my_room`, `items`(소지 아이템), `spirit_origins`(영기일람),
+  `servant_level`(서번트 강화), `servant_ascension`(영기재림), `servant_skill`(스킬 강화), `servant_append`(어펜드 스킬)
+- **강화 버튼은 누르지 않습니다.** 필요한 재료가 보이는 화면까지만 갑니다.
+- 이름은 영어, 별명, 도감 번호, 게임에 나오는 한국어 이름 모두 됩니다. 같은 이름이 여럿이면 "길가메시 캐스터"처럼 클래스를 붙입니다. `set_party`도 같습니다.
+- 같은 서번트가 여러 장이면 레벨이 가장 높은 카드를 고릅니다. 이때 목록의 정렬을 잠깐 바꿨다가 원래대로 돌립니다. 그래서 40초쯤 걸립니다.
+- 전투, 서포트, 파티 확인 화면에서는 누르지 않고 거절합니다. 한국 서버의 16:9 화면 전용입니다.
 
 ### 요일 퀘스트 열기
 
@@ -227,7 +277,7 @@ FGA처럼 **게임 위에 뜨는 버튼**에서 시작하고 멈춥니다. 계�
 
 - 화면(`harness/ui/`)은 JSON API(`harness/app.py`의 `App`)만 부릅니다. `App`은 HTTP를 모르므로 다른 껍데기에서도 같은 화면을 쓸 수 있습니다.
 - **시작을 누르면 실제로 터치합니다.** 하네스를 따로 실행한 프로그램으로 돌리며, 한 번에 하나만 돕니다.
-- `bridge.enabled`가 `true`인데 모델 서버가 꺼져 있으면 `bridge_server.py`를 함께 켭니다(약 1초). 켜지 못하면 화면에 알리고 정해진 규칙으로 싸웁니다.
+- `bridge.enabled`가 `true`인데 모델 서버가 꺼져 있으면 `bridge_server.py`를 함께 켭니다(약 1초). 이때 쓸 모델은 `bridge.model`이고 기본은 v9입니다. 파일만 바꿔 적으면 다른 모델로 싸웁니다. 켜지 못하면 화면에 알리고 정해진 규칙으로 싸웁니다.
   이때는 스킬을 쓰지 않습니다. 이미 켜져 있는 서버는 그대로 쓰고, 앱을 끌 때도 직접 켠 서버만 끕니다.
 - `--lan`은 암호화되지 않습니다. 믿을 수 있는 네트워크에서만 쓰세요. 휴대폰 화면에는 시작 버튼이 없습니다.
 
@@ -415,6 +465,7 @@ print(Navigator(cfg, Executor(open_device(), cfg), "story", on_unknown=ask_vlm).
 | 카드별 크리율 | 숫자 학습 후 사용. 그전에는 기본값 전송 |
 | 적 남은 브레이크, 차지, 현재 타겟 | 자동. 가려져서 확실하지 않으면 마지막 값과 턴 수로 추정 |
 | 적 클래스, 최대 HP, 브레이크별 HP | 설정의 `waves` (화면 **왼쪽 적부터** 순서대로). 화면에 적이 더 많으면 경고를 남기고 자동으로 추가함. HP는 읽은 값, 클래스는 그 웨이브 첫 번째 적과 같다고 가정 |
+| 아직 열리지 않은 스킬 | 자동. 그 자리에 아이콘이 없으면 쿨타임 99로 보내고 누르지 않음 |
 | 마스터 스킬 쿨타임 | 사용 기록으로 추정 |
 
 `visual_gauges: false`로 적 게이지 인식을 끄면 설정과 턴 수만 사용합니다.
@@ -476,8 +527,9 @@ print(Navigator(cfg, Executor(open_device(), cfg), "story", on_unknown=ask_vlm).
 - `farm`, `story`는 가짜 게임 화면으로 끝까지 시험했고 **실제 기기에서는 아직 돌려 보지 않았습니다.** 퀘스트 목록, 서포트, 결과,
   AP 회복, 연속 출격 화면의 인식은 FGA의 실제 스크린샷으로 확인했습니다. 스토리 SKIP, 파티 편성, 친구 신청, 사과 사용 확인 창은
   실제 자료가 없습니다. 처음에는 `--runs 1 --save-frames`로 지켜보세요.
-- 파티 확인 화면의 스킬·보구 레벨과 `SUPPORT` 표시는 한국 서버 1920x1080 실제 화면 한 장으로 확인했습니다. **어펜드 화면(하늘색 아이콘)은
-  실제 자료가 없어 합성 화면으로만 시험했습니다.** `돌아가기` 버튼도 실제로 눌러 보지는 않았고, 18:9보다 넓은 화면에서의 위치는 추정입니다.
+- 스토리의 서포트 고르기는 실제 게임에서 한 번 확인했습니다. 게스트(Lv.18) 대신 상성이 좋은 Lv.120을 골라 파티 확인 화면까지 갔고, 출격은 하지 않았습니다.
+- 파티 확인 화면의 스킬·보구·어펜드 레벨과 `SUPPORT` 표시는 한국 서버 1920x1080 실제 화면으로 확인했습니다. 잠긴 스킬(`-`)은 1로 읽고, 파티 중간의
+  빈 자리는 건너뜁니다. 18:9보다 넓은 화면에서의 위치는 추정입니다.
   `--save-frames`를 켜면 `nav_XXX_party.png`, `nav_XXX_party2.png`에 두 화면이 저장되니 로그에 나온 값과 비교해 보세요.
 - `menu`, `formation`, 강화, 친구 포인트 소환은 **실제 기기에서 눌러 보지 않았습니다.** 메뉴 버튼, 파티 화면, 서번트 강화, 친구 포인트 소환의 위치는
   실제 스크린샷(한국 서버 16:9, 일부는 영문 서버 넓은 화면)에서 쟀습니다. 18:9보다 넓은 화면의 파티 화면과 메뉴 아이콘은 추정입니다.

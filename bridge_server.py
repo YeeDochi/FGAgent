@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from advisor import PolicyRunner, _party_member, build_env_from_state_dict, parse_buff, resolve_default_model
+from advisor import PolicyRunner, _party_member, build_env_from_state_dict, parse_buff, quest_enemy, resolve_default_model
 from deck_builder import SUPPORT_SLOT, recommend_support
 from env.fgo_sim_env import FGOSimEnv
 from lookahead import MAX_HORIZON, plan_turn_with_lookahead
@@ -56,6 +56,32 @@ def _normalize_buffs(section: str, idx: int, unit: dict[str, Any], warnings: lis
             warnings.append(f"{where}[{k}] ignored: {exc}")
         else:
             unit["buffs"].append(b)
+
+
+def _normalize_growth(where: str, p: dict[str, Any], warnings: list[str]) -> None:
+    """Drop stats and skill levels that cannot be right; the servant then counts as fully raised."""
+    levels = p.get("skill_levels")
+    if levels is not None and not (isinstance(levels, list) and len(levels) == 3
+                                   and all(type(lv) is int and 1 <= lv <= 10 for lv in levels)):
+        del p["skill_levels"]
+        warnings.append(f"{where}.skill_levels {levels!r} ignored")
+    for key in ("max_hp", "atk"):
+        if p.get(key) is not None and not (type(p[key]) in (int, float) and 0 < p[key] <= 1e6):
+            warnings.append(f"{where}.{key} {p[key]!r} ignored")
+            del p[key]
+
+
+def _normalize_source(where: str, e: dict[str, Any], warnings: list[str]) -> None:
+    """An enemy of a quest that is not the one on the screen would be worse than none."""
+    if not e.get("source"):
+        return
+    try:
+        if quest_enemy(e["source"]).class_name == e["class_name"]:
+            return
+        warnings.append(f"{where}.source {e['source']!r} has another class; ignored")
+    except ValueError as exc:
+        warnings.append(f"{where}.source ignored: {exc}")
+    del e["source"]
 
 
 def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -94,6 +120,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
             if ce and (not isinstance(ce, str) or ce not in CRAFT_ESSENCES):
                 p["ce"] = None
                 warnings.append(f"{section}[{idx}].ce {ce!r} unknown; playing without a craft essence")
+            _normalize_growth(f"{section}[{idx}]", p, warnings)
             _normalize_buffs(section, idx, p, warnings)
 
     # Normalize enemies (unknown class -> shielder neutral)
@@ -116,6 +143,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
                 e["hp"] = 1
             living_enemies.append(idx)
         _normalize_buffs("enemies", idx, e, warnings)
+        _normalize_source(f"enemies[{idx}]", e, warnings)
 
     # Upcoming waves arrive at full HP, so only max_hp matters (hp is accepted in its place)
     upcoming = data.get("remaining_waves") or []
@@ -135,6 +163,12 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
             e["max_hp"] = max(int(hp or DEFAULT_ENEMY_HP), 1)
             if not hp:
                 warnings.append(f"{where}.max_hp omitted; assuming {e['max_hp']}")
+            _normalize_source(where, e, warnings)
+
+    field = data.get("field_traits")
+    if field is not None and not (isinstance(field, list) and all(isinstance(t, str) for t in field)):
+        del data["field_traits"]
+        warnings.append(f"field_traits {field!r} ignored")
 
     # Ensure target_idx points to a living enemy
     tgt = int(data.get("target_idx", 0))

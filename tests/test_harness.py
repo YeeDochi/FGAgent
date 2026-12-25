@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
-from bridge_server import decide, make_handler
+from bridge_server import _normalize_request, decide, make_handler
 from harness import battle_ocr, device, logging_fmt
 from harness.__main__ import main
 from harness.battle_ocr import read_apples_left
@@ -41,10 +41,10 @@ from harness.party_reader import (
     parse_skill_bar_text, party_support_slot, read_party_from_frames, support_tab,
 )
 from harness.recorder import FrameRecorder
-from harness.state import CARD_TEMPLATES, BattleState, Hand, HandCard
+from harness.state import CARD_TEMPLATES, NEVER_READY, BattleState, Hand, HandCard
 from harness.vision import (
-    ASSETS, DigitReader, Frame, dialog_kind, has_recommended_support_tab, is_apple, is_loading, load_template, party_dot,
-    read_enemy_gauge, read_mini_hand_colors, screen_name, support_tabs_shown,
+    ASSETS, DigitReader, Frame, dialog_kind, has_recommended_support_tab, is_apple, is_loading, load_template,
+    party_dot, read_enemy_gauge, read_mini_hand_colors, screen_name, skill_look, support_tabs_shown,
 )
 from servant_lookup import find_servant
 from simulator import MYSTIC_CODES, BattleEngine, CardChoice, Enemy
@@ -60,6 +60,10 @@ def make_config(**over):
                          "save_unknown_dir": "", **over})
 
 
+SKILL_FRAME = cv2.imread(str(ASSETS / "skills" / "frame.png"), cv2.IMREAD_GRAYSCALE)
+SKILL_FRAME[6:-6, 6:-6] = 200
+
+
 class FakeGame:
     """Minimal FGO UI: draws FGA's templates where the real game shows them and reacts to taps."""
 
@@ -73,6 +77,7 @@ class FakeGame:
         self.turn, self.mode, self.busy = 1, "battle", 0
         self.field, self.reserve = [0, 1, 2], [3, 4, 5]
         self.used: set[tuple[int, int]] = set()
+        self.locked: set[tuple[int, int]] = set()  # skills without an icon
         self.picked: list = []
         self.plays: list[list] = []
         self.skills: list = []
@@ -123,6 +128,10 @@ class FakeGame:
                 r = loc.servant_change_check(s)
                 self._paste(img, self.portrait[m], r.x, r.y)
                 for k in range(3):
+                    if (m, k) in self.locked:
+                        continue
+                    r = loc.skill_frame(s, k)
+                    self._paste(img, SKILL_FRAME, r.x + 6, r.y + 6)
                     r = loc.skill_icon(s, k)
                     icon = self.icon[m][k]
                     self._paste(img, 255 - icon if (m, k) in self.used else icon, r.x, r.y)
@@ -470,6 +479,55 @@ def test_battle_against_real_bridge_server(http_server):
     assert loop.fallback_turns == 0
     assert len(game.plays) == 3 and game.skills
     assert loop.state.field == game.field and loop.state.queue == game.reserve
+
+
+def test_skill_icons_on_real_screens():
+    """Two rows of a Korean 1920x1080 battle: Mash without her third skill, all others lighting up, and Gilgamesh with only his
+    first, next to one on cooldown."""
+    rows = np.vsplit(cv2.imread(str(ASSETS / "samples" / "skill_icons.png")), 2)
+    looks = [["ready", "ready", None, *["ready"] * 6], ["ready", None, None, "ready", "cooldown", *["ready"] * 4]]
+    for row, expected in zip(rows, looks, strict=True):
+        img = np.zeros((1080, 1920, 3), np.uint8)
+        img[800:930, 20:1420] = row
+        frame = Frame(img, "Kr")
+        loc = Locations(frame.geo, "Kr")
+        assert [skill_look(frame, loc, s, k) for s in range(3) for k in range(3)] == expected
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2400, 1080)])
+def test_skills_that_are_not_unlocked_are_never_offered(size):
+    chain = CardChain((CardPick("card", 4), CardPick("card", 0), CardPick("card", 1)))
+    game = FakeGame(size, turns=2)
+    game.locked = {(0, 1), (0, 2)}
+    client = StubClient([ServantSkill(0, 2, None), chain], [chain])  # taken from a servant with every skill
+    loop = make_loop(game, client)
+    assert loop.run() == "won"
+    assert not game.skills and loop.fallback_turns == 1  # refused before anything was tapped
+    assert all(r["party"][0]["cooldowns"] == [0, NEVER_READY, NEVER_READY] for r in client.requests)
+    assert all(p["cooldowns"] == [0, 0, 0] for r in client.requests for p in r["party"][1:3])
+
+
+def test_a_skill_icon_that_was_hidden_at_first_is_found_later():
+    game = FakeGame()
+    loop = make_loop(game, StubClient())
+    game.locked = {(1, 0)}
+    loop.state.begin_turn(loop.ex.frame(), loop.ex.loc)
+    loop.state.read_battle(loop.ex.frame(), loop.ex.loc)
+    assert loop.state.cooldowns[1] == [NEVER_READY, 0, 0]
+    game.locked = set()
+    loop.state.read_battle(loop.ex.frame(), loop.ex.loc)
+    assert loop.state.cooldowns[1] == [0, 0, 0]
+
+
+def test_skills_on_cooldown_are_known_when_joining_a_battle():
+    row = np.vsplit(cv2.imread(str(ASSETS / "samples" / "skill_icons.png")), 2)[1]
+    img = np.zeros((1080, 1920, 3), np.uint8)
+    img[800:930, 20:1420] = row
+    frame, state = Frame(img, "Kr"), make_state()
+    loc = Locations(frame.geo, "Kr")
+    for _ in range(2):  # and stay so
+        state.read_battle(frame, loc)
+        assert [state.cooldowns[m] for m in range(3)] == [[0, NEVER_READY, NEVER_READY], [0, 1, 0], [0, 0, 0]]
 
 
 def test_order_change_replans_with_new_front_line():
@@ -1338,6 +1396,7 @@ class FakeWorld(FakeGame):
         self.repeated = self.bottom = False
         self.log: list = []
         self.lines = 0  # dialogue lines tapped
+        self.shown, self.dots_dead = 8, False  # party on the party screen, from 0
         self.quartz = 0
         self.left: dict = {}  # apples whose number is written in the AP list
         rng = np.random.default_rng(11)
@@ -1409,7 +1468,7 @@ class FakeWorld(FakeGame):
             img[520:600, 200:-200] = 220
         full = self._to_device(img)
         if mode == "party":
-            self._disc(full, loc._pc(50, 100), 11, (24, 250, 220))
+            self._disc(full, loc.party_dot(self.shown), 11, (24, 250, 220))
         if mode == "stamina":
             for kind in (("cobalt", "bronze") if self.bottom else ("gold", "silver")):
                 self._disc(full, loc.apple(kind), 75, self.APPLES[kind])
@@ -1478,6 +1537,10 @@ class FakeWorld(FakeGame):
         elif mode == "refresh" and hit(loc.support_refresh_yes):
             self.log.append("refresh")
             self.lists, self.scroll, self.mode = self.lists[1:] or self.lists, 0, "support"
+        elif mode == "party" and (dot := next((i for i in range(15) if hit(loc.party_dot(i))), None)) is not None:
+            assert dot != self.shown, "the game would block Start Quest"
+            self.log.append(f"party {dot + 1}")
+            self.shown = self.shown if self.dots_dead else dot
         elif mode == "party" and hit(loc.start_quest):
             self._story_then("start", "battle")
             if self.mode == "battle":
@@ -1643,6 +1706,25 @@ def test_empty_support_list_is_refreshed_only_so_often():
     world = FakeWorld(lists=[()])
     assert not support_only(world, max_refreshes=2)
     assert world.log == ["refresh"] * 2
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (2400, 1080)])
+@pytest.mark.parametrize("party, taps", [(0, []), (9, []), (1, ["party 1"]), (15, ["party 15"])])
+def test_the_party_of_the_config_is_selected(size, party, taps):
+    world = FakeWorld(size)
+    assert navigate(world, farm={"party": party}).run().outcome == "done"
+    assert world.log[:3 + len(taps) - 1] == ["all:0", *taps, "battle"]
+
+
+def test_a_party_that_cannot_be_selected_ends_the_run():
+    world = FakeWorld()
+    world.dots_dead = True
+    with pytest.raises(ScreenLost, match="Party 3"):
+        navigate(world, farm={"party": 3}).run()
+    assert "battle" not in world.log and set(world.log[1:]) == {"party 3"}
+    story = FakeWorld()  # stories often need another party
+    navigate(story, "story", farm={"party": 3}).run()
+    assert "party 3" not in story.log
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (2400, 1080)])
@@ -2451,6 +2533,7 @@ def test_party_levels_are_read_before_the_quest_starts(period, multiplier):
     world.bars[1] = ("10/1/6 1", "")  # unreadable, so the configured values stay
     assert nav.run().outcome == "done" and world.log == ["all:0", "battle", "close"]
     assert (nav.cfg.np_levels[:5], nav.cfg.append2, nav.cfg.append5) == ([2, 1, 2, 3, 5], [0, 0, 0, 2, 0], [1, 7, 0, 3, 0])
+    assert nav.cfg.skill_levels == [[7, 10, 1], [10, 1, 6], [10, 10, 10], [10, 9, 9], [1, 1, 5]]
 
 
 def test_backtrack_and_reading_together_get_the_real_supports_levels():
@@ -2650,6 +2733,22 @@ def trace_state():
     state.turn, state.wave, state.stars = 1, 0, 0
     state.enemy_hp, state.np = [13364, 12575, 12948], {0: 0.0, 1: 0.0, 2: 10.0}
     return state
+
+
+@pytest.mark.parametrize("total, read, sent", [
+    (12, {}, [30, 30, 20, 20, 20]), (None, {}, [0] * 5), (99, {}, [100] * 5),
+    (12, {0: 80, 3: 0}, [80, 0, 0, 0, 0]),  # what the cards show counts more
+])
+def test_stars_are_on_the_cards_as_in_training(total, read, sent):
+    """The simulator deals them before the model acts, so it has never seen any in the engine's own counter."""
+    state = trace_state()
+    state.stars = total
+    hand = Hand([HandCard(i, "B", 0, crit_pct=read.get(i)) for i in range(5)], [False] * 3)
+    request = state.request(hand)
+    assert request["stars"] == 0 and [c["crit_pct"] for c in request["hand"]] == sent
+    env = build_env_from_state_dict(_normalize_request(json.loads(json.dumps(request)))[0])
+    assert env.eng.stars == 0 and [c.stars * 10 for c in env.eng.hand] == sent
+    assert state.request()["stars"] == (total or 0)  # without the hand there is no other place for them
 
 
 @pytest.fixture

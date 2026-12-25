@@ -33,7 +33,7 @@ TextReader = Callable[[np.ndarray], str]  # BGR crop of a status bar without its
 @dataclass(frozen=True)
 class PartySlotRead:
     slot: int  # 0-based, front line first
-    skill_levels: tuple[int, int, int] | None = None
+    skill_levels: tuple[int, int, int] | None = None  # 1 for a skill that is still locked, as in the config
     np_level: int | None = None
     append2: int | None = None  # 0 = locked
     append5: int | None = None
@@ -79,8 +79,12 @@ def _level(text: str, top: int, least: int = 1) -> int | None:
 
 
 def parse_skill_bar_text(text: str) -> tuple[tuple[int, int, int] | None, int | None]:
-    """"7/10/1 2" -> ((7, 10, 1), 2). Either part is None if it cannot be read."""
-    text = _clean(text).replace("-", " ").strip()
+    """"7/10/1 2" -> ((7, 10, 1), 2), and "4/-/- 2" -> ((4, 1, 1), 2). Either part is None if it cannot be read."""
+    text = _clean(text)
+    if locked := re.fullmatch(r"(10|[1-9])/(10|[1-9]|-)/- ([1-5])", text):  # only in this order do they unlock
+        first, second, np_text = locked.groups()
+        return (int(first), 1 if second == "-" else int(second), 1), int(np_text)
+    text = text.replace("-", " ").strip()
     fields = text.split("/")
     if len(fields) != 3:
         fields = text.replace("/", " ").split()  # a slash was lost, but the numbers may still be apart
@@ -197,6 +201,16 @@ def read_party_from_frames(frames: Sequence[Frame], loc: Locations, reader: Text
                 log.warning("Party slot %d: %s was read as %s; ignoring it", slot + 1, name, sorted(values))
         out.append(PartySlotRead(slot, **{k: next(iter(v)) if len(v) == 1 else None for k, v in seen.items()}))
     return out
+
+
+def party_places(frame: Frame, loc: Locations) -> list[int]:
+    """The slots (0-5) with a servant, in order. A party may leave some empty, while the config lists it without gaps."""
+    def empty(slot: int) -> bool:  # a grey card with "SELECT": no colour at all, where servants have a mean of 28 or more
+        parts = [cv2.cvtColor(frame.crop_bgr(area), cv2.COLOR_BGR2HSV)
+                 for area in (loc.party_support_ribbon(slot), loc.party_status_text(slot))]
+        return all(p.size and p[:, :, 1].mean() < 8 and 60 < p[:, :, 2].mean() < 235 for p in parts)
+
+    return [slot for slot in range(PARTY_SLOTS) if not empty(slot)]
 
 
 def party_support_slot(frame: Frame, loc: Locations) -> int | None:

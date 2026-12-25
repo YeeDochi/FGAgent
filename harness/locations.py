@@ -67,6 +67,11 @@ class Locations:
         p = self.skill(servant, skill)
         return Region(p.x + 22, p.y + 28, 30, 30)
 
+    def skill_frame(self, servant: int, skill: int) -> Region:
+        """The whole icon with its frame, and a little more on each side."""
+        p = self.skill(servant, skill)
+        return Region(p.x - 73, p.y - 72, 146, 146)
+
     def servant_present(self, slot: int) -> Region:
         p = self.skill(slot, 2)
         return Region(p.x + 35, p.y + 67, 120, 120)
@@ -112,16 +117,19 @@ class Locations:
         return self._enemy_region(slot, 342 + 33.2 * pip, 148, 12, 16)
 
     # Numbers for `battle_ocr`, which expects exactly these sizes. Not in FGA; measured on Korean 1920x1080 screenshots.
-    # Each is placed next to something FGA locates on wide screens too, but only `enemy_hp` was checked on one.
+    # Each is placed next to something FGA locates on wide screens too. What differs there comes from FGA's only wide
+    # Korean picture (1544x720, `docs/reference-images/Kr/battle`).
+    def _status(self, slot: int, x: float, y: float, w: float, h: float) -> Region:
+        p = self.skill(slot, 0)
+        return Region(p.x + x - (8 if self.wide else 0), p.y + y - (2.5 if self.wide else 0), w, h)
+
     def ally_hp(self, slot: int) -> Region:
         """Six digits, right-aligned."""
-        p = self.skill(slot, 0)
-        return Region(p.x + 263.6, p.y + 82.7, 180, 52)
+        return self._status(slot, 263.6, 82.7, 180, 52)
 
     def ally_np(self, slot: int) -> Region:
         """Three digits and the "%", right-aligned."""
-        p = self.skill(slot, 0)
-        return Region(p.x + 308.3, p.y + 154.7, 126, 44)
+        return self._status(slot, 308.3, 154.7, 126, 44)
 
     def enemy_hp(self, slot: int) -> Region:
         """Eight digits, right-aligned over the end of the HP bar."""
@@ -131,13 +139,13 @@ class Locations:
     def star_total(self) -> Region:
         """The number in brackets above "TOTAL", centred."""
         p = self.attack
-        return Region(p.x - 169.7, p.y + (147.1 if self.wide else 157.1), 74.7, 35.2)
+        return Region(p.x - (139.7 if self.wide else 169.7), p.y + (107.1 if self.wide else 157.1), 74.7, 35.2)
 
     @property
     def wave_counter(self) -> Region:
         """The "1/3" next to "BATTLE", centred on the slash."""
         r = self.stage_count
-        return Region(r.x + 8.1, 22.5, 102.4, 52.8)
+        return Region(r.x + (1.1 if self.wide else 8.1), 22.5, 102.4, 52.8)
 
     def skill_target(self, slot: int, alive: list[bool]) -> Point:
         """Target portrait position; the dialog re-centres when fewer than three servants are up."""

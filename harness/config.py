@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .geometry import Region
-from .locations import STORY_TABS
+from .locations import PARTY_COUNT, STORY_TABS
 from .vision import SERVERS
 
 # OCR field -> number of regions it takes
@@ -48,6 +48,8 @@ class BridgeConfig:
     timeout_s: float = 2.0
     lookahead: bool = False  # ask for turns planned by simulator lookahead; False leaves it to the server
     api_key: str = field(default="", repr=False)  # the server's --api-key, "" = none
+    # What the server plays with if we have to start it: a file in the project folder, or "" for the server's own default
+    model: str = "models/fgo_sim_ppo_v9_best.onnx"
 
     def __post_init__(self) -> None:
         parsed = urlparse(self.url)
@@ -58,6 +60,8 @@ class BridgeConfig:
         _flag("bridge.lookahead", self.lookahead)
         if not isinstance(self.api_key, str):
             raise ConfigError("bridge.api_key must be a string")
+        if not isinstance(self.model, str):
+            raise ConfigError(f"bridge.model must be a file name, \"\" for the server's default: {self.model!r}")
         self.url = self.url.rstrip("/")
 
 
@@ -71,10 +75,15 @@ class EnemyConfig:
     charge_max: int = 3
     break_bars: list[int] = field(default_factory=list)
     np_aoe: bool = False
+    # "<quest>#<number>", counted from 0 in the order of simulator.load_quest: the server then knows its ATK, traits, skills
+    # and NP as well
+    source: str = ""
 
     def __post_init__(self) -> None:
         if self.max_hp <= 0:
             raise ConfigError(f"Enemy '{self.name}': max_hp must be positive")
+        if not isinstance(self.source, str):
+            raise ConfigError(f"Enemy '{self.name}': source must be a text such as \"1000011/1#0\"")
 
 
 @dataclass(frozen=True)
@@ -180,12 +189,16 @@ class FarmConfig:
     runs: int = 1  # 0 = until something stops it
     refill_apple: str = "none"  # Saint Quartz is deliberately not an option
     max_refills: int = 0  # apples are used only if this is raised as well
+    party: int = 0  # 1 to 15: switch to this one before the battle. 0 = the one that the game shows
     decline_friend_request: bool = True
 
     def __post_init__(self) -> None:
         _count("farm.runs", self.runs)
         _choice("farm.refill_apple", self.refill_apple, APPLES)
         _count("farm.max_refills", self.max_refills)
+        _count("farm.party", self.party)
+        if self.party > PARTY_COUNT:
+            raise ConfigError(f"farm.party must be at most {PARTY_COUNT}: {self.party}")
         _flag("farm.decline_friend_request", self.decline_friend_request)
 
 
@@ -216,8 +229,11 @@ class StoryConfig:
     skip_cutscenes: bool = True
     max_steps: int = 200  # screens handled before stopping
     auto_pick_support: bool = True
+    # In every mode: if the first look at a wave fits a battle of the story database, its enemies are used instead of `waves`
+    recognize_battles: bool = True
 
     def __post_init__(self) -> None:
+        _flag("story.recognize_battles", self.recognize_battles)
         _flag("story.skip_cutscenes", self.skip_cutscenes)
         _count("story.max_steps", self.max_steps, 1)
         _flag("story.auto_pick_support", self.auto_pick_support)
@@ -231,6 +247,7 @@ class Config:
     mystic_code: str = "combat_uniform"
     np_levels: list[int] = field(default_factory=lambda: [1] * 6)
     # One entry per party member, or empty if there is nothing to say
+    skill_levels: list[list[int]] = field(default_factory=list)  # [skill 1, 2, 3], 1 to 10 each; empty = 10/10/10
     append2: list[int] = field(default_factory=list)  # append skill levels, 0 (locked) to 10
     append5: list[int] = field(default_factory=list)
     ces: list[str] = field(default_factory=list)  # keys of simulator.CRAFT_ESSENCES, "" = none or not listed there
@@ -267,7 +284,7 @@ class Config:
         _choice("log_level", self.log_level, LOG_LEVELS)
         if len(self.np_levels) < len(self.party):
             raise ConfigError("np_levels needs one entry per party member")
-        for name in ("append2", "append5", "ces"):
+        for name in ("skill_levels", "append2", "append5", "ces"):
             values = getattr(self, name)
             if not isinstance(values, list) or values and len(values) < len(self.party):
                 raise ConfigError(f"{name} needs one entry per party member")
@@ -276,6 +293,9 @@ class Config:
                 _count(name, level)
                 if level > 10:
                     raise ConfigError(f"{name} levels go from 0 (locked) to 10: {level}")
+        for levels in self.skill_levels:
+            if not (isinstance(levels, list) and len(levels) == 3 and all(type(lv) is int and 1 <= lv <= 10 for lv in levels)):
+                raise ConfigError(f"skill_levels needs three levels from 1 to 10 per party member: {levels!r}")
         if not isinstance(self.save_unknown_dir, str):
             raise ConfigError(f"save_unknown_dir must be a folder name, \"\" for none: {self.save_unknown_dir!r}")
         if not isinstance(self.roster_path, str):

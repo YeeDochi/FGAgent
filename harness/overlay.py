@@ -37,6 +37,7 @@ DRAG = 6  # pixels before a tap becomes a drag
 EMULATORS = {"mumunxdevice.exe", "mumuplayer.exe", "nemuplayer.exe", "dnplayer.exe", "ld9boxheadless.exe", "hd-player.exe",
              "nox.exe", "memu.exe"}
 MODES = {"farm": "반복 파밍", "battle": "지금 전투", "story": "스토리"}
+SCANS = ("scan", "update")  # as in app.py
 MODE_HELP = {"farm": "고른 퀘스트를 정한 횟수만큼 반복합니다", "battle": "지금 화면의 전투를 끝까지 진행합니다",
              "story": "다음 스토리를 찾아 전투와 대화를 이어 갑니다"}
 
@@ -45,7 +46,7 @@ MODE_HELP = {"farm": "고른 퀘스트를 정한 횟수만큼 반복합니다", 
 def badge(state: dict[str, Any]) -> tuple[str, str]:
     """The two lines on the button while the harness works."""
     p, mode = state.get("progress") or {}, state["mode"]
-    if mode == "scan":
+    if mode in SCANS:
         return "스캔 중", "계정 읽기"
     turn = f"{p['wave']}웨이브 {p['turn']}턴" if p.get("turn") else "이동 중"
     if mode == "battle":
@@ -58,7 +59,7 @@ def summary(state: dict[str, Any]) -> tuple[str, str, str]:
     """Title, reason and numbers of a run that has ended."""
     p, mode = state.get("progress") or {}, state["last_mode"]
     reason = p.get("result") or "끝났습니다"
-    if mode == "scan":
+    if mode in SCANS:
         return "계정 스캔", reason, ""
     numbers = [] if mode == "battle" else [f"전투 {p.get('battles', 0)}판"]
     return MODES.get(mode, "실행"), reason, ", ".join([*numbers, f"사과 {p.get('apples', 0)}개 사용"] if mode == "farm" else numbers)
@@ -427,11 +428,15 @@ class Overlay:
         self._grab = event.x_root, event.y_root, self.button.winfo_x(), self.button.winfo_y()
 
     def _drag(self, event: tk.Event) -> None:
+        if self._grab is None:
+            return
         dx, dy = event.x_root - self._grab[0], event.y_root - self._grab[1]
         if max(abs(dx), abs(dy)) >= DRAG:
             self._move(self.button, self._grab[2] + dx, self._grab[3] + dy)
 
     def _release(self, event: tk.Event) -> None:
+        if self._grab is None:  # the press did not reach the button
+            return
         dx, dy = event.x_root - self._grab[0], event.y_root - self._grab[1]
         corner, self._grab = (self._grab[2] + dx, self._grab[3] + dy), None
         if max(abs(dx), abs(dy)) >= DRAG:
@@ -459,7 +464,7 @@ class Overlay:
         menu.add_command(label="설정 열기", command=self.open_settings)
         menu.add_command(label="버튼을 제자리로", command=lambda: setattr(self, "at", (0.0, 1.0)))
         menu.add_separator()
-        menu.add_command(label="FGAgent 끝내기", command=self.close)
+        menu.add_command(label="라플라스 끝내기", command=self.close)
         menu.tk_popup(event.x_root, event.y_root)
 
     def open_settings(self) -> None:

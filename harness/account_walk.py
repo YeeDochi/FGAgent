@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 import logging
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -17,7 +17,10 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .account_scan import Cards, ScanError, collect, merge_ces, merge_into_roster
+from .account_scan import (
+    NEWEST, Cards, ScanError, collect, collect_top, is_other_account, is_scanned, merge_ces, merge_changes, merge_into_roster,
+    newer_than, numbers_of,
+)
 from .battle_ocr import read_count
 from .device import Device
 from .executor import ScreenLost
@@ -33,6 +36,7 @@ from .vision import ASSETS
 log = logging.getLogger("harness")
 
 PARTS = ("servants", "ces", "resources")  # methods of AccountWalk
+UPDATE = "changes"  # one more: only the servants that are new or have grown. In two minutes instead of nine
 WIDTH = 1920
 MIN_LOOK = 0.85  # what is there scores 0.95 or more, other titles up to 0.42
 LOOKS, LOOK_S = 16, 0.5
@@ -41,16 +45,45 @@ AFTER_TAP_S = 0.6
 # Sample -> where its upper left corner is. None: anywhere in the list of the menu
 PLACES: dict[str, tuple[int, int] | None] = {
     "title_card": (1500, 5), "title_formation": (1300, 5), "title_enhance": (1300, 5), "title_skill": (1300, 5),
-    "title_append": (1300, 5), "sort_level": (1590, 168), "sort_np": (1590, 168), "sort_dialog": (700, 65),
+    "title_append": (1300, 5), "title_level": (1430, 5), "title_ascension": (1530, 5), "sort_level": (1590, 168), "sort_np": (1590, 168), "sort_dialog": (700, 65),
     "title_my_room": (1610, 8), "title_terminal": (1650, 8), "title_items": (1270, 5),
     "title_party": (1490, 12),
-    "notice_close": (860, 805), "menu_close": (1690, 680), "entry_skill": None, "entry_append": None, "entry_items": None,
-    "title_gate": (1405, 5), "title_daily": (1490, 5), "entry_gate": None, "entry_daily": None}
+    "order_down": (1828, 142), "order_down_card": (1828, 142), "order_newest": (1828, 142),  # the mark over the arrow
+    "help_close": (1845, 27), "notice_close": (860, 805), "menu_close": (1690, 680),
+    "entry_skill": None, "entry_append": None, "entry_items": None, "entry_level": None, "entry_ascension": None,
+    "title_gate": (1405, 5), "title_daily": (1490, 5), "entry_gate": None, "entry_daily": None,
+    "title_choose_servant": (1460, 5), "title_choose_ce": (1370, 5), "party_cancel": (150, 1022), "cancel_party": (790, 60)}
+# The first and last column of every letter in the samples of the titles. The menus look different in the first part of the
+# story: another background, and the letters stand closer. So each letter is looked for on its own.
+LETTERS: dict[str, tuple[tuple[int, int], ...]] = {
+    "title_card": ((56, 115), (141, 201), (229, 291), (308, 383)),
+    "title_formation": ((438, 504), (515, 579)),
+    "title_enhance": ((438, 513), (525, 602)),
+    "title_skill": ((224, 298), (313, 376), (427, 501), (509, 587)),
+    "title_append": ((14, 75), (89, 159), (166, 240), (269, 343), (353, 416), (452, 527), (528, 602)),
+    "title_level": ((23, 86), (106, 166), (183, 256), (291, 365), (370, 448)),
+    "title_ascension": ((25, 83), (113, 173), (203, 267), (295, 355)),
+    "title_my_room": ((9, 86), (109, 170), (191, 274)),
+    "title_terminal": ((7, 67), (99, 160), (191, 252)),
+    "title_items": ((8, 83), (92, 154), (198, 273), (281, 341), (361, 423), (464, 539), (544, 619)),
+    "title_party": ((8, 84), (102, 162), (232, 297), (319, 383)),
+    "title_gate": ((10, 84), (89, 152), (166, 240), (271, 334), (350, 410), (424, 497)),
+    "title_daily": ((4, 78), (89, 151), (192, 254), (265, 338), (344, 412)),
+    "title_choose_servant": ((18, 80), (99, 158), (182, 246), (277, 340), (358, 419)),
+    "title_choose_ce": ((14, 77), (94, 154), (176, 240), (255, 325), (361, 424), (442, 503))}
+# Right letters score 0.75 or more, the lowest in front of a bright background. A wrong title always has one below 0.5
+MIN_LETTER, MIN_LETTERS = 0.6, 0.75  # each letter, and all of a title on average
+LETTER_SLACK = 20  # how far a letter may stand from its place next to the letter after it
+MIN_SHARE_BRIGHT = 0.6  # of the brightness of a sample. What lies under a dialog has 0.3
+MIN_BRIGHT = 200  # titles are white; under a dialog, and while a party is changed, they are dimmed to 77
+WORD_BEFORE = 110, 15  # where the end of another word would be, left of the first letter
+WORD_ROWS = slice(8, 38)  # only letters as tall as those of a title reach there, not the explanations beside it
 MENUS = ("title_formation", "title_enhance", "title_my_room", "title_terminal")  # screens with the MENU button
 MENU_ENTRIES = slice(150, 890), slice(1060, 1720)  # not under the MENU button
 
 CLOSE, MENU, NOTICE_CLOSE = (137, 63), (1845, 975), (960, 843)
 MAX_NOTICES = 15  # a day can start with several login bonuses
+MAX_HELPS = 5  # explanations that a screen shows the first time it is opened, with an X at the top right
 TERMINAL, FORMATION, ENHANCE, MY_ROOM = (204, 890), (454, 890), (708, 890), (1713, 895)
 SPIRIT_ORIGINS = (1430, 705)
 SERVANT_TAB, CE_TAB, CHOOSE_SERVANT = (148, 193), (430, 193), (295, 600)
@@ -58,6 +91,12 @@ GRID, GRID_SIZES = (48, 1008), 4  # the button at the bottom left, and how many 
 QP_AT, QP_SCALE = (1296, 1038), 1.23  # last digit of "보유QP" before a servant is chosen, and how much smaller it is
 SORT, SORT_OK = (1687, 194), (1280, 952)
 SORT_BY = {"sort_level": (480, 286), "sort_np": (1116, 286)}
+# The dialog of the sort button. Smart sorting (only in the Enhance menu) and select sorting put some cards first
+SORT_KEYS = [(x, y) for y in (286, 428, 574) for x in (480, 798, 1116, 1434)]
+BY_LEVEL, BY_NP, BY_DATE = (480, 286), (1116, 286), (1116, 574)
+SMART_SORTING, SELECT_SORTING, SELECT_SORTING_ALONE = (866, 706), (1530, 706), (1200, 706)
+ENHANCE_SWITCHES, SPIRIT_SWITCHES = (SMART_SORTING, SELECT_SORTING), (SELECT_SORTING_ALONE,)
+DIRECTION = (1869, 200)
 
 
 @lru_cache(maxsize=None)
@@ -68,6 +107,8 @@ def _sample(name: str) -> np.ndarray:
 def find(image: np.ndarray, name: str) -> tuple[int, int] | None:
     """The middle of a title, button or menu entry on a screen of 1920x1080, or None if it is not there."""
     gray, sample = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), _sample(name)
+    if name in LETTERS:
+        return _find_title(gray, sample, name)
     h, w = sample.shape
     if (place := PLACES[name]) is not None:
         x0, y0 = place[0] - 3, place[1] - 3
@@ -76,7 +117,42 @@ def find(image: np.ndarray, name: str) -> tuple[int, int] | None:
         x0, y0 = MENU_ENTRIES[1].start, MENU_ENTRIES[0].start
         area = gray[MENU_ENTRIES]
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, sample, cv2.TM_CCOEFF_NORMED))
-    return (x0 + x + w // 2, y0 + y + h // 2) if score >= MIN_LOOK else None
+    if score < MIN_LOOK or area[y : y + h, x : x + w].mean() < MIN_SHARE_BRIGHT * sample.mean():
+        return None
+    return x0 + x + w // 2, y0 + y + h // 2
+
+
+def _find_title(gray: np.ndarray, sample: np.ndarray, name: str) -> tuple[int, int] | None:
+    """Letter by letter from the right end, where all titles stop at about the same place."""
+    (x0, y0), rows, shift = PLACES[name], slice(4, min(len(sample), 88) - 4), 0
+    scores = []
+    for first, last in reversed(LETTERS[name]):
+        letter = sample[rows, max(first - 3, 0) : last + 3]
+        x = max(x0 + max(first - 3, 0) + shift - LETTER_SLACK, 0)
+        area = gray[y0 + rows.start - 3 : y0 + rows.stop + 3, x : x + letter.shape[1] + 2 * LETTER_SLACK]
+        if area.shape[1] < letter.shape[1]:
+            return None
+        _, score, _, at = cv2.minMaxLoc(cv2.matchTemplate(area, letter, cv2.TM_CCOEFF_NORMED))
+        h, w = letter.shape
+        if score < MIN_LETTER or np.quantile(area[at[1] : at[1] + h, at[0] : at[0] + w], 0.95) < MIN_BRIGHT:
+            return None
+        scores.append(score)
+        shift += at[0] - LETTER_SLACK
+    left = x0 + LETTERS[name][0][0] + shift
+    before = gray[y0 + WORD_ROWS.start : y0 + WORD_ROWS.stop, max(left - WORD_BEFORE[0], 0) : max(left - WORD_BEFORE[1], 0)]
+    if np.mean(scores) < MIN_LETTERS or _has_text(before):  # e.g. the title of another screen that ends with the same word
+        return None
+    return (left + x0 + LETTERS[name][-1][1]) // 2, y0 + len(sample) // 2
+
+
+def _has_text(gray: np.ndarray) -> bool:
+    """White strokes with a dark outline. Bright parts of the background fade out slowly."""
+    dark = cv2.erode(gray, np.ones((9, 9), np.uint8))
+    return bool(((gray >= 228) & (dark <= gray.astype(int) - 45)).sum() > 80)
+
+
+class OtherAccount(ScanError):
+    """The two would be mixed up."""
 
 
 class MenuWalk:
@@ -87,25 +163,37 @@ class MenuWalk:
         self.device, self.say, self._sleep = device, say, sleep
         self._save_to = Path(save_frames) if save_frames else None  # keeps every page that was read
         self._scale = 1.0  # size of the device's screen compared to 1920x1080
+        self._helps = 0  # how many explanations were closed
 
     # -- steps ----------------------------------------------------------------------------------
     def _shot(self) -> np.ndarray:
-        shot = self.device.screenshot()
-        self._scale, image = shot.shape[0] / HEIGHT, normalized(shot)
-        if abs(image.shape[1] - WIDTH) > 2:
-            raise ScreenLost("The account can only be read on a 16:9 screen, e.g. 1920x1080")
-        return image
+        """The screen, after closing the explanation that may cover it. A new account sees one on most screens."""
+        for _ in range(MAX_HELPS + 1):
+            shot = self.device.screenshot()
+            self._scale, image = shot.shape[0] / HEIGHT, normalized(shot)
+            if abs(image.shape[1] - WIDTH) > 2:
+                raise ScreenLost("The account can only be read on a 16:9 screen, e.g. 1920x1080")
+            if (close := find(image, "help_close")) is None:
+                return image
+            self._tap(close)
+            self._helps += 1
+        raise ScreenLost("The explanation on the screen does not close. Nothing more is tapped.")
 
     def _where(self) -> str | None:
         image = self._shot()
         return next((n for n in PLACES if n.startswith("title_") and find(image, n)), None)
 
-    def _wait_for(self, *names: str) -> str:
-        for _ in range(LOOKS):
+    def _appears(self, *names: str, looks: int = LOOKS) -> str | None:
+        for _ in range(looks):
             image = self._shot()
             if name := next((n for n in names if find(image, n)), None):
                 return name
             self._sleep(LOOK_S)
+        return None
+
+    def _wait_for(self, *names: str) -> str:
+        if name := self._appears(*names):
+            return name
         raise ScreenLost(f"Expected {' or '.join(names)}, but the screen shows something else. Nothing more is tapped.")
 
     def _tap(self, point: tuple[int, int]) -> None:
@@ -121,14 +209,14 @@ class MenuWalk:
     def _to_menu(self, title: str, icon: tuple[int, int]) -> None:
         """Open one of MENUS from any screen that is known here."""
         self._close_notices()
-        for _ in range(4):
+        for _ in range(6):
             here = self._wait_for(*(n for n in PLACES if n.startswith("title_")))
             if here == title:
                 return
             if here in MENUS:
                 self._tap(MENU)
-                self._wait_for("menu_close")
-                self._tap(icon)
+                if self._appears("menu_close"):  # it does not if the screen was still coming in
+                    self._tap(icon)
             else:
                 self._tap(CLOSE)  # from a list to its screen, and from there to the menu
         raise ScreenLost(f"{title} was not reached")
@@ -154,6 +242,12 @@ class MenuWalk:
 
 
 class AccountWalk(MenuWalk):
+    saved: dict[str, Any] = {"servants": []}  # the roster that will be updated
+
+    def _check_account(self, cards: Cards) -> None:
+        if is_other_account(self.saved, cards):
+            raise OtherAccount("The game shows another account than the one in the roster file")
+
     # -- the lists ------------------------------------------------------------------------------
     def _sort(self, order: str) -> None:
         self._wait_for("title_card")
@@ -183,11 +277,75 @@ class AccountWalk(MenuWalk):
                 self._tap(GRID)
         raise ScreenLost("The list does not show eight icons in a row")
 
+    def _sorting(self, switches: tuple[tuple[int, int], ...], wanted: tuple | None = None
+                 ) -> tuple[tuple[int, int], frozenset[tuple[int, int]]]:
+        """What is chosen in the sort dialog: the key, and the switches that are on. Two equal looks, as it fades in, or
+        one that shows what is `wanted`."""
+        before = None
+        for _ in range(LOOKS):
+            if not find(shot := self._shot(), "sort_dialog"):
+                self._sleep(LOOK_S)
+                continue
+            image = shot.astype(int)
+            keys = [k for k in SORT_KEYS if image[k[1] - 15 : k[1] + 15, k[0] - 100 : k[0] - 70].min(axis=2).mean() > 170]
+            on = frozenset(s for s in switches if np.ptp(
+                image[s[1] - 30 : s[1] + 30, s[0] - 42 : s[0] + 42].reshape(-1, 3).mean(axis=0)) > 90)
+            now = (keys[0], on) if len(keys) == 1 else None
+            if now and now in (before, wanted):
+                return now
+            before = now
+            self._sleep(0.2)
+        raise ScreenLost("The sort settings cannot be read. Nothing more is tapped.")
+
+    def _set_sorting(self, title: str, key: tuple[int, int], on: Iterable[tuple[int, int]] = (),
+                     switches: tuple[tuple[int, int], ...] = ENHANCE_SWITCHES) -> tuple[tuple[int, int], frozenset]:
+        """Returns what was chosen before, to set it again afterwards."""
+        self._wait_for(title)
+        self._tap(SORT)
+        before, wanted = self._sorting(switches), (key, frozenset(on))
+        for switch in before[1] ^ wanted[1]:
+            self._tap(switch)
+        if before[0] != key:
+            self._tap(key)
+        if self._sorting(switches, wanted) != wanted:
+            raise ScreenLost("The list cannot be sorted. Nothing more is tapped.")
+        self._tap(SORT_OK)
+        self._wait_for(title)
+        self._sleep(1.0)  # the list behind it is put in order
+        return before
+
+    def _direct(self, order: str) -> bool:
+        """Let the list begin with the highest level or the newest card. Returns whether it began with the others."""
+        for turned in (False, True):
+            for _ in range(LOOKS if turned else 4):
+                if find(self._shot(), order):
+                    return turned
+                self._sleep(LOOK_S)
+            if not turned:
+                self._tap(DIRECTION)
+        raise ScreenLost("The direction of the list is not clear. Nothing more is tapped.")
+
     def _to_spirit_origins(self) -> None:
         if self._where() != "title_card":
             self._to_menu("title_formation", FORMATION)
             self._tap(SPIRIT_ORIGINS)
         self._wait_for("title_card")
+
+    def _open_servants(self, title: str, layout: Layout) -> None:
+        """The list to choose a servant from, on one of the screens of the Enhance menu."""
+        self._wait_for(title)
+        self._tap(CHOOSE_SERVANT)
+        for _ in range(LOOKS):
+            helps, image = self._helps, self._shot()
+            if helps != self._helps:  # it came up after the title, and perhaps the tap went to it
+                self._sleep(1.0)
+                image = self._shot()
+            if find_tiles(tile_view(image, layout), layout):
+                return
+            if helps != self._helps:
+                self._tap(CHOOSE_SERVANT)
+            self._sleep(LOOK_S)
+        raise ScreenLost("The list of servants did not open. Nothing more is tapped.")
 
     def _save(self, name: str, page: Page) -> None:
         if self._save_to:
@@ -206,17 +364,80 @@ class AccountWalk(MenuWalk):
                 break
         return collect(pages, servants_only=servants_only, layout=layout)
 
+    def _scan_top(self, name: str, title: str, key: tuple[int, int], layout: Layout = SPIRIT_LIST,
+                  switches: tuple[tuple[int, int], ...] = ENHANCE_SWITCHES) -> tuple[Cards, tuple]:
+        """The cards of the open list that are above level 1 (or NP level 1), and how the list was sorted before."""
+        before = self._set_sorting(title, key, switches=switches)
+        turned = self._direct("order_down_card" if title == "title_card" else "order_down")
+        pages: list[tuple[int, list[Tile]]] = []
+        for page in ListScroller(self.device, layout, sleep=self._sleep).pages():
+            self._save(name, page)
+            pages.append((page.first_row, read_page(page.image, None, layout=layout)))
+            if any(t.material or t.level == 1 for t in pages[-1][1]):
+                break
+        if turned:
+            self._tap(DIRECTION)
+        return collect_top(pages, layout), before
+
+    def _scan_newest(self, known: list[int], cards: int | None = None) -> tuple[Cards, tuple]:
+        """The servants of the open list, from the newest to those that were already there the last time. All of them if
+        nothing is known from then. `cards`: this many are enough. And how the list was sorted before."""
+        before = self._set_sorting("title_skill", BY_DATE)
+        turned = self._direct("order_newest")
+        pages: list[tuple[int, list[Tile]]] = []
+        newest: Cards = {}
+        for page in ListScroller(self.device, SKILL_LIST, sleep=self._sleep).pages():
+            self._save("newest", page)
+            pages.append((page.first_row, read_page(page.image, None, layout=SKILL_LIST)))
+            newest = collect(pages, layout=SKILL_LIST, dated=True)
+            if newer_than(numbers_of(newest), known) or cards and len(newest) >= cards:
+                break
+        if turned:
+            self._tap(DIRECTION)
+        return newest, before
+
     # -- all of it ------------------------------------------------------------------------------
+    def changes(self) -> dict[str, Cards]:
+        """The arguments of `merge_changes`: the servants that came since the last time, and all that are above level 1.
+        The lists begin with them, so most of each list is not looked at."""
+        out: dict[str, Cards] = {}
+        self._to_menu("title_enhance", ENHANCE)
+        self._open_entry("entry_skill")
+        self._open_servants("title_skill", SKILL_LIST)
+        self.say("1/4 레벨과 스킬")
+        out["by_skill"], before = self._scan_top("top_skill", "title_skill", BY_LEVEL, SKILL_LIST)
+        try:
+            self._check_account(out["by_skill"])
+        except OtherAccount:
+            self._set_sorting("title_skill", *before)
+            raise
+        self.say("2/4 새로 생긴 서번트")
+        out["newest"], _ = self._scan_newest(self.saved.get("_newest", []))
+        self._set_sorting("title_skill", *before)
+        self._to_menu("title_enhance", ENHANCE)
+        self._open_entry("entry_append")
+        self._open_servants("title_append", APPEND_LIST)
+        self.say("3/4 어펜드 스킬")
+        out["by_append"], before = self._scan_top("top_append", "title_append", BY_LEVEL, APPEND_LIST)
+        self._set_sorting("title_append", *before)
+        self._to_spirit_origins()
+        self._open_tab(SERVANT_TAB)
+        self.say("4/4 보구 단계")
+        out["by_np"], before = self._scan_top("top_np", "title_card", BY_NP, SPIRIT_LIST, SPIRIT_SWITCHES)
+        self._set_sorting("title_card", *before, switches=SPIRIT_SWITCHES)
+        return out
+
     def servants(self) -> dict[str, Cards]:
         """The arguments of `merge_into_roster`. Start in the Formation or Enhance menu or a list that they open."""
         out: dict[str, Cards] = {}
         self._to_spirit_origins()
         self._open_tab(SERVANT_TAB)
         self._sort("sort_level")
-        self.say("1/4 levels and materials")
+        self.say("1/4 레벨과 강화 재료")
         out["by_level"] = self._scan("by_level")
+        self._check_account(out["by_level"])
         self._sort("sort_np")
-        self.say("2/4 NP levels")
+        self.say("2/4 보구 단계")
         out["by_np"] = self._scan("by_np", servants_only=True)
         self._sort("sort_level")
         for n, (key, entry, title, layout) in enumerate((
@@ -224,9 +445,11 @@ class AccountWalk(MenuWalk):
                 ("by_append", "entry_append", "title_append", APPEND_LIST)), start=3):
             self._to_menu("title_enhance", ENHANCE)
             self._open_entry(entry)
-            self._wait_for(title)
-            self._tap(CHOOSE_SERVANT)
-            self.say(f"{n}/4 {'skill' if n == 3 else 'append skill'} levels")
+            self._open_servants(title, layout)
+            self.say(f"{n}/4 {'스킬' if n == 3 else '어펜드 스킬'}")
+            if n == 3:
+                out["newest"], before = self._scan_newest([], NEWEST)
+                self._set_sorting(title, *before)
             out[key] = self._scan(key, layout)
         self._to_menu("title_enhance", ENHANCE)
         return out
@@ -236,7 +459,7 @@ class AccountWalk(MenuWalk):
         matcher = ce_matcher()
         self._to_spirit_origins()
         self._open_tab(CE_TAB)
-        self.say("craft essences")
+        self.say("개념예장")
         return self._scan("ces", matcher=matcher)
 
     def resources(self) -> dict[str, Any]:
@@ -249,7 +472,7 @@ class AccountWalk(MenuWalk):
         self._to_menu("title_my_room", MY_ROOM)
         self._open_entry("entry_items", "title_my_room")
         self._wait_for("title_items")
-        self.say("items")
+        self.say("소지 아이템")
         numbers = itertools.count()
         items = scan_items(self.device, self._sleep, lambda image: self._save("items", Page(next(numbers), image, [])))
         self._to_menu("title_my_room", MY_ROOM)
@@ -276,14 +499,18 @@ def scan_into_roster(path: Path, device: Device, parts: Sequence[str] = PARTS, *
 
     Raises ScanError or ScreenLost. The part that was being read is then not saved. `options` are those of AccountWalk.
     """
-    if unknown := set(parts) - set(PARTS):
+    if unknown := set(parts) - {*PARTS, UPDATE}:
         raise ValueError(f"Unknown part of the account: {', '.join(sorted(unknown))}")
-    load_roster(path)  # a damaged file should not be noticed after ten minutes
+    saved = load_roster(path)  # a damaged file should not be noticed after ten minutes
+    if UPDATE in parts and not is_scanned(saved):
+        raise ScanError("Read all servants once before reading only what changed")
     walk = AccountWalk(device, **options)
     for part in parts:
+        walk.saved = load_roster(path)
         read = getattr(walk, part)()
         old, roster = load_roster(path), load_roster(path)
         roster = (merge_into_roster(roster, **read) if part == "servants" else
+                  merge_changes(roster, **read) if part == UPDATE else
                   merge_ces(roster, read) if part == "ces" else merge_resources(roster, **read))
         save_roster(path, roster)
         yield part, old, roster

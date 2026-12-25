@@ -80,6 +80,9 @@ button.row:active, label.row:active { background: var(--raised); }
 .usual { display: block; min-height: 32px; margin-bottom: -6px; color: var(--primary); font-size: 13px; font-weight: 700; text-align: left; }
 .usual:disabled { color: var(--muted); font-weight: 400; cursor: default; }
 .small { flex: none; min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-weight: 700; }
+.small.quiet { background: none; color: var(--primary); box-shadow: inset 0 0 0 1px var(--line); }
+.pair { display: flex; gap: 10px; }
+.stack > .pair > * { flex: 1; }
 .small.stop { background: var(--stop); color: var(--on-stop); }
 .small:disabled { background: var(--raised); color: var(--muted); cursor: default; }
 .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 28px; }

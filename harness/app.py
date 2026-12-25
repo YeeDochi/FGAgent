@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .account_scan import SIMULATED_CES
+from .account_scan import SIMULATED_CES, is_scanned
 from .config import APPLES, STOPS, SUPPORT_TABS, BridgeConfig, Config, ConfigError, DelayConfig, parse_config
 from .face_cache import DEFAULT_DIR, load_faces
 from .item_list import item_names
@@ -81,6 +81,7 @@ class ModelServer:
             return False  # it belongs on another machine
         self.runner.stop()  # one that hangs
         self.runner.commands["serve"] = ["bridge_server.py", "--port", str(at.port or 80),
+                                         *(["--model", bridge.model] if bridge.model else []),
                                          *(["--api-key", bridge.api_key] if bridge.api_key else [])]
         self.runner.start("serve")
         for _ in range(20):
@@ -137,6 +138,7 @@ SETTINGS: list[dict[str, Any]] = [
         {"key": "support.ces", "kind": "ces", "label": "개념예장", "summary": "이 중 하나를 낀 서포트만 고릅니다. 비워 두면 가리지 않습니다"},
         _switch("support.ces_mlb", "최대 한계돌파한 예장만", "위에서 고른 예장에 적용됩니다")]},
     {"id": "play", "title": "진행", "place": "app", "items": [
+        _number("farm.party", "사용할 파티", "출격 전에 이 번호로 바꿉니다. 0이면 게임에 떠 있는 파티를 그대로 씁니다", high=15),
         _switch("story.skip_cutscenes", "스토리 건너뛰기"),
         _switch("farm.decline_friend_request", "친구 신청 거절"),
         _counts("policy.keep_apples", "남겨 둘 사과", {k: v for k, v in APPLE_NAMES.items() if k != "none"},
@@ -211,6 +213,15 @@ ENDINGS = {
     "apples_kept": "사과가 남겨 두기로 한 수만큼 남았거나, 남은 수를 읽지 못해 멈췄습니다",
 }
 
+SCANS = ("scan", "update")  # read the account, and need no settings
+# What the harness says when it cannot read the account -> what helps
+TROUBLES = {
+    "another account": "게임에 켜져 있는 계정이 저장된 계정과 달라서 멈췄습니다. 저장된 내용은 그대로입니다",
+    "shows something else": "모르는 화면이라 멈췄습니다. 게임에서 터미널 화면을 띄우고 다시 눌러 주세요",
+    "explanation on the screen does not close": "안내 창이 닫히지 않아 멈췄습니다. 창을 닫고 다시 눌러 주세요",
+    "can only be read on a 16:9 screen": "화면 비율이 16:9(예: 1920x1080)일 때만 읽을 수 있습니다",
+}
+
 
 def progress(lines: list[str], before: dict[str, Any] | None = None) -> dict[str, Any]:
     """Battles, turn and apples of a run by what it printed, and how it ended. `before` fills in what scrolled away."""
@@ -230,7 +241,7 @@ def progress(lines: list[str], before: dict[str, Any] | None = None) -> dict[str
             out |= {"battles": int(m[2]), "apples": int(m[3])}
             last = ENDINGS.get(m[1]) or (lines[i + 1] if i + 1 < len(lines) else m[1])
         elif line.startswith("Error: "):
-            error = f"멈췄습니다: {line[7:]}"
+            error = next((text for part, text in TROUBLES.items() if part in line), f"멈췄습니다: {line[7:]}")
         elif line.startswith("[대시보드] 정지 요청"):
             asked = True
         elif m := ENDED.search(line):
@@ -252,6 +263,7 @@ class App:
             "farm": [*base, "farm", "--execute"],
             "story": [*base, "story", "--execute"],
             "scan": [*base, "roster", "--scan", "--execute", "--file", str(self.roster_path)],
+            "update": [*base, "roster", "--scan", "changes", "--execute", "--file", str(self.roster_path)],
         })
         self.model = model or ModelServer()
         self._mode, self._goal, self._warning = "", 0, None
@@ -273,11 +285,11 @@ class App:
     def run(self, mode: Any) -> dict[str, Any]:
         if mode not in self.runner.commands:
             raise AppError(f"mode는 {', '.join(self.runner.commands)} 중 하나여야 합니다")
-        if mode != "scan" and (problem := self._config_problem()):
+        if mode not in SCANS and (problem := self._config_problem()):
             raise AppError(problem)
         if self.runner.snapshot()["running"]:
             raise AppError("이미 실행 중입니다. 먼저 중지하세요", 409)
-        cfg, warning = None if mode == "scan" else self._parsed(), None
+        cfg, warning = None if mode in SCANS else self._parsed(), None
         if cfg and not (cfg.bridge.enabled and self.model.ready(cfg.bridge)):
             why = "AI 모델을 켜지 못해" if cfg.bridge.enabled else "설정 파일에서 AI 모델을 꺼 두어(bridge.enabled)"
             warning = f"{why} 정해진 규칙으로만 싸웁니다. 스킬을 쓰지 않으니 어려운 전투는 멈추세요"
@@ -307,7 +319,8 @@ class App:
                 for e in roster.get("_unsupported_servants", ())]
         return {"exists": True, "servants": out, "ces": self._ces(roster),
                 "materials": {**roster.get("_materials", {}), "ce_exp": roster.get("_ce_exp", {})},
-                "resources": roster.get("_resources", {}), "items": roster.get("_items", []), "updated": self.roster_path.stat().st_mtime}
+                "resources": roster.get("_resources", {}), "items": roster.get("_items", []), "updatable": is_scanned(roster),
+                "updated": self.roster_path.stat().st_mtime}
 
     @staticmethod
     def _servant(e: dict[str, Any], number: int, class_name: str, faces: dict[int, Any], known: bool) -> dict[str, Any]:

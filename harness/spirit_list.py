@@ -34,16 +34,18 @@ class Layout:
     view: tuple[int, int]  # rows of the screen that show the list
     swipe_x: int  # between two tiles, or right of them if the scroll bar is not close: it would be dragged instead
     bar_x: slice  # inside the groove of the scroll bar
+    bar_y: tuple[int, int]  # upper end of its handle at the top of the list, and lower end of it at the bottom
     covered: tuple[int, int] | None = None  # rows of the tile with text on the portrait
     skills: int = 0  # how many skill levels the tiles show
+    party: bool = False  # to choose for a party: tiles that cannot be chosen have no metal
 
 
-SPIRIT_LIST = Layout(8, 1.0, 125 - 960, (262, 1062), 1809 - 960, slice(1850 - 960, 1872 - 960))
+SPIRIT_LIST = Layout(8, 1.0, 125 - 960, (262, 1062), 1809 - 960, slice(1850 - 960, 1872 - 960), (267, 1057))
 # To choose a servant for skill enhancement, with the largest icons. Shows the skill levels.
-SKILL_LIST = Layout(5, 1.3418, 113 - 960, (292, 1080), 1210 - 960, slice(1509 - 960, 1529 - 960),
+SKILL_LIST = Layout(5, 1.3418, 113 - 960, (292, 1080), 1210 - 960, slice(1509 - 960, 1529 - 960), (312, 1027),
                     covered=(82, 114), skills=3)
 # The same for append skills
-APPEND_LIST = Layout(6, 1.3418, 141 - 960, (292, 1080), 1520 - 960, slice(1852 - 960, 1872 - 960),
+APPEND_LIST = Layout(6, 1.3418, 141 - 960, (292, 1080), 1520 - 960, slice(1852 - 960, 1872 - 960), (312, 1027),
                      covered=(82, 114), skills=5)
 
 # The strip under the portrait, left of its longest text "Noble Phantasm UP" and of the PARTY mark: one flat colour (BGR)
@@ -89,6 +91,7 @@ class Tile:
     runner_up: str = ""  # best other servant, to judge a doubtful result
     material: str = ""  # "ember", "fou" or "np_up" (a card that only raises the NP of the servant in `face`)
     class_name: str = ""  # of an ember or Fou, "ALL" = for every class
+    in_party: bool = False  # or it is another card of a servant in the party. Neither can be chosen
 
     @property
     def is_material(self) -> bool:
@@ -147,12 +150,27 @@ def find_tiles(image: np.ndarray, layout: Layout = SPIRIT_LIST) -> list[Tile]:
     phases = [p for p, found in found_at.items() if len(found) == count]
     phase = phases[len(phases) // 2]  # the strip is a little higher than the window
     tops, found = tops_of[phase], found_at[phase]
+    if layout.party:
+        return _with_members(image, layout, xs, tops, found)
     starting = [c for r, c, m in found if r == 0 and _starts(image, xs[c], tops[0], m)]
     first_row = len(starting)
     short = starting == list(range(first_row))  # the whole list may be one short row
     if first_row < layout.columns * MIN_COLUMN_SHARE and (count > first_row or not short):
         return []
     return [Tile(r, c, xs[c], tops[r], m) for r, c, m in found]
+
+
+def _with_members(image: np.ndarray, layout: Layout, xs: list[int], tops: list[int], found: list[tuple[int, int, str]]
+                  ) -> list[Tile]:
+    """The same for a list where the members of the party have no metal, nor have other cards of the same servants. Every
+    place without metal before the last tile is one of these. How many are in a row cannot be told from so few bands; the
+    button below the list shows that."""
+    metals = {(r, c): m for r, c, m in found if _starts(image, xs[c], tops[r], m)}
+    if len({c for _, c in metals}) < layout.columns / 2 and len({r for r, _ in metals}) > 1 or not metals:
+        return []
+    last = max(metals)
+    return [Tile(r, c, xs[c], tops[r], metals.get((r, c), ""), in_party=(r, c) not in metals)
+            for r in range(len(tops)) for c in range(layout.columns) if (r, c) <= last]
 
 
 # -- who it is ---------------------------------------------------------------------------------
@@ -313,10 +331,11 @@ def read_page(image: np.ndarray, matcher: FaceMatcher | None = None, materials: 
         level = read_level(gray, tile)
         values = dict(row=tile.row, column=tile.column, x=tile.x, y=tile.y, metal=tile.metal,
                       level=level and level[0], max_level=level and level[1],
-                      skill_levels=read_skills(gray, tile, layout.skills) if layout.skills else None)
+                      skill_levels=read_skills(gray, tile, layout.skills) if layout.skills else None,
+                      in_party=tile.in_party)
         face, score, second, name = (matcher or default_matcher()).match(image, tile, layout.covered)
         sure = (score >= MIN_SCORE and score - second >= MIN_LEAD
-                and (METAL_OF[face.rarity] == tile.metal or face.collection_no == MASH))
+                and (METAL_OF[face.rarity] == tile.metal or face.collection_no == MASH or tile.in_party))
         if level and level[1] == 1:
             values["material"] = "np_up" if sure else ""
             card, card_score, *_ = (materials or material_matcher()).match(image, tile)

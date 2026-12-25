@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from harness import __main__ as cli
-from harness.app import SETTINGS, App, AppError, ModelServer, make_handler, progress
+from harness.app import ROOT, SETTINGS, App, AppError, ModelServer, make_handler, progress
 from harness.config import BridgeConfig, DelayConfig, load_config, parse_config
 from harness.face_cache import Face
 from harness.logging_fmt import render, turn_line
@@ -22,7 +22,7 @@ CONFIG = {"_comment": "mine", "party": ["artoria", "mash"], "np_levels": [1, 1],
 
 class Runner:
     """Stands in for the process runner."""
-    commands = {"battle": [], "farm": [], "story": [], "scan": []}
+    commands = {"battle": [], "farm": [], "story": [], "scan": [], "update": []}
 
     def __init__(self):
         self.mode = None
@@ -99,6 +99,8 @@ def test_a_run_brings_the_model_with_it(app):
     assert "규칙으로만" in app.run("battle")["warning"]
     assert app.stop()["warning"] is None
     assert app.run("scan")["warning"] is None and app.model.asked == 2  # reading the account needs none
+    app.stop()
+    assert app.run("update")["warning"] is None and app.model.asked == 2
     app.stop()
     app.config_path.write_text(json.dumps({**CONFIG, "bridge": {"enabled": False}}), encoding="utf-8")
     assert "bridge.enabled" in app.run("farm")["warning"] and app.model.asked == 2  # the pages cannot turn it on again
@@ -188,7 +190,8 @@ def test_the_model_server_is_started_only_if_none_answers():
     mine = Process()
     server = ModelServer(mine, mine.answers, sleep)
     assert server.ready(BridgeConfig(url="http://127.0.0.1:9001", api_key="k"))
-    assert mine.started == [["bridge_server.py", "--port", "9001", "--api-key", "k"]]
+    assert mine.started == [["bridge_server.py", "--port", "9001", "--model", BridgeConfig().model, "--api-key", "k"]]
+    assert (ROOT / BridgeConfig().model).is_file()
     server.stop()
     assert not mine.on
     broken = Process(dies=True)
@@ -331,6 +334,16 @@ def test_a_wrong_value_changes_nothing(app, changes):
     assert saved(app) == CONFIG
 
 
+@pytest.mark.parametrize("said, shown", [
+    ("Expected title_card or title_party, but the screen shows something else. Nothing more is tapped.", "터미널 화면을 띄우고"),
+    ("The part that was being read was not saved: The game shows another account than the one in the roster file", "저장된 계정과 달라서"),
+    ("something new", "멈췄습니다: something new")])
+def test_why_the_account_was_not_read(said, shown):
+    from harness.app import progress
+
+    assert shown in progress([f"Error: {said}", "[대시보드] 하네스 종료 (코드 2)"])["result"]
+
+
 # -- account ------------------------------------------------------------------------------------
 def test_account(app):
     assert app.account() == {"exists": False, "servants": [], "materials": {}, "ces": [], "resources": {}, "items": [],
@@ -345,6 +358,7 @@ def test_account(app):
     mash, other = account["servants"]
     assert (mash["collection_no"], mash["name"], mash["level"], mash["skill_levels"]) == (1, "마슈", 80, [10, 9, 9])
     assert mash["simulated"] and not other["simulated"] and other["collection_no"] == 434
+    assert not account["updatable"]  # these were entered by hand
     assert account["materials"] == {"embers": {"5*/ALL": 3}, "ce_exp": {"4*": 11}} and account["updated"]
     assert account["ces"] == [{"collection_no": 34, "name": "컬", "face": None}]  # no pictures were downloaded
     assert account["resources"]["qp"] == 5 and app.item(account["items"][0]["key"] + ".png").startswith(b"\x89PNG")

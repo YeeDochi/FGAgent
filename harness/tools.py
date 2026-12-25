@@ -35,7 +35,7 @@ import numpy as np
 
 from . import formation, menus
 from .account_scan import ScanError, changes
-from .account_walk import PARTS as ACCOUNT_PARTS, scan_into_roster
+from .account_walk import PARTS as ACCOUNT_PARTS, UPDATE, scan_into_roster
 from .battle_ocr import read_battle_hud, read_wave_counter
 from .client import BridgeClient, BridgeError, CardChain, CardPick, MasterSkill, OrderChange, ServantSkill, SetTarget, wave_specs
 from .config import APPLES, Config, ConfigError, load_config, parse_config
@@ -44,14 +44,16 @@ from .device import MAX_SWIPE_MS, Device, DeviceError, open_device
 from .executor import Executor, MasterSkillFailed, ScreenLost
 from .formation import PARTIES, PARTY_SIZE
 from .geometry import SCRIPT_TO_IMAGE, Geometry, Point, Region
-from .locations import ENHANCE_CARD_Y, FORMATION_CARD_Y, Locations
+from .locations import ENHANCE_CARD_Y, FORMATION_CARD_Y, PARTY_COUNT, Locations
 from .logging_fmt import describe
 from .loop import MINI_PEEKS, BattleLoop
 from .menus import SECTIONS, MenuStep
 from .navigator import RECOMMEND_TIMEOUT_S, Navigator
 from .party_reader import party_support_slot, read_party_from_frames
+from .party_setup import PartyWalk, cost_limit, member
 from .policy import GuardedDevice, allowed_apples, check_spending
 from .roster_scanner import load_roster
+from .screens import RAISING, SCREENS as GAME_SCREENS, ScreenWalk
 from .state import BattleState
 from .vision import Frame, dialog_kind, locations_for, party_dot, screen_name
 
@@ -322,6 +324,10 @@ class FGOToolbox:
                 raise ScreenLost(f"Nothing was tapped: this is the {name} screen, but the tool starts on: {', '.join(screens)}")
         return ex.device, ex.loc
 
+    def _only_korean(self, what: str) -> None:
+        if self.cfg.server != "Kr":
+            raise ValueError(f"{what} can only be used on the Korean server")
+
     def _spend(self, what: str) -> None:
         """Refuse a tool that would spend what the config does not allow. A dry run spends nothing, but says so."""
         try:
@@ -466,18 +472,18 @@ class FGOToolbox:
 
     @_tool("Read the account from the lists of the game into the roster file. It opens lists, sorts and scrolls them, and never "
            "presses a button that enhances, sells or uses something. Start on the Terminal, My Room, Formation or Enhance menu. "
-           "Blocks: servants take 9 minutes, ces (craft essences) 4, resources (QP and items) 2. A part that cannot be read with "
-           "certainty is not saved.",
-           parts={"type": "array", "items": {"type": "string", "enum": list(ACCOUNT_PARTS)}, "minItems": 1,
+           "Blocks: servants take 9 minutes, ces (craft essences) 4, resources (QP and items) 2. changes takes 2 and reads only "
+           "the servants that are new or have grown, once all were read. A part that cannot be read with certainty is not saved.",
+           parts={"type": "array", "items": {"type": "string", "enum": [*ACCOUNT_PARTS, UPDATE]}, "minItems": 1,
                   "description": "What to read. Left out: everything"})
     def scan_account(self, parts: list[str] | None = None) -> dict[str, Any]:
-        parts = [p for p in ACCOUNT_PARTS if p in (parts or ACCOUNT_PARTS)]
+        parts = [p for p in (*ACCOUNT_PARTS, UPDATE) if p in (parts or ACCOUNT_PARTS)]
         if self.dry_run:
             return {"dry_run": True, "parts": parts, "path": str(self.roster_path)}
         out: dict[str, Any] = {"dry_run": False, "path": str(self.roster_path)}
         device = self._executor().device
         for part, old, new in scan_into_roster(self.roster_path, device, parts, sleep=self._wait):
-            out[part] = ({"owned": len(new["servants"]), "changes": changes(old, new)} if part == "servants" else
+            out[part] = ({"owned": len(new["servants"]), "changes": changes(old, new)} if part in ("servants", UPDATE) else
                          {"kinds": len(new["_ces"]), "cards": sum(c["copies"] for c in new["_ces"])} if part == "ces" else
                          {**new["_resources"], "items": len(new["_items"])})
         return out
@@ -607,8 +613,24 @@ class FGOToolbox:
         return {"dry_run": False, "action": done}
 
     # -- menus, formation, growth --------------------------------------------------------------
+    @_tool("Go to a screen of the menus and check that it is there. Start on any screen of the menus outside a quest: the Terminal, "
+           "Formation, Enhance, My Room, or a list that they open. With a servant it is also chosen, so that the screen shows "
+           "what raising it needs. Presses no button that uses something up. Korean server only.",
+           screen={"type": "string", "enum": list(GAME_SCREENS), "description": "servant_level = raise the level with embers, "
+                   "servant_ascension = raise the level limit, servant_skill and servant_append = raise skills, items = materials, "
+                   "spirit_origins = all servants and craft essences"},
+           servant={"type": "string", "description": f"Name, nickname or collection number. Only for {', '.join(RAISING)}"},
+           level=_count("Level of the card, if there are several of this servant. Left out: the highest", 120))
+    def open_screen(self, screen: str, servant: str | None = None, level: int | None = None) -> dict[str, Any]:
+        self._only_korean("The menus")
+        ScreenWalk.check(screen, servant, level)
+        if self.dry_run:
+            return {"dry_run": True, "screen": screen, "servant": servant, "level": level}
+        self._start("menu", "unknown", "notice")
+        return {"dry_run": False, **ScreenWalk(self._executor().device, sleep=self._wait).open(screen, servant, level)}
+
     @_tool("Open a section of the menu bar, and optionally one of its entries. Start on the Terminal with the bar closed. "
-           "Taps fixed places without checking where they lead, so look at the screen afterwards. Entries, only for "
+           "Taps fixed places without checking where they lead, so prefer open_screen where it can go there. Entries, only for "
            f"formation: {', '.join(FORMATION_CARD_Y)}; only for enhance: {', '.join(ENHANCE_CARD_Y)}.",
            section={"type": "string", "enum": list(SECTIONS), "description": "terminal goes back to the Terminal"},
            sub={"type": "string", "enum": [*FORMATION_CARD_Y, *ENHANCE_CARD_Y], "description": "Entry of the section"})
@@ -629,13 +651,43 @@ class FGOToolbox:
             raise ValueError("class_name is needed for a training ground, and only there")
         if level is not None and level not in DAILY_LEVELS:
             raise ValueError(f"level must be one of {', '.join(map(str, DAILY_LEVELS))}")
-        if self.cfg.server != "Kr":
-            raise ValueError("The daily quests are only known on the Korean server")
+        self._only_korean("The daily quests")
         if self.dry_run:
             return {"dry_run": True, "kind": kind, "class_name": class_name, "level": level}
         quest = DailyWalk(self._executor().device, sleep=self._wait).open(kind, class_name, level)
         return {"dry_run": False, "kind": quest.kind, "class_name": quest.class_name, "level": quest.level,
                 "screen": self.get_screen_state().get("data", {}).get("screen")}
+
+    @_tool("Read the highest party cost of the account. Start on the party screen before a battle. Opens a list there and "
+           "closes it; changes nothing. Korean server only.")
+    def get_party_limit(self) -> dict[str, Any]:
+        self._only_korean("The party screen")
+        if self.dry_run:
+            return {"dry_run": True}
+        self._start("party")
+        return {"dry_run": False, "max_cost": PartyWalk(self._executor().device, sleep=self._wait).limit()}
+
+    @_tool("Put own servants into a saved party and save it. Start on the party screen before a battle, with the support chosen: "
+           "the servants fill the slots that it leaves free, front line first. Takes about 15 seconds for each servant. Spends "
+           "nothing and does not start the quest. If anything goes wrong, the party stays as it was. Korean server only.",
+           party_index=_index("0 = party 1", PARTY_COUNT),
+           members={"type": "array", "minItems": 1, "maxItems": PARTY_SIZE - 1, "description": "In the order of the party, e.g. the "
+                    "members of best_party of check_quest_readiness that are not friends",
+                    "items": {"type": "object", "required": ["name"], "additionalProperties": False, "properties": {
+                        "name": {"type": "string", "description": "Name, nickname or collection number"},
+                        "level": _count("Level of the card, if there are several of this servant", 120),
+                        "ce": {"type": "string", "description": "Craft essence key, e.g. black_grail"}}}},
+           overwrite={"type": "boolean", "description": "Replace a party that already has servants. Only if the player has said "
+                      "that this party may be replaced"})
+    def set_party(self, party_index: int, members: list[dict[str, Any]], overwrite: bool = False) -> dict[str, Any]:
+        self._only_korean("The party screen")
+        wanted = [member(m["name"], m.get("level"), m.get("ce")) for m in members]
+        if self.dry_run:
+            return {"dry_run": True, "party_index": party_index, "members": members}
+        self._start("party")
+        done = PartyWalk(self._executor().device, sleep=self._wait).set_party(wanted, party_index, overwrite=overwrite)
+        return {"dry_run": False, "party_index": party_index, "support_slot": done["support_slot"], "cost": done["cost"],
+                "max_cost": done["limit"], "slots": dict(zip(map(str, done["slots"]), members))}
 
     @_tool("Switch to a saved party. Start on a party screen.", party_index=_index("0 = party 1", PARTIES))
     def switch_party_preset(self, party_index: int) -> dict[str, Any]:
@@ -660,7 +712,7 @@ class FGOToolbox:
         return self._report(loc, steps)
 
     @_tool("Level a servant with the embers that the game's Auto-Select picks. Uses up embers and QP, never cards chosen by "
-           "hand. Start on the servant enhancement screen with the servant already chosen. Needs \"embers\" and \"qp\" in "
+           "hand. Start on the servant enhancement screen with the servant already chosen, e.g. by open_screen. Needs \"embers\" and \"qp\" in "
            "policy.spend of the config.",
            rounds=_count("How often to enhance", 100))
     def enhance_servant_embers(self, rounds: int = 1) -> dict[str, Any]:
@@ -790,14 +842,18 @@ class FGOToolbox:
 
     @_tool("Simulate whether the account can beat a quest now. decision is FIGHT, or FARM_AND_LEVEL with an upgrade_plan of "
            "whom to raise first. Takes a minute or more. Touches no device.",
-           quest_key={"type": "string", "description": "Story quest such as camelot_gawain, or the path of an Atlas Academy quest "
-                      "JSON. An unknown key is answered with the list of all keys"},
+           quest_key={"type": "string", "description": "Main story battle as <quest id>/<phase>, such as 1000011/1, a boss such as "
+                      "camelot_gawain, or the path of an Atlas Academy quest JSON"},
            roster_path={"type": "string", "description": "Roster file. Left out: the one get_roster reads"},
            friends=_servants("Friend supports to choose from"),
-           n_eval=_count("Battles behind every win rate", 100))
+           n_eval=_count("Battles behind every win rate", 100),
+           max_cost=_count("Highest party cost of the account, from get_party_limit. Left out: the cost is not looked at", 200),
+           must_borrow={"type": "boolean", "description": "One of the friends always comes, as in most quests. Needed for a party "
+                        "that set_party is to put in"})
     def check_quest_readiness(self, quest_key: str, roster_path: str | None = None, friends: list[Any] | None = None,
-                              n_eval: int = 5) -> dict[str, Any]:
+                              n_eval: int = 5, max_cost: int | None = None, must_borrow: bool = False) -> dict[str, Any]:
         roster = self._roster_file(roster_path)
         import orchestrator  # slow to load, and nothing else here needs it
 
-        return orchestrator.plan_quest_attempt(roster, quest_key, n_eval=n_eval, friends=friends or ())
+        return orchestrator.plan_quest_attempt(roster, quest_key, n_eval=n_eval, friends=friends or (), must_borrow=must_borrow,
+                                               cost_limit=cost_limit(max_cost) if max_cost else None)

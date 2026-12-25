@@ -19,7 +19,8 @@
       }
     ]
   ],
-  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 2.0, "lookahead": false, "api_key": "" },
+  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 2.0, "lookahead": false, "api_key": "",
+              "model": "models/fgo_sim_ppo_v9_best.onnx" },
   "delays": { "multiplier": 1.0, "before_turn": 0.5, "skill_target": 0.5, "before_cards": 2.0, "after_order_change": 1.0, "master_menu": 1.5, "servant_details": 0.25, "navigation": 2.0, "poll": 0.3 },
   "read_cards_first": true,
   "mini_card_peek": false,
@@ -33,7 +34,7 @@
   "read_party_on_confirm": false,
   "party_read": { "interval_s": 2.2, "max_frames": 4 },
   "roster_path": "",
-  "farm": { "runs": 1, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true },
+  "farm": { "runs": 1, "party": 0, "refill_apple": "none", "max_refills": 0, "decline_friend_request": true },
   "policy": { "spend": ["ap", "friend_points"], "apples": ["bronze", "silver", "gold", "cobalt"], "keep_apples": {}, "stop_on": [] },
   "story": { "skip_cutscenes": true, "max_steps": 200, "auto_pick_support": true },
   "ocr": {}

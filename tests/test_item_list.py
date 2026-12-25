@@ -36,8 +36,9 @@ def write_number(image, text, x, y):
 class ListPhone:
     """The list of items. `moves`: how far each swipe gets, in rows; afterwards as far as it should."""
 
-    def __init__(self, bag=BAG, moves=(), unknown=()):
-        self.bag, self.moves, self.unknown, self.y, self.swipes = bag, list(moves), unknown, 0, 0
+    def __init__(self, bag=BAG, moves=(), unknown=(), bar=True, y=0):
+        self.bag, self.moves, self.unknown, self.y, self.swipes, self.bar = bag, list(moves), unknown, y, 0, bar
+        self.longest = max(0, PITCH * ((len(bag) + 1) // 2) - 900)
 
     def screenshot(self):
         image = np.full((1080 + 2 * PITCH, 1920, 3), (150, 110, 60), np.uint8)
@@ -55,12 +56,18 @@ class ListPhone:
             image[y + 84 : y + 84 + label.shape[0], x + 208 : x + 208 + label.shape[1]] = label[:, :, None]
             write_number(image, f"{count:,}", x + 551, y + 137)
         image[:140] = 200
+        if self.bar:
+            first, last = item_list.LIST.bar_y
+            size = round((last - first) * 900 / (900 + self.longest))
+            top = first + round((last - first - size) * (self.y / self.longest if self.longest else 0))
+            image[first : last, 1866:1890] = 40
+            image[top : top + size, 1866:1890] = 230
         return image[:1080]
 
     def swipe(self, x1, y1, x2, y2, ms):
         self.swipes += 1
         rows = self.moves.pop(0) if self.moves else 2
-        self.y = min(self.y + round(rows * PITCH), max(0, PITCH * ((len(self.bag) + 1) // 2) - 900))
+        self.y = min(max(0, self.y + round(rows * PITCH) * (1 if y1 > y2 else -1)), self.longest)
 
 
 def scan(phone):
@@ -85,7 +92,12 @@ def test_a_number_that_is_not_certain_is_not_read():
 def test_all_items_are_read_even_if_a_swipe_is_ignored():
     assert scan(ListPhone()) == BAG
     assert scan(ListPhone(moves=[0, 1.4, 0, 0.6])) == BAG
+    assert scan(ListPhone(moves=[1.4, 0, 0, 0, 1])) == BAG  # the scroll bar shows that this is not the end
     assert scan(ListPhone(BAG[:3])) == BAG[:3]
+    assert scan(ListPhone(y=500, moves=[0, 0, 1])) == BAG  # it was not at the top
+    assert scan(ListPhone(bar=False, moves=[0, 1.4])) == BAG and scan(ListPhone(BAG[:3], bar=False)) == BAG[:3]
+    with pytest.raises(ScanError, match="not its end"):
+        scan(ListPhone(moves=[1] + [0] * 9))
 
 
 def test_nothing_is_skipped_silently():

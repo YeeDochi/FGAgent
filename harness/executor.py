@@ -16,6 +16,7 @@ from .vision import Frame, dialog_kind, locations_for
 log = logging.getLogger("harness")
 
 ANIMATION_TIMEOUT = 20.0  # transformations and slow emulators need far longer than a normal skill
+SETTLE_LOOKS = 10
 
 
 class ScreenLost(RuntimeError):
@@ -72,7 +73,18 @@ class Executor:
 
     def _finish_animation(self, timeout: float) -> bool:
         self.wait_idle(False, 2.0)  # short animations may never be seen, so the result is ignored
-        return self.wait_idle(True, timeout)
+        return self.wait_idle(True, timeout) and self._settle()
+
+    def _settle(self) -> bool:
+        """The buttons fade in after an animation. Until that is over, skills that are ready look as dark as used ones."""
+        before = float(self.last_frame.crop(self.loc.attack_face).mean())
+        for _ in range(SETTLE_LOOKS):
+            self.sleep(0.1)
+            now = float(self.frame().crop(self.loc.attack_face).mean())
+            if abs(now - before) <= 1.0:
+                break
+            before = now
+        return True
 
     # -- card screen ---------------------------------------------------------------------------
     def open_cards(self) -> Frame:
@@ -155,6 +167,7 @@ class Executor:
             frame = self.frame()
             kind = dialog_kind(frame, self.loc)
             if kind is None and self.is_idle(frame):
+                self._settle()
                 return "idle"
             if kind != seen:
                 seen, since = kind, self.clock()

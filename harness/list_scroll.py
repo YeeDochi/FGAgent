@@ -24,6 +24,9 @@ SPARE = 0.92  # of the longest swipe that shows every row in full at least once
 FROM_BOTTOM = 80  # where a swipe starts, above the end of the list
 SETTLE_LOOKS, SETTLE_S = 12, 0.25
 MAX_PAGES = 200
+MAX_IGNORED = 5  # swipes in a row that the game may ignore before the end of the list
+EMPTY_LOOKS, NUDGE = 3, 60
+BAR_SLACK = 4
 HANDLE = 70  # height of the scroll bar's handle
 
 
@@ -34,8 +37,8 @@ class Page:
     tiles: list[Tile]
 
 
-def bar_top(image: np.ndarray, layout: Layout = SPIRIT_LIST) -> int | None:
-    """Upper end of the scroll bar's handle, which is the only bright thing in its groove."""
+def bar_handle(image: np.ndarray, layout: Layout = SPIRIT_LIST) -> tuple[int, int] | None:
+    """Upper and lower end of the scroll bar's handle, which is the only bright thing in its groove."""
     middle = image.shape[1] // 2
     start, end = layout.view[0] - 6, layout.view[1] + 6
     strip = image[start:end, middle + layout.bar_x.start : middle + layout.bar_x.stop]
@@ -43,7 +46,17 @@ def bar_top(image: np.ndarray, layout: Layout = SPIRIT_LIST) -> int | None:
     edges = np.flatnonzero(np.diff(np.concatenate([[0], bright.astype(int), [0]])))
     runs = [(b - a, a) for a, b in zip(edges[::2], edges[1::2])]
     length, top = max(runs, default=(0, 0))
-    return int(top) + start if length >= 15 else None
+    return (int(top) + start, int(top + length) + start) if length >= 15 else None
+
+
+def bar_top(image: np.ndarray, layout: Layout = SPIRIT_LIST) -> int | None:
+    return handle[0] if (handle := bar_handle(image, layout)) else None
+
+
+def at_end(image: np.ndarray, layout: Layout, down: bool) -> bool:
+    """Whether the list cannot go further, by its scroll bar. A list without one is short."""
+    handle, (first, last) = bar_handle(image, layout), layout.bar_y
+    return handle is None or (handle[1] >= last - BAR_SLACK if down else handle[0] <= first + BAR_SLACK)
 
 
 class ListScroller:
@@ -56,7 +69,7 @@ class ListScroller:
 
     def look(self) -> tuple[np.ndarray, list[Tile]]:
         """The list once it stands still. Raises ScreenLost if it is not there, so that nothing else is ever swiped."""
-        before = None
+        before, empty = None, 0
         for _ in range(SETTLE_LOOKS):
             shot = self.device.screenshot()
             self._size, image = shot.shape[:2], normalized(shot)
@@ -65,6 +78,10 @@ class ListScroller:
             if state is not None and state == before:
                 return image, tiles
             before = state
+            empty = 0 if tiles else empty + 1
+            if self.layout.party and empty == EMPTY_LOOKS:  # these lists are so low that no row may be in view in full
+                self._swipe(down=True, by=NUDGE)
+                empty = 0
             self._sleep(SETTLE_S)
         raise ScreenLost(f"This is not a list with {self.layout.columns} icons in a row, or it does not stand still.")
 
@@ -93,26 +110,39 @@ class ListScroller:
         if (bar := self._bar(image)) is not None and bar > self.layout.view[0] + 2 * HANDLE:
             self._drag_bar_up(bar)
             image, tiles = self.look()
+        if self.layout.party and at_end(image, self.layout, down=False):
+            return image, tiles  # only to choose from: it does not matter if a few pixels are missing
+        start, end = self.layout.view
+        ignored, by = 0, min(620, end - start - FROM_BOTTOM - 20)  # above the list a swipe does nothing
         for _ in range(MAX_PAGES):
             here = self._bar(image), tiles[0].y
-            self._swipe(down=False, by=620)
+            self._swipe(down=False, by=by)
             image, tiles = self.look()
-            if (self._bar(image), tiles[0].y) == here:
+            if (self._bar(image), tiles[0].y) != here:
+                ignored = 0
+            elif at_end(image, self.layout, down=False):
                 return image, tiles
+            elif (ignored := ignored + 1) > MAX_IGNORED:
+                break
         raise ScreenLost("The top of the list was not reached")
 
     def pages(self) -> Iterator[Page]:
         """The whole list from the top."""
         image, tiles = self.to_top()
         top, bar0 = tiles[0].y, self._bar(image)
-        offset, offsets = 0.0, [(0.0, bar0)]
+        offset, offsets, ignored = 0.0, [(0.0, bar0)], 0
         yield Page(0, image, tiles)
         for _ in range(MAX_PAGES):
             self._swipe(down=True, by=self._by)
             new_image, new_tiles = self.look()
             bar = self._bar(new_image)
             if bar == offsets[-1][1] and new_tiles[0].y == tiles[0].y:
-                return  # nothing moved: the end
+                if at_end(new_image, self.layout, down=True):
+                    return
+                if (ignored := ignored + 1) > MAX_IGNORED:
+                    raise ScreenLost("The list does not move any more, but this is not its end")
+                continue
+            ignored = 0
             offset = self._place(offset, offsets, bar, (top - new_tiles[0].y) % PITCH_Y)
             image, tiles = new_image, new_tiles
             offsets.append((offset, bar))

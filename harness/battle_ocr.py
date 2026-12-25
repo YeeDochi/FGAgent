@@ -47,6 +47,7 @@ PRESENT = 0.7
 ABSENT = 0.55
 HALF_ABSENT = 0.6
 MARGIN = 0.03  # lead over the second best digit
+ALLY_HP_DIGITS = 5  # no servant has more
 
 DIGITS = "0123456789"
 FILES = {",": "comma", "%": "percent", "/": "slash", "(": "open", ")": "close", "-": "dash"}
@@ -185,18 +186,20 @@ def _strip(img: Frame | np.ndarray, loc: Locations, region: Region, font: float 
     return crop.astype(np.float32)
 
 
-def _number(strip: np.ndarray, x: float, commas: bool) -> int | None:
+def _number(strip: np.ndarray, x: float, commas: bool, most: int = 99) -> int | None:
     """The number whose last digit is at `x`, read from right to left.
 
     Effects can cover a part of it, and then "12,565" must not become a believable "5". So a number only ends where not
     even half a digit is visible further left, and it goes on after three digits if, and only if, there is a comma.
+    Stripes in the art behind it can look like half a digit. They don't matter once there are as many digits as can be
+    (`most`).
     """
     left = _glyphs(DIGITS).width // 2
     text = ""
     ended = False
     while x >= left:
         digit, x = _digit(strip, x)
-        if digit is None or (digit and ended) or (not digit and _hidden_digit(strip, x)):
+        if digit is None or (digit and ended) or (not digit and len(text) < most and _hidden_digit(strip, x)):
             return None
         if digit:
             text = digit + text
@@ -218,7 +221,7 @@ def _number(strip: np.ndarray, x: float, commas: bool) -> int | None:
 # `img` is a Frame or a whole BGR screenshot; `loc` belongs to a screen of that size.
 def read_ally_hp(img: Frame | np.ndarray, loc: Locations) -> list[int | None]:
     strips = (_strip(img, loc, loc.ally_hp(slot)) for slot in range(SLOTS))
-    return [_number(s, s.shape[1] - RIGHT, commas=True) for s in strips]
+    return [_number(s, s.shape[1] - RIGHT, commas=True, most=ALLY_HP_DIGITS) for s in strips]
 
 
 def read_ally_np(img: Frame | np.ndarray, loc: Locations) -> list[int | None]:

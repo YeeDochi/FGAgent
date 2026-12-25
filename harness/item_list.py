@@ -18,7 +18,8 @@ import numpy as np
 from .account_scan import ScanError
 from .battle_ocr import read_count
 from .device import Device
-from .spirit_list import normalized
+from .list_scroll import at_end, bar_handle
+from .spirit_list import Layout, normalized
 from .vision import ASSETS
 
 # On a screen of 1920x1080
@@ -36,6 +37,8 @@ APPLE_ITEMS = {"gold": "golden_apple", "silver": "silver_apple", "cobalt": "coba
 
 SWIPE = 1700, 900, 1700, 500, 1000  # less than two rows, because only three are always complete
 SETTLE_LOOKS, SETTLE_S = 12, 0.3
+LIST = Layout(2, 1.0, COLUMNS[0] - 960, VIEW, SWIPE[0] - 960, slice(1868 - 960, 1888 - 960), (176, 1025))  # its scroll bar
+MAX_IGNORED = 5  # swipes in a row that the game may ignore
 MAX_PAGES = 100
 
 
@@ -132,7 +135,7 @@ def join(items: list[Item], page: list[Item]) -> list[Item]:
 
 def scan_items(device: Device, sleep: Callable[[float], None] = time.sleep,
                seen: Callable[[np.ndarray], None] = lambda image: None) -> list[Item]:
-    """All items, from the top of the list. `seen` gets every page."""
+    """All items. `seen` gets every page."""
     scale = device.screenshot().shape[0] / 1080
 
     def settled() -> np.ndarray:
@@ -146,18 +149,30 @@ def scan_items(device: Device, sleep: Callable[[float], None] = time.sleep,
             sleep(SETTLE_S)
         raise ScanError("The list of items is not there, or it does not stand still")
 
+    def swipe(down: bool) -> None:
+        x1, y1, x2, y2, ms = SWIPE if down else (*SWIPE[2:4], *SWIPE[:2], SWIPE[4])
+        device.swipe(*(round(v * scale) for v in (x1, y1, x2, y2)), ms)
+
     image = settled()
-    items, ends = join([], read_items(image)), 0
+    for _ in range(MAX_PAGES):
+        if at_end(image, LIST, down=False):
+            break
+        swipe(down=False)
+        image = settled()
+    else:
+        raise ScanError("The top of the list of items was not reached")
+    items, ignored = join([], read_items(image)), 0
     seen(image)
     for _ in range(MAX_PAGES):
-        device.swipe(*(round(v * scale) for v in SWIPE[:4]), SWIPE[4])
+        if bar_handle(image, LIST) and at_end(image, LIST, down=True) or ignored == 2 and not bar_handle(image, LIST):
+            return items
+        swipe(down=True)
         image = settled()
         longer = join(items, read_items(image, items[-12:]))
-        # The game ignores a swipe now and then, so one page without anything new is not the end yet
-        ends = ends + 1 if len(longer) == len(items) else 0
-        if ends == 2:
-            return items
-        if not ends:
+        ignored = ignored + 1 if len(longer) == len(items) else 0  # the game ignores one now and then
+        if ignored > MAX_IGNORED:
+            raise ScanError("The list of items does not move any more, but this is not its end")
+        if not ignored:
             seen(image)
         items = longer
     raise ScanError("The list of items has no end")

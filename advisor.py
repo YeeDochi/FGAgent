@@ -14,8 +14,10 @@ import copy
 import json
 import math
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import fields, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -96,8 +98,8 @@ class PolicyRunner:
         return probs
 
 
-def _find_servant(spec: str | int, np_level: int = 1) -> Servant:
-    return find_servant(spec, np_level=np_level)
+def _find_servant(spec: str | int, np_level: int = 1, **growth: Any) -> Servant:
+    return find_servant(spec, np_level=np_level, **growth)
 
 
 def describe_action(env: FGOSimEnv, action: int) -> str:
@@ -234,14 +236,52 @@ def print_plan(plan: list[dict[str, Any]]) -> None:
 def _party_member(p: dict[str, Any]) -> Servant:
     """Servant of a party / reserve entry.
 
-    "append2" and "append5" are append skill levels (0 or absent = locked), "ce" is a CRAFT_ESSENCES key.
+    "skill_levels" are 10/10/10 if absent. "append2" and "append5" are append skill levels (0 or absent = locked), "ce" is
+    a CRAFT_ESSENCES key.
     """
-    s = _find_servant(p.get("servant_id") or p.get("collection_no") or p["name"], np_level=int(p.get("np_level", 1)))
+    growth = {"skill_levels": p["skill_levels"]} if p.get("skill_levels") else {}
+    s = _find_servant(p.get("servant_id") or p.get("collection_no") or p["name"], np_level=int(p.get("np_level", 1)), **growth)
     s = replace(s, append2_level=int(p.get("append2") or 0), append5_level=int(p.get("append5") or 0))
     return equip_ce(s, p["ce"]) if p.get("ce") else s
 
 
+def _set_stats(s: Servant, p: dict[str, Any]) -> None:
+    """Bring `s` to the "max_hp" and "atk" of a party / reserve entry, both with the craft essence.
+
+    The battle only shows HP. ATK grows with the level just like HP does, so it follows if it is absent.
+    """
+    if not p.get("max_hp"):
+        return
+    ce_hp, ce_atk = (s.ce.hp, s.ce.atk) if s.ce else (0, 0)
+    growth = max(int(p["max_hp"]) - ce_hp, 1) / (s.max_hp - ce_hp)
+    s.atk = int(p.get("atk") or round((s.atk - ce_atk) * growth) + ce_atk)
+    s.max_hp = s.hp = int(p["max_hp"])
+
+
+@lru_cache(maxsize=4)
+def _quest_enemies(quest: str) -> tuple[Enemy, ...]:
+    return tuple(e for wave in load_quest(quest) for e in wave)
+
+
+def quest_enemy(source: str) -> Enemy:
+    """The enemy behind "<quest>#<n>": the n-th one, from 0, of all enemies in the order of load_quest."""
+    known = re.fullmatch(r"(\w+(?:/\d+)?)#(\d+)", str(source))  # a key, not the path of some file
+    try:
+        return _quest_enemies(known[1])[int(known[2])]
+    except (TypeError, ValueError, LookupError, OSError) as exc:
+        raise ValueError(f"no enemy {source!r}") from exc
+
+
 def _enemy(e: dict[str, Any]) -> Enemy:
+    """Enemy of an "enemies" / "remaining_waves" entry. With "source", see quest_enemy, it also has what no screen shows:
+    ATK, traits, skills, and what its NP and its breaks do."""
+    if e.get("source"):
+        known, bars = quest_enemy(e["source"]), tuple(int(x) for x in e.get("break_bars", ()))
+        return replace(
+            known, name=e["name"], max_hp=int(e["max_hp"] if e.get("max_hp") is not None else e["hp"]),
+            charge_max=int(e.get("charge_max", known.charge_max)), break_bars=bars,
+            break_effects=known.break_effects[max(len(known.break_bars) - len(bars), 0):],
+        )
     return Enemy(
         name=e["name"],
         class_name=e["class_name"],
@@ -355,6 +395,8 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
 
     "remaining_waves" lists the enemies of the waves after the current one, in the format of "enemies". Waves that
     "total_waves" counts but nobody described get a weak placeholder enemy, so a lookahead underestimates them.
+
+    "field_traits" is what the battlefield is, by Atlas trait name.
     """
     party_specs = data["party"]
     reserve_specs = data.get("reserve", [])
@@ -376,6 +418,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
         custom_party=all_servants,
         custom_waves=waves,
         mystic_code_key=mc_key,
+        custom_field_traits=data.get("field_traits"),
     )
     env.reset(seed=int(data.get("seed", 0)))
     eng = env.eng
@@ -389,6 +432,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
         _age_ce_buffs(s, eng.turn - 1)
     for i, p in enumerate(party_specs):
         s = eng.party[i]
+        _set_stats(s, p)
         _add_buffs(s, p)
         if "hp" in p:
             s.hp = int(p["hp"])
@@ -400,6 +444,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     for i, r in enumerate(reserve_specs):
         if i < len(eng.reserve):
             s = eng.reserve[i]
+            _set_stats(s, r)
             _add_buffs(s, r)
             if "hp" in r:
                 s.hp = int(r["hp"])

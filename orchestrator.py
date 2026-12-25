@@ -6,7 +6,7 @@ one servant at a time is raised on paper, the same battles are played again, and
     python orchestrator.py --sample-roster                                    # demo on a new account
     python orchestrator.py --roster my_roster.json --quest camelot_gawain --win-threshold 0.8
 
-Like deck_builder.py, this says how well *our* policy does. Party cost is not modelled.
+Like deck_builder.py, this says how well *our* policy does. Party cost only counts if a limit is given.
 """
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ def _upgrade(owned: Owned, boss: Enemy) -> Upgrade | None:
     """What to raise next on a servant; None if there is nothing left."""
     counters = F.class_advantage(owned.servant.class_name, boss.class_name) > 1
     if owned.level < TARGET_LEVEL or min(owned.servant.skill_levels) < TARGET_SKILL:
-        growth: dict[str, Any] = {"skill_levels": [TARGET_SKILL] * 3}
+        growth: dict[str, Any] = {"skill_levels": [TARGET_SKILL] * 3, db.LOCKED: []}  # ascending unlocks the skills
         level = max(owned.level, TARGET_LEVEL)
         if level > owned.level:
             growth["level_scale"] = max(level_to_scale(level, owned.rarity), owned.spec.get("level_scale", 1.0))
@@ -259,12 +259,15 @@ def plan_quest_attempt(
     roster_path_or_dict: str | Path | dict[str, Any], quest_key: str, model_path: str | None = None,
     win_threshold: float = 0.8, n_eval: int = 5, use_lookahead: bool = False, seed: int = 0, *,
     friends: Sequence[Any] = (), budget: int = SEARCH_BUDGET, max_candidates: int = MAX_CANDIDATES,
+    cost_limit: db.CostLimit | None = None, must_borrow: bool = False,
 ) -> dict[str, Any]:
     """Whether to fight a quest now, and if not, which servants to raise first. The result can be written as JSON.
 
-    `quest_key` is a key of STORY_QUESTS or the path of an Atlas quest JSON; load_account describes the roster. `friends`
+    `quest_key` is a key of STORY_QUESTS, "<quest id>/<phase>" of a battle in simulator.story_db or the path of an Atlas
+    quest JSON; load_account describes the roster. `friends`
     are support servants to choose from, in the format of deck_builder.recommend_support; one of them may take a front
-    slot. `budget` decks are tried, and `max_candidates` servants raised on paper.
+    slot. `budget` decks are tried, and `max_candidates` servants raised on paper. No party costs more than `cost_limit`,
+    for which a friend is free. With `must_borrow` one of the friends always comes, as in most quests of the game.
 
     Win rates come from `n_eval` battles that were not used to choose the deck, the same ones before and after an
     upgrade. `use_lookahead` plays them with the turn planner, which is stronger and about ten times slower; decks are
@@ -281,9 +284,11 @@ def plan_quest_attempt(
         raise ValueError("win_threshold must be above 0 and at most 1")
     if n_eval < 1 or budget < 1 or max_candidates < 1:
         raise ValueError("n_eval, budget and max_candidates must be at least 1")
-    if quest_key not in STORY_QUESTS and not Path(quest_key).is_file():
-        raise ValueError(f"unknown quest {quest_key!r}: neither a file nor one of {', '.join(STORY_QUESTS)}")
-    waves, rules = load_quest(quest_key), load_quest_rules(quest_key)
+    try:
+        waves, rules = load_quest(quest_key), load_quest_rules(quest_key)
+    except (OSError, KeyError) as e:
+        raise ValueError(f"unknown quest {quest_key!r} ({e}). Use a file, <quest id>/<phase> of a saved story battle or one of "
+                         f"{', '.join(STORY_QUESTS)}") from e
     account, ce_pool = load_account(roster_path_or_dict)
     supports = [db._support_member(spec, f"friends[{i}]") for i, spec in enumerate(friends)]
     runner = PolicyRunner(model_path or default_model())
@@ -298,15 +303,21 @@ def plan_quest_attempt(
     def measure(deck: db.DeckCandidate) -> db.DeckEval:
         return db.evaluate_deck(deck, waves, runner, n_eval, seed + READINESS_SEED_OFFSET, use_lookahead, **rules)
 
+    if must_borrow and not supports:
+        raise ValueError("must_borrow needs friends to choose from")
+    if cost_limit:
+        cost_limit = replace(cost_limit, support=bool(supports))
+
+    def fits(deck: db.DeckCandidate, friend_slot: int | None) -> bool:
+        return not cost_limit or replace(cost_limit, support=False).fits(deck.keys, deck.ce_keys, friend_slot)
+
     deck = db.search_best_deck([o.entry for o in account], ce_pool, waves, runner, budget=budget,
-                               eval_episodes=SEARCH_EPISODES, seed=seed, **rules)[0].candidate
+                               eval_episodes=SEARCH_EPISODES, seed=seed, cost_limit=cost_limit, **rules)[0].candidate
     # A friend may be a servant the party has already
-    places = [(slot, s, ce) for s, ce in supports for slot in range(db.FRONT_SIZE)]
-    best = pick([deck, *(_with_member(deck, slot, s, s.name, ce) for slot, s, ce in places)])
-    friend_slot = None
-    if best:
-        friend_slot, friend, ce = places[best - 1]
-        deck = _with_member(deck, friend_slot, friend, friend.name, ce)
+    options = [*([] if must_borrow else [(deck, None)]), *((_with_member(deck, slot, s, s.name, ce), slot) for s, ce in supports
+                               for slot in range(db.FRONT_SIZE))]
+    options = [o for o in options if fits(*o)]
+    deck, friend_slot = options[pick([d for d, _ in options])]
 
     now = measure(deck)
     party = _party_view(deck, account, friend_slot)
@@ -319,7 +330,9 @@ def plan_quest_attempt(
     in_party = {m["key"] for m in party if not m["friend"]}
     plan = []
     for up in _candidates(account, waves, max_candidates):
-        options = _with_upgrade(deck, up.after, friend_slot)
+        options = [d for d in _with_upgrade(deck, up.after, friend_slot) if fits(d, friend_slot)]
+        if not options:
+            continue
         after = measure(options[pick(options)])
         gain = after.win_rate - now.win_rate, after.avg_progress - now.avg_progress
         if gain[0] < 0 or gain[0] == 0 and gain[1] < MIN_PROGRESS_GAIN:
@@ -378,7 +391,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     source.add_argument("--roster", metavar="JSON", help="Your own servants and CEs, see deck_builder.py --dump-roster-template; "
                                                          '"level" can replace "level_scale"')
     source.add_argument("--sample-roster", action="store_true", help="Demo on a new account with servants of Lv.40 to 60")
-    parser.add_argument("--quest", default="camelot_gawain", help="Story quest key or Atlas Academy quest phase JSON")
+    parser.add_argument("--quest", default="camelot_gawain", help="Story quest key, <quest id>/<phase> of a saved story battle or Atlas Academy quest phase JSON")
     parser.add_argument("--win-threshold", type=float, default=0.8, help="Win rate from which to fight, 0 to 1")
     parser.add_argument("--n-eval", type=int, default=5, help="Battles behind every reported win rate")
     parser.add_argument("--budget", type=int, default=SEARCH_BUDGET, help="Number of decks to try")
