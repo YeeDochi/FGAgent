@@ -5,6 +5,8 @@ max-level stats without Fous/CEs, latest strengthened versions only.
 data/traits.json is the Atlas trait id -> name table.
 data/trigger_skills.json holds the skills run by triggered buffs, by id (see fetch_trigger_skills.py).
 data/np_variants.json holds the NPs that NP change skills switch to, by collectionNo (see fetch_np_variants.py).
+../data/servant_rankup_mats.json holds growth materials and the skills and NPs from before Rank Up Quests and Interludes
+(see scripts/fetch_rankup_and_mats.py). It is optional and only read when asked for.
 """
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
 from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD, VALID_CLASSES
@@ -36,6 +39,7 @@ _TRIGGER_SKILLS: dict[str, dict] = json.loads(
     Path(__file__).with_name("data").joinpath("trigger_skills.json").read_text("utf-8"))
 _NP_VARIANTS: dict[str, list[dict]] = json.loads(
     Path(__file__).with_name("data").joinpath("np_variants.json").read_text("utf-8"))
+_RANKUP_MATS_PATH = Path(__file__).parents[1] / "data" / "servant_rankup_mats.json"
 # Atlas buff type -> trigger. Their "Value" / "Value2" are the id and level of a skill. Triggers at the start of a turn or
 # of the battle, counterattacks and damage reflection are not modelled.
 _TRIGGERS = {
@@ -792,9 +796,36 @@ def _fill_np_change(skill: Skill, own: NoblePhantasm, variants: tuple[NoblePhant
         replace(e, value=default) if e.effect_type is E.NP_CHANGE else e for e in skill.effects))
 
 
+@lru_cache(maxsize=1)
+def load_rankup_mats() -> dict[int, dict]:
+    """The servants of data/servant_rankup_mats.json by collectionNo, {} without the file. Shared: do not change it."""
+    try:
+        text = _RANKUP_MATS_PATH.read_text("utf-8")
+    except FileNotFoundError:
+        return {}
+    return {int(number): entry for number, entry in json.loads(text)["servants"].items()}
+
+
+def get_growth_materials(collection_no: int) -> dict[str, dict]:
+    """{"ascension": {"0".."3": cost}, "skill": {"1".."9": cost}}, a cost being {"qp", "items": [{"id", "name", "amount"}]}.
+
+    Skill costs are for one skill, from the level in the key to the next. Both are empty for servants without any.
+    """
+    entry = load_rankup_mats().get(collection_no, {})
+    return {"ascension": entry.get("ascension_materials", {}), "skill": entry.get("skill_materials", {})}
+
+
+def get_rankup_slots(collection_no: int) -> dict:
+    """{"skills": skill slots (1 to 3) that a quest strengthens, "np": whether one strengthens the NP}."""
+    entry = load_rankup_mats().get(collection_no, {})
+    return {"skills": sorted(int(n) for n in entry.get("un_strengthened_skills", {})),
+            "np": bool(entry.get("un_strengthened_np"))}
+
+
 def parse_servant(
     data: dict, skipped: list[str] | None = None, np_level: int = 1, skill_levels: Sequence[int] = (10, 10, 10),
     fou_atk: int = 0, fou_hp: int = 0, level_scale: float = 1.0, append2_level: int = 0, append5_level: int = 0,
+    *, strengthened_skills: Sequence[bool] | None = None, strengthened_np: bool | None = None,
 ) -> Servant:
     """Build a Servant from one Atlas Academy "nice servant" object.
 
@@ -803,6 +834,9 @@ def parse_servant(
 
     `level_scale` multiplies the stats of the natural max level: below 1 for a servant still being raised, up to
     1.25 for grails. Fous are added afterwards. Append skills are locked at level 0.
+
+    `strengthened_skills` (one per slot) and `strengthened_np`: False takes the version from before any Rank Up Quest or
+    Interlude, if there is one in data/servant_rankup_mats.json. True and None keep the one in `data`.
     """
     if not 1 <= np_level <= 5:
         raise ValueError(f"np_level must be 1 to 5, not {np_level}")
@@ -813,12 +847,25 @@ def parse_servant(
         raise ValueError("fou_atk and fou_hp cannot be negative")
     if not 0 < level_scale <= 1.25:
         raise ValueError(f"level_scale must be above 0 and at most 1.25, not {level_scale}")
+    if strengthened_skills is not None and len(strengthened_skills) != 3:
+        raise ValueError(f"strengthened_skills must be three values, not {strengthened_skills}")
     skipped = [] if skipped is None else skipped
     skills: dict[int, dict] = {}
     for s in data["skills"]:
         if s["num"] not in skills or s["priority"] > skills[s["num"]]["priority"]:
             skills[s["num"]] = s
     np_data = max(data["noblePhantasms"], key=lambda n: n["priority"])
+    variant_data = _NP_VARIANTS.get(str(data.get("collectionNo")), ())
+    plain_slots = [n for n, done in enumerate(strengthened_skills or (), 1) if done is not None and not done]
+    plain_np = strengthened_np is not None and not strengthened_np
+    if plain_slots or plain_np:
+        before = load_rankup_mats().get(data.get("collectionNo"), {})
+        for num in plain_slots:
+            if num in skills:
+                skills[num] = before.get("un_strengthened_skills", {}).get(str(num), skills[num])
+        if plain_np and before.get("un_strengthened_np"):
+            np_data = before["un_strengthened_np"]
+            variant_data = before.get("un_strengthened_np_variants", variant_data)
     gains = {k: v[min(np_level, len(v)) - 1] / 100 for k, v in np_data["npGain"].items()}
     np_gain = gains.get("arts", gains["np"])
     noble_phantasm = _parse_np_levels(np_data, np_gain, np_level, skipped)
@@ -828,7 +875,7 @@ def parse_servant(
     if any(e.effect_type is E.NP_CHANGE for k in parsed_skills for e in k.effects):
         missing = []
         np_variants = tuple(_parse_np_levels(n, np_gain, np_level, missing)
-                            for n in _NP_VARIANTS.get(str(data.get("collectionNo")), ()))
+                            for n in variant_data)
         skipped += [f"tdTypeChange > {label}" for label in missing]
         parsed_skills = tuple(_fill_np_change(k, noble_phantasm, np_variants, skipped) for k in parsed_skills)
     return Servant(

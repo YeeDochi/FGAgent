@@ -28,7 +28,7 @@ ICON_AT = slice(50, 190), slice(975, 1125)
 MIN_LEVEL, MIN_LEVEL_LEAD = 0.88, 0.06  # right ones scored 0.95 or more, and 0.12 more than the next
 MIN_ICON, MIN_ICON_LEAD = 0.80, 0.20  # 0.99 and 0.58
 
-LIST_TOP = 1886, 150  # upper end of the scroll bar
+LIST_TOP, LIST_END = (1886, 150), (1886, 870)  # both ends of the scroll bar
 SWIPE = 1400, 850, 1400, 330, 900  # two banners; more than two and a half are in view
 SCROLL_S = 1.1
 MAX_PAGES = 60
@@ -75,14 +75,15 @@ def read_quests(image: np.ndarray) -> list[Quest]:
 
 
 class DailyWalk(MenuWalk):
-    def open(self, kind: str, class_name: str | None = None, level: int | None = None) -> Quest:
+    def open(self, kind: str, class_name: str | None = None, level: int | None = None, or_easier: bool = False) -> Quest:
         """Go to this quest and tap it. `class_name`: of a training ground. `level`: left out = the hardest one.
+        `or_easier`: if there is none of this level, take the hardest one below it.
 
         Ends on the support screen, or on the AP list if there is too little AP. Raises ValueError if there is no such
         quest today.
         """
         self._to_daily()
-        quest = self._find(kind, class_name, level)
+        quest = self._find(kind, class_name, level, or_easier)
         self.say(f"{quest.kind} {quest.class_name or ''} Lv.{quest.level}")
         self._tap((1400, quest.y + 50))
         for _ in range(20):
@@ -102,12 +103,16 @@ class DailyWalk(MenuWalk):
             self._open_entry(entry, menu)
             self._wait_for(title)
 
-    def _find(self, kind: str, class_name: str | None, level: int | None) -> Quest:
-        """Scroll until the quest is in view. In each group they are listed from the easiest to the hardest."""
+    def _find(self, kind: str, class_name: str | None, level: int | None, or_easier: bool = False) -> Quest:
+        """Scroll until the quest is in view. In each group they are listed from the easiest to the hardest. Those for QP are
+        the last group, and on some days there are fifty others before them, so the search for them begins at the end."""
         self._wait_for("title_daily")
-        self._tap(LIST_TOP)
+        up = kind == "qp"
+        self._tap(LIST_END if up else LIST_TOP)
         self._sleep(1.0)
         before: list[Quest] | None = None
+        levels: set[int] = set()  # that would do if this level is not there
+        seen = False
         for _ in range(MAX_PAGES):
             quests = read_quests(self._shot())
             if quests != read_quests(self._shot()):  # still moving
@@ -119,11 +124,18 @@ class DailyWalk(MenuWalk):
             if exact := [q for q in found if q.level == level]:
                 return exact[0]
             at_end = quests == before
-            if found and level is None and (at_end or found[-1] != quests[-1]):  # nothing harder comes after it
+            if found and level is None and (up or at_end or found[-1] != quests[-1]):  # nothing harder comes after it
                 return found[-1]
-            if at_end:
+            levels |= {q.level for q in found if level is None or q.level < level}
+            seen = seen or bool(found)
+            # A group stands together, so there are no more of it once something else follows
+            if at_end or seen and quests and quests[0 if up else -1] not in found:
                 break
             before = quests
-            self.device.swipe(*(round(v * self._scale) for v in SWIPE[:4]), SWIPE[4])
+            x, low, _, high, ms = SWIPE
+            y1, y2 = (high, low) if up else (low, high)
+            self.device.swipe(*(round(v * self._scale) for v in (x, y1, x, y2)), ms)
             self._sleep(SCROLL_S)
+        if levels and (or_easier or level is None):  # it may have been scrolled out of view
+            return self._find(kind, class_name, max(levels))
         raise ValueError(f"There is no such daily quest today: {kind} {class_name or ''} {f'Lv.{level}' if level else ''}".strip())

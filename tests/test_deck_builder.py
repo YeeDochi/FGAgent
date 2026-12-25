@@ -105,6 +105,19 @@ def test_skills_that_are_not_unlocked_cannot_be_used():
         usable(_locked_skills="3")
 
 
+def test_what_is_locked_does_not_count_for_choosing_a_party():
+    def servant(**extra):
+        [entry], _ = db.load_roster({"servants": [{"name": "Zhuge Liang", **extra}]})
+        return entry.servant
+
+    plain, locked = servant(), servant(_locked_skills=[2, 3])
+    assert db.rated(plain) is plain
+    assert [bool(sk.effects) for sk in db.rated(locked).skills] == [True, False, False]
+    assert all(sk.effects for sk in locked.skills)  # the battle model learned to see them
+    assert db._support_score(locked) == db._support_score(db.rated(locked)) < db._support_score(plain)
+    assert db._own_total(locked, db.E.DEF_UP) == 0 < db._own_total(plain, db.E.DEF_UP)
+
+
 def test_load_roster_knows_two_names_of_one_servant():
     roster, ce_pool = db.load_roster({"servants": [{"name": n} for n in ("waver", "37", "zhuge_liang", "arcueid", "Archetype: Earth")]})
     assert [r.key for r in roster] == ["waver"] * 3 + ["arcueid"] * 2 and ce_pool == []

@@ -1,27 +1,29 @@
-"""Puts chosen servants and craft essences into a party of the game, on the screen before a battle.
+"""Puts chosen servants and craft essences into a party of the game, on the screen before a battle or on that of the menu.
 
 After the first change that screen shows Cancel and OK, and the party is only saved with OK. Until then everything can be
-taken back, and it is if anything looks different from what was expected. Start Quest is at the same place as OK, but not
-while Cancel is there, so nothing is ever tapped at that place without seeing Cancel first.
+taken back, and it is if anything looks different from what was expected. Before a battle, Start Quest is at the same place
+as OK, but not while Cancel is there, so nothing is ever tapped at that place without seeing Cancel first.
 
 All positions are pixels of a 1920x1080 screen, measured on the Korean server.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import cv2
 import numpy as np
 
 from . import battle_ocr
 from .account_scan import CE_MAX_LEVELS, SIMULATED_CES
-from .account_walk import CLOSE, LOOK_S, LOOKS, MenuWalk, _sample, find
+from .account_walk import CLOSE, FORMATION, LOOK_S, LOOKS, MenuWalk, _sample, find
 from .executor import ScreenLost
 from .geometry import Geometry, Point
 from .list_scroll import ListScroller
 from .locations import PARTY_COUNT, Locations
+from .party_cards import PartyMember, read_members
 from .party_reader import party_support_slot
 from .roster_scanner import _collection_no
 from .spirit_list import TILE_H, TILE_W, FaceMatcher, Layout, Tile, ce_matcher, default_matcher, read_page
@@ -30,6 +32,7 @@ from .vision import Frame, locations_for, party_dot, screen_name
 if TYPE_CHECKING:
     from deck_builder import CostLimit
 
+T = TypeVar("T")
 SLOTS, FRONT = 6, 3
 # To choose for a slot of the party, with the largest icons
 SERVANTS = Layout(6, 1.3418, 141 - 960, (270, 1080), 1520 - 960, slice(1852 - 960, 1872 - 960), (283, 1059),
@@ -42,6 +45,7 @@ GEOMETRY = Geometry(1920, 1080)
 PLACES = Locations(GEOMETRY, "Kr")
 CANCEL, OK, CANCEL_OK = (206, 1048), (1750, 1048), (1256, 950)
 CE_OK, GRID, GRID_SIZES = (1700, 454), (46, 1006), 3
+PARTY_ENTRY, MENU_OK = (1430, 260), (1750, 1004)  # of the Formation menu, and OK on its party screen
 TAKE_OUT = 0, 90  # the button on the card that is in the slot now, from the middle of the card
 MIN_WORD = 0.8
 # The total cost on the lists: rows and columns, size compared to the digits of the item list
@@ -81,11 +85,16 @@ def total_cost(members: Sequence[Member]) -> int:
                for m in members)
 
 
-def cost_limit(limit: int) -> CostLimit:
-    """For the search of a party: `limit` is what `PartyWalk.limit` read."""
+def cost_limit(limit: int, *, without_last: bool = False) -> CostLimit:
+    """For the search of a party: `limit` is what `PartyWalk.limit` read. `without_last`: as `own_members` leaves it out."""
     from deck_builder import CostLimit
 
-    return CostLimit(limit, lambda key, ce: total_cost([member(key, ce=ce)]))
+    return CostLimit(limit, _cost, without_last=without_last)
+
+
+@lru_cache(maxsize=None)
+def _cost(key: str, ce: str | None) -> int:
+    return total_cost([member(key, ce=ce)])
 
 
 def member(name: str | int, level: int | None = None, ce: str | int | None = None) -> Member:
@@ -120,6 +129,10 @@ def _ce(key: str) -> tuple[int, bool | None]:
     raise ValueError(f"There is no craft essence called {key}")
 
 
+def ce_number(key: str | None) -> int | None:
+    return _ce(key)[0] if key else None
+
+
 def planned_members(best_party: Sequence[dict[str, Any]]) -> list[Member]:
     """The own servants of a party of `orchestrator.plan_quest_attempt`, in order. One of the front line has to be a friend,
     as in the game."""
@@ -129,9 +142,39 @@ def planned_members(best_party: Sequence[dict[str, Any]]) -> list[Member]:
     return [member(m["key"], m["level"], m["ce"]) for m in best_party if not m.get("friend")]
 
 
+def own_members(best_party: Sequence[dict[str, Any]]) -> list[Member]:
+    """The own servants of any recommended party, as far as the game has room for them. If nobody in it is a friend, the last
+    one of the reserve gives way: a support always comes along."""
+    own = [m for m in best_party if not m.get("friend")]
+    return [member(m["key"], m["level"], m["ce"]) for m in own[: SLOTS - 1]]
+
+
+def staying(members: Sequence[Member], shown: Sequence[PartyMember], support: int | None,
+            known: Sequence[Member] = ()) -> dict[int, Member]:
+    """Which members are in the party already, by slot. Any place in the front line is as good as another, and so is any in the
+    reserve. The screen does not tell levels: of several cards of a servant, the one that is there stays.
+
+    `known` is the party that was put in last: the screen does not tell limit breaks for certain."""
+    limit_breaks = {(m.servant, m.ce): m.ce_mlb for m in known}
+    front = FRONT - (support is not None and support < FRONT)
+    out = {}
+    for card in shown:
+        if card.slot == support or not card.face:
+            continue
+        who = (card.face.collection_no, ce_number(card.ce))
+        for m in members[:front] if card.slot < FRONT else members[front:]:
+            if (m.servant, m.ce) == who and (m.ce_mlb is None or limit_breaks.get(who) in (None, m.ce_mlb)):
+                out[card.slot] = m
+    return out
+
+
+def _slots(image: np.ndarray, word: str) -> list[int]:
+    return [slot for slot, x in enumerate(CARD_X) if _shows(image, word, (x, SELECT_Y))]
+
+
 def empty_slots(image: np.ndarray) -> list[int]:
     """The slots that say SELECT."""
-    return [slot for slot, x in enumerate(CARD_X) if _shows(image, "slot_select", (x, SELECT_Y))]
+    return _slots(image, "slot_select")
 
 
 def _shows(image: np.ndarray, name: str, middle: tuple[int, int]) -> bool:
@@ -143,6 +186,14 @@ def _shows(image: np.ndarray, name: str, middle: tuple[int, int]) -> bool:
     if area.shape[0] < h or area.shape[1] < w:
         return False
     return cv2.minMaxLoc(cv2.matchTemplate(area, sample, cv2.TM_CCOEFF_NORMED))[1] >= MIN_WORD
+
+
+def _find_take_out(image: np.ndarray) -> tuple[int, int] | None:
+    """The button on the card that is in the slot now, anywhere in the list of servants."""
+    sample, rows = _sample("take_out"), slice(*SERVANTS.view)
+    h, w = sample.shape
+    _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(cv2.cvtColor(image[rows], cv2.COLOR_BGR2GRAY), sample, cv2.TM_CCOEFF_NORMED))
+    return (x + w // 2, rows.start + y + h // 2) if score >= MIN_WORD else None
 
 
 def read_total_cost(image: np.ndarray) -> tuple[int, int] | None:
@@ -170,44 +221,82 @@ def read_total_cost(image: np.ndarray) -> tuple[int, int] | None:
 
 
 class PartyWalk(MenuWalk):
-    """Starts and ends on the party screen before a battle."""
+    """Starts on the party screen before a battle, or on any screen of the menus that is known. It ends on a party screen."""
+    seen_limit: int | None = None  # the highest total cost, once a list has shown it
+    _in_menu = False  # whether the party screen is the one of the menu
+
+    def _to_party(self) -> None:
+        """Stay on a party screen, or open the one of the menu."""
+        for _ in range(2):  # it may just come in
+            if self._at_party():
+                return
+            self._sleep(LOOK_S)
+        self._to_menu("title_formation", FORMATION)
+        self._tap(PARTY_ENTRY)
+        self._party()
 
     def _party(self) -> tuple[np.ndarray, Frame, Locations]:
-        """The screen with Start Quest, where nothing is changed yet."""
+        """The screen where nothing is changed yet, before a battle with Start Quest."""
         for _ in range(LOOKS):
             if found := self._at_party():
                 return found
             self._sleep(LOOK_S)
-        raise ScreenLost("This is not the party screen before a battle. Nothing more is tapped.")
+        raise ScreenLost("This is not a party screen, or it has changes that are not saved. Nothing more is tapped.")
 
     def _at_party(self) -> tuple[np.ndarray, Frame, Locations] | None:
         image = self._shot()
         frame = Frame(image, "Kr")
         loc = locations_for(frame)
-        return (image, frame, loc) if screen_name(frame, loc) == "party" and not find(image, "party_cancel") else None
+        in_menu = find(image, "title_party") is not None
+        if not (in_menu or screen_name(frame, loc) == "party") or find(image, "party_cancel"):
+            return None
+        self._in_menu = in_menu
+        return image, frame, loc
+
+    def _support_slot(self) -> int | None:
+        """Before a battle the support is there already. In the menu its slot says SUPPORT."""
+        image, frame, loc = self._party()
+        if not self._in_menu:
+            return party_support_slot(frame, loc)
+        slots = _slots(image, "slot_support")
+        return slots[0] if len(slots) == 1 else None
 
     def _tap_at(self, point: Point) -> None:
         self._tap(GEOMETRY.to_screen(point))
 
-    def _editing(self) -> np.ndarray:
-        """The same screen with Cancel and OK."""
-        self._wait_for("party_cancel")
-        self._sleep(0.5)
-        return self._shot()
+    def _after_change(self) -> tuple[np.ndarray, bool]:
+        """The same screen, and whether it has Cancel and OK. It has not if the party is as it was before."""
+        same = 0
+        for _ in range(LOOKS):
+            if find(self._shot(), "party_cancel"):
+                self._sleep(0.5)
+                return self._shot(), True
+            # At first it may still be the one from before the change
+            same = same + 1 if (at := self._at_party()) else 0
+            if at and same == 4:
+                return at[0], False
+            self._sleep(LOOK_S)
+        raise ScreenLost("The party screen did not come back. Nothing more is tapped.")
 
     def limit(self) -> int:
-        """The highest total cost of a party. Opens the list of an empty slot, or of the first one, and closes it."""
-        image, frame, loc = self._party()
-        support = party_support_slot(frame, loc)
+        """The highest total cost of a party."""
+        self._to_party()
+        return self._look_at_cost()[1]
+
+    def _look_at_cost(self) -> tuple[int, int]:
+        """What the party costs, and the most that is allowed. Opens the list of an empty slot, or of the first one, and closes
+        it."""
+        support, (image, _, _) = self._support_slot(), self._party()
         self._open(next(iter(empty_slots(image)), next(s for s in range(SLOTS) if s != support)), SERVANTS)
-        _, limit = self._cost()
+        cost = self._cost()
         self._tap(CLOSE)
         self._party()
-        return limit
+        return cost
 
     def _cost(self) -> tuple[int, int]:
         for _ in range(4):
             if cost := read_total_cost(self._shot()):
+                self.seen_limit = cost[1]
                 return cost
             self._sleep(LOOK_S)
         raise ScreenLost("The total cost of the party cannot be read")
@@ -248,15 +337,24 @@ class PartyWalk(MenuWalk):
     def _empty(self, slot: int) -> None:
         """Take the servant out of a slot, with the craft essence."""
         self._open(slot, SERVANTS)
-        for page in ListScroller(self.device, SERVANTS, sleep=self._sleep).pages():
-            for tile in page.tiles:
-                x, y = self._middle(tile, SERVANTS)
-                if tile.in_party and _shows(page.image, "take_out", (x + TAKE_OUT[0], y + TAKE_OUT[1])):
-                    self._tap((x, y))
-                    if slot not in empty_slots(self._editing()):
-                        raise ScreenLost(f"Slot {slot + 1} does not get empty")
-                    return
-        raise ScreenLost(f"The servant of slot {slot + 1} is not in the list. A filter may hide it.")
+        if not (at := self._take_out()):  # the list is where it was the last time
+            at = next((at for _ in ListScroller(self.device, SERVANTS, sleep=self._sleep).pages() if (at := self._take_out())), None)
+        if not at:
+            raise ScreenLost(f"The servant of slot {slot + 1} is not in the list. A filter may hide it.")
+        self._tap((at[0] - TAKE_OUT[0], at[1] - TAKE_OUT[1]))
+        if slot not in empty_slots(self._after_change()[0]):
+            raise ScreenLost(f"Slot {slot + 1} does not get empty")
+
+    def _take_out(self) -> tuple[int, int] | None:
+        """Where the button stands still, or None if it is not on this page."""
+        before = None
+        for _ in range(3):
+            now = _find_take_out(self._shot())
+            if now and before and max(abs(now[0] - before[0]), abs(now[1] - before[1])) <= 2:
+                return now
+            before = now
+            self._sleep(LOOK_S)
+        return None
 
     @staticmethod
     def _middle(tile: Tile, layout: Layout) -> tuple[int, int]:
@@ -265,17 +363,18 @@ class PartyWalk(MenuWalk):
     def _place(self, slot: int, member: Member) -> None:
         """`slot` is open already."""
         self._choose(member.servant, SERVANTS, level=member.level)
-        if slot in empty_slots(self._editing()):
+        if slot in empty_slots(self._after_change()[0]):
             raise ScreenLost(f"Slot {slot + 1} is still empty")
         if member.ce is not None:
             self._open(slot, CES)
             self._choose(member.ce, CES, ce_matcher(), mlb=member.ce_mlb)
             self._wait_for("title_choose_ce")
             self._tap(CE_OK)
-            self._editing()
+            self._after_change()
 
     def show(self, party: int) -> None:
         """Switch to a saved party."""
+        self._to_party()
         for tries in range(3):
             _, frame, loc = self._party()
             if party_dot(frame, loc) == party:
@@ -286,11 +385,12 @@ class PartyWalk(MenuWalk):
         raise PartyError(f"Party {party + 1} does not open. Nothing was changed.")
 
     # -- the whole party -------------------------------------------------------------------------
-    def set_party(self, members: Sequence[Member], party: int, *, overwrite: bool = False) -> dict[str, Any]:
+    def set_party(self, members: Sequence[Member], party: int, *, overwrite: bool = False,
+                  known: Sequence[Member] = ()) -> dict[str, Any]:
         """Put the members into the slots of a party that the support leaves free, in this order, and save it.
 
-        `party` counts from 0. A party that already has servants is refused, unless `overwrite` is set: then they are taken
-        out first.
+        `party` counts from 0. A party that already has servants is refused, unless `overwrite` is set: then those who are not
+        wanted are taken out first, and the others stay where they are. `known`: see `staying`.
         """
         if not 0 <= party < PARTY_COUNT:
             raise ValueError(f"There are only {PARTY_COUNT} parties")
@@ -299,39 +399,76 @@ class PartyWalk(MenuWalk):
         if len({m.servant for m in members}) < len(members):
             raise ValueError("The game does not allow the same servant twice in a party")
         self.show(party)
-        image, frame, loc = self._party()
-        if (support := party_support_slot(frame, loc)) is None:
+        support, (image, _, _) = self._support_slot(), self._party()
+        if support is None:
             raise PartyError("The slot of the support is not clear. Nothing was changed.")
         free = [s for s in range(SLOTS) if s != support]
-        slots, taken = free[: len(members)], sorted(set(free) - set(empty_slots(image)))
+        taken = sorted(set(free) - set(empty_slots(image)))
         if taken and not overwrite:
             raise PartyError(f"Party {party + 1} already has servants. Nothing was changed.")
-        if len([s for s in slots if s < FRONT]) < FRONT - (support < FRONT):
+        if len(members) < FRONT - (support < FRONT):
             raise PartyError("The game needs three servants at the front. Nothing was changed.")
+        stay = self._or_take_back(party, lambda: self._staying(members, support, known)) if taken else {}
+        if self.seen_limit and total_cost(members) > self.seen_limit:
+            raise PartyError(f"The party costs {total_cost(members)}, but the limit is {self.seen_limit}. Nothing was changed.")
+        if stay:
+            self.say(f"그대로 둘 서번트 {len(stay)}명, 바꿀 서번트 {len(members) - len(stay)}명")
         try:
-            for slot in taken:
-                self._empty(slot)
-            for n, (slot, member) in enumerate(zip(slots, members)):
-                self.say(f"편성 {n + 1}/{len(members)}")
-                self._open(slot, SERVANTS)
-                used, limit = self._cost()
-                self._check_cost(members, used, limit, total_cost(members[:n]))
-                self._place(slot, member)
-            self._open(slots[-1], SERVANTS)  # shows the cost of all of them
-            used, limit = self._cost()
-            self._check_cost(members, used, limit, total_cost(members))
-            self._tap(CLOSE)
-            self._editing()
+            done, is_changed = self._or_take_back(party, lambda: self._replace(members, support, taken, stay))
+        except PartyError as error:
+            if not stay:
+                raise
+            self.say(f"파티를 처음부터 다시 넣음: {error}")
+            done, is_changed = self._or_take_back(party, lambda: self._replace(members, support, taken, {}))
+        if is_changed:  # otherwise the same party was there before
+            self._save_party(party)
+        return {"party": party, "support_slot": support, **done}
+
+    def _or_take_back(self, party: int, step: Callable[[], T]) -> T:
+        try:
+            return step()
         except (ScreenLost, ValueError) as error:
             self._take_back(party)
             raise PartyError(f"{error} The party was not changed.") from error
-        self._save_party(party)
-        return {"party": party, "support_slot": support, "cost": used, "limit": limit,
-                "slots": {slot: member for slot, member in zip(slots, members)}}
+
+    def _staying(self, members: Sequence[Member], support: int, known: Sequence[Member]) -> dict[int, Member]:
+        """Nobody if the game shows another cost than that of the servants and craft essences that were recognised."""
+        _, frame, loc = self._party()
+        shown = [card for card in read_members(frame, loc) if card.slot != support]
+        if not (stay := staying(members, shown, support, known)) or not all(card.face for card in shown):
+            return {}
+        now = total_cost([Member(card.face.collection_no, ce=ce_number(card.ce)) for card in shown])
+        return stay if self._look_at_cost()[0] == now else {}
+
+    def _replace(self, members: Sequence[Member], support: int, taken: Sequence[int],
+                 stay: dict[int, Member]) -> tuple[dict[str, Any], bool]:
+        """Take out who does not stay and put in who is missing. Also returns whether there is anything to save."""
+        front = FRONT - (support < FRONT)
+        free = [s for s in range(SLOTS) if s != support and s not in stay]
+        new = {}
+        for group, slots in ((members[:front], [s for s in free if s < FRONT]), (members[front:], [s for s in free if s >= FRONT])):
+            new |= zip(slots, [m for m in group if m not in stay.values()])
+        inside = list(stay.values())
+        for slot in taken:
+            if slot not in stay:
+                self._empty(slot)
+        for n, (slot, member) in enumerate(new.items()):
+            self.say(f"편성 {n + 1}/{len(new)}")
+            self._open(slot, SERVANTS)
+            used, limit = self._cost()
+            self._check_cost(members, used, limit, total_cost(inside))
+            self._place(slot, member)
+            inside.append(member)
+        slots = {member: slot for slot, member in (stay | new).items()}
+        self._open(slots[members[-1]], SERVANTS)  # shows the cost of all of them
+        used, limit = self._cost()
+        self._check_cost(members, used, limit, total_cost(members))
+        self._tap(CLOSE)
+        return {"cost": used, "limit": limit, "slots": {slots[m]: m for m in members}}, self._after_change()[1]
 
     def _save_party(self, party: int) -> None:
         self._wait_for("party_cancel")  # otherwise this would be Start Quest
-        self._tap(OK)
+        self._tap(MENU_OK if self._in_menu else OK)
         for _ in range(LOOKS):
             if (at := self._at_party()) and party_dot(*at[1:]) == party:
                 return

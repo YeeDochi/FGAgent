@@ -32,6 +32,10 @@ ATTEMPTS = 5
 PNG_MAGIC = b"\x89PNG"
 
 
+# Mash in the armour that she wears since the second part of the story
+ORTENAUS = {f"f_{n}.png" for n in (8001400, 8001500, 8001510, 8001900, 8002000)}
+
+
 @dataclass(frozen=True)
 class Face:
     collection_no: int  # 0 = a material
@@ -39,6 +43,11 @@ class Face:
     class_name: str
     rarity: int
     file: str  # e.g. "f_1001000.png"
+
+    @property
+    def spec(self) -> str:
+        """For `find_servant`. Mash fights with other skills since the second part of the story."""
+        return "mash_base" if self.collection_no == 1 and self.file not in ORTENAUS else str(self.collection_no)
 
 
 def _get(url: str) -> bytes | None:

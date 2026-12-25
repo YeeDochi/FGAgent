@@ -225,9 +225,15 @@ def test_huge_reserves_do_not_go_beyond_the_training(play):
 
 
 def test_files_have_what_the_app_reads():
-    """`StoryBattle` in the FGAgent app has the same names."""
+    """`StoryBattle` and `BattleSetup.Enemy` in the FGAgent app have the same names."""
+    enemies = [e for path in FOLDER.glob("war_*.json") for b in json.loads(path.read_text(encoding="utf-8"))["battles"]
+               for w in b["waves"] for e in (*w["front"].values(), *w.get("reserve", ()))]
+    assert {k for e in enemies for k in e} == {
+        "name", "class_name", "max_hp", "charge_max", "break_bars", "np_aoe",
+        "atk", "attribute", "np_mult", "max_actions", "crit_rate", "skill_count", "buffs"}
+    assert all("atk" in e for e in enemies)
     data = json.loads((FOLDER / "war_100.json").read_text(encoding="utf-8"))
-    assert set(data) == {"war", "battles"} and {k for b in data["battles"] for k in b} == {"key", "name", "field", "waves"}
+    assert set(data) == {"war", "battles"} and {k for b in data["battles"] for k in b} == {"key", "name", "phases", "field", "waves"}
     assert {k for b in data["battles"] for w in b["waves"] for k in w} == {"front", "reserve"}
 
 
@@ -272,6 +278,17 @@ def test_server_knows_what_no_screen_shows(play):
             real.name, real.max_hp, real.atk, real.traits, real.crit_rate)
     assert env.eng.enemies[1].hp == 900
     assert env.eng.field_traits == set(load_quest_field("1000008/1"))
+
+
+@pytest.mark.parametrize("key, class_name", [("1000411/4", "demonGodPillar"), ("1000718/5", "beastII")])
+def test_server_knows_enemies_of_classes_that_no_servant_has(play, key, class_name):
+    wave = BATTLES[key].waves[0]
+    _, look = play()
+    _, request = look((1, 1), {s: (e.max_hp, {"breaks": len(e.break_bars)}) for s, e in wave.front.items()})
+    data, warnings = _normalize_request(request)
+    assert not [w for w in warnings if "source" in w or "class_name" in w]
+    [boss] = [e for e in build_env_from_state_dict(data).eng.enemies if e.class_name == class_name][:1]
+    assert boss.atk == next(e for e in load_quest(key)[0] if e.class_name == class_name).atk != 10000
 
 
 @pytest.mark.parametrize("key", ["1000011/1", "3000308/3", "2000206/2"])

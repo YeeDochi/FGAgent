@@ -198,6 +198,10 @@ class FaceMatcher:
         self._matrices: dict[tuple[int, int] | None, np.ndarray] = {}
         self.numbers = np.array([f.collection_no for f in self.faces])
 
+    def pixels(self) -> np.ndarray:
+        """The compared part of every portrait as one row, for `figures`."""
+        return np.stack([p.reshape(-1) for p in self._parts])
+
     def _matrix(self, covered: tuple[int, int] | None) -> np.ndarray:
         if covered not in self._matrices:
             rows = _open_rows(covered)
@@ -309,7 +313,10 @@ def read_level(gray: np.ndarray, tile: Tile) -> tuple[int, int] | None:
     level, slash, most = (_read_text(gray, tile, LEVEL_PLACE, "0123456789/", MAX_LEVEL_TEXT) or "").partition("/")
     if not (slash and level.isdigit() and most.isdigit()) or level[0] == "0" or most[0] == "0":
         return None
-    return (int(level), int(most)) if int(level) <= int(most) <= 120 and (most == "1" or most[-1] in "05") else None
+    level, most = int(level), int(most)
+    # Grails raise the highest level by 5, and by 2 above 100
+    possible = most == 1 or most % 5 == 0 or most > 100 and most % 2 == 0
+    return (level, most) if level <= most <= 120 and possible else None
 
 
 @_at_any_height

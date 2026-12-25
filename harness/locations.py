@@ -274,6 +274,16 @@ class Locations:
     def withdraw(self) -> Region:
         return self._rc(-880, 540, 1800, 333)
 
+    @property
+    def withdraw_yes(self) -> Point:
+        """In the dialog that asks whether to withdraw; from FGA, like the next one."""
+        return self._pc(485, 720)
+
+    @property
+    def withdraw_close(self) -> Point:
+        """In the message that comes after it."""
+        return self._pc(-10, 1140)
+
     # -- quest list, AP, party -----------------------------------------------------------------
     @property
     def menu(self) -> Region:
@@ -283,6 +293,10 @@ class Locations:
     @property
     def top_quest(self) -> Point:
         return self._pr(-460 if self.wide else -270, 440)
+
+    def terminal_list(self, y: float) -> Point:
+        """In the list of banners on the Terminal."""
+        return Point(self.top_quest.x, y)
 
     @property
     def inventory_full(self) -> Region:
@@ -321,9 +335,14 @@ class Locations:
     def start_quest_search(self) -> Region:
         return self._rr(-900, 1140, 900, 300)
 
-    # The servant cards are not in FGA; measured on a Korean 1920x1080 screenshot.
+    # The servant cards are not in FGA; measured on Korean screenshots of 1920x1080 and 2340x1080.
     def _party_card(self, slot: int, x: float, y: float, w: float, h: float) -> Region:
-        return self._rc((-1200, -800, -400, 29, 430, 829)[slot] + x, y, w, h)
+        return self._rc((-1200, -800, -400, 29, 430, 829)[slot] + x, y - (49 if self.wide else 0), w, h)
+
+    @property
+    def party_mystic_code(self) -> Region:
+        """Portrait at the bottom left of the party screen."""
+        return Region(211, 1228, 140, 140) if self.wide else Region(40, 1288, 140, 140)
 
     def party_status_icon(self, slot: int) -> Region:
         """Icon of the blinking bar above the craft essence: yellow = skills and NP, cyan = append skills."""
@@ -491,6 +510,21 @@ class Locations:
         """The only button of a notice over the Terminal, e.g. for a login bonus. Measured on the Korean server."""
         return self._rc(-270, 1050, 540, 190)
 
+    @property
+    def news_close(self) -> Region:
+        """The black X of the news, which open by themselves once a day. Measured on the Korean server."""
+        return self._rr(-520, 0, 500, 200)
+
+    @property
+    def help_close(self) -> Region:
+        """The X of an explanation, which most screens show the first time they are opened."""
+        return self._rr(-400, 20, 390, 95)
+
+    @property
+    def touch_screen(self) -> Region:
+        """Where the game asks for a tap anywhere: on its title, and when a servant got something new in the story."""
+        return self._rc(-200, 1270, 640, 150)
+
     # -- loading -------------------------------------------------------------------------------
     @property
     def loading_tips(self) -> Region:
@@ -543,7 +577,7 @@ class Locations:
     def enhance_card(self, name: str) -> Point:
         return self._menu_row(ENHANCE_CARD_Y[name])
 
-    # Party Setup, and the party screen before a quest, which has the same layout. Not checked on a wide screen.
+    # Party Setup, and the party screen before a quest, which has the same layout.
     def party_slot(self, slot: int) -> Point:
         """Portrait of a servant."""
         return self._party_card(slot, 4, 490, 372, 240).center
@@ -650,6 +684,11 @@ class Locations:
     def summon_continue(self) -> Point:
         """Summon again, on the result screen; from FGA."""
         return self._pc(320, 1325)
+
+    @property
+    def summon_to_banner(self) -> Point:
+        """The button left of `summon_continue`, back to the banner. [!] By its mirror image, not seen on a screen."""
+        return self._pc(-320, 1325)
 
     @property
     def summon_skip(self) -> Point:

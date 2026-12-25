@@ -7,7 +7,7 @@ from harness import account_walk as walk, party_setup, screens
 from harness.executor import ScreenLost
 from harness.face_cache import Face
 from harness.list_scroll import Page
-from harness.screens import RAISING, SCREENS, ScreenWalk
+from harness.screens import RAISING, SCREENS, NotInList, ScreenWalk
 from harness.spirit_list import Tile
 from test_account_scan import MenuPhone
 from test_harness import needs_faces
@@ -139,7 +139,7 @@ def test_a_certain_card_needs_no_sorting(phone):
 
 def test_a_servant_that_is_not_there(phone):
     game = phone()
-    with pytest.raises(ScreenLost, match="No.47 with level 60 is not in the list"):
+    with pytest.raises(NotInList, match="No.47 with level 60 is not in the list"):
         going(game).open("servant_level", "Heracles", 60)
     assert game.screen == "level_list" and not game.chosen
 

@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import cv2
 import numpy as np
 
+from . import story_party
 from .choices import resolve_choices
 from .client import BridgeClient, wave_specs
 from .config import Config, ConfigError
@@ -25,10 +27,15 @@ from .loop import BattleLoop
 from .party_reader import (
     PartySlotRead, choose_best_support_class, party_places, party_support_slot, read_party_from_frames, support_tab,
 )
+from .party_cards import read_members, read_mystic_code, with_party
+from .party_setup import PartyError, PartyWalk
 from .policy import may_eat
+from .quest_row import NextQuest, read_quest
 from .recorder import FrameRecorder
-from .roster_scanner import sync_from_party_read
+from .roster_scanner import canonical_name, load_roster, remember_party_limit, sync_from_party_read
 from .support_ces import CeFilter
+from .story_battles import StoryBattle
+from .story_menu import CLOSE_LIST, next_quest, way_back
 from .support_pick import ENOUGH, Support, good_tabs, read_supports
 from .vision import (
     MIN_SIMILARITY, Frame, has_recommended_support_tab, is_apple, is_loading, party_dot, screen_name, support_tabs_shown,
@@ -44,6 +51,14 @@ REFRESH_COOLDOWN_S = 10.0  # the game's own limit
 LIST_SWIPE_MS = 600  # slow, so that the list does not keep sliding
 MAX_VISITS = 15  # times in a row the same screen is handled before giving up
 MAX_MENU_VISITS = 3
+MAX_STORY_MENU_VISITS = 25  # the way to a quest leads over several of them
+LOWEST_BANNER = 1130  # script units; what is further down is under the MENU button, or cut off
+# Menu screens in a row without the mark of the next quest, before giving up or leaving. After a quest is cleared, the map
+# takes some seconds to open the way to the next place.
+MOVIE = 3  # so many times screen_timeout_s
+MAX_UNMARKED, UNMARKED_LOOKS = 14, 6
+NAME_LOOKS = 4  # how many a quest gets before it is opened without knowing which it is
+TERMINAL_SWIPE, TERMINAL_SWIPE_MS = (1050, 650), 800  # heights in the list of the Terminal, slow enough that it does not roll on
 MAX_HANDLED = 50  # consecutive screens left to the handler
 MAX_RETRIES = 20
 BACK_TIMEOUT_S = 10.0  # the support screen has a Back button at the same place, so do not tap twice in a hurry
@@ -53,6 +68,7 @@ RECOMMEND_TIMEOUT_S = 60.0  # hard quests take the simulator longer than its def
 
 AFTER_BATTLE = {"battle", "results", "drops", "rank_up", "ce_reward", "ce_details", "friend_request", "story"}
 PARTY_TRIES, PARTY_SWITCH_S = 4, 1.2
+PARTY_LOOKS = 3  # before a party that seems to be another one is put in
 BEFORE_PARTY = {"menu", "stamina", "support", "party", "story"}
 
 
@@ -73,6 +89,11 @@ class NavResult:
     refills: int = 0
     steps: int = 0
     fallback_turns: int = 0
+    # Only of a story that goes on after lost battles, see story_run.py
+    defeats: int = 0
+    farmed: int = 0  # daily quests
+    summons: int = 0  # of ten
+    raised: list[str] = field(default_factory=list)  # servants, by their names in the roster
 
 
 class _Stop(Exception):
@@ -92,22 +113,32 @@ class Navigator:
         client: BridgeClient | None = None,
         on_unknown: UnknownScreenHandler | None = None,
         save_frames: str | Path | None = None,
+        roster: str | Path | None = None,
+        result: NavResult | None = None,
+        lost: Collection[str] = (),
     ) -> None:
+        """`roster`: the file with the account, which the party of a story battle is made of. `result`: of the run that this
+        one goes on with, to count from there. `lost`: battles of the story that were lost before, like "1000008/1"."""
         if mode not in ("farm", "story"):
             raise ValueError(f"Unknown mode: {mode}")
         self.cfg, self.ex, self.mode, self.on_unknown = cfg, executor, mode, on_unknown
         self.client = client or (BridgeClient(cfg.bridge) if cfg.bridge.enabled else None)
         self.root = Path(save_frames) if save_frames else None
+        self.roster = Path(roster or cfg.roster_path) if roster or cfg.roster_path else None
         self.recorder = FrameRecorder(self.root) if self.root else None
         self.template = self._load_template() if cfg.support.mode == "template" else None
         self.ces = self._load_ces() if cfg.support.ces else None
-        self.result = NavResult()
+        self.result = result or NavResult()
+        self.lost = lost
+        self.fought: StoryBattle | None = None  # the last battle, if it is known which one of the story it was
         self.last: str | None = None  # last known screen
         self._visits = 0
         self._previous: np.ndarray | None = None  # last dialogue, to notice that it does not advance
         self._from_menu = False
         self._reason: str | None = None  # one of policy.stop_on that has happened
         self._repeat_run: int | None = None  # last battle that offered to repeat the quest
+        self._unmarked = 0  # menu screens in a row that do not mark the next quest of the story
+        self._unread = 0  # looks in a row at a quest whose name could not be read
         self._unknown_since: float | None = None
         self._loading_since: float | None = None
         self._unknown_polls = 0
@@ -123,6 +154,8 @@ class Navigator:
         self._temporary_tab = ""
         self._new_support: tuple[int, str] | None = None  # party index and name, to apply once the support is picked
         self._story_support: Support | None = None  # picked for a story quest; its slot shows on the party screen
+        self._quest: NextQuest | None = None  # the story quest that was opened last, if its name was readable
+        self._plan: story_party.StoryParty | None = None  # to put into the game before this battle
 
     def _load_template(self) -> np.ndarray:
         path = Path(self.cfg.support.template_path)
@@ -221,7 +254,8 @@ class Navigator:
             if self.recorder:
                 self.recorder.screen(self.result.steps, name, frame)
         self._visits += 1
-        if self._visits <= (MAX_MENU_VISITS if name == "menu" else MAX_VISITS):
+        most = MAX_VISITS if name != "menu" else MAX_MENU_VISITS if self.mode == "farm" else MAX_STORY_MENU_VISITS
+        if self._visits <= most:
             return True
         if not self._ask(frame):
             raise ScreenLost(f"Stuck on the {name} screen")
@@ -263,6 +297,12 @@ class Navigator:
         else:
             log.info("Unknown screen; screenshot %s: %s", "updated" if again else "saved", path)
 
+    @property
+    def patience(self) -> float:
+        """How long the game may show something that is not known. After a chapter of the story there is a movie: that of Fuyuki
+        takes 1:57."""
+        return self.cfg.screen_timeout_s * (MOVIE if self.mode == "story" else 1)
+
     def _wait_unknown(self, frame: Frame) -> None:
         if is_loading(frame, self.ex.loc):  # known, but there is nothing to do; it only must not last forever
             self._unknown_over()
@@ -282,11 +322,11 @@ class Navigator:
             self._unknown_since = self._asked_at = now
         if now - self._asked_at >= UNKNOWN_AFTER_S and not self.finished and self._ask(frame):
             self._unknown_since = None
-        elif now - self._unknown_since >= self.cfg.screen_timeout_s:
+        elif now - self._unknown_since >= self.patience:
             if self.finished:
                 raise _Stop(self._reason or "done")
             self._save_unknown(frame, again=True)  # the first one may show the loading screen before the popup
-            raise ScreenLost(f"No known screen for {self.cfg.screen_timeout_s:.0f}s")
+            raise ScreenLost(f"No known screen for {self.patience:.0f}s")
         self.ex.sleep(self.cfg.delays.poll)
 
     # -- battle --------------------------------------------------------------------------------
@@ -298,11 +338,21 @@ class Navigator:
         recorder = FrameRecorder(self.root / f"battle_{number:02d}") if self.root else None
         self._battle_screen, self._battle_scenes = None, 0
         loop = BattleLoop(self.cfg, self.ex, self.client, recorder, self._in_battle, number)
+        quest, self._quest, self._plan = self._quest, None, None  # the next battle needs others
         outcome = loop.run()
         self.result.fallback_turns += loop.fallback_turns
+        self.fought = self._which(quest, loop) if self.mode == "story" else None
         if outcome not in ("won", "ended"):
             raise _Stop(outcome)
         self.result.runs += 1
+
+    @staticmethod
+    def _which(quest: NextQuest | None, loop: BattleLoop) -> StoryBattle | None:
+        """The battle of the story that was played, by the name of the quest and by the enemies."""
+        named, found = quest.battles if quest else (), loop.state.found.battles if loop.state.found else ()
+        keys = {b.key for b in found}
+        battles = [b for b in named if b.key in keys] or found or named
+        return story_party.hardest(battles) if battles else None
 
     def _in_battle(self, frame: Frame, waited: float) -> str | None:
         """Story scenes can interrupt a battle or replace its result screen."""
@@ -333,8 +383,58 @@ class Navigator:
             if (self.result.runs or self._backtrack == "back") and not self._from_menu:
                 raise _Stop("quest_list")  # started past the list, so the top quest may be a different one
             self._from_menu = True
-        self.ex.tap(self.ex.loc.top_quest)
+            self.ex.tap(self.ex.loc.top_quest)
+        else:
+            self._open_story(frame)
         self.ex.sleep(self.cfg.delays.navigation)
+
+    def _open_story(self, frame: Frame) -> None:
+        """One step towards the next quest of the main story: from the Terminal to the map of its chapter, to the quests of a
+        place, to the quest. All of them are menu screens and have the same mark."""
+        loc, point = self.ex.loc, next_quest(frame)
+        if point is not None and point.y <= LOWEST_BANNER:
+            self._unmarked = 0
+            if self.cfg.story.auto_party and way_back(frame) == CLOSE_LIST and not self._note_quest(frame, point):
+                self._unread += 1
+                if self._unread < NAME_LOOKS:  # the list may still be opening
+                    return
+                log.warning("The name of the next quest is not one that the story database has, so no party is chosen for it")
+            self._unread = 0
+            self.ex.tap(point)
+            return
+        self._unmarked += 1
+        if self._unmarked > MAX_UNMARKED:
+            raise _Stop("no_story_quest")
+        if point is None and self._unmarked <= UNMARKED_LOOKS:  # the screen may still be opening
+            return
+        back = way_back(frame) if point is None else None
+        if back is not None:
+            log.info("No quest is marked as the next one here; going back")
+            self.ex.tap(loc.back_button)
+        else:
+            self.ex.swipe(loc.terminal_list(TERMINAL_SWIPE[0]), loc.terminal_list(TERMINAL_SWIPE[1]), TERMINAL_SWIPE_MS)
+
+    def _note_quest(self, frame: Frame, point: Point) -> bool:
+        """Read which quest is opened now, to choose the party for its next battle. False if its name can't be read, or not yet."""
+        self._quest = read_quest(frame, point)
+        if self._quest is not None:
+            log.info("Next quest: %s", self._quest)
+        return self._quest is not None
+
+    def _battle_to_plan(self) -> StoryBattle | None:
+        """The battle that comes now, if a party can be chosen for it. Otherwise the one that is there goes."""
+        if not self.cfg.story.auto_party or self._quest is None or not self._quest.battles:
+            return None
+        battle, geo = story_party.hardest(self._quest.battles), self.ex.loc.geo
+        if battle.limited:
+            log.info("%s only allows certain servants, so the party of the game is kept", battle.name)
+        elif self.roster is None or not self.roster.is_file():
+            log.warning("No party can be chosen before the account was read: python -m harness roster --scan --execute")
+        elif abs(geo.screen_w * 9 - geo.screen_h * 16) > 32:
+            log.warning("A party can only be put in on a 16:9 screen, so the one of the game is kept")
+        else:
+            return battle
+        return None
 
     def _on_inventory_full(self, frame: Frame) -> None:
         raise _Stop("inventory_full")
@@ -368,16 +468,66 @@ class Navigator:
     # -- party ---------------------------------------------------------------------------------
     def _on_party(self, frame: Frame) -> None:
         frame = self._select_party(frame)
-        known = self._place_story_support(frame)
+        if self._plan is not None:
+            frame = self._put_party(frame)
+        known = self._place_story_support(frame) | self._recognise_party(frame)
         if self._backtrack == "inspect":
             self._backtrack = "back" if self._inspect_party(frame) else "done"
-        elif self._backtrack != "back" and (known or self.cfg.read_party_on_confirm and self._visits == 1):
-            self._apply_party(self._read_party(frame))
+        elif self._backtrack != "back" and (
+                known or self._visits == 1 and (self.mode == "story" or self.cfg.read_party_on_confirm)):
+            self._apply_party(self._read_party(frame), own=self._own_levels(self._support_slot(frame)))
         if self._backtrack == "back":
             self._leave_party()
             return
         self.ex.tap(self.ex.loc.start_quest)
         self.ex.sleep(self.cfg.delays.navigation)
+
+    def _put_party(self, frame: Frame) -> Frame:
+        """Put the party that was planned with this friend into the game, and return its screen. If that does not work, the
+        party that was there goes."""
+        plan, self._plan = self._plan, None
+        before, party = party_dot(frame, self.ex.loc), self.cfg.recommended_party - 1
+        walk = PartyWalk(self.ex.device, say=log.info, sleep=self.ex.sleep)
+        planned_for = load_roster(self.roster).get("_party_limit")  # the highest cost that the game allows
+        try:
+            walk.show(party)
+            limit = planned_for or walk.limit()
+            for _ in range(2):
+                if limit != planned_for:  # it was not known, or has become another one
+                    plan = story_party.plan(self.roster, plan.battle, [plan.friend], limit, self._party_to_keep(plan.battle))
+                if self._is_there(plan):
+                    log.info("Party %d is the right one already", party + 1)
+                    story_party.remember_party(self.roster, plan.members)
+                    break
+                log.info("Putting the chosen party into party %d: %s", party + 1, ", ".join(str(m.servant) for m in plan.members))
+                try:
+                    walk.set_party(plan.members, party, overwrite=True, known=story_party.last_party(self.roster))
+                    story_party.remember_party(self.roster, plan.members)
+                    break
+                except PartyError:
+                    if walk.seen_limit in (None, limit):
+                        raise
+                    planned_for, limit = limit, walk.seen_limit
+        except (PartyError, ValueError) as exc:
+            log.warning("The chosen party was not put in, so the one of before goes: %s", exc)
+            if before is not None:
+                walk.show(before)
+        finally:
+            if walk.seen_limit:
+                remember_party_limit(self.roster, walk.seen_limit)
+        return self._look()
+
+    def _is_there(self, plan: story_party.StoryParty) -> bool:
+        """Whether the party on the screen is the one of the plan. If it seems to be another one, the pictures of the servants may
+        still be loading: a second look costs much less than to put somebody in again."""
+        known = story_party.last_party(self.roster)
+        for look in range(PARTY_LOOKS):
+            if look:
+                self.ex.sleep(1.0)
+            shown = self._look()
+            if plan.is_in(read_members(shown, self.ex.loc), party_support_slot(shown, self.ex.loc), known):
+                return True
+        return False
 
     def _select_party(self, frame: Frame) -> Frame:
         """Switch to the party of the config, like FGA's PartySelection. The game shows the one that was used last."""
@@ -433,13 +583,23 @@ class Navigator:
         else:
             log.info("Updated the roster: %s", self.cfg.roster_path)
 
-    def _apply_party(self, reads: list[PartySlotRead], skip: int | None = None) -> None:
-        """Use the levels that were read; the others keep their configured value."""
+    def _own_levels(self, support: int | None) -> dict[int, dict[str, Any]]:
+        """What the roster has about the own servants, by slot. Only for the story, where the config does not know the party."""
+        if self.mode != "story" or support is None or self.roster is None or not self.roster.is_file():
+            return {}
+        known = {canonical_name(entry["name"]): entry for entry in load_roster(self.roster)["servants"]}
+        return {slot: known[name] for slot, spec in enumerate(self.cfg.party)
+                if slot != support and (name := canonical_name(spec)) in known}
+
+    def _apply_party(self, reads: list[PartySlotRead], skip: int | None = None,
+                     own: dict[int, dict[str, Any]] | None = None) -> None:
+        """Use the levels that were read. The others are those of `own`, or else keep their configured value."""
         size, update = len(self.cfg.party), {}
         for name, attribute, default in (("np_levels", "np_level", 1), ("skill_levels", "skill_levels", [10, 10, 10]),
                                          ("append2", "append2", 0), ("append5", "append5", 0)):
             found = {r.slot: getattr(r, attribute) for r in reads if r.slot < size and r.slot != skip}
-            found = {slot: list(value) if isinstance(value, tuple) else value for slot, value in found.items() if value is not None}
+            found = {slot: entry[attribute] for slot, entry in (own or {}).items() if attribute in entry} | {
+                slot: list(value) if isinstance(value, tuple) else value for slot, value in found.items() if value is not None}
             if found:
                 old = getattr(self.cfg, name) or [default] * size
                 update[name] = [found.get(slot, value) for slot, value in enumerate(old)]
@@ -528,6 +688,24 @@ class Navigator:
         self.cfg = replace(self.cfg, party=party, choice_skills=choices)
         log.info("Support in slot %d for this run: %s -> %s", slot + 1, old, name)
 
+    def _recognise_party(self, frame: Frame) -> bool:
+        """Plan the battles of the story, where any party can be chosen, with the one on the screen. True if the config has
+        another one, so that its levels have to be read."""
+        if self.mode != "story" and not self.cfg.read_party_on_confirm:
+            return False
+        try:
+            members = read_members(frame, self.ex.loc)
+        except (OSError, ValueError) as exc:  # the portraits were not downloaded
+            log.warning("The party cannot be recognised, so battles are planned with the configured one: %s", exc)
+            return False
+        cfg = with_party(self.cfg, members, read_mystic_code(frame, self.ex.loc))
+        changed = cfg.party != self.cfg.party
+        if changed or cfg != self.cfg:
+            log.info("The party on the screen: %s, craft essences %s, Mystic Code %s", ", ".join(cfg.party),
+                     ", ".join(ce or "-" for ce in cfg.ces) or "-", cfg.mystic_code or "-")
+        self.cfg = cfg
+        return changed
+
     def _place_story_support(self, frame: Frame) -> bool:
         """Plan the battle with the support that was picked for this story quest. True if the party has changed, so that
         its levels have to be read."""
@@ -542,7 +720,7 @@ class Navigator:
             log.warning("The support's slot is %s; battles are planned with the configured party",
                         "not recognisable" if slot is None else f"{slot + 1}, outside the configured party")
             return False
-        self._new_support = slot, str(support.face.collection_no)
+        self._new_support = slot, support.face.spec
         self._rename_support()
         if self.cfg.ces and self.cfg.ces[slot]:  # that was the craft essence of another support
             self.cfg = replace(self.cfg, ces=[ce if i != slot else "" for i, ce in enumerate(self.cfg.ces)])
@@ -593,7 +771,7 @@ class Navigator:
                 return
             self._backtrack = "done"  # nobody to go on with, so handle the empty list as usual
         plain = self.template is None and self.ces is None
-        if not (self.mode == "story" and plain and self._pick_strongest_support()) and not self._select_support():
+        if not (self.mode == "story" and plain and self._pick_story_support()) and not self._select_support():
             raise _Stop("support_not_found")
         self._rename_support()
         self.ex.sleep(self.cfg.delays.navigation)
@@ -644,40 +822,74 @@ class Navigator:
                 return True
         return False
 
-    def _pick_strongest_support(self) -> bool:
-        """For a story quest: the support that is most likely to win it, among the first ones on the class tabs that the
-        game marks as good and among all. False if none is readable, and nobody is picked then."""
+    def _pick_story_support(self) -> bool:
+        """For a story quest: whom the party model wants for the battle that comes, together with the own party. If it is not
+        known which battle that is, the one that is most likely to win any. Looks at the first ones on the class tabs that the
+        game marks as good, and among all. False if none is readable, and nobody is picked then."""
         loc = self.ex.loc
         frame, some = self._pick_class("all")
         if not some or not read_supports(frame, loc):
             return False
-        best: tuple[Support, str, int] | None = None
+        battle, seen = self._battle_to_plan(), []  # and where each support was
         for tab in [*good_tabs(frame, loc)[:GOOD_TABS], "all"]:
             for depth in range(LOOKS_PER_TAB):
-                found = self._strongest_in_view(tab, depth)
-                if found is None and not depth:
+                found = self._supports_in_view(tab, depth)
+                if not found and not depth:
                     break  # an empty list
-                if found and (best is None or found.strength > best[0].strength):
-                    best = found, tab, depth
-                if best and best[0].strength >= ENOUGH:
-                    return self._take_support(best[0])
-        if best is None:
+                seen += [(s, tab, depth) for s in found]
+                if battle is None and found and (best := max(found, key=lambda s: s.strength)).strength >= ENOUGH:
+                    return self._take_support(best)
+        if not seen:
             return False
-        _, tab, depth = best
-        for step in range(depth + 1):  # go back to where the best one was
-            found = self._strongest_in_view(tab, step)
-        return found is not None and self._take_support(found)
+        self._plan = self._plan_party(battle, [s for s, _, _ in seen]) if battle else None
+        if self._plan:
+            for tab in dict.fromkeys(tab for s, tab, _ in seen if story_party.friend_of(s) == self._plan.friend):
+                if friend := self._find_friend(self._plan.friend, tab):
+                    return self._take_support(friend)
+            log.warning("The friend of the plan is not in the list any more, so the party of the game is kept")
+            self._plan = None
+        _, tab, depth = max(seen, key=lambda x: x[0].strength)
+        for step in range(depth + 1):  # go back to where the strongest one was
+            found = self._supports_in_view(tab, step)
+        return bool(found) and self._take_support(max(found, key=lambda s: s.strength))
 
-    def _strongest_in_view(self, tab: str, depth: int) -> Support | None:
+    def _find_friend(self, friend: story_party.Friend, tab: str) -> Support | None:
+        """The list does not stop at the same place every time, so look after each step, and go one further than before."""
+        for depth in range(LOOKS_PER_TAB + 1):
+            found = self._supports_in_view(tab, depth)
+            if there := [s for s in found if story_party.friend_of(s) == friend]:
+                return max(there, key=lambda s: s.strength)
+            if not found and not depth:
+                break  # an empty list
+        return None
+
+    def _party_to_keep(self, battle: str) -> Sequence[story_party.Member]:
+        """The party of the last battle stays if it is about as good as the best one. Not where it was lost: there the best one
+        goes, or somebody who was raised for this battle could be left out."""
+        return () if battle in self.lost else story_party.last_party(self.roster)
+
+    def _plan_party(self, battle: StoryBattle, supports: list[Support]) -> story_party.StoryParty | None:
+        friends = list(dict.fromkeys(f for s in supports if (f := story_party.friend_of(s))))
+        try:
+            plan = story_party.plan(self.roster, battle.key, friends, current=self._party_to_keep(battle.key))
+        except (OSError, ValueError) as exc:
+            log.warning("No party was chosen for %s: %s", battle.name, exc)
+            return None
+        log.info("Next battle: %s (%s)", battle.name, battle.key)
+        for reason in plan.reasons(story_party.servant_name):
+            log.info(reason)
+        return plan
+
+    def _supports_in_view(self, tab: str, depth: int) -> list[Support]:
         """Show the list of this tab, or the next part of it if `depth` is not 0, and read it."""
         if depth:
             self.ex.swipe(*self.ex.loc.support_swipe, LIST_SWIPE_MS)
         else:
             if not self._pick_class(tab)[1]:
-                return None
+                return []
             self.ex.tap(self.ex.loc.support_list_top)  # it may have been left scrolled down
         self.ex.sleep(0.5)
-        return max(read_supports(self._look(), self.ex.loc), key=lambda s: s.strength, default=None)
+        return read_supports(self._look(), self.ex.loc)
 
     def _take_support(self, support: Support) -> bool:
         log.info("Support for this story quest: %s", support)
@@ -755,7 +967,7 @@ class Navigator:
     def _on_rank_up(self, frame: Frame) -> None:
         self.ex.tap(self.ex.loc.middle)
 
-    _on_ce_reward = _on_rank_up
+    _on_ce_reward = _on_touch = _on_rank_up
 
     def _on_ce_details(self, frame: Frame) -> None:
         self.ex.tap(self.ex.loc.ce_details_close)
@@ -765,6 +977,14 @@ class Navigator:
 
     def _on_notice(self, frame: Frame) -> None:
         self.ex.tap(frame.find("notice_close", self.ex.loc.notice_close))
+        self.ex.sleep(self.cfg.delays.navigation)
+
+    def _on_news(self, frame: Frame) -> None:
+        self.ex.tap(frame.find("news_close", self.ex.loc.news_close))
+        self.ex.sleep(self.cfg.delays.navigation)
+
+    def _on_help(self, frame: Frame) -> None:
+        self.ex.tap(frame.find("help_close", self.ex.loc.help_close))
         self.ex.sleep(self.cfg.delays.navigation)
 
     def _on_friend_request(self, frame: Frame) -> None:

@@ -380,6 +380,9 @@ def mini_card_owner(frame: Frame, loc: Locations, idx: int, faces: Mapping[int, 
 START_QUEST = {"Kr": ("start_quest", "start_quest_small")}
 
 
+ONLY_KOREAN = {"notice", "news", "help", "touch"}  # there are no samples of the others
+
+
 # -- screens outside battle --------------------------------------------------------------------
 def screen_name(frame: Frame, loc: Locations) -> str | None:
     """Which known screen this is, or None. Popups come before the screens that stay visible behind them."""
@@ -401,12 +404,15 @@ def screen_name(frame: Frame, loc: Locations) -> str | None:
         ("support", "support_screen", loc.support_screen, 0.85),  # other screens reach 0.80
         ("interlude", "close", loc.interlude_close, MIN_SIMILARITY),
         ("notice", "notice_close", loc.notice_close, MIN_SIMILARITY),
+        ("news", "news_close", loc.news_close, 0.85),  # other screens reach 0.66
+        ("help", "help_close", loc.help_close, 0.85),
+        ("touch", "touch_screen", loc.touch_screen, 0.70),  # what is there reaches 0.87, other screens 0.50
         ("menu", "menu", loc.menu, MIN_SIMILARITY),
         ("party", START_QUEST.get(frame.server, "start_quest"), loc.start_quest_search, MIN_SIMILARITY),
         ("story", "storyskip", loc.story_skip_search, 0.70),
     )
     return next((name for name, template, region, least in screens
-                 if (name != "notice" or frame.server == "Kr") and frame.has(template, region, least)), None)
+                 if (name not in ONLY_KOREAN or frame.server == "Kr") and frame.has(template, region, least)), None)
 
 
 def is_loading(frame: Frame, loc: Locations) -> bool:

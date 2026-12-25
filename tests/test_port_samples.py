@@ -10,10 +10,12 @@ import pytest
 
 from harness.port_samples import main, masked, small
 from harness.vision import ASSETS, Frame, locations_for
+from samples import needs_samples
 from test_battle_ocr import HUD, background, draw_hud
 from test_harness import save_png
 
 
+@needs_samples  # the portraits that the servants on the cards are compared with
 def test_sample_has_the_reading_and_nothing_else_of_the_screen(tmp_path):
     screen = draw_hud(background(), HUD)
     save_png(tmp_path / "turn.png", screen)
@@ -39,6 +41,7 @@ def test_sample_has_the_reading_and_nothing_else_of_the_screen(tmp_path):
     assert (out / "battle.json").read_bytes() == (ASSETS.parent / "config.example.json").read_bytes()
 
 
+@needs_samples
 def test_battle_goes_on_from_picture_to_picture(tmp_path):
     for i, hp in enumerate((9000, 8000)):
         save_png(tmp_path / f"{i}.png", draw_hud(background(), replace(HUD, ally_hp=[hp, 987, 12340])))

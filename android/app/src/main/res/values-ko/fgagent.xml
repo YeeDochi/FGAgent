@@ -3,7 +3,7 @@
 <resources>
     <string name="safety_title">시작하지 않았습니다</string>
     <string name="safety_command_spell">영주는 쓰지 않습니다. 영주를 쓰기 전에 멈췄습니다.</string>
-    <string name="safety_enhancement">FGAgent는 강화를 하지 않습니다. 종화, 재료, QP, 예장은 그대로 있습니다. 다른 화면으로 가서 다시 시작하세요.</string>
+    <string name="safety_enhancement">강화 화면에서는 시작할 수 없습니다. 종화, 재료, QP, 예장은 그대로 있습니다. 다른 화면으로 가서 다시 시작하세요.</string>
     <string name="ai_battle_title">AI 전투</string>
     <string name="ai_battle_model">모델: %1$s</string>
     <string name="ai_battle_bad_model">이 파일은 라플라스가 쓸 수 있는 모델이 아닙니다. 전에 쓰던 모델을 그대로 씁니다</string>

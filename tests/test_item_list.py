@@ -36,9 +36,13 @@ def write_number(image, text, x, y):
 class ListPhone:
     """The list of items. `moves`: how far each swipe gets, in rows; afterwards as far as it should."""
 
-    def __init__(self, bag=BAG, moves=(), unknown=(), bar=True, y=0):
+    def __init__(self, bag=BAG, moves=(), unknown=(), bar=True, y=0, bar_works=True, short=0):
+        self.bar_works, self.dragged, self.short = bar_works, 0, short  # `short`: pixels that the bar stays away from its end
         self.bag, self.moves, self.unknown, self.y, self.swipes, self.bar = bag, list(moves), unknown, y, 0, bar
         self.longest = max(0, PITCH * ((len(bag) + 1) // 2) - 900)
+
+    def handle(self):
+        return round(849 * 900 / (900 + self.longest))
 
     def screenshot(self):
         image = np.full((1080 + 2 * PITCH, 1920, 3), (150, 110, 60), np.uint8)
@@ -58,14 +62,20 @@ class ListPhone:
         image[:140] = 200
         if self.bar:
             first, last = item_list.LIST.bar_y
-            size = round((last - first) * 900 / (900 + self.longest))
-            top = first + round((last - first - size) * (self.y / self.longest if self.longest else 0))
+            size = self.handle()
+            top = first + round((last - self.short - first - size) * (self.y / self.longest if self.longest else 0))
             image[first : last, 1866:1890] = 40
             image[top : top + size, 1866:1890] = 230
         return image[:1080]
 
     def swipe(self, x1, y1, x2, y2, ms):
         self.swipes += 1
+        if x1 > 1860:
+            self.dragged += 1
+            if self.bar_works:
+                size = self.handle()
+                self.y = min(max(0, self.y + round((y2 - y1) * self.longest / (849 - size))), self.longest)
+            return
         rows = self.moves.pop(0) if self.moves else 2
         self.y = min(max(0, self.y + round(rows * PITCH) * (1 if y1 > y2 else -1)), self.longest)
 
@@ -97,12 +107,54 @@ def test_all_items_are_read_even_if_a_swipe_is_ignored():
     assert scan(ListPhone(y=500, moves=[0, 0, 1])) == BAG  # it was not at the top
     assert scan(ListPhone(bar=False, moves=[0, 1.4])) == BAG and scan(ListPhone(BAG[:3], bar=False)) == BAG[:3]
     with pytest.raises(ScanError, match="not its end"):
-        scan(ListPhone(moves=[1] + [0] * 9))
+        scan(ListPhone(moves=[1] + [0] * 9, bar_works=False))
+
+
+@pytest.mark.parametrize("y", [0, 500])
+def test_the_scroll_bar_helps_if_the_game_takes_no_swipes_any_more(y):
+    phone = ListPhone(moves=[1, *[0] * 90], y=y)
+    assert scan(phone) == BAG and phone.dragged
+    phone = ListPhone(y=y)
+    assert scan(phone) == BAG and not phone.dragged
+
+
+def test_it_goes_back_if_it_came_too_far():
+    assert scan(ListPhone(moves=[4])) == BAG and scan(ListPhone(moves=[1, 4, 1, 3.9])) == BAG
+
+
+def test_the_end_is_found_if_the_scroll_bar_ends_higher():
+    for moves in (), (2, *[0] * 50):  # the game may also take no more swipes there
+        phone = ListPhone(short=25, moves=moves)
+        assert scan(phone) == BAG and phone.swipes < 20
+
+
+def test_a_page_without_a_scroll_bar_is_the_whole_list():
+    phone = ListPhone(BAG[:6], bar=False)
+    assert scan(phone) == BAG[:6] and phone.swipes < 6
+    with pytest.raises(ScanError, match="not its end"):  # nobody knows whether this one goes on
+        scan(ListPhone(bar=False, moves=(2, *[0] * 50)))
+
+
+def test_a_list_that_moves_late_is_not_swiped_again():
+    """The game hung: at first it looks as if the swipe did nothing."""
+    waits = []
+    phone = ListPhone()
+    show, swipe, late = phone.screenshot, phone.swipe, []
+    phone.swipe = lambda *a: late.append(a)
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if seconds == item_list.LATE_S and late:
+            swipe(*late.pop())
+
+    phone.screenshot = show
+    assert [(i.key, i.count) for i in scan_items(phone, sleep)] == BAG and not late
+    assert not phone.dragged and phone.swipes == waits.count(item_list.LATE_S)
 
 
 def test_nothing_is_skipped_silently():
     with pytest.raises(ScanError, match="skipped"):
-        scan(ListPhone(moves=[4]))
+        scan(ListPhone(BAG * 2, moves=[4] * 90))
 
 
 def test_an_item_without_a_picture_is_counted():

@@ -70,10 +70,26 @@ def load_roster(path: str | Path) -> dict[str, Any]:
     return data
 
 
-def save_roster(path: str | Path, roster: dict[str, Any]) -> None:
+def remember_party_limit(path: str | Path, limit: int) -> None:
+    """How much a party may cost, for the next recommendation."""
+    remember(path, "_party_limit", limit)
+
+
+def remember(path: str | Path, key: str, value: Any) -> None:
+    """Something else than what the account has, so the file keeps its time. Nothing happens if there is no file."""
+    path = Path(path)
+    if not path.is_file() or (roster := load_roster(path)).get(key) == value:
+        return
+    time, before = roster["updated_at"], path.stat()
+    save_roster(path, roster | {key: value}, updated_at=time)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def save_roster(path: str | Path, roster: dict[str, Any], *, updated_at: str | None = None) -> None:
     """Write the roster, creating its folder. Sets "updated_at". A reader sees the old file or the new one, never a part."""
     path = Path(path)
-    roster["version"], roster["updated_at"] = VERSION, datetime.now().isoformat(timespec="seconds")
+    now = datetime.now().isoformat(timespec="seconds")
+    roster["version"], roster["updated_at"] = VERSION, now if updated_at is None else updated_at
     text = json.dumps(roster, ensure_ascii=False, indent=2) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")

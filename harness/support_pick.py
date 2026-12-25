@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -39,6 +40,7 @@ CLASS_TABS = [t for t in STORY_TABS if t not in ("recommended", "all", "extra", 
 
 GOOD, BAD = 1.3, 0.7  # what an arrow is worth, compared to levels
 PER_STAR = 0.15  # a star more, at the same level
+UNKNOWN = 0.5  # the battle cannot be planned with somebody who is not known, so anybody else about as strong is better
 ENOUGH = 115.0  # looking further is not worth the time: four stars Lv. 80 of a good class, or five stars Lv. 90 of any
 
 
@@ -48,15 +50,16 @@ class Support:
     level: int
     up: bool  # good class against these enemies
     down: bool
-    face: Face | None = None  # None: not certain who it is
+    face: Face | None = None  # None: not certain who it is, or the simulator does not have this servant
     guest: bool = False
 
     @property
     def strength(self) -> float:
         """Roughly ATK, times how well the class suits the battle."""
-        rarity = self.face.rarity if self.face else 4
         factor = 1.0 if self.up == self.down else GOOD if self.up else BAD
-        return self.level * (1 + PER_STAR * (rarity - 3)) * factor
+        if self.face is None:
+            factor *= UNKNOWN
+        return self.level * (1 + PER_STAR * ((self.face.rarity if self.face else 4) - 3)) * factor
 
     def __str__(self) -> str:
         arrow = "" if self.up == self.down else ", good class" if self.up else ", bad class"
@@ -97,10 +100,12 @@ def _guest_rows(frame: Frame, loc: Locations) -> list[float]:
     return out
 
 
-def _level(gray: np.ndarray, tile: sl.Tile) -> int | None:
+def _level(gray: np.ndarray, tile: sl.Tile, guest: bool) -> int | None:
     """Of "90/90", or of "18" as guests have it."""
     if (level := sl.read_level(gray, tile)) is not None:
         return level[0]
+    if not guest:  # the end of a level that was not readable would look like one of a guest
+        return None
     for dy in (0, -1, 1):
         text = sl._read_text(gray, sl.replace(tile, y=tile.y + dy), sl.LEVEL_PLACE, "0123456789/", 3) or ""
         if text.isdigit() and text[0] != "0" and int(text) <= 120:
@@ -114,6 +119,16 @@ def _matcher() -> sl.FaceMatcher | None:
     except (OSError, ValueError) as exc:
         log.warning("The supports cannot be recognised, only their levels: %s", exc)
         return None
+
+
+@lru_cache(maxsize=None)
+def _has_data(number: int) -> bool:
+    from servant_lookup import find_servant
+
+    try:
+        return find_servant(str(number)) is not None
+    except ValueError:
+        return False
 
 
 def read_supports(frame: Frame, loc: Locations) -> list[Support]:
@@ -132,8 +147,10 @@ def read_supports(frame: Frame, loc: Locations) -> list[Support]:
         if matcher:
             looks = [(matcher.match(image, t), t) for dy in SEARCH if (t := sl.replace(tile, y=y + dy)).y >= 0]
             (found, score, second, _), tile = max(looks, key=lambda look: look[0][1])
-            face = found if score >= MIN_FACE and score - second >= MIN_FACE_LEAD else None
-        level = next((n for dy in SEARCH if (n := _level(gray, sl.replace(tile, y=tile.y + dy))) is not None), None)
+            if score >= MIN_FACE and score - second >= MIN_FACE_LEAD and _has_data(found.collection_no):
+                face = found
+        levels = (_level(gray, sl.replace(tile, y=tile.y + dy), guest) for dy in SEARCH)
+        level = next((n for n in levels if n is not None), None)
         if level is None:
             continue
         up, down = _arrows(frame, Region(loc._support_x, top - 29, 45, 48))

@@ -21,8 +21,12 @@ interface ComebackGame {
     /** Of the best card of this servant, as far as is known */
     fun level(servant: Int): Int
 
-    /** Uses embers and QP, and reads what has changed of the account. */
-    fun raise(servant: Int, level: Int)
+    /**
+     * Uses embers and QP, and reads what has changed of the account.
+     *
+     * @return `false` if there is no such card in the game, so that nothing was used
+     */
+    fun raise(servant: Int, level: Int): Boolean
 
     /** Reads the whole list of servants. Only that counts the embers. */
     fun readServants()
@@ -193,8 +197,12 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
 
     private fun raise(battle: String, servant: Int, level: Int): End? {
         val before = game.level(servant)
-        game.raise(servant, level)
+        val isDone = game.raise(servant, level)
         val after = game.level(servant)
+        if (!isDone && after != before) {
+            game.log("No.$servant was at level $after already, not $before")
+            return null
+        }
         if (after <= before) {
             game.log("No.$servant was to be raised, but is still at level $before")
             if (stuck == servant) return End.RaiseFailed

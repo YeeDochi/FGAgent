@@ -25,13 +25,14 @@ from .logging_fmt import emit, emit_plan, emit_turn, output
 from .loop import BattleLoop
 from .menus import SECTIONS, MenuStep, go_to_menu
 from .navigator import NavResult, Navigator
-from .party_setup import PartyWalk, cost_limit, planned_members
+from .party_setup import Member, PartyWalk, cost_limit, own_members, planned_members
 from .policy import guarded
 from .recorder import FrameRecorder
 from .roster_scanner import (
-    bootstrap_from_config, format_roster, load_roster, parse_servant_spec, save_roster, upsert_servant,
+    bootstrap_from_config, format_roster, load_roster, parse_servant_spec, remember_party_limit, save_roster, upsert_servant,
 )
 from .state import BattleState, skill_cooldowns
+from .story_run import StoryRun
 from .vision import (
     Box, DigitReader, Frame, draw_boxes, locations_for, party_dot, read_enemy_gauge, screen_name,
 )
@@ -189,6 +190,10 @@ OUTCOMES = {
     "first_reward": "퀘스트 첫 클리어 보상을 받아 멈췄습니다(policy.stop_on).",
     "out_of_ap": "AP가 부족합니다. 사과는 farm.refill_apple과 farm.max_refills를 둘 다 설정해야 사용합니다.",
     "defeated": "전투에서 패배했습니다. 성정석과 영주는 쓰지 않으므로 화면에서 직접 선택하세요.",
+    "too_hard": "전투에서 졌고, 지금 할 수 있는 강화로는 이기기 어려워 멈췄습니다. 철수까지 마쳤습니다.",
+    "not_allowed": "전투에서 졌고, 서번트를 키우면 나아지지만 종화와 QP를 쓰도록 허락되어 있지 않아 멈췄습니다(policy.spend).",
+    "raise_failed": "서번트를 강화했는데 레벨이 그대로라 멈췄습니다. 게임의 강화 화면을 확인하세요.",
+    "no_daily_quest": "종화나 QP를 모을 요일 퀘스트를 찾지 못해 멈췄습니다.",
     "max_turns": "max_turns에 도달했습니다. 전투가 아직 끝나지 않았습니다.",
     "max_steps": "story.max_steps에 도달했습니다. 다시 실행하면 이어서 진행합니다.",
     "inventory_full": "소지품이 가득 찼습니다. 정리한 뒤 다시 실행하세요.",
@@ -198,7 +203,7 @@ OUTCOMES = {
     "refill_failed": "AP 회복 화면이 예상과 달라 아무것도 쓰지 않고 멈췄습니다. 사과가 남아 있는지 확인하세요.",
     "apples_kept": "남겨 두기로 한 수(policy.keep_apples)까지 사과를 썼거나, 남은 수를 읽지 못해 멈췄습니다.",
     "quest_list": "연속 출격 없이 퀘스트 목록으로 돌아왔습니다. 목록에서 시작하면 맨 위 퀘스트를 반복합니다.",
-    "no_story_quest": "맨 위 퀘스트가 스토리가 아닌 반복 퀘스트입니다. 다음 스토리 퀘스트를 직접 열어 주세요.",
+    "no_story_quest": "NEXT 표시가 있는 스토리 퀘스트를 찾지 못했습니다. 다음 스토리 퀘스트를 직접 열어 주세요.",
 }
 
 
@@ -217,9 +222,12 @@ def _navigate(cfg: Config, args, mode: str) -> NavResult | None:
         print("Dry run: nothing was tapped. Add --execute to start.")
         return None
     executor = Executor(_device(cfg, args, still=False), cfg)
-    result = Navigator(cfg, executor, mode, save_frames=args.save_frames).run()
+    options = {"save_frames": args.save_frames, "roster": _party_roster(cfg, args)}
+    result = (StoryRun(cfg, executor, **options) if mode == "story" else Navigator(cfg, executor, mode, **options)).run()
     print(f"Stopped: {result.outcome} (battles: {result.runs}, apples: {result.refills}, "
           f"fallback turns: {result.fallback_turns})")
+    if result.defeats:
+        print(f"진 전투 {result.defeats}번, 키운 서번트: {', '.join(result.raised) or '없음'}, 요일 퀘스트 {result.farmed}번")
     print(OUTCOMES.get(result.outcome, ""))
     return result
 
@@ -279,22 +287,40 @@ def cmd_party(cfg: Config, args) -> int:
     """Let the simulator choose the best party for a quest, and put it into a saved party."""
     import orchestrator
 
-    walk = PartyWalk(_device(cfg, args), say=print) if args.execute else None
+    walk = PartyWalk(_device(cfg, args), say=lambda text: print(f"[편성] {text}", flush=True)) if args.execute else None
+    if args.members:
+        return _place_party(cfg, args, walk, own_members(json.loads(args.members)))
+    if not (args.quest and args.friend):
+        raise ValueError("Give a --quest with a --friend, or the --members of a party")
     limit = args.max_cost or (walk.limit() if walk else None)
     if limit is None:
         raise ValueError("Without --execute the cost limit is not read from the game, so give it with --max-cost")
-    plan = orchestrator.plan_quest_attempt(args.roster or cfg.roster_path or Path(args.config).parent / "roster.json", args.quest,
+    plan = orchestrator.plan_quest_attempt(_party_roster(cfg, args), args.quest,
                                            friends=[args.friend], cost_limit=cost_limit(limit), must_borrow=True)
     print(f"예상 승률 {plan.get('win_rate', plan.get('current_win_rate')):.0%} (코스트 한도 {limit})")
     for m in plan["best_party"]:
         what = "서포트" if m["friend"] else f"Lv.{m['level']}"
         print(f"  {'앞' if m['position'] == 'front' else '뒤'} {m['name']} ({what}){' + ' + m['ce'] if m['ce'] else ''}")
-    members = planned_members(plan["best_party"])
+    return _place_party(cfg, args, walk, planned_members(plan["best_party"]))
+
+
+def _party_roster(cfg: Config, args) -> Path:
+    return Path(getattr(args, "roster", None) or cfg.roster_path or Path(args.config).parent / "roster.json")
+
+
+def _place_party(cfg: Config, args, walk: PartyWalk | None, members: list[Member]) -> int:
+    """The party for recommendations of the config is there to be replaced. All others only are with --overwrite."""
+    usual = cfg.recommended_party - 1
+    party = usual if args.party_index is None else args.party_index
     if walk is None:
         print("Dry run: nothing was tapped. Add --execute to put it into the party.")
         return 0
-    done = walk.set_party(members, args.party_index, overwrite=args.overwrite)
-    print(f"[저장] 파티 {args.party_index + 1}, 코스트 {done['cost']}/{done['limit']}")
+    try:
+        done = walk.set_party(members, party, overwrite=args.overwrite or party == usual)
+    finally:
+        if walk.seen_limit:  # the next recommendation keeps to it
+            remember_party_limit(_party_roster(cfg, args), walk.seen_limit)
+    print(f"[저장] 파티 {party + 1}, 코스트 {done['cost']}/{done['limit']}")
     return 0
 
 
@@ -539,6 +565,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--runs", type=int, help="Number of battles, 0 = no limit (default: farm.runs)")
         else:
             p.add_argument("--no-skip", action="store_true", help="Tap through the dialogue instead of skipping it")
+            p.add_argument("--roster", help="Account that the parties are made of (default: the one of the config, or "
+                           "roster.json next to it)")
         p.set_defaults(func=func)
     p = sub.add_parser("menu", help="Open a menu from the Terminal")
     p.add_argument("section", help=", ".join(SECTIONS))
@@ -553,13 +581,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Also press OK. Before a quest that button is Start Quest, which spends AP!")
     p.set_defaults(func=cmd_formation)
     p = sub.add_parser("party", help="Let the AI choose a party for a quest, and put it into a saved party. Start on the party "
-                       "screen before a battle, with the support chosen. Does not start the quest")
-    p.add_argument("--quest", required=True, help="Story battle such as 1000011/1 or camelot_gawain, or an Atlas quest JSON")
-    p.add_argument("--friend", required=True, help="The servant that was borrowed")
-    p.add_argument("--party-index", type=int, required=True, help=f"0 to {PARTY_COUNT - 1}, 0 = party 1")
+                       "screen before a battle, with the support chosen, or in the menus. Does not start the quest")
+    p.add_argument("--quest", help="Story battle such as 1000011/1 or camelot_gawain, or an Atlas quest JSON")
+    p.add_argument("--friend", help="The servant that was borrowed. Needed with --quest")
+    p.add_argument("--members", metavar="JSON", help="Instead of --quest: a party that was recommended already, as a list like "
+                   "best_party of harness.mock_battle")
+    p.add_argument("--party-index", type=int, help=f"0 to {PARTY_COUNT - 1}, 0 = party 1 (default: recommended_party of the config)")
     p.add_argument("--roster", help="Roster file (default: the one of the config)")
     p.add_argument("--max-cost", type=int, help="Highest party cost of the account (default: read from the game)")
-    p.add_argument("--overwrite", action="store_true", help="Replace the servants of a party that is not empty")
+    p.add_argument("--overwrite", action="store_true", help="Replace the servants of a party that is not empty. Not needed for recommended_party")
     p.set_defaults(func=cmd_party)
     for name in ("menu", "formation", "party"):
         p = sub.choices[name]

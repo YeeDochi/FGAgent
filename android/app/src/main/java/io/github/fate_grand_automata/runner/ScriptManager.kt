@@ -410,6 +410,8 @@ class ScriptManager @Inject constructor(
             is AiScript.ExitReason.ScreenLost ->
                 context.getString(R.string.ai_battle_screen_lost, reason.cause?.message)
 
+            is AiScript.ExitReason.Unreadable -> context.getString(R.string.account_unreadable, reason.cause?.message)
+
             is AiScript.ExitReason.Unexpected -> context.getString(R.string.unexpected_error)
         }
         // Only the message for one battle has its turns in it already

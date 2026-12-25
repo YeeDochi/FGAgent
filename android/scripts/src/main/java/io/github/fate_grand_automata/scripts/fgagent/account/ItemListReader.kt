@@ -224,15 +224,19 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
         var text = ""
         for (place in 0 until MAX_DIGITS) {
             val middle = x - (COUNT_PITCH * place + COUNT_COMMA * (place / 3)) / size
-            val look = CubicSample(
-                (middle + 0.5) * picture.scale - 0.5 - (LOOK_WIDTH - 1) / 2.0 * step,
-                (y + 0.5) * picture.scale - 0.5 - (LOOK_HEIGHT - 1) / 2.0 * step,
-                step,
-                LOOK_WIDTH,
-                LOOK_HEIGHT,
-            ).of(picture.gray)
-            val (first, second) = digits.match(look, LOOK_WIDTH / 2 + 0.0, LOOK_HEIGHT / 2 + 0.0)
-                .map { it.score }.withIndex().sortedByDescending { it.value }
+            val scores = SHIFTS.map { shift ->
+                val look = CubicSample(
+                    (middle + 0.5) * picture.scale - 0.5 + (shift - (LOOK_WIDTH - 1) / 2.0) * step,
+                    (y + 0.5) * picture.scale - 0.5 - (LOOK_HEIGHT - 1) / 2.0 * step,
+                    step,
+                    LOOK_WIDTH,
+                    LOOK_HEIGHT,
+                ).of(picture.gray)
+
+                digits.match(look, LOOK_WIDTH / 2 + 0.0, LOOK_HEIGHT / 2 + 0.0).map { it.score }
+            }
+            val (first, second) = scores[0].indices.map { digit -> scores.maxOf { it[digit] } }
+                .withIndex().sortedByDescending { it.value }
 
             if (first.value < COUNT_ABSENT) break
             if (first.value < COUNT_PRESENT || first.value - second.value < COUNT_LEAD) return null
@@ -272,6 +276,9 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
         const val LOOK_WIDTH = 31
         const val LOOK_HEIGHT = 45
         const val MAX_DIGITS = 10
+
+        /** A narrow digit between two pixels scored only 0.79, and 0.89 half a pixel further. */
+        val SHIFTS = listOf(0.0, 0.5)
 
         // Right ones scored 0.90 or more, and where there is none up to 0.5
         const val COUNT_PRESENT = 0.80

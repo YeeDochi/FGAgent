@@ -45,6 +45,10 @@ SCREENS: dict[str, Screen] = {
 RAISING = tuple(name for name, s in SCREENS.items() if s.servants)
 
 
+class NotInList(ScreenLost):
+    """A servant was not in the list, which was seen to its end."""
+
+
 class ScreenWalk(AccountWalk):
     @staticmethod
     def check(name: str, servant: str | int | None = None, level: int | None = None) -> int | None:
@@ -94,7 +98,7 @@ class ScreenWalk(AccountWalk):
             for tile in read_page(page.image, None, layout=layout):
                 if tile.face and tile.face.collection_no == number and not tile.is_material and level in (None, tile.level):
                     return tile
-        raise ScreenLost(f"Servant No.{number}{f' with level {level}' if level else ''} is not in the list. A filter may hide it, "
+        raise NotInList(f"Servant No.{number}{f' with level {level}' if level else ''} is not in the list. A filter may hide it, "
                          "it may be raised as far as possible here, or the account has changed since it was read.")
 
     def _chosen(self, screen: Screen) -> None:

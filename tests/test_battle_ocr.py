@@ -239,6 +239,13 @@ def test_art_that_looks_like_half_a_digit_does_not_hide_five_digits(first, rows)
     assert read_ally_hp(img, locations()) == [14175, None, int(f"{first}14175")]
 
 
+def test_armor_that_looks_like_half_a_digit_does_not_hide_four_digits():
+    """That of Gilgamesh did in the light battles of Orleans, so the model took him for a servant of the highest level."""
+    img, sample = np.zeros((720, 1280, 3), np.uint8), sample_picture("ally_hp_armor.png")
+    img[618 : 618 + sample.shape[0], 204 : 204 + sample.shape[1]] = sample
+    assert read_ally_hp(img, Locations(Geometry(1280, 720))) == [7575, None, None]
+
+
 def test_numbers_of_the_wrong_form_read_as_none():
     img = background(4)
     put_hp(img, 0, 12565, comma="")  # no comma: the leading digits may be scenery

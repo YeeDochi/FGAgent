@@ -33,7 +33,7 @@ from harness.device import AdbDevice, DeviceError, ImageDevice, find_adb, pick_s
 from harness.executor import Executor, ScreenLost
 from harness.face_cache import DEFAULT_DIR as FACES
 from harness.fallback import choose_cards
-from harness.geometry import Geometry, Point
+from harness.geometry import Geometry, Point, Region
 from harness.locations import Locations
 from harness.loop import BattleLoop
 from harness.navigator import Navigator
@@ -43,6 +43,7 @@ from harness.party_reader import (
 )
 from harness.recorder import FrameRecorder
 from harness.state import CARD_TEMPLATES, NEVER_READY, BattleState, Hand, HandCard
+from harness.story_menu import BELOW
 from harness.vision import (
     ASSETS, DigitReader, Frame, dialog_kind, has_recommended_support_tab, is_apple, is_loading, load_template,
     party_dot, read_enemy_gauge, read_mini_hand_colors, screen_name, skill_look, support_tabs_shown,
@@ -1406,6 +1407,7 @@ class FakeWorld(FakeGame):
         self.shown, self.dots_dead = 8, False  # party on the party screen, from 0
         self.quartz = 0
         self.left: dict = {}  # apples whose number is written in the AP list
+        self.marked = True  # whether the quest on the menu is the next one of the story
         rng = np.random.default_rng(11)
         self.supports = [cv2.resize(rng.integers(0, 256, (12, 12), np.uint8), (70, 70)) for _ in range(12)]
 
@@ -1449,6 +1451,9 @@ class FakeWorld(FakeGame):
                   "story": ("storyskip", loc.story_skip_search)}
         if mode in simple:
             self._center(img, *simple[mode])
+            if mode == "menu" and self.marked:
+                mark, at = load_template("marks/next", "Kr"), loc.top_quest
+                self._paste(img, mark, at.x - mark.shape[1], at.y - BELOW - mark.shape[0])
         elif mode == "stamina" and not self.bottom:
             self._center(img, "stamina", loc.stamina)
         elif mode in ("support", "refresh"):
@@ -1630,6 +1635,40 @@ def test_login_bonuses_are_closed_before_the_quest(size):
     world = NoticeWorld(2, size=size, server="Kr", after=("results",))
     assert navigate(world, farm={"runs": 1}).run().outcome == "done"
     assert not world.notices and world.log.count("battle") == 1
+
+
+class WindowWorld(FakeWorld):
+    """Something in front of the menu that has to be tapped away, as on the first look at the Terminal of a day."""
+
+    def __init__(self, template, x, y, tap=None, **kw):  # where it is on a screen of 1440 lines, from the right or the middle
+        super().__init__(mode="menu", server="Kr", **kw)
+        self.template, self.x, self.y, self.closed = template, (self.geo.right if x < 0 else self.geo.center_x) + x, y, False
+        self.at = Point(self.geo.center_x, tap) if tap else Point(self.x, self.y)
+
+    def screenshot(self):
+        img = super().screenshot()
+        if self.mode != "menu" or self.closed:
+            return img
+        img = self.bg.copy()
+        self._center(img, "menu", self.loc.menu)  # it stays visible behind the window
+        self._center(img, self.template, Region(self.x - 50, self.y - 50, 100, 100))
+        return self._to_device(img)
+
+    def tap(self, x, y):
+        if self.mode == "menu" and not self.closed:
+            assert self._hit(x, y, self.at)
+            self.closed = True
+        else:
+            super().tap(x, y)
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (2340, 1080)])
+@pytest.mark.parametrize("template, x, y, tap", [
+    ("news_close", -259, 96, None), ("help_close", -68, 68, None), ("touch_screen", 107, 1348, 720)])
+def test_what_is_in_front_of_the_quest_is_tapped_away(size, template, x, y, tap):
+    world = WindowWorld(template, x, y, tap, size=size, after=("results",))
+    assert navigate(world, farm={"runs": 1}).run().outcome == "done"
+    assert world.closed and world.log.count("battle") == 1
 
 
 @pytest.mark.parametrize("server, name", [("Kr", "notice"), ("En", None)])
@@ -1921,6 +1960,22 @@ def test_story_closes_the_repeat_dialog_and_notices_free_quests():
     assert "repeat" not in world.log and world.log.count("close") == 2
 
 
+def test_story_looks_for_the_next_quest():
+    world = FakeWorld(mode="menu")
+    world.marked = False
+    world.swipe = lambda *a, **k: world.log.append("swipe")
+    assert navigate(world, "story").run().outcome == "no_story_quest"
+    assert world.log == ["swipe"] * 8  # after some looks, and there is no button that leads back
+    world.log.clear()
+
+    def appear(*a, **k):
+        world.log.append("swipe")
+        world.marked, world.ap = True, 0
+
+    world.swipe = appear
+    assert navigate(world, "story").run().outcome == "out_of_ap" and world.log == ["swipe"]
+
+
 def test_story_limits():
     world = FakeWorld(mode="menu")
     result = navigate(world, "story", story={"max_steps": 3}).run()
@@ -1935,6 +1990,8 @@ def test_unknown_or_stuck_screens_end_the_run_without_guessing(tmp_path, monkeyp
     with pytest.raises(ScreenLost):
         navigate(world, screen_timeout_s=20, save_frames=tmp_path).run()
     assert world.taps == 0 and (tmp_path / "turn_00_lost.png").exists()
+    with pytest.raises(ScreenLost, match="No known screen for 60s"):  # in the story it may be a movie
+        navigate(FakeWorld(mode="novel"), "story", screen_timeout_s=20).run()
 
     world = FakeWorld(mode="menu")
     world._enter_quest = lambda: None  # the tap does nothing
@@ -2527,7 +2584,8 @@ def test_backtrack_is_for_farming_and_off_by_default():
         world = PartyWorld(mode="menu", ap=1, after=[])
         nav = party_nav(world, mode, farm={"runs": 1}, **over)
         nav.run()
-        assert world.log[:2] == ["all:0", "battle"] and nav.cfg.np_levels == [1] * 6
+        # In the story the party is never looked at in advance, but its levels are read before the battle
+        assert world.log[:2] == ["all:0", "battle"] and nav.cfg.np_levels == ([1] * 6 if mode == "farm" else [2, 1, 2, 3, 5, 1])
 
 
 @pytest.mark.parametrize("multiplier", [1.0, 0.5, 2.0])  # does not change the rhythm of the bars
@@ -2540,6 +2598,20 @@ def test_party_levels_are_read_before_the_quest_starts(period, multiplier):
     assert nav.run().outcome == "done" and world.log == ["all:0", "battle", "close"]
     assert (nav.cfg.np_levels[:5], nav.cfg.append2, nav.cfg.append5) == ([2, 1, 2, 3, 5], [0, 0, 0, 2, 0], [1, 7, 0, 3, 0])
     assert nav.cfg.skill_levels == [[7, 10, 1], [10, 1, 6], [10, 10, 10], [10, 9, 9], [1, 1, 5]]
+
+
+def test_in_the_story_levels_that_cannot_be_read_are_those_of_the_roster(tmp_path):
+    """A new account has level 10 nowhere."""
+    roster = tmp_path / "roster.json"
+    roster.write_text(json.dumps({"version": 1, "servants": [
+        {"name": str(name), "np_level": 4, "skill_levels": [1, 2, 1]} for name in PARTY[:3]]}), encoding="utf-8")
+    for mode, skills in (("story", [[7, 10, 1], [1, 2, 1], [10, 10, 10]]), ("farm", [[7, 10, 1], [10, 10, 10], [10, 10, 10]])):
+        world = PartyWorld(mode="menu", ap=1, after=[])
+        world.bars[1] = world.bars[2] = ("", "")  # the third one is the support
+        nav = party_nav(world, mode, farm={"runs": 1}, read_party_on_confirm=True, party=PARTY)
+        nav.roster = roster
+        nav.run()
+        assert nav.cfg.skill_levels[:3] == skills and nav.cfg.np_levels[:3] == [2, 4 if mode == "story" else 1, 1]
 
 
 def test_backtrack_and_reading_together_get_the_real_supports_levels():

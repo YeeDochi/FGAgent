@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.ai.PolicyInference
 import io.github.fate_grand_automata.scripts.enums.GameServer
+import io.github.fate_grand_automata.scripts.fgagent.account.ScanException
 import io.github.fate_grand_automata.scripts.modules.ConnectionRetry
 import io.github.lib_automata.EntryPoint
 import io.github.lib_automata.ExitManager
@@ -65,6 +66,9 @@ abstract class AiScript(
         /** The party or the model can't be used */
         class NotReady(cause: Exception) : ExitReason(cause)
         class ScreenLost(cause: Exception) : ExitReason(cause)
+
+        /** Something of the account could not be read after a servant was raised or a daily quest was won. */
+        class Unreadable(cause: Exception) : ExitReason(cause)
         class Unexpected(cause: Exception) : ExitReason(cause)
     }
 
@@ -165,6 +169,8 @@ abstract class AiScript(
             ExitReason.Abort
         } catch (e: ScreenLostException) {
             ExitReason.ScreenLost(e)
+        } catch (e: ScanException) {
+            ExitReason.Unreadable(e)
         } catch (e: BattleSetupException) {
             ExitReason.NotReady(e)
         } catch (e: Exception) {

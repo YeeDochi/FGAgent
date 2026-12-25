@@ -150,12 +150,22 @@ class DailyWalk(
         screen.wait(1.seconds)
     }
 
-    /** Scrolls until the quest is in view. In each group they are listed from the easiest to the hardest. */
+    /**
+     * Scrolls until the quest is in view. In each group they are listed from the easiest to the hardest. Those for QP are the
+     * last group, and on some days there are fifty others before them, so the search for them begins at the end.
+     */
     private fun find(kind: DailyQuest.Kind, level: Int): DailyQuest? {
         waitFor(MenuMark.TitleDaily)
-        toTop()
+        val isUp = kind == DailyQuest.Kind.Qp
+        if (isUp) {
+            tap(LIST_END)
+            screen.wait(1.seconds)
+        } else {
+            toTop()
+        }
         var before: List<DailyQuest>? = null
         val easier = mutableSetOf<Int>()
+        var isSeen = false
         repeat(MAX_PAGES) {
             val quests = reader.read(shot())
             if (quests != reader.read(shot())) {
@@ -167,10 +177,15 @@ class DailyWalk(
             if (found.any { it.level == null }) throw ScreenLostException("The level of a quest cannot be read")
             found.firstOrNull { it.level == level }?.let { return it }
             easier += found.mapNotNull { it.level }.filter { it < level }
+            isSeen = isSeen || found.isNotEmpty()
+            // A group stands together, so there are no more of it once something else follows
+            val next = if (isUp) quests.firstOrNull() else quests.lastOrNull()
+            val isPast = isSeen && next != null && next.kind != kind
             // It may have been scrolled out of view
-            if (quests == before) return easier.maxOrNull()?.let { find(kind, it) }
+            if (quests == before || isPast) return easier.maxOrNull()?.let { find(kind, it) }
             before = quests
-            screen.swipe(screen.stage.x(Point(BANNER_X, 0, Side.Right)), SWIPE_FROM, SWIPE_TO)
+            val x = screen.stage.x(Point(BANNER_X, 0, Side.Right))
+            if (isUp) screen.swipe(x, SWIPE_TO, SWIPE_FROM) else screen.swipe(x, SWIPE_FROM, SWIPE_TO)
             screen.wait(AFTER_SWIPE)
         }
 
@@ -178,8 +193,9 @@ class DailyWalk(
     }
 
     private companion object {
-        /** Upper end of the scroll bar */
+        // Both ends of the scroll bar
         val LIST_TOP = Point(1886, 150, Side.Right)
+        val LIST_END = Point(1886, 870, Side.Right)
         const val BANNER_X = 1400
 
         // Two banners. More than two and a half are in view

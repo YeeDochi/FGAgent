@@ -1,6 +1,9 @@
 """The JSON API of the controller app. No device, and no harness process, is started."""
 import http.client
+import io
 import json
+import re
+import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import fields
@@ -123,7 +126,7 @@ def stopped(monkeypatch, capsys):
         result = NavResult(outcome, battles, apples)
         monkeypatch.setattr(cli, "_device", lambda *a, **k: None)
         monkeypatch.setattr(cli, "Navigator", lambda *a, **k: type("N", (), {"run": lambda self: result})())
-        cli._navigate(parse_config(CONFIG), type("Args", (), {"execute": True, "save_frames": None}), "farm")
+        cli._navigate(parse_config(CONFIG), type("Args", (), {"execute": True, "save_frames": None, "config": "harness_config.json"}), "farm")
         return [*capsys.readouterr().out.splitlines(), f"[대시보드] 하네스 종료 (코드 {code})"]
     return lines
 
@@ -143,8 +146,9 @@ def test_the_end_of_a_run_is_told_without_names_from_the_config(stopped):
     for outcome in cli.OUTCOMES:
         end_ = progress([end("won"), *stopped(outcome)])
         assert end_["battles"] == 2 and end_["apples"] == 1
-        assert end_["result"] and end_["result"] != "끝났습니다" and not any(c.isascii() and c.isalpha() for c in
-                                                                        end_["result"].replace("AP", "")), outcome
+        # AP, QP and NEXT are what the game itself writes on the screen
+        text = re.sub("AP|QP|NEXT", "", end_["result"])
+        assert text and text != "끝났습니다" and not any(c.isascii() and c.isalpha() for c in text), outcome
     assert progress([*stopped("done")[:-1], "[대시보드] 정지 요청", "[대시보드] 하네스 종료 (코드 1)"])["result"] == "직접 멈췄습니다"
     last = "[대시보드] 하네스 종료 (코드 {})"
     assert progress([end("won", None, 7), last.format(0)])["result"] == "전투를 7턴 만에 마쳤습니다"
@@ -239,13 +243,106 @@ def test_a_mock_battle_is_told_with_the_names_of_the_game(app, monkeypatch):
     faces = {"servants": {1: Face(1, "마슈", "shielder", 3, "f_1.png")}, "ces": {34: Face(34, "컬라이더스코프", "", 5, "f_34.png")}}
     monkeypatch.setattr(App, "_faces", lambda self, kind="servants": faces[kind])
     told = app._named({"decision": "FARM_AND_LEVEL", "best_party": [
-        {"name": "Mash Kyrielight", "ce": "kaleidoscope_mlb"}, {"name": "Arash", "ce": None}],
-        "upgrade_plan": [{"servant": "Mash Kyrielight", "to_level": 80}]})
+        {"name": "Mash Kyrielight", "ce": "kaleidoscope_mlb", "friend": False}, {"name": "Arash", "ce": None, "friend": False}],
+        "upgrade_plan": [{"servant": "Mash Kyrielight", "to_level": 80}],
+        "next_step": {"action": "LEVEL_UP", "servant": "Mash Kyrielight", "ascend": False, "gain": 0.1}})
     mash, arash = told["best_party"]
     assert (mash["label"], mash["face"], mash["ce"]) == (
-        "마슈", "f_1.png", {"label": "컬라이더스코프", "face": "f_34.png", "mlb": True})
+        "마슈", "f_1.png", {"key": "kaleidoscope_mlb", "label": "컬라이더스코프", "face": "f_34.png", "rarity": 5, "mlb": True})
     assert (arash["label"], arash["face"], arash["ce"]) == ("Arash", None, None)
     assert told["upgrade_plan"][0]["label"] == "마슈" and told["upgrade_plan"][0]["to_level"] == 80
+    assert told["next_step"] == {"action": "LEVEL_UP", "servant": "Mash Kyrielight", "ascend": False, "gain": 0.1,
+                                 "label": "마슈", "face": "f_1.png", "rarity": 3}
+    assert app._named({"next_step": {"action": "FIGHT", "servant": None}})["next_step"] == {"action": "FIGHT", "servant": None}
+    assert app._named({"next_step": None})["next_step"] is None
+    assert told["cost"] == 12  # Mash costs nothing, her craft essence does
+
+
+def test_the_recommended_party_can_be_put_into_the_game(app):
+    """The run gets the members by their keys, and says how far it is."""
+    from harness.__main__ import build_parser
+
+    app.planner = Planner()
+    app.roster_path.write_text("{}", encoding="utf-8")
+    with pytest.raises(AppError, match="추천"):
+        app.put_party()
+    party = [{"name": n, "key": n, "level": 50, "ce": ce, "friend": False, "position": "front", "rarity": 3}
+             for n, ce in (("Gilgamesh", "kaleidoscope"), ("mash", None), ("Arash", None))]
+    app.start_mock(app.mock()["quests"][0]["key"])
+    app.planner.stop()
+    app.planner.lines = [json.dumps({"decision": "FIGHT", "best_party": party})]
+    idle = {"party": 15, "running": False, "asked": False, "status": ""}
+    assert app.mock()["put"] == idle
+
+    app.change_settings({"recommended_party": 3})
+    app.runner = Runner()
+    app.runner.commands = {}
+    running = app.put_party()["put"]
+    assert running == {"party": 3, "running": True, "asked": False, "status": "게임 화면을 찾는 중"}
+    args = build_parser().parse_args(app.runner.commands["party"][2:])
+    assert args.execute and args.roster == str(app.roster_path) and args.party_index is None
+    assert json.loads(args.members)[0] == {"key": "Gilgamesh", "level": 50, "friend": False, "ce": "kaleidoscope"}
+    with pytest.raises(AppError) as busy:
+        app.put_party()
+    assert busy.value.status == 409
+
+    lines = ["one", "[편성] 편성 2/3"]
+    app.runner.snapshot = lambda: {"running": bool(app.runner.mode), "command": "", "lines": lines}
+    assert app.mock()["put"]["status"] == "편성 2/3"
+    app.runner.stop()
+    for line, says in (("[저장] 파티 3, 코스트 44/64", "파티 3에 넣었습니다 (코스트 44/64)"),
+                       ("Error: The party costs 70, but the limit is 64. The party was not changed.", "한도를 넘어"),
+                       ("Error: The servant No.12 is not in the list. A filter may hide it", "목록에 없어")):
+        lines[1:] = [line, "[대시보드] 하네스 종료 (코드 0)"]
+        assert says in app.mock()["put"]["status"]
+    app.stop_mock()
+    assert app.mock()["put"]["status"] == ""
+
+
+@pytest.mark.parametrize("wrong", [0, 16, 2.5, "3", None])
+def test_the_place_for_the_recommended_party_is_one_of_the_fifteen(app, wrong):
+    with pytest.raises(AppError):
+        app.change_settings({"recommended_party": wrong})
+    assert app.mock()["put"]["party"] == 15
+
+
+def test_a_mock_battle_keeps_to_the_known_cost_limit(monkeypatch, tmp_path, capsys):
+    """And the servant who gives way to the support does not count."""
+    from harness import mock_battle
+
+    asked = []
+    monkeypatch.setattr("orchestrator.plan_quest_attempt", lambda *a, cost_limit, **kw: asked.append(cost_limit) or {"decision": "FIGHT"})
+    roster = tmp_path / "roster.json"
+    for known in (None, 64):
+        roster.write_text(json.dumps({"servants": [], "_party_limit": known}), encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["mock", "camelot_gawain", "--roster", str(roster)])
+        monkeypatch.setattr("sys.stdout", type("Out", (io.StringIO,), {"reconfigure": lambda self, **kw: None})())
+        assert mock_battle.main() == 0
+        assert json.loads(sys.stdout.getvalue())["max_cost"] == known
+    assert asked[0] is None and (asked[1].limit, asked[1].without_last) == (64, True)
+
+
+def test_a_mock_battle_comes_with_the_advice_of_trismegistus(tmp_path):
+    from harness.mock_battle import advice
+
+    roster = tmp_path / "roster.json"
+    weak = {"name": "mash", "level": 1, "np_level": 1, "skill_levels": [1, 1, 1]}
+    roster.write_text(json.dumps({"servants": [weak]}), encoding="utf-8")
+    told = advice(str(roster), "camelot_gawain")
+    assert set(told) == {"action", "servant", "level", "ascend", "gain"} and told["gain"] >= 0
+    assert (told["servant"], told["level"]) in ((None, None), ("mash", 1))
+    assert advice(str(roster), "nowhere") is None
+    roster.write_text(json.dumps({"servants": []}), encoding="utf-8")
+    assert advice(str(roster), "camelot_gawain") is None
+
+
+def test_story_battles_can_be_chosen_for_a_mock_battle(app):
+    app.planner = Planner()
+    [first, *_] = wars = app.mock_battles()["wars"]
+    assert len({b["key"] for w in wars for b in w["battles"]}) == sum(len(w["battles"]) for w in wars) > 1000
+    app.roster_path.write_text(json.dumps({"servants": []}), encoding="utf-8")
+    battle = first["battles"][0]["key"]
+    assert app.start_mock(battle)["quest"] == battle and battle in app.planner.commands["mock"]
 
 
 def test_every_boss_has_a_korean_name():

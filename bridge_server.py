@@ -88,7 +88,7 @@ def _normalize_source(where: str, e: dict[str, Any], warnings: list[str]) -> Non
 
 def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Normalize FGA-friendly / noisy OCR fields into a valid advisor state dict."""
-    from simulator.formulas import CLASS_ATK_MOD
+    from simulator.formulas import VALID_CLASSES
 
     warnings: list[str] = []
     data = copy.deepcopy(payload)
@@ -129,7 +129,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
     living_enemies = []
     for idx, e in enumerate(data["enemies"]):
         cls = str(e.get("class_name") or "").strip()
-        if cls not in CLASS_ATK_MOD:
+        if cls not in VALID_CLASSES:
             e["class_name"] = "shielder"
             warnings.append(f"enemies[{idx}].class_name '{cls}' unsupported; fallback to 'shielder'")
         if e.get("name") is None:
@@ -157,7 +157,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
         for idx, e in enumerate(wave):
             where = f"remaining_waves[{w}][{idx}]"
             cls = str(e.get("class_name") or "").strip()
-            if cls not in CLASS_ATK_MOD:
+            if cls not in VALID_CLASSES:
                 e["class_name"] = "shielder"
                 warnings.append(f"{where}.class_name '{cls}' unsupported; fallback to 'shielder'")
             e["name"] = str(e.get("name") or f"Enemy{idx}")

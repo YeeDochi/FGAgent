@@ -2,8 +2,10 @@
 
 Two kinds of rules:
 
-- `NEVER`: Saint Quartz, purchases, selling, Holy Grails, Crystallized Lore and continues. No setting turns these on.
-- The section "policy" of the config: what the player allows to be spent.
+- `NEVER`: Saint Quartz for anything but summons, purchases, selling, Holy Grails, Crystallized Lore and continues. No
+  setting turns these on.
+- The section "policy" of the config: what the player allows to be spent. Summons with Saint Quartz are off until
+  "saint_quartz_summons" is added to its `spend`.
 
 `GuardedDevice` stands between the harness and the phone, so farming, story, menu helpers, tool calls and freeform taps
 all obey the same rules. On the two screens where a wrong tap costs Saint Quartz, the defeat screen and the AP list, only
@@ -23,20 +25,21 @@ from .battle_ocr import read_apples_left
 from .config import APPLES, Config, FarmConfig, PolicyConfig
 from .device import Device
 from .executor import ScreenLost
-from .geometry import Point, Region
+from .geometry import SCRIPT_TO_IMAGE, Point, Region
 from .locations import Locations
-from .vision import Frame, is_apple, screen_name
+from .vision import Frame, is_apple, load_template, screen_name
 
 log = logging.getLogger("harness")
 
 NEVER = {
-    "saint_quartz": "Saint Quartz is never spent",
+    "saint_quartz": "Saint Quartz is never spent on anything but summons",
     "purchase": "money is never spent",
     "sell": "servants and craft essences are never sold",
     "holy_grail": "Holy Grails are never used",
     "crystallized_lore": "Crystallized Lore is never used",
     "continue": "a lost battle is never continued",
 }
+MIN_IN_FRONT = 0.7  # of the brightness of the Withdraw button. What lies under a dialog has 0.4
 STALE_S = 1.0  # a screenshot older than this no longer shows what is tapped
 ROW = 140  # half the height of a row of the AP list, in script units
 
@@ -74,6 +77,20 @@ def defeat_fence(withdraw: Point) -> Fence:
     return Fence(NEVER["continue"], (_around(withdraw, 400, 120),))
 
 
+def leaving_fence(loc: Locations) -> Fence:
+    """After Withdraw was tapped, up to the next screen that is known."""
+    return Fence(NEVER["continue"], (_around(loc.withdraw_yes, 300, 100), _around(loc.withdraw_close, 300, 120)))
+
+
+def withdraw_button(frame: Frame, loc: Locations) -> Point | None:
+    """The Withdraw button of the defeat screen, unless it lies under another dialog."""
+    if (at := frame.find("withdraw", loc.withdraw)) is None:
+        return None
+    sample = load_template("withdraw", frame.server)
+    h, w = sample.shape[0] / SCRIPT_TO_IMAGE, sample.shape[1] / SCRIPT_TO_IMAGE
+    return at if frame.crop(_around(at, w, h)).mean() >= MIN_IN_FRONT * sample.mean() else None
+
+
 def ap_list_close(loc: Locations) -> Region:
     """The strip below the list, with its Close button."""
     return Region(loc.stamina_list.x, 1190, 1400, 250)
@@ -103,6 +120,7 @@ class GuardedDevice:
         self._loc: Locations | None = None
         # The Saint Quartz row, by which the AP list is known, is gone after scrolling down or behind a dialog.
         self._ap_list = self._picked = False
+        self._withdrawing = False  # Withdraw was tapped, so the dialog that lies over it only asks whether to do that
 
     def __getattr__(self, name: str) -> Any:  # serial and what only AdbDevice has
         return getattr(self._device, name)
@@ -116,8 +134,12 @@ class GuardedDevice:
         self._judged, self._fence = True, None
         frame = Frame(self._shot, self._cfg.server)
         loc = self._loc = Locations(frame.geo, frame.server)
-        if (withdraw := frame.find("withdraw", loc.withdraw)) is not None:
-            self._fence = defeat_fence(withdraw)
+        if (withdraw := frame.find("withdraw", loc.withdraw)) is None:
+            self._withdrawing = self._withdrawing and screen_name(frame, loc) is None
+        elif not self._withdrawing or withdraw_button(frame, loc) is not None:
+            self._fence, self._withdrawing = defeat_fence(withdraw), False
+        if self._withdrawing:
+            self._fence = leaving_fence(loc)
         if frame.has("stamina", loc.stamina_list, 0.70):
             self._ap_list = True
         elif self._ap_list and screen_name(frame, loc) is not None:
@@ -142,6 +164,8 @@ class GuardedDevice:
                 raise Forbidden(f"Refused to tap ({x}, {y}): {self._fence.why}")
             if self._ap_list:
                 self._remember(p)
+            elif self._fence is not None:  # and that was the only button that it leaves open
+                self._withdrawing = True
 
     def _remember(self, p: Point) -> None:
         if not Fence("", (ap_list_close(self._loc),)).stops(p):

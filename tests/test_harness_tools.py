@@ -28,7 +28,7 @@ from test_harness import (
     ENEMY, PARTY, REAL_PARTY, Clock, FakeGame, FakeWorld, MiniGame, PartyWorld, Recommender, draw_enemy, make_config,
     recommended, needs_faces,
 )
-from test_out_of_battle import Recorder, Screen, SummonGame, expected_calls
+from test_out_of_battle import Enhancing, Recorder, Screen, SummonGame, expected_calls
 
 ROOT = Path(__file__).parents[1]
 OFF = {"bridge": {"enabled": False}, "policy": {"spend": ["ap", "friend_points", "embers", "qp"]}}
@@ -48,9 +48,10 @@ TOOLS = {
     "switch_party_preset": ({"party_index": 9}, {}),
     "open_party_slot": ({"slot_idx": 5}, {"ce": True}),
     "get_party_limit": ({}, {}),
-    "set_party": ({"party_index": 14, "members": [{"name": "Gilgamesh"}]}, {"overwrite": True}),
+    "set_party": ({"members": [{"name": "Gilgamesh"}]}, {"party_index": 3, "overwrite": True}),
     "select_mystic_code": ({"current_idx": 0, "target_idx": 2}, {}),
     "enhance_servant_embers": ({}, {"rounds": 2}),
+    "open_summon": ({}, {}),
     "roll_fp_summon": ({}, {"multis": 2}),
     "run_farm": ({}, {"runs": 2, "refill_apple": "gold"}),
     "advance_story": ({}, {"max_steps": 5}),
@@ -61,10 +62,12 @@ TOOLS = {
     "recommend_support": ({"my_servants": ["arcueid"]}, {"candidates": [{"name": "koyan", "np_level": 2}], "use_lookahead": False}),
     "check_quest_readiness": ({"quest_key": "camelot_gawain"}, {"roster_path": "r.json", "friends": ["waver"], "n_eval": 1,
                                                                     "max_cost": 113, "must_borrow": True}),
+    "next_growth_step": ({"quest_key": "camelot_gawain"}, {"losses": 1, "ap": 40, "ascendable": [2], "skillable": [2],
+                                                           "materials_short": True, "run": True}),
 }
 PERCEPTION = {"get_screen_state", "read_battle_state", "read_party_screen", "get_roster", "get_resources", "scan_account", "open_daily_quest",
               "open_screen"}
-ACTIONS = [name for name in TOOLS if name not in PERCEPTION | {"recommend_support", "check_quest_readiness"}]
+ACTIONS = [name for name in TOOLS if name not in PERCEPTION | {"recommend_support", "check_quest_readiness", "next_growth_step"}]
 
 
 class Taps:
@@ -135,7 +138,7 @@ def error(result: dict) -> str:
 # -- schemas -----------------------------------------------------------------------------------
 def test_every_tool_that_was_asked_for_exists():
     assert [t["name"] for t in TOOL_SCHEMAS] and {t["name"] for t in TOOL_SCHEMAS} == set(TOOLS)
-    assert len(TOOL_SCHEMAS) == len(TOOLS) == 29
+    assert len(TOOL_SCHEMAS) == len(TOOLS) == 31
 
 
 def check_schema(schema, where):
@@ -422,7 +425,7 @@ def test_open_daily_quest(monkeypatch):
     t = box(FakeWorld(mode="support"))
     assert data(t.open_daily_quest("training", "rider")) == {
         "dry_run": False, "kind": "training", "class_name": "rider", "level": 80, "screen": "support"}
-    assert asked == [("training", "rider", None)]
+    assert asked == [("training", "rider", None, False)]
     for wrong in (("training",), ("embers", "rider"), ("quartz",), ("embers", None, 61)):
         assert error(t.open_daily_quest(*wrong))
     assert "Korean" in error(box(FakeWorld(), server="Jp").open_daily_quest("embers"))
@@ -600,8 +603,9 @@ def test_menu_and_formation_taps(size):
         ("select_mystic_code", {"current_idx": 1, "target_idx": 1}, []),
         ("enhance_servant_embers", {"rounds": 2}, enhance_servant_auto_embers(None, loc, rounds=2, **dry)),
     ]:
-        dev = Recorder()
-        dev.screenshot = Screen(size).screenshot
+        dev = Enhancing(size=size) if name == "enhance_servant_embers" else Recorder()
+        if name != "enhance_servant_embers":
+            dev.screenshot = Screen(size).screenshot
         done = data(box(dev).call(name, arguments))
         assert dev.calls == expected_calls(loc, steps), name
         assert done["dry_run"] is False and sum(s.get("times", 1) for s in done["steps"]) == len(steps)
@@ -609,7 +613,7 @@ def test_menu_and_formation_taps(size):
 
 @pytest.mark.parametrize("name,mode", [
     ("go_to_menu", "party"), ("go_to_menu", "battle"), ("switch_party_preset", "menu"), ("open_party_slot", "support"),
-    ("get_party_limit", "support"), ("set_party", "menu"), ("select_mystic_code", "battle"), ("enhance_servant_embers", "party"), ("enhance_servant_embers", "menu"),
+    ("get_party_limit", "support"), ("get_party_limit", "battle"), ("set_party", "support"), ("set_party", "battle"), ("select_mystic_code", "battle"), ("enhance_servant_embers", "party"), ("enhance_servant_embers", "menu"),
     ("enhance_servant_embers", "stamina"), ("roll_fp_summon", "menu"),
 ])
 def test_wrong_screen_is_not_tapped(name, mode):
@@ -636,14 +640,17 @@ def test_set_party(monkeypatch):
     monkeypatch.setattr(tools, "PartyWalk", Walk)
     t = box(Taps(FakeWorld(mode="party")))
     gil, mash = {"name": "Gilgamesh", "level": 50, "ce": "kaleidoscope"}, {"name": "mash"}
-    assert data(t.set_party(14, [gil, mash])) == {"dry_run": False, "party_index": 14, "support_slot": 1, "cost": 44, "max_cost": 61,
-                                                  "slots": {"0": gil, "2": mash}}
-    assert calls == [([Member(12, 50, 34, False), Member(1)], 14, False)]
+    assert data(t.set_party([gil, mash])) == {"dry_run": False, "party_index": 14, "support_slot": 1, "cost": 44, "max_cost": 61,
+                                              "slots": {"0": gil, "2": mash}}
+    assert data(t.set_party([gil, mash], 3))["party_index"] == 3
+    assert data(t.set_party([gil, mash], 3, True))["party_index"] == 3
+    # Only the party for it is replaced without asking
+    assert calls == [([Member(12, 50, 34, False), Member(1)], *rest) for rest in ((14, True), (3, False), (3, True))]
     assert data(t.get_party_limit()) == {"dry_run": False, "max_cost": 61}
-    for wrong in (15, [gil]), (0, []), (0, [mash] * 6), (0, [{"level": 3}]), (0, [{"name": "nobody"}]), (0, [{"name": "mash", "ce": "x"}]):
+    for wrong in ([gil], 15), ([],), ([mash] * 6,), ([{"level": 3}],), ([{"name": "nobody"}],), ([{"name": "mash", "ce": "x"}],):
         assert error(t.set_party(*wrong))
-    assert "Korean" in error(box(FakeWorld(), server="Jp").set_party(0, [mash]))
-    assert data(box(dry_run=True).set_party(0, [mash]))["dry_run"] and len(calls) == 1
+    assert "Korean" in error(box(FakeWorld(), server="Jp").set_party([mash]))
+    assert data(box(dry_run=True).set_party([mash]))["dry_run"] and len(calls) == 3
 
 
 def test_summon_spends_friend_points_only():

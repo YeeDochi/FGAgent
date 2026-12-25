@@ -9,7 +9,9 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 
 /** The ways that the app takes after a lost battle, on drawn screens and with real ones from FGAgent (`port_account comeback`) */
@@ -44,7 +46,10 @@ class ComebackWalkTest {
     private class DailyPhone(private val quests: List<Pair<Kind, Int>>, var at: String = "terminal") : MenuScreen {
         override val stage = MenuStage(Drawing.WIDTH)
         private var offset = 0
+        private val end = maxOf(FIRST + PITCH * quests.size - 1000, 0)
         var opened: Pair<Kind, Int>? = null
+        var swipes = 0
+            private set
 
         override fun look(): MenuPicture {
             val drawing = Drawing(intArrayOf(120, 90, 40))
@@ -79,6 +84,8 @@ class ComebackWalkTest {
             when {
                 y == 150 -> offset = 0
 
+                y == 870 && at == "daily" -> offset = end
+
                 at == "terminal" -> {
                     check(y in ENTRY_Y..ENTRY_Y + 150)
                     at = "gate"
@@ -97,7 +104,8 @@ class ComebackWalkTest {
         }
 
         override fun swipe(x: Int, fromY: Int, toY: Int) {
-            offset = (offset + fromY - toY).coerceIn(0, maxOf(FIRST + PITCH * quests.size - 1000, 0))
+            swipes++
+            offset = (offset + fromY - toY).coerceIn(0, end)
         }
 
         override fun wait(duration: Duration) = Unit
@@ -143,6 +151,25 @@ class ComebackWalkTest {
         assertEquals(Kind.Qp to 40, phone.opened)
     }
 
+    /** With the training grounds of all classes it took more than two minutes to find a quest for QP. */
+    @Test
+    fun `a long list is not scrolled through`() {
+        val training = List(7) { listOf(10, 25, 40, 60, 80).map { Kind.Training to it } }.flatten()
+        val quests = today.filter { it.first == Kind.Embers && it.second < 80 } + training +
+            today.filter { it.first == Kind.Qp }
+        for ((wanted, level) in listOf(
+            (Kind.Qp to 10) to 10,
+            (Kind.Qp to 80) to 40,
+            (Kind.Embers to 80) to 60,
+        )) {
+            val phone = DailyPhone(quests, at = "daily")
+
+            assertEquals(level, phone.open(wanted.first, wanted.second)?.level)
+            assertEquals(wanted.first to level, phone.opened)
+            assertTrue(phone.swipes <= 6)
+        }
+    }
+
     @Test
     fun `nothing is opened if there is none of this kind`() {
         val phone = DailyPhone(today.filter { it.first != Kind.Qp }, at = "daily")
@@ -153,21 +180,51 @@ class ComebackWalkTest {
 
     // -- raising ----------------------------------------------------------------------------------
 
-    /** The Enhance menu, and then real pictures: the empty screen, the top of the list, and somebody who was chosen there */
-    private class RaisePhone(private val takesTaps: Boolean = true) : MenuScreen {
+    /**
+     * The Enhance menu, and then real pictures: the empty screen, the top of the list, and somebody who was chosen there
+     *
+     * @param animation looks after the last button until the result is there, which waits for a tap. `null` without embers
+     * @param waits looks before the animation starts
+     * @param list instead of the real picture, which shows the top and doesn't move
+     */
+    private class RaisePhone(
+        private val takesTaps: Boolean = true,
+        private var animation: Int? = null,
+        private var waits: Int = 0,
+        private val list: MenuScreen? = null,
+    ) : MenuScreen {
         override val stage = MenuStage(Drawing.WIDTH)
         var at = "menu"
             private set
         val cards = mutableListOf<Point>()
         val buttons = mutableListOf<Point>()
+        val others = mutableListOf<Point>()
         val readers = AccountSamples.readers
         private val screens = listOf("empty", "list", "servant").withIndex()
             .associate { (i, name) -> name to AccountSamples.picture("levels-0$i.png") }
 
-        override fun look() = screens[at] ?: MENU
+        override fun look() = when (at) {
+            "list" -> list?.look() ?: screens.getValue(at)
+
+            "servant" -> screens.getValue(at).also {
+                if (buttons.size == 4 && animation != null && waits-- <= 0) at = "result"
+            }
+
+            "result" -> RESULT.also { animation = animation!! - 1 }
+
+            else -> screens[at] ?: MENU
+        }
 
         override fun tap(x: Int, y: Int) {
             when (at) {
+                "result" -> {
+                    others += Point(x, y)
+                    if (animation!! < 0) {
+                        animation = null
+                        at = "servant"
+                    }
+                }
+
                 "menu" -> at = "empty"
 
                 "empty" -> at = "list"
@@ -181,10 +238,14 @@ class ComebackWalkTest {
             }
         }
 
-        override fun swipe(x: Int, fromY: Int, toY: Int) = Unit
+        override fun swipe(x: Int, fromY: Int, toY: Int) {
+            list?.swipe(x, fromY, toY)
+        }
+
         override fun wait(duration: Duration) = Unit
 
         private companion object {
+            val RESULT = Drawing(intArrayOf(60, 40, 20)).toPicture()
             val MENU = Drawing(intArrayOf(120, 90, 40)).run {
                 val pictures = AccountSamples.pictures("account")
                 val title = MenuMark.TitleEnhance
@@ -201,7 +262,7 @@ class ComebackWalkTest {
     @Test
     fun `a servant is chosen and gets the embers of the game`() {
         val phone = RaisePhone()
-        phone.raise(47, 15)
+        assertTrue(phone.raise(47, 15))
 
         // The first card of the second row
         val (x, y) = phone.cards.single()
@@ -211,7 +272,35 @@ class ComebackWalkTest {
     }
 
     @Test
+    fun `the result of the enhancement is left`() {
+        for ((animation, waits) in listOf(0 to 0, 25 to 0, 25 to 10)) {
+            val phone = RaisePhone(animation = animation, waits = waits)
+
+            assertTrue(phone.raise(47, 15))
+            assertEquals("servant", phone.at)
+            assertEquals(4, phone.buttons.size)
+            // Where neither the servant nor the result has a button
+            assertEquals(setOf(Point(960, 1050)), phone.others.toSet())
+        }
+    }
+
+    @Test
+    fun `a result that does not end is not waited for forever`() {
+        val phone = RaisePhone(animation = 1000)
+
+        assertFailsWith<ScreenLostException> { phone.raise(47, 15) }
+    }
+
+    @Test
     fun `nothing is enhanced if the servant is not there`() {
+        val phone = RaisePhone(list = CardListPhone(ListLayout.Levels, 4))
+
+        assertFalse(phone.raise(47, 15))
+        assertEquals(emptyList(), phone.cards + phone.buttons)
+    }
+
+    @Test
+    fun `nothing is enhanced if the list was not seen to its end`() {
         for ((servant, level) in listOf(47 to 16, 200 to 1)) {
             val phone = RaisePhone()
 

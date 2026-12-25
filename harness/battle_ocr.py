@@ -41,11 +41,12 @@ SLACK, SLACK_Y = 2, 3  # how far off a character may be
 ENEMY_FONT, STAR_FONT, WAVE_FONT = 1.1, 0.8, 1.2
 
 # On the calibration screenshots, at 720p to 4K, digits score at least 0.74 and lead the next best by 0.04. Places
-# without one reach 0.45, or 0.55 for half a digit; digits that are partly covered by an effect reach 0.7 for a half.
+# without one reach 0.45. For half a digit the art behind a number reaches 0.61 (the armor of Gilgamesh, turn after turn), and
+# of 1574 leading digits with one half covered all score at least 0.74.
 # Commas score at least 0.9.
 PRESENT = 0.7
 ABSENT = 0.55
-HALF_ABSENT = 0.6
+HALF_ABSENT = 0.67
 MARGIN = 0.03  # lead over the second best digit
 ALLY_HP_DIGITS = 5  # no servant has more
 
@@ -123,6 +124,7 @@ def char_scores(chars: str, strip: np.ndarray, x: float, y: float, font: str) ->
 
 COUNT_PITCH, COUNT_COMMA = 20.25, 11.0
 COUNT_PRESENT, COUNT_LEAD, COUNT_ABSENT = 0.80, 0.08, 0.60  # right ones scored 0.90 or more, and where there is none up to 0.5
+COUNT_SHIFTS = 0.0, 0.5  # a narrow digit between two pixels scored only 0.79 in the app, and 0.89 half a pixel further
 APPLES_LEFT_AT = 1022, -64  # last digit of "165개 보유" in the AP list, from the middle of the apple, in script units
 
 
@@ -131,12 +133,18 @@ def read_count(gray: np.ndarray, x: float, y: float) -> int | None:
     None if it is not certain."""
     text = ""
     for place in range(10):
-        look = cv2.getRectSubPix(gray, (31, 45), (x - COUNT_PITCH * place - COUNT_COMMA * (place // 3), y)).astype(np.float32)
-        scores = char_scores("0123456789", look, 15, 22, "item_digits")
-        second, first = np.argsort(scores)[-2:]
+        middle = x - COUNT_PITCH * place - COUNT_COMMA * (place // 3)
+        scores = np.zeros(10)
+        for shift in COUNT_SHIFTS:
+            look = cv2.getRectSubPix(gray, (31, 45), (middle + shift, y)).astype(np.float32)
+            scores = np.maximum(scores, char_scores("0123456789", look, 15, 22, "item_digits"))
+            second, first = np.argsort(scores)[-2:]
+            certain = scores[first] >= COUNT_PRESENT and scores[first] - scores[second] >= COUNT_LEAD
+            if certain or scores[first] < COUNT_ABSENT:
+                break
         if scores[first] < COUNT_ABSENT:
             break
-        if scores[first] < COUNT_PRESENT or scores[first] - scores[second] < COUNT_LEAD:
+        if not certain:
             return None
         text = str(first) + text
     return int(text) if text and (text[0] != "0" or text == "0") else None

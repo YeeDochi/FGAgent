@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from harness import menus
+from harness import account_walk, menus
 from harness.__main__ import main
 from harness.executor import ScreenLost
 from harness.formation import (
@@ -17,8 +17,8 @@ from harness.formation import (
 )
 from harness.geometry import Geometry, Point
 from harness.locations import ENHANCE_CARD_Y, FORMATION_CARD_Y, MENU_ICON_X, Locations
-from harness.menus import SECTIONS, enhance_servant_auto_embers, go_to_menu, roll_fp_summon
-from harness.vision import ASSETS, Frame, fp_summon_screen
+from harness.menus import SECTIONS, enhance_servant_auto_embers, go_to_menu, leave_summon, open_fp_summon, roll_fp_summon
+from harness.vision import ASSETS, Frame, fp_summon_screen, load_template
 
 SIZES = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (2400, 1080),
          (2160, 1080), (2640, 1080), (2560, 1600)]  # the last three have borders around the game
@@ -156,19 +156,59 @@ def test_waits_after_every_tap(monkeypatch):
 
 
 # -- enhancement -------------------------------------------------------------------------------
-@pytest.mark.parametrize("size", SIZES)
-def test_enhance_with_recommended_embers(size):
-    loc, dev = locations(size), Recorder()
-    steps = enhance_servant_auto_embers(dev, loc, dry_run=True)
-    assert labels(steps) == EMBERS and not dev.calls
-    assert enhance_servant_auto_embers(dev, loc, delay_s=0) == steps
-    assert dev.calls == expected_calls(loc, steps)
+class Enhancing(Recorder):
+    """Servant enhancement. The last button starts an animation that ends after so many taps, if there are embers."""
+
+    def __init__(self, taps=1, waits=0, embers=True, size=(1920, 1080)):
+        super().__init__()
+        self.size, loc = size, locations(size)
+        self.taps, self.waits, self.embers, self.left, self.waiting = taps, waits, embers, 0, 0
+        self.ok, self.skip = (loc.geo.to_screen(getattr(loc, n)) for n in ("enhance_confirm_modal_ok", "enhance_skip"))
+
+    def tap(self, x, y):
+        super().tap(x, y)
+        if self.left and not self.waiting:
+            assert (x, y) == self.skip, "a button was tapped during the animation"
+            self.left -= 1
+        elif (x, y) == self.ok and self.embers:
+            self.left, self.waiting = self.taps, self.waits
+
+    def screenshot(self):
+        width, height = self.size
+        image = np.full((height, width, 3), 60, np.uint8)
+        if not self.left or self.waiting:
+            self.waiting = max(self.waiting - 1, 0)
+            sample, (x, y) = account_walk._sample("title_level"), account_walk.PLACES["title_level"]
+            x += width - 1920
+            image[y : y + sample.shape[0], x : x + sample.shape[1]] = sample[:, :, None]
+        return image
 
 
-def test_enhance_rounds_skip_the_animation_in_between():
-    steps = enhance_servant_auto_embers(None, locations(), rounds=3, dry_run=True)
-    between = ["enhance_skip"] * menus.ENHANCE_SKIPS
-    assert labels(steps) == EMBERS + between + EMBERS + between + EMBERS
+def enhance(dev, **options):
+    return enhance_servant_auto_embers(dev, locations(), delay_s=0, sleep=lambda s: None, **options)
+
+
+@pytest.mark.parametrize("rounds", [1, 3])
+def test_enhance_with_recommended_embers(rounds):
+    dev = Enhancing()
+    steps = enhance(dev, rounds=rounds, dry_run=True)
+    assert labels(steps) == (EMBERS + ["enhance_skip"]) * rounds and not dev.calls
+    assert enhance(dev, rounds=rounds) == steps
+    assert dev.calls == expected_calls(locations(), steps)
+
+
+@pytest.mark.parametrize("taps,waits", [(20, 0), (20, 10), (3, 5)])
+def test_the_next_round_waits_for_the_end_of_the_animation(taps, waits):
+    assert labels(enhance(Enhancing(taps, waits), rounds=2)) == (EMBERS + ["enhance_skip"] * taps) * 2
+
+
+def test_an_enhancement_without_embers_has_no_result():
+    assert labels(enhance(Enhancing(embers=False), rounds=2)) == EMBERS * 2
+
+
+def test_a_result_that_does_not_end():
+    with pytest.raises(ScreenLost, match="did not end"):
+        enhance(Enhancing(taps=1000))
 
 
 @pytest.mark.parametrize("n", [0, -1, 1.5, True, "2"])
@@ -237,6 +277,64 @@ class SummonGame:
             self.frames_left -= 1
             if self.frames_left <= 0:
                 self.screen = "result"
+
+
+class BannerGame(SummonGame):
+    """The way to the Friend Point banner, the last one of `banners`, and back to the Terminal."""
+
+    def __init__(self, banners=5, **kw):
+        super().__init__(screen="terminal", **kw)
+        self.banners, self.at, self.bar = banners, 0, False
+
+    def screenshot(self):
+        image = super().screenshot()
+        if self.screen in ("terminal", "quartz", "fp") and not self.bar:
+            geo, r = self.loc.geo, self.loc.menu
+            mark = cv2.cvtColor(load_template("menu", "Kr"), cv2.COLOR_GRAY2BGR)
+            mark = cv2.resize(mark, None, fx=2 * geo.scale, fy=2 * geo.scale, interpolation=cv2.INTER_AREA)
+            x, y = geo.to_screen(r.center)
+            x, y = x - mark.shape[1] // 2, y - mark.shape[0] // 2
+            image[y:y + mark.shape[0], x:x + mark.shape[1]] = mark
+        return image
+
+    def tap(self, x, y):
+        at = lambda p: self.loc.geo.to_screen(p) == (x, y)  # noqa: E731
+        if self.bar:
+            self.bar = False
+            self.calls.append(("tap", x, y))
+            self.screen = "quartz" if at(self.loc.menu_icon("summon")) else "terminal" if at(self.loc.menu_icon("terminal")) else "lost"
+        elif self.screen in ("terminal", "quartz", "fp") and at(self.loc.menu_button):
+            self.bar = True
+        elif self.screen in ("quartz", "fp") and at(self.loc.summon_prev_banner):
+            self.at = (self.at - 1) % self.banners
+            self.screen = "fp" if self.at == self.banners - 1 else "quartz"
+        elif self.screen == "result" and at(self.loc.summon_to_banner):
+            self.screen = "fp"
+        else:
+            super().tap(x, y)
+
+
+def test_the_friend_point_banner_is_found_and_left_again():
+    game, wait = BannerGame(), {"delay_s": 0, "sleep": lambda s: None}
+    steps = open_fp_summon(game, game.loc, **wait)
+    assert labels(steps) == ["menu_button", "summon", "summon_prev_banner"] and game.screen == "fp"
+    roll_fp_summon(game, game.loc, **wait)
+    assert labels(leave_summon(game, game.loc, **wait)) == ["summon_to_banner", "menu_button", "terminal"]
+    assert (game.screen, game.fp_rolls, game.quartz_rolls) == ("terminal", 1, 0)
+    dev = Recorder()
+    assert labels(open_fp_summon(dev, locations(), dry_run=True)) == ["menu_button", "summon", "summon_prev_banner"] and not dev.calls
+
+
+def test_a_friend_point_banner_that_is_not_there():
+    game = BannerGame()
+    game.banners = 10 ** 6
+    game.at = 500
+    with pytest.raises(ScreenLost, match="not found"):
+        open_fp_summon(game, game.loc, delay_s=0, sleep=lambda s: None)
+    assert game.quartz_rolls == 0
+    game.screen = "animation"
+    with pytest.raises(ScreenLost, match="not left"):
+        leave_summon(game, game.loc, delay_s=0, sleep=lambda s: None)
 
 
 def test_summon_dry_run_lists_the_taps():

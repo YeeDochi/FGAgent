@@ -180,6 +180,15 @@ def test_missing_cache_says_what_to_do(tmp_path):
         face_cache.load_faces(tmp_path)
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("90/90", (90, 90)), ("1/1", (1, 1)), ("106/106", (106, 106)), ("101/120", (101, 120)), ("65/85", (65, 85)),
+    ("90/96", None), ("100/105", (100, 105)), ("107/107", None), ("91/90", None), ("120/122", None),
+])
+def test_which_highest_levels_there_are(monkeypatch, text, expected):
+    monkeypatch.setattr(sl, "_read_text", lambda *args: text)
+    assert sl.read_level(np.zeros((9, 9), np.float32), sl.Tile(0, 0, 0, 0, "")) == expected
+
+
 def test_text_is_read_although_the_place_is_a_pixel_off(matcher):
     image = draw(PAGE)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)

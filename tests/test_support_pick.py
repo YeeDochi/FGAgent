@@ -75,6 +75,23 @@ def test_who_the_supports_are(size):
     assert numbers == [38, 15, 70, 47]  # Cú Chulainn (Caster), Euryale, Scáthach, Heracles
 
 
+@pytest.mark.parametrize("guest,text,expected", [
+    (True, "18", 18), (True, "60/60", 60), (False, "106/106", 106), (False, "90/90", 90),
+    (False, "18", None), (False, "0/106", None),  # half of a level that was not readable is not the level of a guest
+])
+def test_only_guests_have_no_maximum_level(monkeypatch, guest, text, expected):
+    monkeypatch.setattr(support_pick.sl, "_read_text", lambda gray, tile, place, chars, most: text[-most:])
+    assert support_pick._level(np.zeros((9, 9), np.float32), support_pick.sl.Tile(0, 0, 0, 0, ""), guest) == expected
+
+
+@needs_faces
+def test_a_servant_without_data_is_not_known(monkeypatch):
+    monkeypatch.setattr(support_pick, "_has_data", lambda number: number != 70)
+    assert [s.face for s in read_supports(*support_screen((1920, 1080), "bad"))] == [None]
+    monkeypatch.undo()
+    assert support_pick._has_data(70) and not support_pick._has_data(9999)
+
+
 def test_nothing_is_read_from_another_screen():
     assert read_supports(*screen((1280, 720), [])) == []
 
@@ -88,7 +105,9 @@ def test_strength_puts_level_first_then_stars_then_class():
     assert strength(90, 5) > strength(90, 4) > strength(90, 3)
     assert strength(90, up=True) > strength(90) == strength(90, up=True, down=True) > strength(90, down=True)
     assert strength(80, 4, up=True) >= ENOUGH and strength(90, 5) >= ENOUGH > strength(80, 4)
-    assert Support(Point(0, 0), 90, False, False).strength == strength(90, 4)  # unknown: neither the best nor the worst
+    # Without knowing who it is, the battle cannot be planned. Among each other, the level still counts.
+    unknown = [Support(Point(0, 0), level, True, False).strength for level in (120, 90)]
+    assert strength(100, 3) > unknown[0] > unknown[1] > strength(18, 5, up=True)
 
 
 class Lists:
@@ -149,7 +168,8 @@ def test_the_picked_support_replaces_the_configured_one(monkeypatch, face, party
     world = PartyWorld(lists=[(0, 1, 2)], after=["withdraw"])  # the ribbon is on slot 3
     Lists(monkeypatch, world, {"all": [[(1, 100, True, face)]]}, good=())
     nav = party_nav(world, "story", ces=["", "", "kaleidoscope", "", "", ""])
-    assert nav.run().outcome == "defeated" and world.log[0] == "all:1"
+    assert nav.run().outcome == "defeated"
+    assert next(entry for entry in world.log if entry != "scroll") == "all:1"
     assert nav.cfg.party == ["arcueid", "koyan", party, "mash", "arash", "waver"] and nav.cfg.ces[2] == ces
     if face:  # its levels come from the party screen, although reading the party is off
         assert nav.cfg.np_levels[2] == 2 and nav.cfg.skill_levels[2] == [10, 10, 10] and nav.cfg.append2[2] == 0
@@ -172,6 +192,16 @@ def test_a_party_with_empty_places(size):
     reads = read_party_from_frames([frame], loc)
     assert reads[0] == PartySlotRead(0, (1, 1, 1), 1) and reads[2] == PartySlotRead(2, (10, 10, 10), 5)
     assert reads[3:] == [PartySlotRead(3), PartySlotRead(4), PartySlotRead(5, (1, 1, 1), 1)]
+
+
+def test_the_cards_stand_higher_on_a_long_screen():
+    image = np.zeros((1080, 2340, 3), np.uint8)
+    for name, y in (("ribbon", 234), ("status", 570)):
+        part = sample(f"party_{name}_wide")
+        image[y : y + part.shape[0]] = part
+    frame = Frame(image, "Kr")
+    loc = Locations(frame.geo)
+    assert party_places(frame, loc) == [0, 1, 2, 5] and party_support_slot(frame, loc) == 2
 
 
 def test_levels_after_an_empty_place_belong_to_the_next_servant(monkeypatch):

@@ -88,6 +88,7 @@ class CostLimit:
     limit: int
     cost: Callable[[str, str | None], int]  # of a roster key with a craft essence
     support: bool = False  # a friend's servant, who costs nothing, will take the place of one in the front line
+    without_last: bool = False  # or the place of the last one in the reserve
 
     def fits(self, keys: Sequence[str], ces: Sequence[str | None], friend_slot: int | None = None) -> bool:
         costs = [self.cost(key, ce) for key, ce in zip(keys, ces, strict=True)]
@@ -95,6 +96,8 @@ class CostLimit:
             costs.pop(friend_slot)
         elif self.support:  # any of them, so count on the cheapest
             costs.remove(min(costs[:FRONT_SIZE]))
+        elif self.without_last:
+            costs = costs[: DECK_SIZE - 1]
         return sum(costs) <= self.limit
 
 
@@ -165,6 +168,14 @@ def _without_skills(servant: Servant, locked: Any) -> Servant:
         raise ValueError(f"{LOCKED} must be a list of skill numbers")
     return replace(servant, skills=tuple(replace(sk, min_stars=NEVER_STARS) if n in locked else sk
                                          for n, sk in enumerate(servant.skills, start=1)))
+
+
+def rated(servant: Servant) -> Servant:
+    """The servant as scores and the party model should see it: what a locked skill would do does not count. In a battle it
+    keeps its effects, because that is how the battle models learned to see locked skills."""
+    if all(sk.min_stars < NEVER_STARS for sk in servant.skills):
+        return servant
+    return replace(servant, skills=tuple(replace(sk, effects=()) if sk.min_stars >= NEVER_STARS else sk for sk in servant.skills))
 
 
 def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry], list[str]]:
@@ -331,12 +342,12 @@ def _support_worth(effects: Sequence[Effect]) -> float:
 
 def _support_score(s: Servant) -> float:
     np_ = s.noble_phantasm
-    return sum(_support_worth(sk.effects) for sk in s.skills) + 0.5 * _support_worth(np_.pre_effects + np_.effects)
+    return sum(_support_worth(sk.effects) for sk in rated(s).skills) + 0.5 * _support_worth(np_.pre_effects + np_.effects)
 
 
 def _own_total(s: Servant, effect_type: E) -> float:
     """What the servant's skills can put on itself."""
-    return sum(e.value * min(e.probability, 1.0) for sk in s.skills for e in sk.effects
+    return sum(e.value * min(e.probability, 1.0) for sk in rated(s).skills for e in sk.effects
                if e.effect_type is effect_type and e.target in (T.SELF, T.ONE_ALLY, T.ALL_ALLIES))
 
 
@@ -392,8 +403,9 @@ def _assign_ces(members: Sequence[int], dps: Sequence[int], roster: Sequence[Ros
     return tuple(given.get(i) for i in members)
 
 
-def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_scores: Sequence[float],
-                  support_scores: Sequence[float]) -> list[Genome]:
+def _seed_members(roster: Sequence[RosterEntry], dps_scores: Sequence[float], support_scores: Sequence[float],
+                  ) -> list[tuple[list[int], list[int]]]:
+    """(party in formation order, its damage dealers) of a few plans that usually work. Everybody only once."""
     def ranked(scores: Sequence[float]) -> list[int]:
         order, keys = [], set()
         for i in sorted(range(len(roster)), key=lambda i: -scores[i]):
@@ -406,9 +418,9 @@ def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_sco
     aoe = [i for i in dps if roster[i].servant.noble_phantasm.is_aoe]
     single = [i for i in dps if not roster[i].servant.noble_phantasm.is_aoe]
     # Wanted servants, most important first, and how many of the front line are damage dealers
-    plans = [([dps[0]], support), (dps[:2], support), (dps[:3], support), ([dps[1]], support),
+    plans = [(dps[:1], support), (dps[:2], support), (dps[:3], support), (dps[1:2], support),
              ([*aoe[:1], *single[:1]], support), (dps[:3], dps)]
-    genomes = []
+    parties = []
     for carries, helpers in plans:
         members, keys = [], set()
 
@@ -424,14 +436,36 @@ def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_sco
         add(helpers, FRONT_SIZE)
         add(dps, DECK_SIZE - 1)  # the reserve replaces fallen damage dealers ...
         add(helpers, DECK_SIZE)  # ... and holds one more helper for Order Change
-        fighters = [*carries, *(i for i in members[FRONT_SIZE:DECK_SIZE - 1] if i not in carries)]
-        for burst in (False, True):
-            genomes.append((tuple(members), _assign_ces(members, fighters, roster, ce_pool, burst)))
+        parties.append((members, [*carries, *(i for i in members[FRONT_SIZE:DECK_SIZE - 1] if i not in carries)]))
+    return parties
+
+
+def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_scores: Sequence[float],
+                  support_scores: Sequence[float]) -> list[Genome]:
+    return _equipped_genomes(_seed_members(roster, dps_scores, support_scores), roster, ce_pool)
+
+
+def _equipped_genomes(parties: Sequence[tuple[list[int], list[int]]], roster: Sequence[RosterEntry], ce_pool: Sequence[str]) -> list[Genome]:
+    genomes = [(tuple(members), _assign_ces(members, fighters, roster, ce_pool, burst))
+               for members, fighters in parties for burst in (False, True)]
     # All plans with NP-charging CEs come before their burst versions, so that a small budget sees every plan
     return list(dict.fromkeys(genomes[0::2] + genomes[1::2]))
 
 
-def _affordable(genome: Genome, roster: Sequence[RosterEntry], limit: CostLimit) -> Genome | None:
+def friend_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_scores: Sequence[float], support_scores: Sequence[float],
+                   limit: CostLimit | None = None) -> list[Genome]:
+    """Good parties for a battle with a friend's servant in the front line. They have only the own ones here: two for the front
+    line, then the reserve."""
+    # Everybody of the front line gives way to the friend once, and goes to the end if a small account leaves room there
+    parties = [([m for i, m in enumerate(members) if i != slot] + [members[slot]] * (len(members) < DECK_SIZE), fighters)
+               for members, fighters in _seed_members(roster, dps_scores, support_scores) for slot in range(min(FRONT_SIZE, len(members)))]
+    genomes = _equipped_genomes(parties, roster, ce_pool)
+    if limit:
+        genomes = list(dict.fromkeys(g for genome in genomes if (g := _affordable(genome, roster, limit, FRONT_SIZE - 1))))
+    return genomes
+
+
+def _affordable(genome: Genome, roster: Sequence[RosterEntry], limit: CostLimit, front_size: int = FRONT_SIZE) -> Genome | None:
     """The deck with as few changes as it takes to fit the cost: from the last slot on, first cheap servants and no craft
     essences in the reserve, then the same in the front line. None if even that costs too much."""
     members, ces = list(genome[0]), list(genome[1])
@@ -443,7 +477,8 @@ def _affordable(genome: Genome, roster: Sequence[RosterEntry], limit: CostLimit)
         used = {roster[m].key for i, m in enumerate(members) if i != slot}
         return min((i for i, r in enumerate(roster) if r.key not in used), key=lambda i: limit.cost(roster[i].key, None))
 
-    reserve, front = range(DECK_SIZE - 1, FRONT_SIZE - 1, -1), range(FRONT_SIZE - 1, -1, -1)
+    everywhere = range(len(members))
+    reserve, front = everywhere[:front_size - 1:-1], everywhere[:front_size][::-1]
     for slots in (reserve, front):
         for slot in slots:
             if fits():
@@ -624,7 +659,7 @@ def _support_reason(servant: Servant, result: DeckEval) -> str:
     text += (f", {result.avg_turns:.1f} turns on average" if result.win_rate
              else f", {result.avg_progress:.0%} of the enemy HP removed")
     worth = Counter()
-    for effect in (e for skill in servant.skills for e in skill.effects):
+    for effect in (e for skill in rated(servant).skills for e in skill.effects):
         if effect.target in (T.ONE_ALLY, T.ALL_ALLIES, T.OTHER_ALLIES, T.NOT_ONE_ALLY):
             worth[effect.effect_type] += _support_worth([effect])
     gives = [kind.value for kind, value in worth.most_common(3) if value > 0]

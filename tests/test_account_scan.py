@@ -19,10 +19,20 @@ from samples import sample_picture
 
 # -- scrolling ----------------------------------------------------------------------------------
 class ListPhone:
-    """A phone that shows a list of plain tiles and scrolls like the game."""
+    """A phone that shows a list of tiles and scrolls like the game.
 
-    def __init__(self, layout, rows, scrolled=0.0, slide=list_scroll.SLIDE, ignored=()):
+    `short`: how many pixels the scroll bar stays away from its end. `same`: rows that look like the one before.
+    """
+
+    def __init__(self, layout, rows, scrolled=0.0, slide=list_scroll.SLIDE, ignored=(), *, short=0, has_bar=True, same=()):
         self.layout, self.rows, self.offset, self.slide, self.ignored = layout, rows, scrolled, slide, ignored
+        self.short, self.has_bar = short, has_bar
+        random = np.random.default_rng(1)
+        self.portraits = []
+        for r in range(rows):
+            new = random.integers(0, 80, (layout.columns, 5, 5), np.uint8)  # darker than all metals
+            self.portraits.append(self.portraits[-1] if r in same else [
+                cv2.resize(p, (sl.TILE_W - 8, 140), interpolation=cv2.INTER_NEAREST)[..., None] for p in new])
         self.row = sl.PITCH_Y * layout.zoom
         self.first = layout.view[0] + (24 if layout is SPIRIT_LIST else 3)  # upper end of the first tile
         self.longest = max(0.0, self.first + rows * self.row - layout.view[1] + 10)
@@ -41,14 +51,18 @@ class ListPhone:
             for c in range(self.layout.columns):
                 x = round(view.shape[1] / 2 + self.layout.left / zoom + sl.PITCH_X * c)
                 view[max(y, 0) : max(y + sl.TILE_H, 0), x : x + sl.TILE_W] = (60, 60, 60)
+                part = view[max(y + 30, 0) : max(y + 170, 0), x + 4 : x + sl.TILE_W - 4]
+                part[:] = self.portraits[r][c][140 - part.shape[0] if y < 0 else 0 :][: part.shape[0]]
                 view[max(y + 181, 0) : max(y + 198, 0), x + 4 : x + 180] = sl.METALS["gold"]
         image = cv2.resize(view, (1920, 1080), interpolation=cv2.INTER_NEAREST)
         image[:start] = image[end:] = (120, 90, 40)
         bar = self.layout.bar_x
         image[start:end, 960 + bar.start - 6 : 960 + bar.stop + 6] = 30
         first, last = self.layout.bar_y
+        last -= self.short if self.longest else 0
         self.bar_top = top = round(first + (last - first - 75) * min(1, offset / self.longest if self.longest else 0))
-        image[top : top + 75 if self.longest else last, 960 + bar.start - 3 : 960 + bar.stop + 3] = 230
+        if self.has_bar:
+            image[top : top + 75 if self.longest else last, 960 + bar.start - 3 : 960 + bar.stop + 3] = 230
         return image
 
     def swipe(self, x1, y1, x2, y2, ms):
@@ -78,6 +92,42 @@ def test_every_row_is_seen_and_known_by_its_number(layout, rows, scrolled, slide
             assert abs((phone.first - phone.offset) / layout.zoom + sl.PITCH_Y * row - t.y) <= 3
             seen.add(row)
     assert seen == set(range(rows))
+
+
+def rows_seen(phone, layout):
+    seen = set()
+    for page in list_scroll.ListScroller(phone, layout, sleep=lambda s: None).pages():
+        for t in page.tiles:
+            row = page.first_row + t.row
+            assert abs((phone.first - phone.offset) / layout.zoom + sl.PITCH_Y * row - t.y) <= 3
+            seen.add(row)
+    return seen
+
+
+@pytest.mark.parametrize("rows", [1, 4, 5, 6, 8, 11])
+@pytest.mark.parametrize("phone", [{}, {"short": 25}, {"has_bar": False}], ids=["usual", "short bar", "no bar"])
+def test_the_end_is_found_on_every_phone(rows, phone):
+    """The scroll bar of a real phone ended higher, and the scan never came to an end there."""
+    phone = ListPhone(SPIRIT_LIST, rows, **phone)
+    assert rows_seen(phone, SPIRIT_LIST) == set(range(rows))
+    assert phone.swipes.count(0) == 0 and len(phone.swipes) < 3 * rows + 6
+
+
+@pytest.mark.parametrize("phone", [{"short": 25}, {"has_bar": False}], ids=["short bar", "no bar"])
+def test_an_ignored_swipe_is_not_the_end_without_the_scroll_bar(phone):
+    for ignored in ({2}, {2, 3}, {3, 4, 5}):
+        assert rows_seen(ListPhone(SPIRIT_LIST, 11, ignored=ignored, **phone), SPIRIT_LIST) == set(range(11))
+    with pytest.raises(ScreenLost, match="not its end"):
+        rows_seen(ListPhone(SPIRIT_LIST, 11, ignored=range(3, 99), **phone), SPIRIT_LIST)
+
+
+def test_rows_that_look_the_same_are_counted_by_the_scroll_bar():
+    embers = range(3, 9)
+    for short in 0, 25:
+        assert rows_seen(ListPhone(SPIRIT_LIST, 11, same=embers, short=short), SPIRIT_LIST) == set(range(11))
+    # Without it nobody can tell
+    with pytest.raises(ScreenLost, match="not clear"):
+        rows_seen(ListPhone(SPIRIT_LIST, 11, same=embers, has_bar=False), SPIRIT_LIST)
 
 
 @pytest.mark.parametrize("scrolled, ignored", [(0, {4, 5, 6}), (700, {0, 1, 5}), (0, {1, 2})])
@@ -206,7 +256,7 @@ class MenuPhone:
 
     def __init__(self, screen="formation", dead=()):
         self.screen, self.order, self.picked, self.menu_y, self.dead, self.taps = screen, "sort_level", None, 0, dead, []
-        self.notices, self.helps = 0, 0  # login bonuses, and explanations with an X, in front of everything
+        self.notices, self.helps, self.news = 0, 0, 0  # login bonuses, and explanations and news with an X, in front of all
         self.tab, self.sizes = walk.CE_TAB, {walk.SERVANT_TAB: 8, walk.CE_TAB: 6}  # icons in a row
 
     def _put(self, image, name, y=None):
@@ -231,6 +281,8 @@ class MenuPhone:
             self._put(image, name, y - self.menu_y)
         if self.notices:
             self._put(image, "notice_close")
+        if self.news:
+            self._put(image, "news_close")
         if self.helps:
             self._put(image, "help_close")
         return image
@@ -247,6 +299,10 @@ class MenuPhone:
         if self.helps:
             assert near((1869, 51))
             self.helps -= 1
+            return
+        if self.news:
+            assert near((1726, 72))
+            self.news -= 1
             return
         if self.notices:
             assert near(walk.NOTICE_CLOSE)
@@ -320,6 +376,13 @@ def test_login_bonuses_are_closed_first(monkeypatch, menu_phone, notices):
     phone.notices = notices
     walk.MenuWalk(phone, sleep=lambda s: None)._to_menu("title_formation", walk.FORMATION)
     assert phone.screen == "formation" and not phone.notices
+
+
+def test_the_news_are_closed_first(menu_phone):
+    phone = menu_phone("terminal")
+    phone.news, phone.notices = 1, 2
+    walk.MenuWalk(phone, sleep=lambda s: None)._to_menu("title_formation", walk.FORMATION)
+    assert phone.screen == "formation" and not phone.news and not phone.notices
 
 
 def test_a_notice_that_does_not_close_ends_the_walk(menu_phone):

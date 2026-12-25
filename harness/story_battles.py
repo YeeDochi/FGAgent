@@ -2,7 +2,8 @@
 
 Nobody has to say which one it is: the HP that the enemies have on the first look at a wave tell most of the 1,195 battles
 apart. `harness/assets/story` has only what that and the model need. The FGAgent app comes with the same files, so its
-`StoryFinder.kt` and this module have to find the same.
+`StoryFinder.kt` and this module have to find the same. Some of it is only for the app: here, the server looks up what no
+screen shows (`EnemyConfig.source`), but the model in the app has nobody to ask.
 
     python -m harness.story_battles        # writes assets/story again, after data/story_quests has changed
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from functools import lru_cache
 from itertools import count
 from pathlib import Path
@@ -56,6 +57,12 @@ class StoryBattle:
     name: str
     field: tuple[str, ...]  # Atlas traits of the battlefield
     waves: tuple[Wave, ...]
+    phases: int = 1  # how many the quest has. Some of them may have no battle
+    limited: bool = False  # the game asks for certain servants or for fewer, so not every party can go
+
+    @property
+    def phase(self) -> int:
+        return int(self.key.partition("/")[2] or 1)
 
 
 @dataclass(frozen=True)
@@ -108,38 +115,76 @@ def load_battles(folder: Path = FOLDER) -> tuple[StoryBattle, ...]:
 
 
 def _read(path: Path) -> list[StoryBattle]:
+    known = {f.name for f in fields(EnemyConfig)}
+
+    def enemy(data: dict[str, Any], source: str) -> EnemyConfig:
+        return EnemyConfig(**{key: value for key, value in data.items() if key in known}, source=source)
+
     def battle(data: dict[str, Any]) -> StoryBattle:
         numbers, waves = count(), []
         for wave in data["waves"]:
             # load_quest starts with the enemy on the right, and the reserve comes last
             sources = {slot: f"{data['key']}#{next(numbers)}" for slot in sorted(wave["front"], reverse=True)}
-            waves.append(Wave({int(slot): EnemyConfig(**e, source=sources[slot]) for slot, e in wave["front"].items()},
-                              tuple(EnemyConfig(**e, source=f"{data['key']}#{next(numbers)}") for e in wave.get("reserve", ()))))
-        return StoryBattle(data["key"], data["name"], tuple(data["field"]), tuple(waves))
+            waves.append(Wave({int(slot): enemy(e, sources[slot]) for slot, e in wave["front"].items()},
+                              tuple(enemy(e, f"{data['key']}#{next(numbers)}") for e in wave.get("reserve", ()))))
+        return StoryBattle(data["key"], data["name"], tuple(data["field"]), tuple(waves), data.get("phases", 1),
+                           data.get("limited", False))
 
     return list(map(battle, json.loads(path.read_text(encoding="utf-8"))["battles"]))
 
 
 # -- making the files ------------------------------------------------------------------------------
+# What the game calls a battle that has its own party screen, or several guests
+LIMITING_FLAGS = {"userEventDeck", "noSupportList", "supportSvtMultipleSet", "supportSvtEditablePosition", "supportOnlyBattle",
+                  "supportOnlyForceBattle"}
+HARMLESS = {"fixedSupportPosition"}  # the support has to be at the front, where it is anyway
+
+
+def _is_limited(battle: dict[str, Any]) -> bool:
+    kinds = {r["restriction"]["type"] for r in battle.get("restrictions") or ()}
+    return bool(kinds - HARMLESS or LIMITING_FLAGS.intersection(battle.get("flags") or ()))
+
+
 def _enemy(enemy) -> dict[str, Any]:
-    """What `EnemyConfig` has to say about an Enemy of the simulator."""
+    """What `EnemyConfig` has to say about an Enemy of the simulator, then what only the app needs. The app takes the same
+    for granted as the simulator if something is left out."""
+    from scripts.export_android_tables import buff_entry, marks_asked_for
+
     out = {"name": enemy.name, "class_name": enemy.class_name, "max_hp": enemy.max_hp, "charge_max": enemy.charge_max}
     if enemy.break_bars:
         out["break_bars"] = list(enemy.break_bars)
     if enemy.np_aoe:
         out["np_aoe"] = True
+    out["atk"] = enemy.atk
+    if enemy.attribute:
+        out["attribute"] = enemy.attribute
+    if enemy.skills:
+        out["skill_count"] = len(enemy.skills)
+    usual = {f.name: f.default for f in fields(enemy)}
+    out |= {key: value for key in ("np_mult", "max_actions", "crit_rate") if (value := getattr(enemy, key)) != usual[key]}
+    # The app has no buffs that only count against some foes, cards or attacks
+    lasting = [b for b in enemy.buffs if not (b.versus or b.card or b.on)]
+    asked = marks_asked_for(lasting)
+    if buffs := [entry for buff in lasting if (entry := buff_entry(buff, asked))]:
+        out["buffs"] = buffs
     return out
 
 
 def _waves(battle: dict[str, Any]) -> list[dict[str, Any]]:
     """The waves of an Atlas quest phase."""
-    from simulator.quests import parse_enemy
+    from servant_lookup import find_servant
+    from simulator import BattleEngine
+    from simulator.quests import load_quest, load_quest_field
+
+    engine = BattleEngine(enable_logging=False)
+    # The passives of the enemies become buffs, some of them on others
+    engine.reset([find_servant("mash")], load_quest(battle), seed=0, field_traits=load_quest_field(battle))
+    enemies = (e for wave in engine.waves for e in wave)
 
     waves = []
     for stage in battle["stages"]:
-        shifts = {e["npcId"]: e for e in stage["enemies"] if e["deck"] == "shift" and "npcId" in e}
-        enemies = sorted((e for e in stage["enemies"] if e["deck"] == "enemy"), key=lambda e: e["deckId"])
-        parsed = [(e["deckId"], _enemy(parse_enemy(e, shifts=shifts))) for e in enemies]
+        places = sorted(e["deckId"] for e in stage["enemies"] if e["deck"] == "enemy")
+        parsed = [(place, _enemy(next(enemies))) for place in places]
         # The first place is the one on the right. A lone enemy often stands on the second one.
         wave = {"front": {str(SLOTS - place): e for place, e in reversed(parsed) if place <= SLOTS}}
         if reserve := [e for place, e in parsed if place > SLOTS]:
@@ -162,8 +207,12 @@ def export(folder: Path = FOLDER) -> int:
         lines = []
         for meta in story_db.list_battles(war_id=war):
             battle = story_db.get_battle(meta["quest_id"], meta["phase"])
-            lines.append(line({"key": meta["key"], "name": meta["kr_name"] or meta["en_name"],
-                               "field": load_quest_field(battle), "waves": _waves(battle)}))
+            entry = {"key": meta["key"], "name": meta["kr_name"] or meta["en_name"]}
+            if (meta["total_phases"] or 1) > 1:
+                entry["phases"] = meta["total_phases"]
+            if _is_limited(battle):
+                entry["limited"] = True
+            lines.append(line(entry | {"field": load_quest_field(battle), "waves": _waves(battle)}))
         text = '{"war":%d,"battles":[\n%s\n]}\n' % (war, ",\n".join(lines))
         (folder / f"war_{war}.json").write_text(text, encoding="utf-8", newline="\n")
         total += len(lines)

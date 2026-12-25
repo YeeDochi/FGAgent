@@ -3,7 +3,7 @@
 <resources>
     <string name="safety_title">Not started</string>
     <string name="safety_command_spell">Command Spells are never used. The run stopped before using one.</string>
-    <string name="safety_enhancement">FGAgent does not enhance anything, so embers, materials, QP and Craft Essences stay as they are. Go to another screen and start again.</string>
+    <string name="safety_enhancement">It cannot start on a screen of the Enhance menu. Embers, materials, QP and Craft Essences stay as they are. Go to another screen and start again.</string>
     <string name="ai_battle_title">AI battle</string>
     <string name="ai_battle_model">Model: %1$s</string>
     <string name="ai_battle_bad_model">This file is no model that Laplace can use. It keeps the one that it had.</string>

@@ -46,7 +46,7 @@ from simulator.formulas import CLASS_AFFINITY  # noqa: E402
 from simulator.models import BUFF_STATE, INSTANT, Combatant, incoming_traits, is_debuff  # noqa: E402
 from simulator.servant_pool import _PRESETS, STORY_FORMS, parse_servant, read_servant_data  # noqa: E402
 
-FGA_DIR = ROOT.parent / "FGA"
+FGA_DIR = ROOT / "android"
 TABLES_PATH = FGA_DIR / "app/src/main/assets/ai/fgo_android_tables.json"
 CASES_PATH = FGA_DIR / "scripts/src/test/resources/ai/obs_parity_cases.json"
 SKILL_CASES_PATH = CASES_PATH.with_name("skill_buff_cases.json")

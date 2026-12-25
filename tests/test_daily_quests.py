@@ -23,7 +23,10 @@ class DailyPhone(MenuPhone):
 
     def __init__(self, screen="daily", quests=TODAY, scrolled=0, half=0.0, **kw):
         super().__init__(screen, **kw)
-        self.quests, self.at, self.half, self.opened = quests, scrolled, half, None
+        self.quests, self.at, self.half, self.opened, self.swipes = quests, scrolled, half, None, 0
+
+    def _end(self):
+        return max(0, PITCH * (len(self.quests) - 1) - 20)
 
     def _tops(self):
         return [(q, FIRST + PITCH * i - self.at) for i, q in enumerate(self.quests)]
@@ -53,7 +56,7 @@ class DailyPhone(MenuPhone):
 
     def swipe(self, x1, y1, x2, y2, ms):
         if self.screen == "daily":
-            self.at = min(max(0, PITCH * (len(self.quests) - 1) - 20), self.at + y1 - y2)
+            self.at, self.swipes = min(self._end(), max(0, self.at + y1 - y2)), self.swipes + 1
         else:
             super().swipe(x1, y1, x2, y2, ms)
 
@@ -61,6 +64,8 @@ class DailyPhone(MenuPhone):
         top = (x, y) == dq.LIST_TOP
         if top and self.screen in ("daily", "terminal", "gate"):
             self.at = self.menu_y = 0
+        elif self.screen == "daily" and (x, y) == dq.LIST_END:
+            self.at = self._end()
         elif self.screen == "daily":
             self.opened = next(q for q, at in self._tops() if at < y < at + 215)
             self.screen = "support"
@@ -102,6 +107,32 @@ def test_a_quest_that_is_not_there_today(ask):
     with pytest.raises(ValueError, match="no such daily quest"):
         walk_of(phone).open(*ask)
     assert phone.opened is None
+
+
+def test_an_easier_quest_if_there_is_none_of_this_level():
+    easiest = min(level for kind, _, level in TODAY if kind == "embers")
+    for ask, found in ((80, 60), (39, 25), (60, 60)):
+        phone = DailyPhone()
+        assert walk_of(phone).open("embers", None, ask, True).level == found == phone.opened[2]
+    with pytest.raises(ValueError, match="no such daily quest"):
+        walk_of(DailyPhone()).open("embers", None, easiest - 1, True)
+
+
+ALL_CLASSES = [q for q in TODAY if q[0] == "embers"] + [("training", c, n) for c in CLASSES for n in (10, 25, 40, 60, 80)] + [
+    q for q in TODAY if q[0] == "qp"]
+
+
+@pytest.mark.parametrize("ask,found", [
+    (("qp",), 60), (("qp", None, 10), 10), (("qp", None, 80, True), 60), (("embers", None, 80, True), 60), (("embers",), 60)])
+def test_a_long_list_is_not_scrolled_through(ask, found):
+    """With the training grounds of all classes it took more than two minutes to find a quest for QP."""
+    phone = DailyPhone(quests=ALL_CLASSES)
+    assert walk_of(phone).open(*ask).level == found == phone.opened[2] and phone.opened[0] == ask[0]
+    assert phone.swipes <= 6
+    with pytest.raises(ValueError, match="no such daily quest"):
+        phone = DailyPhone(quests=ALL_CLASSES)
+        walk_of(phone).open(ask[0], None, 80)
+    assert phone.swipes <= 6
 
 
 def test_the_way_from_the_terminal():

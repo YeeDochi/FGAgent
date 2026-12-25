@@ -116,11 +116,13 @@ class StoryComeback @Inject constructor(
 
     override fun level(servant: Int) = accounts.account().servants.find { it.number == servant }?.level ?: 1
 
-    override fun raise(servant: Int, level: Int) {
+    override fun raise(servant: Int, level: Int): Boolean {
         toMenus()
-        RaiseWalk(screen, scanner.readers).raise(servant, level)
+        val isDone = RaiseWalk(screen, scanner.readers).raise(servant, level)
         scanner.readChanges()
         readQp()
+
+        return isDone
     }
 
     override fun readServants() {

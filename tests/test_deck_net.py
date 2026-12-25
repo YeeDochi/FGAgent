@@ -137,6 +137,16 @@ def test_the_reserve_does_not_help_the_front_line(party):
     assert _get(back, "team.battery_reserve") > _get(front, "team.battery_reserve")
 
 
+def test_locked_skills_do_not_count():
+    koyan, *others = _party("koyan", "waver", "arash")
+    locked = db._without_skills(koyan, [1, 2, 3])
+    x, plain, by_hand = (dn.encode_deck_quest([s, *others], [None] * 3, _waves()) for s in (locked, koyan, db.rated(locked)))
+    np.testing.assert_array_equal(x, by_hand)  # the harness goes through `rated` itself, which must not change anything
+    assert _get(x, "slot0.party_charge") == 0 < _get(plain, "slot0.party_charge")
+    assert _get(x, "team.battery") < _get(plain, "team.battery")
+    assert _get(x, "slot0.atk") == _get(plain, "slot0.atk")
+
+
 def test_encoder_rejects_mistakes(party):
     with pytest.raises(ValueError, match="one CE"):
         dn.encode_deck_quest(party, [None], _waves())
@@ -200,6 +210,44 @@ def test_onnx_export_agrees_with_pytorch(tmp_path):
     np.testing.assert_allclose(out, net(x).detach().numpy(), atol=1e-5)
 
 
+def test_calibration_corrects_the_chances_and_keeps_the_order(tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    pytest.importorskip("onnx")
+    torch.manual_seed(0)
+    net, x = dn.DeckSynergyNet().eval(), torch.randn(4000, dn.INPUT_DIM)
+    truth = torch.sigmoid(net.logits(x) * 6 + torch.tensor([-1.5, 0.5])).detach()
+    actual = torch.bernoulli(truth)
+    before = net(x).detach().numpy()
+    factor, shift = dn.fit_calibration(net, x[:3000], actual[:3000], torch.ones(3000))
+    net.rescale_logits(factor, shift)
+    after = net(x).detach().numpy()
+    assert (factor > 0).all() and np.abs(after - truth.numpy()).mean() < 0.05 < np.abs(before - truth.numpy()).mean()
+    for i in range(2):
+        assert dn.spearman(before[3000:, i], after[3000:, i]) > 0.9999
+        assert dn.calibration_error(after[3000:, i], actual[3000:, i].numpy()) < 0.06
+
+    dn.export_deck_net_onnx(net, tmp_path / "net.onnx")
+    assert [p.name for p in tmp_path.iterdir()] == ["net.onnx"]  # no weights in a second file
+    session = ort.InferenceSession(str(tmp_path / "net.onnx"), providers=["CPUExecutionProvider"])
+    [given], [made] = session.get_inputs(), session.get_outputs()
+    assert (given.name, given.type, given.shape[1]) == ("features", "tensor(float)", 445) and made.name == "win_and_strength"
+    out = session.run(None, {"features": x.numpy()})[0]
+    assert out.shape == (4000, 2) and np.abs(out - after).max() < 1e-5
+    np.testing.assert_allclose(dn.load_rater(tmp_path / "net.onnx")(x[:50].numpy()), after[:50], atol=1e-5)
+
+
+def test_calibration_survives_decks_that_all_won():
+    net, x = dn.DeckSynergyNet(), torch.randn(20, dn.INPUT_DIM)
+    factor, shift = dn.fit_calibration(net, x, torch.ones(20, 2), torch.ones(20))
+    assert torch.isfinite(factor).all() and torch.isfinite(shift).all() and (factor > 0).all()
+
+
+def test_calibration_error():
+    predicted = np.array([0.95, 0.95, 0.15, 0.15])
+    assert dn.calibration_error(predicted, np.array([1, 0, 0, 0])) == pytest.approx((0.45 * 2 + 0.15 * 2) / 4)
+    assert dn.calibration_error(np.array([0.0, 1.0]), np.array([0, 1])) == 0
+
+
 # --- Decks and data ---------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("mode", ["preset", *dn._POOLS])
@@ -241,6 +289,39 @@ def test_random_quests_are_of_all_kinds():
     assert any(rules["field_traits"] for kind, _, rules in quests if kind != "story")
 
 
+def test_accounts_and_friends_look_like_real_ones():
+    rng = np.random.default_rng(0)
+    locked = {}
+    for level in (12, 85):
+        boxes = [dn.sample_account(level, "atlas_na_train", rng) for _ in range(12)]
+        servants = [r.servant for box, _, _ in boxes for r in box]
+        assert all(len({r.key for r in box}) == len(box) >= 8 for box, _, _ in boxes)
+        locked[level] = np.mean([sk.min_stars >= db.NEVER_STARS for s in servants for sk in s.skills])
+        for s in servants:  # skill 3 comes last, skill 1 is always there
+            closed = [sk.min_stars >= db.NEVER_STARS for sk in s.skills[:3]]
+            assert not closed[0] and closed[2] >= closed[1]
+    assert locked[12] > 0.5 > locked[85]
+    friends = [f for _ in range(10) for f in dn.sample_friends("atlas_na_train", rng)]
+    assert len(friends) == 70 and np.mean([ce is None for _, ce in friends]) > 0.6
+    assert min(s.atk for s, _ in friends) > 5000
+
+
+@pytest.mark.parametrize("part", ["part1", "part2"])
+def test_carry_battles(part):
+    battles = {b["key"]: b for b in dn._main_story_battles()}
+    if not battles:
+        pytest.skip("no story database")
+    share = np.mean([dn.is_held_out(b) for b in battles.values()])
+    assert 0.1 < share < 0.3
+    scene = dn._carry_scene(np.random.default_rng(1), "atlas_na_train", part, False, 10)
+    assert scene.kind == f"carry_{part}" and scene.waves and len(scene.others) == 10
+    assert len(scene.decks) >= 7
+    for p in scene.decks:
+        assert p.friend_slot == 2 and p.deck.keys[2].startswith("friend:") and len(p.deck.party) == len(p.deck.ce_keys) <= 6
+        own = [key for key in p.deck.keys if not key.startswith("friend:")]
+        assert len(set(own)) == len(own) == len(p.deck.party) - 1
+
+
 # --- End to end -------------------------------------------------------------------------------------------------
 
 @needs_policy
@@ -255,6 +336,32 @@ def test_dataset_and_training(trained):
     assert report["train_decks"] == 12 and report["val_decks"] == 4  # a whole quest
     assert len(report["train_loss"]) == 5 and report["train_loss"][-1] < report["train_loss"][0]
     assert math.isfinite(report["val_mse_win"]) and math.isfinite(report["val_mse_strength"])
+
+
+@needs_policy
+def test_carry_dataset_calibration_and_comparison(tmp_path):
+    if not dn._main_story_battles():
+        pytest.skip("no story database")
+    kwargs = dict(seed=5, n_eval=1, decks_per_quest=3, carry_prob=0.8)
+    plain = dn.collect_deck_dataset(12, out_path=tmp_path / "a.npz", **kwargs)
+    report = dn.train_deck_net([plain, plain], tmp_path / "net.pt", epochs=2, calib_fraction=0.25, verbose=False)
+    assert report["calibration"]["decks"] == 6 and report["val_decks"] == 6 and report["train_decks"] == 12
+    assert all(f > 0 for f in report["calibration"]["factor"])
+    with pytest.raises(ValueError, match="too few"):
+        dn.train_deck_net(plain, tmp_path / "no.pt", calib_fraction=0.8, verbose=False)
+
+    # The favourite of a model is among the decks played, and processes do not change what is played
+    one, two = (dn.collect_deck_dataset(12, out_path=tmp_path / f"{n}.npz", picks_of=[tmp_path / "net.pt"], workers=n, **kwargs)
+                for n in (1, 2))
+    with np.load(one) as a, np.load(two) as b:
+        assert {"carry_part1", "carry_part2", "carry_part1.5"} & set(a["kind"])
+        for key in ("features", "win_rate", "score", "group"):
+            np.testing.assert_array_equal(a[key], b[key])
+
+    numbers = dn.compare_nets([tmp_path / "net.pt"], accounts=2, decks=2, n_eval=1, verbose=False)
+    assert set(numbers) == {"part1", "part2", "overall"}
+    [overall] = numbers["overall"].values()
+    assert overall["picks"] == 4 and overall["decks"] == 8 and 0 <= overall["picked_predicted"] <= 1
 
 
 @needs_policy

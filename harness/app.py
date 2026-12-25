@@ -28,10 +28,11 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .account_scan import SIMULATED_CES, is_scanned
-from .config import APPLES, STOPS, SUPPORT_TABS, BridgeConfig, Config, ConfigError, DelayConfig, parse_config
+from .config import APPLES, SPENDABLE, STOPS, SUPPORT_TABS, BridgeConfig, Config, ConfigError, DelayConfig, parse_config
 from .face_cache import DEFAULT_DIR, load_faces
 from .item_list import item_names
-from .mock_battle import EFFORT, quests
+from .mock_battle import EFFORT, quests, story_battles
+from .party_setup import CE_COST, MASH, SERVANT_COST, SLOTS
 from .roster_scanner import _collection_no, load_roster
 from .vision import ASSETS
 
@@ -124,6 +125,8 @@ def _counts(key: str, label: str, options: dict[str, str], summary: str = "", hi
 APPLE_NAMES = {"none": "사용 안 함", "bronze": "동 사과", "silver": "은 사과", "gold": "금 사과", "cobalt": "청 사과"}
 CLASS_NAMES = {"all": "전체", "saber": "세이버", "archer": "아처", "lancer": "랜서", "rider": "라이더", "caster": "캐스터",
                "assassin": "어새신", "berserker": "버서커", "extra": "엑스트라", "mix": "믹스"}
+SPEND_NAMES = {"ap": "AP", "embers": "종화", "qp": "QP", "friend_points": "프렌드 포인트 (소환)",
+               "saint_quartz_summons": "성정석 (소환에만. 아직 쓰는 기능 없음)"}
 # The settings that people change here, with the words of FGA where it has them. The others stay in the file. `place` says
 # where: "overlay" is over the game when a run starts (overlay.py), "app" and "advanced" are the settings screen.
 SETTINGS: list[dict[str, Any]] = [
@@ -138,6 +141,11 @@ SETTINGS: list[dict[str, Any]] = [
         {"key": "support.ces", "kind": "ces", "label": "개념예장", "summary": "이 중 하나를 낀 서포트만 고릅니다. 비워 두면 가리지 않습니다"},
         _switch("support.ces_mlb", "최대 한계돌파한 예장만", "위에서 고른 예장에 적용됩니다")]},
     {"id": "play", "title": "진행", "place": "app", "items": [
+        _number("recommended_party", "추천 파티를 넣을 자리", "게임의 파티 번호(1~15). 이 자리에 있던 파티는 추천 파티로 바뀝니다", low=1, high=15),
+        _switch("story.auto_party", "스토리에서 파티 자동 편성", "전투마다 AI가 프렌드와 내 서번트를 골라 위 자리에 넣고 출격합니다. 계정을 먼저 읽어 두어야 합니다"),
+        _number("story.max_defeats", "스토리에서 지면 다시 도전", "한 전투에서 이 횟수까지, 철수하고 AI가 고른 대로 키우거나 모은 뒤 다시 도전합니다. 0이면 바로 멈춥니다",
+                high=20),
+        _choice("policy.spend", "AI가 스스로 써도 되는 것", SPEND_NAMES, "끈 것은 어떤 기능도 쓰지 않습니다", many=True),
         _number("farm.party", "사용할 파티", "출격 전에 이 번호로 바꿉니다. 0이면 게임에 떠 있는 파티를 그대로 씁니다", high=15),
         _switch("story.skip_cutscenes", "스토리 건너뛰기"),
         _switch("farm.decline_friend_request", "친구 신청 거절"),
@@ -165,9 +173,9 @@ SETTINGS: list[dict[str, Any]] = [
         _number("support.max_scrolls", "스크롤 횟수", "목록을 갱신하기 전까지", high=50),
         _number("support.max_refreshes", "목록 갱신 횟수", high=50)]},
 ]
-LOCKED = ["성정석 소비", "과금", "서번트·예장 매각", "성배", "전승결정", "컨티뉴"]
+LOCKED = ["소환이 아닌 곳에 성정석 쓰기", "과금", "서번트·예장 매각", "성배", "전승결정", "컨티뉴"]
 assert {o["value"] for g in SETTINGS for i in g["items"] if i["key"] == "policy.stop_on" for o in i["options"]} == set(STOPS)
-assert set(APPLE_NAMES) == set(APPLES)
+assert set(APPLE_NAMES) == set(APPLES) and set(SPEND_NAMES) == set(SPENDABLE)
 _ITEMS = {item["key"]: item for group in SETTINGS for item in group["items"]}
 
 
@@ -203,12 +211,16 @@ TURN = re.compile(r"\[T(?:urn )?(\d+)(?: \|)? W(?:ave )?(\d+)/(\d+)\]")  # log l
 BATTLE_END = re.compile(r"\[END\] Battle(?: (\d+))? (finished|lost|stopped \((\w+)\)) in (\d+)T")
 APPLE = re.compile(r"Used a refill \(\w+\), (\d+) of \d+")
 STOPPED = re.compile(r"Stopped: (\w+) \(battles: (\d+), apples: (\d+)")
+SAVED = re.compile(r"\[저장\] 파티 (\d+), 코스트 (\d+)/(\d+)")
 ENDED = re.compile(r"\[대시보드\] 하네스 종료 \(코드 (-?\d+)\)")
 # How a run ended, for people who never saw the config file. The rest is what the harness says itself
 ENDINGS = {
     "done": "정한 횟수를 모두 마쳤습니다", "bond10": "인연 10이 된 서번트가 있어 멈췄습니다", "new_ce": "처음 얻은 예장이 있어 멈췄습니다",
     "first_reward": "첫 클리어 보상을 받아 멈췄습니다", "out_of_ap": "AP가 부족해 멈췄습니다", "max_turns": "전투가 너무 길어져 멈췄습니다",
     "max_steps": "한 번에 진행할 만큼 진행했습니다. 다시 시작하면 이어서 합니다",
+    "too_hard": "전투에서 졌고, 지금 할 수 있는 강화로는 이기기 어려워 멈췄습니다",
+    "not_allowed": "전투에서 졌습니다. 설정에서 종화와 QP를 쓰도록 허락하면 서번트를 키워 다시 도전합니다",
+    "raise_failed": "서번트를 강화했는데 레벨이 그대로라 멈췄습니다", "no_daily_quest": "종화나 QP를 모을 요일 퀘스트를 찾지 못해 멈췄습니다",
     "support": "서포트를 직접 고른 뒤 다시 시작하세요", "friend_request": "친구 신청 화면에서 멈췄습니다. 직접 고르세요",
     "apples_kept": "사과가 남겨 두기로 한 수만큼 남았거나, 남은 수를 읽지 못해 멈췄습니다",
 }
@@ -219,6 +231,10 @@ TROUBLES = {
     "another account": "게임에 켜져 있는 계정이 저장된 계정과 달라서 멈췄습니다. 저장된 내용은 그대로입니다",
     "shows something else": "모르는 화면이라 멈췄습니다. 게임에서 터미널 화면을 띄우고 다시 눌러 주세요",
     "explanation on the screen does not close": "안내 창이 닫히지 않아 멈췄습니다. 창을 닫고 다시 눌러 주세요",
+    "but the limit is": "추천 파티의 코스트가 게임의 한도를 넘어 넣지 않았습니다. 한도를 기억했으니 모의전을 다시 하면 거기에 맞춰 짭니다",
+    "is not in the list": "추천 파티의 카드가 게임의 목록에 없어 넣지 않았습니다. 필터를 끄거나 계정을 다시 읽어 주세요",
+    "slot of the support": "그 파티에서 서포트 자리를 찾지 못해 넣지 않았습니다",
+    "three servants at the front": "전열을 채울 서번트가 모자라 넣지 않았습니다",
     "can only be read on a 16:9 screen": "화면 비율이 16:9(예: 1920x1080)일 때만 읽을 수 있습니다",
 }
 
@@ -240,6 +256,8 @@ def progress(lines: list[str], before: dict[str, Any] | None = None) -> dict[str
         elif m := STOPPED.search(line):
             out |= {"battles": int(m[2]), "apples": int(m[3])}
             last = ENDINGS.get(m[1]) or (lines[i + 1] if i + 1 < len(lines) else m[1])
+        elif m := SAVED.search(line):
+            last = f"게임의 파티 {m[1]}에 넣었습니다 (코스트 {m[2]}/{m[3]})"
         elif line.startswith("Error: "):
             error = next((text for part, text in TROUBLES.items() if part in line), f"멈췄습니다: {line[7:]}")
         elif line.startswith("[대시보드] 정지 요청"):
@@ -261,7 +279,7 @@ class App:
         self.runner = runner or HarnessRunner({
             "battle": [*base, "run", "--execute"],
             "farm": [*base, "farm", "--execute"],
-            "story": [*base, "story", "--execute"],
+            "story": [*base, "story", "--execute", "--roster", str(self.roster_path)],
             "scan": [*base, "roster", "--scan", "--execute", "--file", str(self.roster_path)],
             "update": [*base, "roster", "--scan", "changes", "--execute", "--file", str(self.roster_path)],
         })
@@ -270,7 +288,7 @@ class App:
         self._progress: dict[str, Any] | None = None  # of the last run
         self._writing = threading.Lock()
         self.planner = planner or HarnessRunner({})
-        self._quest = ""
+        self._quest = self._put_quest = ""
 
     # -- 1. run ---------------------------------------------------------------------------------
     def state(self) -> dict[str, Any]:
@@ -373,7 +391,24 @@ class App:
         if self._quest and not shot["running"]:
             result = next((json.loads(line) for line in reversed(shot["lines"]) if line.startswith("{")),
                           {"error": "모의전이 결과 없이 끝났습니다"})
-        return {"quests": quests(), "running": shot["running"], "quest": self._quest, "result": result and self._named(result)}
+        return {"quests": quests(), "running": shot["running"], "quest": self._quest, "result": result and self._named(result),
+                "put": self._put()}
+
+    def _put(self) -> dict[str, Any]:
+        """Where the recommended party goes in the game, and how far that is."""
+        state = self.state()
+        running, status = state["running"] and state["mode"] == "party", ""
+        if running:
+            status = next((line[4:].strip() for line in reversed(state["lines"]) if line.startswith("[편성]")), "게임 화면을 찾는 중")
+        elif self._mode == "party" and self._put_quest == self._quest:
+            status = (state["progress"] or {}).get("result") or ""
+        return {"party": self._recommended_party(), "running": running, "asked": False, "status": status}
+
+    def _recommended_party(self) -> int:
+        try:
+            return self._parsed().recommended_party
+        except AppError:
+            return Config.recommended_party  # mock battles need no config file
 
     def _named(self, result: dict[str, Any]) -> dict[str, Any]:
         """The result with names and portraits as in the game. The planner only knows English names and keys."""
@@ -388,14 +423,22 @@ class App:
         def ce(key: str | None) -> dict[str, Any] | None:
             number, full = ce_of.get(key, (None, False))
             face = ces.get(number)
-            return key and {"label": face.name if face else key, "face": face.file if face else None, "mlb": full}
+            return key and {"key": key, "label": face.name if face else key, "face": face.file if face else None,
+                            "rarity": face.rarity if face else None, "mlb": full}
 
         party = [{**m, **servant(m["name"]), "ce": ce(m["ce"])} for m in result.get("best_party", ())]
         plan = [{**u, **servant(u["servant"])} for u in result.get("upgrade_plan", ())]
-        return {**result, **({"best_party": party, "upgrade_plan": plan} if party else {})}
+        own = [m for m in party if not m["friend"]][: SLOTS - 1]  # a support always comes along
+        cost = sum(0 if _collection_no(m["name"]) == MASH else SERVANT_COST.get(m["rarity"], 0) for m in own) \
+            + sum(CE_COST.get(m["ce"]["rarity"], 0) for m in own if m["ce"])
+        step = result.get("next_step")
+        if step and step["servant"]:
+            result = {**result, "next_step": {**step, **servant(step["servant"])}}
+        return {**result, **({"best_party": party, "upgrade_plan": plan, "cost": cost} if party else {})}
 
     def start_mock(self, quest: Any, effort: Any = "normal") -> dict[str, Any]:
-        if quest not in {q["key"] for q in quests()} or effort not in EFFORT:
+        known = {q["key"] for q in quests()} | {b["key"] for war in self.mock_battles()["wars"] for b in war["battles"]}
+        if quest not in known or effort not in EFFORT:
             raise AppError("모의전을 할 수 없는 퀘스트입니다")
         if not self.roster_path.is_file():
             raise AppError("먼저 내 계정을 스캔하세요")
@@ -408,9 +451,33 @@ class App:
         self._quest = quest
         return self.mock()
 
+    @staticmethod
+    def mock_battles() -> dict[str, Any]:
+        """Every battle of the main story. Apart from `mock`, which the page asks for again and again."""
+        return {"wars": story_battles()}
+
     def stop_mock(self) -> dict[str, Any]:
         self.planner.stop()
         self._quest = ""
+        return self.mock()
+
+    def put_party(self) -> dict[str, Any]:
+        """Put the party of the last mock battle into the game."""
+        result = self.mock()["result"] or {}
+        if not (party := result.get("best_party")):
+            raise AppError("먼저 모의전으로 파티를 추천받으세요")
+        self._parsed()  # the run would only say in its log what is wrong with it
+        if self.runner.snapshot()["running"]:
+            raise AppError("이미 실행 중입니다. 먼저 중지하세요", 409)
+        members = json.dumps([{k: m.get(k) for k in ("key", "level", "friend")} | {"ce": m["ce"] and m["ce"]["key"]} for m in party])
+        self.runner.commands["party"] = ["-m", "harness", "--config", str(self.config_path), "party", "--execute",
+                                         "--roster", str(self.roster_path), "--members", members]
+        try:
+            self.runner.start("party")
+        except HarnessBusy as exc:
+            raise AppError(str(exc), 409) from exc
+        self._mode, self._goal, self._warning, self._progress = "party", 0, None, None
+        self._put_quest = self._quest
         return self.mock()
 
     # -- 4. settings ----------------------------------------------------------------------------
@@ -452,7 +519,7 @@ class App:
             faces = self._faces("ces") if item["value"] else {}
             item["chosen"] = [self._named_ce(faces[n]) if n in faces else {"collection_no": n, "name": f"No.{n}"}
                               for n in item["value"]]
-        return {"groups": groups, "locked": LOCKED}
+        return {"groups": groups, "locked": LOCKED, "about": "바꾸면 바로 저장되고, 다음 실행부터 적용됩니다. 반복 횟수와 사과는 게임 위의 시작 버튼에서 정합니다"}
 
     def change_settings(self, changes: Any) -> dict[str, Any]:
         """{"farm.runs": 3, ...}. Everything else in the file stays as it is. Nothing is saved if one value is wrong."""
@@ -483,12 +550,12 @@ class App:
 # -- the web server ----------------------------------------------------------------------------
 def make_handler(app: App, key: str = ""):
     """`key`: needed for every call, for when other devices can reach this server. The pages themselves are public."""
-    gets = {"/api/state": app.state, "/api/account": app.account, "/api/settings": app.settings, "/api/mock": app.mock,
+    gets = {"/api/state": app.state, "/api/account": app.account, "/api/settings": app.settings, "/api/mock": app.mock, "/api/mock/battles": app.mock_battles,
             "/api/ces": app.all_ces}
     posts = {"/api/run": lambda body: app.run(body.get("mode")), "/api/stop": lambda body: app.stop(),
              "/api/settings": lambda body: app.change_settings(body.get("changes")),
              "/api/mock": lambda body: app.start_mock(body.get("quest"), body.get("effort", "normal")),
-             "/api/mock/stop": lambda body: app.stop_mock()}
+             "/api/mock/stop": lambda body: app.stop_mock(), "/api/mock/party": lambda body: app.put_party()}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:

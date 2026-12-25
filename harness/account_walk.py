@@ -49,7 +49,7 @@ PLACES: dict[str, tuple[int, int] | None] = {
     "title_my_room": (1610, 8), "title_terminal": (1650, 8), "title_items": (1270, 5),
     "title_party": (1490, 12),
     "order_down": (1828, 142), "order_down_card": (1828, 142), "order_newest": (1828, 142),  # the mark over the arrow
-    "help_close": (1845, 27), "notice_close": (860, 805), "menu_close": (1690, 680),
+    "help_close": (1845, 27), "news_close": (1696, 42), "notice_close": (860, 805), "menu_close": (1690, 680),
     "entry_skill": None, "entry_append": None, "entry_items": None, "entry_level": None, "entry_ascension": None,
     "title_gate": (1405, 5), "title_daily": (1490, 5), "entry_gate": None, "entry_daily": None,
     "title_choose_servant": (1460, 5), "title_choose_ce": (1370, 5), "party_cancel": (150, 1022), "cancel_party": (790, 60)}
@@ -83,7 +83,7 @@ MENU_ENTRIES = slice(150, 890), slice(1060, 1720)  # not under the MENU button
 
 CLOSE, MENU, NOTICE_CLOSE = (137, 63), (1845, 975), (960, 843)
 MAX_NOTICES = 15  # a day can start with several login bonuses
-MAX_HELPS = 5  # explanations that a screen shows the first time it is opened, with an X at the top right
+MAX_HELPS = 5  # windows with an X at the top right: explanations of a screen that is opened the first time, and the news
 TERMINAL, FORMATION, ENHANCE, MY_ROOM = (204, 890), (454, 890), (708, 890), (1713, 895)
 SPIRIT_ORIGINS = (1430, 705)
 SERVANT_TAB, CE_TAB, CHOOSE_SERVANT = (148, 193), (430, 193), (295, 600)
@@ -108,6 +108,9 @@ def find(image: np.ndarray, name: str) -> tuple[int, int] | None:
     """The middle of a title, button or menu entry on a screen of 1920x1080, or None if it is not there."""
     gray, sample = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), _sample(name)
     if name in LETTERS:
+        # The thin word in front of "편성" on the party screen is not always seen as one
+        if name == "title_formation" and _find_title(gray, _sample("title_party"), "title_party"):
+            return None
         return _find_title(gray, sample, name)
     h, w = sample.shape
     if (place := PLACES[name]) is not None:
@@ -167,17 +170,18 @@ class MenuWalk:
 
     # -- steps ----------------------------------------------------------------------------------
     def _shot(self) -> np.ndarray:
-        """The screen, after closing the explanation that may cover it. A new account sees one on most screens."""
+        """The screen, after closing what may cover it: a new account sees an explanation on most screens, and the news
+        open by themselves once a day."""
         for _ in range(MAX_HELPS + 1):
             shot = self.device.screenshot()
             self._scale, image = shot.shape[0] / HEIGHT, normalized(shot)
             if abs(image.shape[1] - WIDTH) > 2:
                 raise ScreenLost("The account can only be read on a 16:9 screen, e.g. 1920x1080")
-            if (close := find(image, "help_close")) is None:
+            if (close := find(image, "help_close") or find(image, "news_close")) is None:
                 return image
             self._tap(close)
             self._helps += 1
-        raise ScreenLost("The explanation on the screen does not close. Nothing more is tapped.")
+        raise ScreenLost("The window with an X on the screen does not close. Nothing more is tapped.")
 
     def _where(self) -> str | None:
         image = self._shot()

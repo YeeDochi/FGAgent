@@ -21,7 +21,8 @@ SUPPORT_TABS = STORY_TABS  # "recommended" means "all" where there is no such ta
 LOG_LEVELS = ("quiet", "normal", "verbose")
 APPLES = ("none", "bronze", "silver", "gold", "cobalt")
 STOPS = ("bond10", "new_ce", "first_reward")  # what the player may want to look at before going on
-SPENDABLE = ("ap", "friend_points", "embers", "qp")  # what the player can allow. The rest is in policy.NEVER
+# What the player can allow. Everything else that costs something is in policy.NEVER
+SPENDABLE = ("ap", "friend_points", "embers", "qp", "saint_quartz_summons")
 
 
 class ConfigError(ValueError):
@@ -229,14 +230,22 @@ class StoryConfig:
     skip_cutscenes: bool = True
     max_steps: int = 200  # screens handled before stopping
     auto_pick_support: bool = True
+    # The party model chooses the friend and the own servants for each battle, and they are put into `recommended_party`.
+    # Needs the account that was read into the roster file
+    auto_party: bool = True
     # In every mode: if the first look at a wave fits a battle of the story database, its enemies are used instead of `waves`
     recognize_battles: bool = True
+    # How many lost tries of one battle to go on from: withdraw, raise somebody or farm for it as far as `policy.spend` allows,
+    # and try again. 0 = stop at the first defeat and leave the screen to the player
+    max_defeats: int = 5
 
     def __post_init__(self) -> None:
+        _count("story.max_defeats", self.max_defeats)
         _flag("story.recognize_battles", self.recognize_battles)
         _flag("story.skip_cutscenes", self.skip_cutscenes)
         _count("story.max_steps", self.max_steps, 1)
         _flag("story.auto_pick_support", self.auto_pick_support)
+        _flag("story.auto_party", self.auto_party)
 
 
 @dataclass
@@ -270,6 +279,7 @@ class Config:
     ocr: dict[str, list[Region]] = field(default_factory=dict)
     choice_skills: dict[str, dict[str, int | ChoiceSkill]] = field(default_factory=dict)  # name -> "s1".."s3"
     support: SupportConfig = field(default_factory=SupportConfig)
+    recommended_party: int = 15  # 1 to 15: where the party goes that the AI chose. That one is overwritten without asking
     read_party_on_confirm: bool = False  # take NP and append levels from the party screen before starting the quest
     party_read: PartyReadConfig = field(default_factory=PartyReadConfig)
     roster_path: str = ""  # save the own servants there whenever the party screen is read, "" = off
@@ -303,6 +313,9 @@ class Config:
             raise ConfigError(f"roster_path must be a file name, \"\" for none: {self.roster_path!r}")
         _flag("mini_card_peek", self.mini_card_peek)
         _flag("read_party_on_confirm", self.read_party_on_confirm)
+        _count("recommended_party", self.recommended_party, 1)
+        if self.recommended_party > PARTY_COUNT:
+            raise ConfigError(f"recommended_party must be at most {PARTY_COUNT}: {self.recommended_party}")
         if not all(isinstance(ce, str) for ce in self.ces):
             raise ConfigError('ces must list craft essence keys, "" for none')
         if not isinstance(self.quest, str):

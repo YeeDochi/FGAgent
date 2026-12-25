@@ -39,7 +39,15 @@ SWIPE = 1700, 900, 1700, 500, 1000  # less than two rows, because only three are
 SETTLE_LOOKS, SETTLE_S = 12, 0.3
 LIST = Layout(2, 1.0, COLUMNS[0] - 960, VIEW, SWIPE[0] - 960, slice(1868 - 960, 1888 - 960), (176, 1025))  # its scroll bar
 MAX_IGNORED = 5  # swipes in a row that the game may ignore
+# Sometimes it stops taking swipes on this list for good, but the scroll bar still works. It is used after this many.
+BAR_AFTER = 2
+BAR_MOVE = 370  # how far that moves the list, in pixels
 MAX_PAGES = 100
+LATE_S = 1.5  # the game can hang for a moment, and only then the list moves
+STILL = 2  # pixels that the list may seem to move while it stands still
+PUSH_UP = 250  # must be less than a swipe down, to come back to the end
+CHECK_AFTER = 3  # swipes that did nothing before it is checked whether this is the end
+MAX_SKIPS = 4  # how often it goes back because it came too far
 
 
 @dataclass(frozen=True)
@@ -119,13 +127,23 @@ def same_item(a: Item, b: Item) -> bool:
     return a.key == b.key if a.key and b.key else same_picture(a.picture, b.picture)
 
 
-def join(items: list[Item], page: list[Item]) -> list[Item]:
-    """The list so far, and a page that overlaps with its end. Raises ScanError if something may lie between them."""
+def _near(a: tuple, b: tuple) -> bool:
+    """Whether two places of the list are the same: (scroll bar, cards, picture)."""
+    (bar_a, cards_a, look_a), (bar_b, cards_b, look_b) = a, b
+    if (bar_a is None) != (bar_b is None) or len(cards_a) != len(cards_b):
+        return False
+    pairs = [*(zip(bar_a[:1], bar_b[:1]) if bar_a else ()), *((p, q) for a, b in zip(cards_a, cards_b) for p, q in zip(a, b))]
+    # Without a bar it could have gone on by whole rows
+    return all(abs(p - q) <= STILL for p, q in pairs) and (bar_a is not None or float((np.abs(look_a - look_b) < 25).mean()) > 0.9)
+
+
+def join(items: list[Item], page: list[Item]) -> list[Item] | None:
+    """The list so far, and a page that overlaps with its end. None if something may lie between them."""
     if not items:
         return page
     starts = [n for n, i in enumerate(items) if page and same_item(i, page[0])]
     if not starts:
-        raise ScanError("Some items were skipped while scrolling")
+        return None
     for start in starts:  # one item can be there twice, with different dates until it expires
         if all(same_item(a, b) and a.count == b.count for a, b in zip(items[start:], page)):
             return items + page[len(items) - start :]
@@ -149,31 +167,99 @@ def scan_items(device: Device, sleep: Callable[[float], None] = time.sleep,
             sleep(SETTLE_S)
         raise ScanError("The list of items is not there, or it does not stand still")
 
-    def swipe(down: bool) -> None:
-        x1, y1, x2, y2, ms = SWIPE if down else (*SWIPE[2:4], *SWIPE[:2], SWIPE[4])
+    def swipe(down: bool, by: int = SWIPE[1] - SWIPE[3]) -> None:
+        x1, y1, x2, _, ms = SWIPE
+        y2 = y1 - by
+        if not down:
+            y1, y2 = y2, y1
         device.swipe(*(round(v * scale) for v in (x1, y1, x2, y2)), ms)
 
-    image = settled()
+    def drag_bar(down: bool, to_top: bool = False, times: int = 1) -> None:
+        top, bottom = bar_handle(image, LIST)
+        x, y = 960 + (LIST.bar_x.start + LIST.bar_x.stop) // 2, (top + bottom) // 2
+        by = max(round(BAR_MOVE * (bottom - top) / (VIEW[1] - VIEW[0])), 10)
+        by = LIST.bar_y[0] - top - 10 if to_top else times * (by if down else -by)
+        device.swipe(*(round(v * scale) for v in (x, y, x, y + by)), SWIPE[4])
+
+    def place(image: np.ndarray) -> tuple:
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        look = cv2.blur(gray, (7, 7))[VIEW[0] + 8 : VIEW[1] - 8 : 12, COLUMNS[0] : COLUMNS[1] + 600 : 12].astype(np.int16)
+        return bar_handle(image, LIST), _cards(gray), look
+
+    def moved() -> tuple[np.ndarray, bool]:
+        """The list once it has moved, or stands still for longer than the game ever hangs, and which of these it is."""
+        before = place(image)
+        if _near(place(now := settled()), before):
+            sleep(LATE_S)
+            now = settled()
+        return now, not _near(place(now), before)
+
+    def is_end() -> bool:
+        """Push the list up a little and swipe it down again. If it comes back to the same place, that is its end, wherever
+        this phone shows the scroll bar."""
+        nonlocal image
+        bottom = place(image)
+        swipe(down=False, by=PUSH_UP)
+        image, takes_swipes = moved()
+        if not takes_swipes:
+            if bottom[0] is None:
+                return False
+            drag_bar(down=False)
+            image, has_moved = moved()
+            if not has_moved:
+                return False
+        for _ in range(2):
+            if takes_swipes or bar_handle(image, LIST) is None:
+                swipe(down=True)
+            else:
+                drag_bar(down=True, times=2)
+            image, has_moved = moved()
+            if has_moved:
+                return _near(place(image), bottom)
+        return False
+
+    image, ignored = settled(), 0
     for _ in range(MAX_PAGES):
         if at_end(image, LIST, down=False):
             break
-        swipe(down=False)
-        image = settled()
+        if ignored >= BAR_AFTER:
+            drag_bar(down=False, to_top=True)
+        else:
+            swipe(down=False)
+        image, has_moved = moved()
+        ignored = 0 if has_moved else ignored + 1
     else:
         raise ScanError("The top of the list of items was not reached")
-    items, ignored = join([], read_items(image)), 0
+    items, ignored, skips, too_far, ever_moved = read_items(image), 0, 0, False, False
     seen(image)
     for _ in range(MAX_PAGES):
-        if bar_handle(image, LIST) and at_end(image, LIST, down=True) or ignored == 2 and not bar_handle(image, LIST):
+        has_bar = bar_handle(image, LIST) is not None
+        # Without a bar it is short, or this phone shows it elsewhere
+        if not too_far and (at_end(image, LIST, down=True) if has_bar else not ever_moved and ignored == 3):
             return items
-        swipe(down=True)
-        image = settled()
+        (drag_bar if ignored >= BAR_AFTER and has_bar else swipe)(down=not too_far)
+        image, has_moved = moved()
+        if not has_moved:  # the game ignores one now and then
+            ignored += 1
+            if ignored > MAX_IGNORED:
+                raise ScanError("The list of items does not move any more, but this is not its end")
+            if ignored < CHECK_AFTER or too_far or not (has_bar or ever_moved):
+                continue
+            before = place(image)
+            if is_end():
+                return items
+            if not _near(place(image), before):
+                ignored, items = 0, join(items, read_items(image, items[-12:])) or items
+            continue
+        ignored, ever_moved = 0, True
         longer = join(items, read_items(image, items[-12:]))
-        ignored = ignored + 1 if len(longer) == len(items) else 0  # the game ignores one now and then
-        if ignored > MAX_IGNORED:
-            raise ScanError("The list of items does not move any more, but this is not its end")
-        if not ignored:
-            seen(image)
+        too_far = longer is None
+        if too_far:
+            skips += 1
+            if skips > MAX_SKIPS:
+                raise ScanError("Some items were skipped while scrolling")
+            continue
+        seen(image)
         items = longer
     raise ScanError("The list of items has no end")
 

@@ -33,7 +33,7 @@ from simulator.models import Enemy  # noqa: E402
 from simulator.quests import load_quest, load_quest_field  # noqa: E402
 from simulator.story_db import DEFAULT_DB_DIR, get_battle, list_battles  # noqa: E402
 
-OUT_PATH = ROOT.parent / "FGA/app/src/main/assets/ai/story_quests_android.json.gz"
+OUT_PATH = ROOT / "android/app/src/main/assets/ai/story_quests_android.json.gz"
 
 
 def enemy_entry(e: Enemy) -> dict[str, Any]:

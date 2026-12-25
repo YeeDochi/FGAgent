@@ -10,6 +10,7 @@ import io.github.lib_automata.Pattern
 import io.github.lib_automata.Pixels
 import io.github.lib_automata.dagger.ScriptScope
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Finds out from the screen who fights, so that nobody has to say so. */
 @ScriptScope
@@ -42,8 +43,7 @@ class PartyFinder @Inject constructor(
      * [AiFiles.setup], with the servants in front who are there now. If it was another one, nobody knows who is in the back.
      */
     fun inBattle(): BattleSetup {
-        val screen = hud.screenshot()
-        val front = FieldSlot.list.map { slot -> if (isPresent(slot)) whoIsIn(screen, slot) else null }
+        val front = front()
         val known = listOfNotNull(files.lastParty(), files.setup())
         val party = known.firstNotNullOfOrNull { it.withFront(front, files.tables) }
         fun names(servants: List<String?>) = servants.joinToString {
@@ -63,6 +63,20 @@ class PartyFinder @Inject constructor(
         )
     }
 
+    /** At the start of a battle the figures come up a moment after the rest of the screen, so it may look again. */
+    private fun front(): List<String?> {
+        var front = emptyList<String?>()
+        for (look in 1..LOOKS) {
+            val screen = hud.screenshot()
+            val present = FieldSlot.list.map(::isPresent)
+            front = FieldSlot.list.zip(present) { slot, isPresent -> if (isPresent) whoIsIn(screen, slot) else null }
+            if (present.any { it } && front.zip(present).all { (name, isPresent) -> name != null || !isPresent }) break
+            if (look < LOOKS) LOOK_WAIT.wait()
+        }
+
+        return front
+    }
+
     private fun isPresent(slot: FieldSlot) = locations.battle.servantPresentRegion(slot)
         .exists(images[Images.ServantExist], similarity = PRESENT_SIMILARITY)
 
@@ -78,5 +92,7 @@ class PartyFinder @Inject constructor(
     private companion object {
         const val SCRIPT_TO_IMAGE = 0.5
         const val PRESENT_SIMILARITY = 0.70
+        const val LOOKS = 4
+        val LOOK_WAIT = 700.milliseconds
     }
 }

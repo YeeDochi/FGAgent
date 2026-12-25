@@ -34,9 +34,16 @@ class ComebackTest {
 
         override fun level(servant: Int) = levels[servant] ?: 20
 
-        override fun raise(servant: Int, level: Int) {
+        /** The level in the game, where the account was read before somebody was raised by hand */
+        var real: Int? = null
+
+        override fun raise(servant: Int, level: Int): Boolean {
             done += "raise $servant $level"
-            levels[servant] = level(servant) + growth
+            val isThere = real == null || real == level
+            levels[servant] = if (isThere) level(servant) + growth else real!!
+            real = null
+
+            return isThere
         }
 
         override fun readServants() {
@@ -97,6 +104,19 @@ class ComebackTest {
         // Whoever was raised makes it another try
         assertEquals(listOf(1, 1, 0, 0), game.losses)
         assertEquals(listOf(7, 7), comeback.raised)
+    }
+
+    @Test
+    fun `it goes on if the account was not up to date`() {
+        val game = Game(raise, raise, raise, fight).apply { real = 24 }
+        val comeback = comeback(game).apply { lose() }
+
+        assertNull(comeback.prepare())
+        assertEquals(listOf("withdraw", "raise 7 20", "raise 7 20", "story"), game.done)
+        assertEquals(29, game.levels[7])
+        // Nobody was raised the first time
+        assertEquals(listOf(7), comeback.raised)
+        assertEquals(listOf(1, 1, 1, 0), game.losses)
     }
 
     @Test

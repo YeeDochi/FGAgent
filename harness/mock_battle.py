@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,35 @@ def quests() -> list[dict[str, Any]]:
     return out
 
 
+@lru_cache(maxsize=1)
+def story_battles() -> list[dict[str, Any]]:
+    """Every battle of the main story by war, in story order. `restricted`: the quest limits who may come along, or has no
+    support. `guest`: it brings a servant of the story. Neither is part of a mock battle."""
+    from simulator import story_db
+
+    wars = []
+    for war_id in story_db.list_wars():
+        war = story_db._read_war(*story_db._war_file(war_id, story_db.DEFAULT_DB_DIR))
+        battles = [{
+            "key": b["key"], "title": (b["kr_name"] or b["en_name"]) + (f" {b['phase']}/{b['total_phases']}" if (b["total_phases"] or 1) > 1 else ""),
+            "level": b["recommend_lv"], "guest": b["has_guest_support"], "restricted": b["has_party_restriction"],
+        } for b in story_db.list_battles(war_id=war_id)]
+        wars.append({"id": war_id, "name": " ".join((war.get("name_kr") or war["name"]).split()), "battles": battles})
+    return wars
+
+
+def advice(roster: str, quest: str) -> dict[str, Any] | None:
+    """What Trismegistus would do next. Unlike the mock battle it only asks the models, and nothing is done with it here.
+    None if the battle or the account is unknown to them."""
+    from .growth import next_step
+
+    try:
+        step = next_step(roster, quest)
+    except ValueError:
+        return None
+    return {"action": step.action, "servant": step.servant, "level": step.level, "ascend": step.ascend, "gain": step.gain}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("quest")
@@ -71,8 +101,16 @@ def main() -> int:
     try:
         from orchestrator import plan_quest_attempt
 
-        answer: dict[str, Any] = plan_quest_attempt(args.roster, args.quest, **EFFORT[args.effort])
+        from .party_setup import cost_limit
+        from .roster_scanner import load_roster
+
+        # Known since a party was put into the game. A support takes the place of the last one there
+        limit = load_roster(args.roster).get("_party_limit")
+        cost = cost_limit(limit, without_last=True) if limit else None
+        answer: dict[str, Any] = plan_quest_attempt(args.roster, args.quest, cost_limit=cost, **EFFORT[args.effort])
         answer["battles"] = EFFORT[args.effort]["n_eval"]  # behind every win rate
+        answer["max_cost"] = limit
+        answer["next_step"] = advice(args.roster, args.quest)
     except (OSError, ValueError, ImportError) as exc:
         answer = {"error": str(exc)}
     print(json.dumps(answer, ensure_ascii=False), flush=True)
