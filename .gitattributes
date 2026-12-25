@@ -1,0 +1,2 @@
+# Written by python -m harness.story_battles and compared byte by byte in the tests
+harness/assets/story/*.json text eol=lf

@@ -17,6 +17,7 @@ from harness.party_setup import CES, SERVANTS, Member, PartyError
 from harness.vision import ASSETS, Frame, load_template, locations_for
 from test_account_scan import ListPhone
 from test_deck_builder import _enemy
+from test_harness import needs_faces
 
 EMPTY = 14
 # (collection number, level, maximum level, rarity) in the order of the lists. Two cards of No. 15, and two of CE 34
@@ -206,6 +207,7 @@ def numbers(phone, party=EMPTY):
 
 
 # -- the walk ------------------------------------------------------------------------------------
+@needs_faces
 def test_five_servants_fill_the_slots_around_the_support(phone):
     game = phone(grid=8)
     done = walker(game).set_party(FIVE, EMPTY)
@@ -216,6 +218,7 @@ def test_five_servants_fill_the_slots_around_the_support(phone):
     assert numbers(game, 0) == {0: (351, 90, None), 1: (12, 50, None), 3: (47, 15, None)}  # the player's party
 
 
+@needs_faces
 def test_a_party_with_servants_is_only_replaced_if_asked(phone):
     game = phone({0: [0, 0], 1: [1, None], 3: [2, None], 4: [23, None]})
     before = numbers(game)
@@ -226,6 +229,7 @@ def test_a_party_with_servants_is_only_replaced_if_asked(phone):
     assert numbers(game) == {0: (12, 50, (34, 100)), 1: (351, 90, None), 3: (15, 1, None)}
 
 
+@needs_faces
 @pytest.mark.parametrize("members, limit, why", [
     (FIVE, 57, "costs 58, but the limit is 57"),
     ([*FIVE[:3], Member(99)], 75, "No.99"),
@@ -240,6 +244,7 @@ def test_what_cannot_be_done_is_taken_back(phone, members, limit, why):
     assert numbers(game) == before and (game.saved, game.edit, game.screen) == (0, None, "party")
 
 
+@needs_faces
 def test_a_wrong_cost_in_the_game_is_taken_back(phone, monkeypatch):
     """E.g. because a servant or a craft essence was not put in."""
     game = phone()
@@ -260,6 +265,7 @@ def test_impossible_parties_are_refused_before_anything_is_opened(phone, members
     assert game.taps == 0
 
 
+@needs_faces
 @pytest.mark.parametrize("dead", range(0, 16))
 def test_a_game_that_stops_reacting_is_never_given_ok(phone, dead):
     """The fake game fails the test if OK is tapped where it is Start Quest."""
@@ -277,6 +283,7 @@ def test_the_limit_is_read_without_a_change(phone):
     assert (game.parties, game.edit, game.screen) == (before, None, "party")
 
 
+@needs_faces
 def test_the_command_plans_within_the_limit_and_places_the_party(phone, monkeypatch, tmp_path, capsys):
     game, asked = phone(), []
     config = tmp_path / "config.json"
@@ -324,6 +331,7 @@ def test_cards_that_cannot_be_chosen_are_found_in_every_row(phone):
 
 
 # -- the choice --------------------------------------------------------------------------------------
+@needs_faces
 def test_costs():
     assert ps.total_cost([Member(351), Member(47, ce=34), Member(64), Member(1, ce=48)]) == 16 + 12 + 12 + 7 + 12
     limit = ps.cost_limit(61)
@@ -351,6 +359,7 @@ def _roster():
     return db.load_roster({"servants": [{"name": n} for n in names]})[0]
 
 
+@needs_faces
 @pytest.mark.parametrize("limit, support", [(61, False), (61, True), (40, False), (200, False)])
 def test_only_decks_within_the_cost_are_tried(monkeypatch, limit, support):
     tried = []
@@ -364,11 +373,13 @@ def test_only_decks_within_the_cost_are_tried(monkeypatch, limit, support):
         assert sum(costs) - (min(costs[:3]) if support else 0) <= limit
 
 
+@needs_faces
 def test_a_roster_that_costs_too_much_is_refused():
     with pytest.raises(ValueError, match="fits the cost of 30"):
         db.search_best_deck(_roster(), [], [[_enemy("saber", 5_000)]], None, cost_limit=ps.cost_limit(30))
 
 
+@needs_faces
 @pytest.mark.parametrize("name, number", [
     ("헤라클레스", 47), ("Heracles", 47), ("길가메시 캐스터", 145), ("캐스터 길가메시", 145), ("길가메시(아처)", 12),
     ("알트리아 펜드래곤(얼터) 랜서", 78), ("알트리아 펜드래곤 얼터 랜서", 78), ("마슈 키리에라이트", 1), (12, 12)])
@@ -376,6 +387,7 @@ def test_servants_are_known_by_their_names_in_the_game(name, number):
     assert ps.servant_number(name) == number
 
 
+@needs_faces
 @pytest.mark.parametrize("name, problem", [("길가메시", "archer = 12, caster = 145"), ("없는 사람", "no servant"), ("메두사 아처", "no servant"),
                                            ("캐스터", "no servant")])
 def test_a_name_that_is_not_clear_is_refused(name, problem):

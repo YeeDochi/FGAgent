@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from harness import navigator, support_pick
-from harness.face_cache import DEFAULT_DIR, Face
+from harness.face_cache import Face
 from harness.geometry import Point
 from harness.locations import Locations
 from harness.party_reader import (
@@ -14,7 +14,7 @@ from harness.party_reader import (
 )
 from harness.support_pick import ENOUGH, Support, good_tabs, read_supports
 from harness.vision import ASSETS, Frame
-from tests.test_harness import FakeWorld, PartyWorld, navigate, party_nav
+from test_harness import FakeWorld, PartyWorld, navigate, needs_faces, party_nav
 
 SIZES = [(1280, 720), (1920, 1080)]
 ROWS = {"good": 280, "bad": 580, "both": 580}  # height on the screen that each sample was cut from
@@ -67,7 +67,7 @@ def test_levels_and_arrows_need_no_pictures_of_servants(size, name, expected, mo
         assert top < y * 1080 / size[1] < top + 270 and 0.2 < x / size[0] < 0.6  # inside its own row
 
 
-@pytest.mark.skipif(not (DEFAULT_DIR / "kr").is_dir(), reason="python -m harness.face_cache was not run")
+@needs_faces
 @pytest.mark.parametrize("size", SIZES)
 def test_who_the_supports_are(size):
     numbers = [s.face and s.face.collection_no for name in ROWS for s in read_supports(*support_screen(size, name))]

@@ -31,6 +31,7 @@ from harness.client import (
 from harness.config import SUPPORT_TABS, BridgeConfig, ChoiceSkill, ConfigError, load_config, parse_config
 from harness.device import AdbDevice, DeviceError, ImageDevice, find_adb, pick_serial
 from harness.executor import Executor, ScreenLost
+from harness.face_cache import DEFAULT_DIR as FACES
 from harness.fallback import choose_cards
 from harness.geometry import Geometry, Point
 from harness.locations import Locations
@@ -53,6 +54,11 @@ PARTY = ["artoria", "zhuge_liang", "cu_chulainn", "altria_caster", "heracles", "
 ENEMY = {"name": "Moriarty", "class_name": "archer", "max_hp": 218960, "break_bars": [177905]}
 NO_DELAY = {k: 0.0 for k in ("before_turn", "before_cards", "skill_target", "after_order_change",
                              "servant_details", "master_menu")}
+
+
+# The pictures belong to the game, so they are not in the repository.
+needs_faces = pytest.mark.skipif(not (FACES / "kr" / "basic_servant.json").is_file(),
+                                 reason="needs the pictures of python -m harness.face_cache")
 
 
 def make_config(**over):

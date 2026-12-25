@@ -26,7 +26,7 @@ from harness.menus import enhance_servant_auto_embers, go_to_menu
 from harness.tools import PACKAGES, TOOL_SCHEMAS, FGOToolbox, tool_definitions
 from test_harness import (
     ENEMY, PARTY, REAL_PARTY, Clock, FakeGame, FakeWorld, MiniGame, PartyWorld, Recommender, draw_enemy, make_config,
-    recommended,
+    recommended, needs_faces,
 )
 from test_out_of_battle import Recorder, Screen, SummonGame, expected_calls
 
@@ -429,6 +429,7 @@ def test_open_daily_quest(monkeypatch):
     assert data(box(dry_run=True).open_daily_quest("embers"))["dry_run"] and len(asked) == 1
 
 
+@needs_faces
 def test_open_screen(monkeypatch):
     asked = []
 
@@ -741,6 +742,7 @@ def test_support_without_a_bridge():
     assert "no recommendation" in error(result) and "did not recommend a support" in result["warnings"][0]
 
 
+@needs_faces
 def test_check_quest_readiness(monkeypatch, tmp_path):
     import orchestrator
 

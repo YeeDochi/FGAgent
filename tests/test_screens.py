@@ -10,6 +10,7 @@ from harness.list_scroll import Page
 from harness.screens import RAISING, SCREENS, ScreenWalk
 from harness.spirit_list import Tile
 from test_account_scan import MenuPhone
+from test_harness import needs_faces
 
 HERACLES = 47
 
@@ -143,6 +144,7 @@ def test_a_servant_that_is_not_there(phone):
     assert game.screen == "level_list" and not game.chosen
 
 
+@needs_faces
 @pytest.mark.parametrize("wrong", [("items", "Heracles"), ("servant_level", None, 5), ("servant_level", "nobody at all")])
 def test_impossible_wishes_tap_nothing(phone, wrong):
     game = phone()
