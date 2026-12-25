@@ -1,7 +1,8 @@
 """The controller app: what its screens show and do, as JSON, and a small local web server for it.
 
 `App` knows nothing about HTTP. Its methods take and return JSON values, so that another shell, e.g. an Android app that
-shows the same pages, can offer the same calls. `python -m harness.app` serves them together with the pages in `ui/`.
+shows the same pages, can offer the same calls. `python -m harness.app` serves them together with the pages in `ui/`, which
+have what is done between games: the account, mock battles and settings. Runs start from the button over the game (overlay.py).
 
 The app never touches the game itself: it starts and stops the harness (`python -m harness ...`) as a separate process,
 which follows the config and its policy.
@@ -27,7 +28,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .account_scan import SIMULATED_CES
-from .config import APPLES, SPENDABLE, STOPS, SUPPORT_TABS, BridgeConfig, Config, ConfigError, parse_config
+from .config import APPLES, STOPS, SUPPORT_TABS, BridgeConfig, Config, ConfigError, DelayConfig, parse_config
 from .face_cache import DEFAULT_DIR, load_faces
 from .item_list import item_names
 from .mock_battle import EFFORT, quests
@@ -103,6 +104,12 @@ def _number(key: str, label: str, summary: str = "", low: int = 0, high: int = 9
     return {"key": key, "kind": "number", "label": label, "summary": summary, "min": low, "max": high}
 
 
+def _delay(name: str, label: str, summary: str, low: float, high: float, unit: str = "초") -> dict[str, Any]:
+    """Like FGA's Fine-tune, with its limits where it has the same delay."""
+    return {"key": f"delays.{name}", "kind": "decimal", "label": label, "summary": summary, "min": low, "max": high,
+            "step": 0.05 if unit == "배" or high <= 2 else 0.1, "unit": unit, "default": getattr(DelayConfig(), name)}
+
+
 def _choice(key: str, label: str, options: dict[str, str], summary: str = "", many: bool = False) -> dict[str, Any]:
     return {"key": key, "kind": "choices" if many else "choice", "label": label, "summary": summary,
             "options": [{"value": v, "label": text} for v, text in options.items()]}
@@ -116,40 +123,47 @@ def _counts(key: str, label: str, options: dict[str, str], summary: str = "", hi
 APPLE_NAMES = {"none": "사용 안 함", "bronze": "동 사과", "silver": "은 사과", "gold": "금 사과", "cobalt": "청 사과"}
 CLASS_NAMES = {"all": "전체", "saber": "세이버", "archer": "아처", "lancer": "랜서", "rider": "라이더", "caster": "캐스터",
                "assassin": "어새신", "berserker": "버서커", "extra": "엑스트라", "mix": "믹스"}
-# The settings that the app offers, in the order and with the words of FGA where it has them. The others stay in the file.
+# The settings that people change here, with the words of FGA where it has them. The others stay in the file. `place` says
+# where: "overlay" is over the game when a run starts (overlay.py), "app" and "advanced" are the settings screen.
 SETTINGS: list[dict[str, Any]] = [
-    {"id": "run", "title": "반복", "items": [
+    {"id": "run", "title": "이번 실행", "place": "overlay", "items": [
         _number("farm.runs", "반복 횟수", "0이면 AP가 떨어질 때까지 계속합니다"),
-        _choice("policy.stop_on", "이럴 때 정지", {"new_ce": "처음 얻은 예장", "bond10": "인연 10 달성",
-                                          "first_reward": "첫 클리어 보상"}, "그 전투의 보상까지 받고 멈춥니다", many=True)]},
-    {"id": "ap", "title": "AP 회복", "items": [
         _choice("farm.refill_apple", "사용할 사과", APPLE_NAMES, "성정석은 고를 수 없습니다"),
         _number("farm.max_refills", "최대 개수", "한 번 실행하는 동안 쓰는 수. 0이면 사과를 쓰지 않습니다"),
-        _counts("policy.keep_apples", "남겨 둘 사과", {k: v for k, v in APPLE_NAMES.items() if k != "none"},
-                "남은 수가 여기에 닿으면 더 먹지 않고 멈춥니다")]},
-    {"id": "support", "title": "서포트", "items": [
+        _choice("policy.stop_on", "이럴 때 정지", {"new_ce": "처음 얻은 예장", "bond10": "인연 10 달성",
+                                              "first_reward": "첫 클리어 보상"}, "그 전투의 보상까지 받고 멈춥니다", many=True)]},
+    {"id": "support", "title": "서포트", "place": "app", "items": [
         _choice("support.class_tab", "클래스", {k: v for k, v in CLASS_NAMES.items() if k in SUPPORT_TABS}),
         {"key": "support.ces", "kind": "ces", "label": "개념예장", "summary": "이 중 하나를 낀 서포트만 고릅니다. 비워 두면 가리지 않습니다"},
-        _switch("support.ces_mlb", "최대 한계돌파한 예장만", "위에서 고른 예장에 적용됩니다"),
-        _switch("support.auto_backtrack", "파티를 보고 클래스 정하기", "파티 화면을 먼저 읽고, 어울리는 클래스로 돌아와 고릅니다"),
-        _switch("support.use_bridge_recommend", "모의전으로 추천받기", "AI 모델을 쓸 때만 됩니다"),
-        _number("support.max_scrolls", "스크롤 횟수", "원하는 서포트를 찾을 때", high=50),
-        _number("support.max_refreshes", "목록 갱신 횟수", high=50)]},
-    {"id": "battle", "title": "전투", "items": [
+        _switch("support.ces_mlb", "최대 한계돌파한 예장만", "위에서 고른 예장에 적용됩니다")]},
+    {"id": "play", "title": "진행", "place": "app", "items": [
         _switch("story.skip_cutscenes", "스토리 건너뛰기"),
-        _switch("story.auto_pick_support", "스토리에서 서포트 자동 선택"),
         _switch("farm.decline_friend_request", "친구 신청 거절"),
+        _counts("policy.keep_apples", "남겨 둘 사과", {k: v for k, v in APPLE_NAMES.items() if k != "none"},
+                "남은 수가 여기에 닿으면 더 먹지 않고 멈춥니다")]},
+    {"id": "delays", "title": "딜레이", "place": "advanced", "items": [
+        _delay("multiplier", "딜레이 배율", "아래 값을 포함한 모든 대기 시간에 곱합니다. 높이면 느려지고, 낮추면 빨라지는 대신 화면을 잘못 읽을 수 있습니다",
+               0.5, 2, "배"),
+        _delay("before_turn", "턴 시작 전", "전투 화면이 보인 뒤 스킬을 쓰기 전", 0.05, 5),
+        _delay("skill_target", "스킬 대상 고르기 전", "스킬을 누른 뒤 대상 서번트를 누르기 전", 0.05, 2),
+        _delay("before_cards", "카드 뜨기 전", "공격 버튼을 누른 뒤 카드를 고르기 전", 0.05, 6),
+        _delay("after_order_change", "오더 체인지 후", "", 0, 5),
+        _delay("master_menu", "마스터 스킬 메뉴", "메뉴가 열리고 닫히는 시간", 0.05, 5),
+        _delay("servant_details", "서번트 상세 정보", "INFO 탭을 누른 뒤 읽기 전", 0, 2),
+        _delay("navigation", "화면 이동 후", "전투 밖에서 다른 화면을 연 뒤", 0.05, 6),
+        _delay("poll", "화면 확인 간격", "짧으면 반응이 빠르고 PC가 더 바빠집니다", 0.05, 2)]},
+    {"id": "judge", "title": "판단", "place": "advanced", "items": [
+        _switch("bridge.lookahead", "앞 턴 내다보기", "모의전으로 몇 턴 앞까지 계산합니다. 느려집니다"),
         _switch("read_cards_first", "카드를 먼저 확인", "스킬을 쓰기 전에 커맨드 카드를 봅니다"),
-        _switch("read_party_on_confirm", "출격 전에 파티 읽기", "보구 레벨과 어펜드 스킬을 화면에서 가져옵니다"),
-        _switch("bridge.enabled", "AI 모델 사용", "배틀을 시작할 때 모델을 함께 켭니다. 끄면 정해진 규칙으로만 싸우고 스킬을 쓰지 않습니다"),
-        _switch("bridge.lookahead", "앞 턴 내다보기", "모의전으로 몇 턴 앞까지 계산합니다. 느려집니다")]},
-    {"id": "policy", "title": "안전 규칙", "items": [
-        _choice("policy.spend", "써도 되는 것", {"ap": "AP", "friend_points": "친구 포인트", "embers": "종화", "qp": "QP"},
-                "여기에 없는 것은 어떤 기능도 쓰지 못합니다", many=True),
-        _choice("policy.apples", "먹어도 되는 사과", {k: v for k, v in APPLE_NAMES.items() if k != "none"}, many=True)]},
+        _switch("read_party_on_confirm", "출격 전에 파티 읽기", "보구 레벨과 어펜드 스킬을 화면에서 가져옵니다")]},
+    {"id": "finding", "title": "서포트 찾기", "place": "advanced", "items": [
+        _switch("support.auto_backtrack", "파티를 보고 클래스 정하기", "파티 화면을 먼저 읽고, 어울리는 클래스로 돌아와 고릅니다"),
+        _switch("support.use_bridge_recommend", "모의전으로 추천받기", "위 기능이 켜져 있을 때 씁니다"),
+        _switch("story.auto_pick_support", "스토리에서 서포트 자동 선택"),
+        _number("support.max_scrolls", "스크롤 횟수", "목록을 갱신하기 전까지", high=50),
+        _number("support.max_refreshes", "목록 갱신 횟수", high=50)]},
 ]
 LOCKED = ["성정석 소비", "과금", "서번트·예장 매각", "성배", "전승결정", "컨티뉴"]
-assert {o["value"] for g in SETTINGS for i in g["items"] if i["key"] == "policy.spend" for o in i["options"]} == set(SPENDABLE)
 assert {o["value"] for g in SETTINGS for i in g["items"] if i["key"] == "policy.stop_on" for o in i["options"]} == set(STOPS)
 assert set(APPLE_NAMES) == set(APPLES)
 _ITEMS = {item["key"]: item for group in SETTINGS for item in group["items"]}
@@ -165,6 +179,9 @@ def _checked(item: dict[str, Any], value: Any) -> Any:
         ok = isinstance(value, bool)
     elif kind == "number":
         ok = type(value) is int and item["min"] <= value <= item["max"]
+    elif kind == "decimal":
+        ok = type(value) in (int, float) and item["min"] <= value <= item["max"]
+        value = round(value, 2) if ok else value
     else:
         options = [o["value"] for o in item["options"]]
         if kind == "counts" and isinstance(value, dict):
@@ -177,6 +194,48 @@ def _checked(item: dict[str, Any], value: Any) -> Any:
     if not ok:
         raise AppError(f"{item['label']}: 쓸 수 없는 값입니다")
     return value
+
+
+# -- what a run is doing ------------------------------------------------------------------------
+TURN = re.compile(r"\[T(?:urn )?(\d+)(?: \|)? W(?:ave )?(\d+)/(\d+)\]")  # log level "quiet" has the short form
+BATTLE_END = re.compile(r"\[END\] Battle(?: (\d+))? (finished|lost|stopped \((\w+)\)) in (\d+)T")
+APPLE = re.compile(r"Used a refill \(\w+\), (\d+) of \d+")
+STOPPED = re.compile(r"Stopped: (\w+) \(battles: (\d+), apples: (\d+)")
+ENDED = re.compile(r"\[대시보드\] 하네스 종료 \(코드 (-?\d+)\)")
+# How a run ended, for people who never saw the config file. The rest is what the harness says itself
+ENDINGS = {
+    "done": "정한 횟수를 모두 마쳤습니다", "bond10": "인연 10이 된 서번트가 있어 멈췄습니다", "new_ce": "처음 얻은 예장이 있어 멈췄습니다",
+    "first_reward": "첫 클리어 보상을 받아 멈췄습니다", "out_of_ap": "AP가 부족해 멈췄습니다", "max_turns": "전투가 너무 길어져 멈췄습니다",
+    "max_steps": "한 번에 진행할 만큼 진행했습니다. 다시 시작하면 이어서 합니다",
+    "support": "서포트를 직접 고른 뒤 다시 시작하세요", "friend_request": "친구 신청 화면에서 멈췄습니다. 직접 고르세요",
+    "apples_kept": "사과가 남겨 두기로 한 수만큼 남았거나, 남은 수를 읽지 못해 멈췄습니다",
+}
+
+
+def progress(lines: list[str], before: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Battles, turn and apples of a run by what it printed, and how it ended. `before` fills in what scrolled away."""
+    out = {"battles": 0, "turn": None, "wave": None, "waves": None, "apples": 0, "result": None, **(before or {})}
+    asked, error, last = False, None, None
+    for i, line in enumerate(lines):
+        if m := TURN.search(line):
+            out |= {"turn": int(m[1]), "wave": int(m[2]), "waves": int(m[3])}
+        elif m := BATTLE_END.search(line):
+            if m[2] == "finished":
+                out["battles"] = max(out["battles"], int(m[1] or 1))
+            out |= {"turn": None, "wave": None, "waves": None}
+            last = "전투에서 졌습니다" if m[2] == "lost" else f"전투를 {m[4]}턴 만에 마쳤습니다" if m[2] == "finished" else ENDINGS.get(m[3])
+        elif m := APPLE.search(line):
+            out["apples"] = int(m[1])
+        elif m := STOPPED.search(line):
+            out |= {"battles": int(m[2]), "apples": int(m[3])}
+            last = ENDINGS.get(m[1]) or (lines[i + 1] if i + 1 < len(lines) else m[1])
+        elif line.startswith("Error: "):
+            error = f"멈췄습니다: {line[7:]}"
+        elif line.startswith("[대시보드] 정지 요청"):
+            asked = True
+        elif m := ENDED.search(line):
+            out["result"] = "직접 멈췄습니다" if asked else error or last or ("끝났습니다" if m[1] == "0" else "예상하지 못한 문제로 멈췄습니다")
+    return out
 
 
 # -- the app -----------------------------------------------------------------------------------
@@ -195,7 +254,8 @@ class App:
             "scan": [*base, "roster", "--scan", "--execute", "--file", str(self.roster_path)],
         })
         self.model = model or ModelServer()
-        self._mode, self._no_model = "", False
+        self._mode, self._goal, self._warning = "", 0, None
+        self._progress: dict[str, Any] | None = None  # of the last run
         self._writing = threading.Lock()
         self.planner = planner or HarnessRunner({})
         self._quest = ""
@@ -203,10 +263,12 @@ class App:
     # -- 1. run ---------------------------------------------------------------------------------
     def state(self) -> dict[str, Any]:
         shot = self.runner.snapshot()
+        if self._mode:
+            self._progress = progress(shot["lines"], {**(self._progress or {}), "result": None})
         return {"running": shot["running"], "mode": self._mode if shot["running"] else "", "last_mode": self._mode,
                 "lines": shot["lines"], "modes": list(self.runner.commands), "problem": self._config_problem(),
-                "warning": "AI 모델을 켜지 못해 정해진 규칙으로만 싸웁니다. 스킬을 쓰지 않으니 어려운 전투는 멈추세요"
-                if shot["running"] and self._no_model else None}
+                "progress": self._progress and {**self._progress, "goal": self._goal},
+                "warning": self._warning if shot["running"] else None}
 
     def run(self, mode: Any) -> dict[str, Any]:
         if mode not in self.runner.commands:
@@ -215,13 +277,15 @@ class App:
             raise AppError(problem)
         if self.runner.snapshot()["running"]:
             raise AppError("이미 실행 중입니다. 먼저 중지하세요", 409)
-        bridge = None if mode == "scan" else self._parsed().bridge
-        no_model = bridge is not None and bridge.enabled and not self.model.ready(bridge)
+        cfg, warning = None if mode == "scan" else self._parsed(), None
+        if cfg and not (cfg.bridge.enabled and self.model.ready(cfg.bridge)):
+            why = "AI 모델을 켜지 못해" if cfg.bridge.enabled else "설정 파일에서 AI 모델을 꺼 두어(bridge.enabled)"
+            warning = f"{why} 정해진 규칙으로만 싸웁니다. 스킬을 쓰지 않으니 어려운 전투는 멈추세요"
         try:
             self.runner.start(mode)
         except HarnessBusy as exc:
             raise AppError(str(exc), 409) from exc
-        self._mode, self._no_model = mode, no_model
+        self._mode, self._goal, self._warning, self._progress = mode, cfg.farm.runs if mode == "farm" else 0, warning, None
         return self.state()
 
     def stop(self) -> dict[str, Any]:
@@ -500,20 +564,38 @@ def _lan_address() -> str:
         return s.getsockname()[0]
 
 
+def _overlay(app: App, url: str) -> Any:
+    """The buttons over the emulator, or None where windows cannot be opened."""
+    try:
+        from .overlay import Overlay
+
+        return Overlay(app, url)
+    except Exception as exc:  # tkinter is missing, or there is no screen
+        print(f"게임 위의 시작 버튼을 띄우지 못했습니다: {exc}", flush=True)
+        return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Controller app for the harness")
     parser.add_argument("--config", default="harness_config.json")
     parser.add_argument("--roster", help="default: roster.json next to the config")
     parser.add_argument("--port", type=int, default=8770)
     parser.add_argument("--lan", action="store_true", help="also for a phone in the same network, with a key in the address")
+    parser.add_argument("--no-overlay", action="store_true", help="without the start button over the emulator")
     args = parser.parse_args()
     app, key = App(args.config, args.roster), secrets.token_urlsafe(12) if args.lan else ""
     server = ThreadingHTTPServer(("0.0.0.0" if args.lan else "127.0.0.1", args.port), make_handler(app, key))
-    print(f"http://127.0.0.1:{args.port}/" + (f"?key={key}" if key else ""), flush=True)
+    url = f"http://127.0.0.1:{args.port}/" + (f"?key={key}" if key else "")
+    print(url, flush=True)
     if args.lan:
         print(f"휴대폰: http://{_lan_address()}:{args.port}/?key={key}", flush=True)
     try:
-        server.serve_forever()
+        overlay = None if args.no_overlay else _overlay(app, url)
+        if overlay is None:
+            server.serve_forever()
+        else:  # windows belong to the main thread
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            overlay.run()
     except KeyboardInterrupt:
         pass
     finally:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -100,6 +101,18 @@ class DelayConfig:
     master_menu: float = 1.5
     poll: float = 0.3
     navigation: float = 2.0  # after a tap that opens another screen outside battle
+    multiplier: float = 1.0  # makes every wait longer or shorter, also those that have no setting of their own
+
+    def __post_init__(self) -> None:
+        for f in fields(self):
+            value = getattr(self, f.name)
+            low, high = (0.5, 2.0) if f.name == "multiplier" else (0, 30)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+                raise ConfigError(f"delays.{f.name} must be a number from {low} to {high}: {value!r}")
+
+    def stretch(self, sleep: Callable[[float], None]) -> Callable[[float], None]:
+        """`sleep` with the multiplier. Not for waits that follow the rhythm of the game, like the blinking party screen."""
+        return sleep if self.multiplier == 1 else lambda seconds: sleep(seconds * self.multiplier)
 
 
 def _choice(where: str, value: Any, options: tuple[str, ...]) -> None:

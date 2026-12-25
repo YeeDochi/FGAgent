@@ -2442,10 +2442,12 @@ def test_backtrack_is_for_farming_and_off_by_default():
         assert world.log[:2] == ["all:0", "battle"] and nav.cfg.np_levels == [1] * 6
 
 
+@pytest.mark.parametrize("multiplier", [1.0, 0.5, 2.0])  # does not change the rhythm of the bars
 @pytest.mark.parametrize("period", [2.0, 1.1])  # at 1.1 both of the first two looks find the same view
-def test_party_levels_are_read_before_the_quest_starts(period):
+def test_party_levels_are_read_before_the_quest_starts(period, multiplier):
     world = PartyWorld(period=period)
-    nav = party_nav(world, read_party_on_confirm=True, party=PARTY[:5], append5=[7] * 5)
+    nav = party_nav(world, read_party_on_confirm=True, party=PARTY[:5], append5=[7] * 5,
+                    delays={**NO_DELAY, "poll": 0.01, "multiplier": multiplier})
     world.bars[1] = ("10/1/6 1", "")  # unreadable, so the configured values stay
     assert nav.run().outcome == "done" and world.log == ["all:0", "battle", "close"]
     assert (nav.cfg.np_levels[:5], nav.cfg.append2, nav.cfg.append5) == ([2, 1, 2, 3, 5], [0, 0, 0, 2, 0], [1, 7, 0, 3, 0])
@@ -2473,6 +2475,25 @@ def test_backtrack_and_reading_together_get_the_real_supports_levels():
 def test_party_reading_config_is_validated(bad):
     with pytest.raises(ConfigError):
         make_config(**bad)
+
+
+def test_every_wait_can_be_made_longer_or_shorter():
+    waits = []
+    ex = Executor(None, make_config(delays={"multiplier": 1.5}), waits.append)
+    ex.sleep(2)
+    ex.sleep_exactly(2)
+    assert waits == [3, 2] and make_config().delays.stretch(waits.append) == waits.append
+    ex = Executor(FakeGame(), make_config(delays={"before_cards": 4, "poll": 0.01, "multiplier": 0.5}), waits.append)
+    ex.frame()
+    ex.open_cards()
+    assert waits[-1] == 2
+
+
+@pytest.mark.parametrize("bad", [{"poll": -1}, {"before_turn": "1"}, {"before_cards": True}, {"navigation": 31},
+                                 {"multiplier": 0}, {"multiplier": 2.1}, {"typo": 1}])
+def test_delays_are_validated(bad):
+    with pytest.raises(ConfigError):
+        make_config(delays=bad)
 
 
 def test_reading_the_party_updates_the_roster(tmp_path):

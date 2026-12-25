@@ -3,14 +3,17 @@ import http.client
 import json
 import threading
 from contextlib import contextmanager
+from dataclasses import fields
 from http.server import ThreadingHTTPServer
 
 import pytest
 
-from harness.app import SETTINGS, App, AppError, ModelServer, make_handler
-from harness.config import BridgeConfig
-from harness.config import load_config
+from harness import __main__ as cli
+from harness.app import SETTINGS, App, AppError, ModelServer, make_handler, progress
+from harness.config import BridgeConfig, DelayConfig, load_config, parse_config
 from harness.face_cache import Face
+from harness.logging_fmt import render, turn_line
+from harness.navigator import NavResult
 from dashboard import HarnessBusy
 
 CONFIG = {"_comment": "mine", "party": ["artoria", "mash"], "np_levels": [1, 1], "log_level": "quiet",
@@ -97,8 +100,64 @@ def test_a_run_brings_the_model_with_it(app):
     assert app.stop()["warning"] is None
     assert app.run("scan")["warning"] is None and app.model.asked == 2  # reading the account needs none
     app.stop()
-    app.change_settings({"bridge.enabled": False})
-    assert app.run("farm")["warning"] is None and app.model.asked == 2
+    app.config_path.write_text(json.dumps({**CONFIG, "bridge": {"enabled": False}}), encoding="utf-8")
+    assert "bridge.enabled" in app.run("farm")["warning"] and app.model.asked == 2  # the pages cannot turn it on again
+
+
+# What the harness prints, made by itself, so that a new wording is noticed here
+def turn(turn, wave):
+    data = {"turn": turn, "wave": wave, "total_waves": 3}
+    return [render("turn_state", {**data, "enemies": [], "party": [], "stars": 0}), turn_line(data, [], "policy", None)]
+
+
+def end(outcome, battle=1, turns=5):
+    return render("battle_end", {"outcome": outcome, "battle": battle, "turns": turns, "fallback_turns": 0})
+
+
+@pytest.fixture
+def stopped(monkeypatch, capsys):
+    """The last lines of a run that ends like this."""
+    def lines(outcome, battles=2, apples=1, code=0):
+        result = NavResult(outcome, battles, apples)
+        monkeypatch.setattr(cli, "_device", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "Navigator", lambda *a, **k: type("N", (), {"run": lambda self: result})())
+        cli._navigate(parse_config(CONFIG), type("Args", (), {"execute": True, "save_frames": None}), "farm")
+        return [*capsys.readouterr().out.splitlines(), f"[대시보드] 하네스 종료 (코드 {code})"]
+    return lines
+
+
+@pytest.mark.parametrize("form", [0, 1])  # log level normal and quiet
+def test_progress_of_a_run(form):
+    now = progress(["$ python", turn(1, 1)[form], turn(3, 2)[form]])
+    assert (now["battles"], now["turn"], now["wave"], now["waves"], now["result"]) == (0, 3, 2, 3, None)
+    now = progress([turn(3, 2)[form], end("won")])
+    assert now["battles"] == 1 and now["turn"] is None
+    now = progress([turn(1, 1)[form]], now)  # the end of the first battle has scrolled out of the log
+    assert now["battles"] == 1 and now["turn"] == 1
+    assert progress(["Used a refill (gold), 2 of 3"])["apples"] == 2
+
+
+def test_the_end_of_a_run_is_told_without_names_from_the_config(stopped):
+    for outcome in cli.OUTCOMES:
+        end_ = progress([end("won"), *stopped(outcome)])
+        assert end_["battles"] == 2 and end_["apples"] == 1
+        assert end_["result"] and end_["result"] != "끝났습니다" and not any(c.isascii() and c.isalpha() for c in
+                                                                        end_["result"].replace("AP", "")), outcome
+    assert progress([*stopped("done")[:-1], "[대시보드] 정지 요청", "[대시보드] 하네스 종료 (코드 1)"])["result"] == "직접 멈췄습니다"
+    last = "[대시보드] 하네스 종료 (코드 {})"
+    assert progress([end("won", None, 7), last.format(0)])["result"] == "전투를 7턴 만에 마쳤습니다"
+    assert progress([end("defeated", None), last.format(1)])["result"] == "전투에서 졌습니다"
+    assert "The game" in progress(["Error: The game was still loading", last.format(2)])["result"]
+    assert progress(["Traceback", last.format(1)])["result"] == "예상하지 못한 문제로 멈췄습니다"
+
+
+def test_the_progress_starts_again_with_each_run(app):
+    app.runner.snapshot = lambda: {"running": bool(app.runner.mode), "lines": [end("won")]}
+    assert app.state()["progress"] is None
+    assert app.run("farm")["progress"] | {"battles": 1, "goal": 2} == app.state()["progress"]
+    app.stop()
+    app.runner.snapshot = lambda: {"running": bool(app.runner.mode), "lines": []}
+    assert app.run("story")["progress"]["battles"] == 0 and app.state()["progress"]["goal"] == 0
 
 
 class Process:
@@ -202,6 +261,27 @@ def test_every_setting_exists_in_the_config(app):
         for option in item.get("options", ()):
             v = option["value"]
             app.change_settings({item["key"]: {"choices": [v], "counts": {v: 1}}.get(item["kind"], v)})
+
+
+def test_each_setting_has_one_place():
+    places = {g["id"]: g["place"] for g in SETTINGS}
+    assert set(places.values()) == {"overlay", "app", "advanced"} and places["delays"] == "advanced"
+    overlay = [i["key"] for g in SETTINGS if g["place"] == "overlay" for i in g["items"]]
+    assert overlay == ["farm.runs", "farm.refill_apple", "farm.max_refills", "policy.stop_on"]
+
+
+def test_delays(app):
+    items = {i["key"]: i for g in app.settings()["groups"] for i in g["items"] if i["kind"] == "decimal"}
+    assert {k.removeprefix("delays.") for k in items} == {f.name for f in fields(DelayConfig)}  # none is forgotten
+    assert all(i["value"] == i["default"] and i["min"] <= i["default"] <= i["max"] for i in items.values())
+    for key, item in items.items():
+        for v in (item["min"], item["max"]):  # what the page offers is what the config accepts
+            assert value(app.change_settings({key: v}), key) == v
+        for wrong in (item["max"] + 0.1, item["min"] - 0.1, True, "1", None, float("nan"), float("inf")):
+            with pytest.raises(AppError):
+                app.change_settings({key: wrong})
+    assert value(app.change_settings({"delays.before_turn": 1.2000000000000002}), "delays.before_turn") == 1.2
+    assert load_config(app.config_path).delays.before_turn == 1.2
 
 
 def test_apples_to_keep(app):

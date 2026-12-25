@@ -1,4 +1,5 @@
-// The controller's four screens. Everything they show and do goes through the JSON API of harness/app.py.
+// What is done between games: the account, mock battles and settings. Runs start from the button over the game
+// (harness/overlay.py). Everything the screens show and do goes through the JSON API of harness/app.py.
 
 // -- helpers ------------------------------------------------------------------------------------
 const $ = (id) => document.getElementById(id);
@@ -53,21 +54,23 @@ const top_ = (title, text) => h("header", { class: "top" }, h("h1", {}, title), 
 const group = (title, ...rows) => h("section", { class: "group" }, title && h("h2", {}, title), ...rows);
 const what = (label, summary) => h("span", { class: "what" }, label, summary && h("small", {}, summary));
 
-function stepper({ value, min = 0, max = 999, label, onchange }) {
+function stepper({ value, min = 0, max = 999, step = 1, label, onchange }) {
   let now = value;
-  const input = h("input", { type: "number", inputMode: "numeric", enterKeyHint: "done", min, max, value, "aria-label": label });
-  const less = h("button", { type: "button", "aria-label": `${label} 줄이기`, onclick: () => set(now - 1) }, "−");
-  const more = h("button", { type: "button", "aria-label": `${label} 늘리기`, onclick: () => set(now + 1) }, "+");
+  const whole = Number.isInteger(step), tidy = (n) => (whole ? Math.round(n) : Math.round(n * 100) / 100);
+  const input = h("input", { type: "number", inputMode: whole ? "numeric" : "decimal", enterKeyHint: "done", min, max, value,
+    step: whole ? 1 : "any", "aria-label": label });
+  const less = h("button", { type: "button", "aria-label": `${label} 줄이기`, onclick: () => set(now - step) }, "−");
+  const more = h("button", { type: "button", "aria-label": `${label} 늘리기`, onclick: () => set(now + step) }, "+");
   const show = () => { input.value = now; less.disabled = now <= min; more.disabled = now >= max; };
   async function set(next) {
     const before = now;
-    now = Math.min(max, Math.max(min, Number.isFinite(next) ? Math.round(next) : before));
+    now = Math.min(max, Math.max(min, Number.isFinite(next) ? tidy(next) : before));
     show();
     if (now !== before && (await onchange(now)) === false) { now = before; show(); }
   }
   input.addEventListener("change", () => set(input.value === "" ? NaN : Number(input.value)));
   show();
-  return h("span", { class: "stepper" }, less, input, more);
+  return Object.assign(h("span", { class: "stepper" }, less, input, more), { set });
 }
 
 const APPLE = { bronze: "#b5723f", silver: "#aebac2", gold: "#e3b024", cobalt: "#3f7fd0" };
@@ -190,6 +193,14 @@ function settingRow(item) {
     return h("div", { class: "row" }, what(item.label, item.summary),
       stepper({ value: item.value, min: item.min, max: item.max, label: item.label, onchange: save }));
   }
+  if (item.kind === "decimal") {
+    const usual = h("button", { type: "button", class: "usual", onclick: () => box.set(item.default) }, `기본값 ${item.default}${item.unit}`);
+    const mark = (value) => { usual.disabled = value === item.default; };
+    const box = stepper({ value: item.value, min: item.min, max: item.max, step: item.step, label: `${item.label} (${item.unit})`,
+      onchange: async (value) => { const ok = await save(value); if (ok) mark(value); return ok; } });
+    mark(item.value);
+    return h("div", { class: "row" }, h("span", { class: "what" }, item.label, item.summary && h("small", {}, item.summary), usual), box);
+  }
   if (item.kind === "ces") return cePicker(item, save);
   if (item.kind === "counts") {
     const now = { ...item.value };
@@ -203,65 +214,37 @@ function settingRow(item) {
     chips({ options, picked: item.value, many: item.kind === "choices", label: item.label, onpick: save }));
 }
 
-// -- 1. run -------------------------------------------------------------------------------------
-const MODES = {
-  battle: ["배틀", "지금 화면의 전투를 끝까지 진행합니다", "전투 중"],
-  farm: ["반복 파밍", "고른 퀘스트를 정한 횟수만큼 반복합니다", "파밍 중"],
-  story: ["스토리 진행", "다음 스토리를 찾아 전투와 대화를 이어 갑니다", "스토리 진행 중"],
-  scan: ["계정 스캔", "서번트, 개념예장, 아이템을 읽어 옵니다 (약 15분)", "계정을 읽는 중"],
-};
-let picked = "farm";
-
-async function runScreen(view) {
-  const settings = await api("settings").catch(() => null);
-  const head = h("p"), notice = h("p", { class: "notice", role: "alert", hidden: true });
-  const log = h("ul", { class: "log" }), go = h("button", { type: "button", class: "go" });
-  const logGroup = group("로그", log);
-  const rows = Object.entries(MODES).map(([mode, [label, summary]]) => h("button", {
-    type: "button", class: "row", role: "radio", onclick: () => { picked = mode; show(); },
-  }, what(label, summary), h("span", { class: "radio" })));
-  const items = settings?.groups.flatMap((g) => g.items) ?? [];
-  const limits = group("이번 실행", ["farm.runs", "farm.refill_apple", "farm.max_refills", "policy.stop_on"]
-    .map((name) => items.find((i) => i.key === name)).filter(Boolean).map(settingRow));
+// -- 1. my account ------------------------------------------------------------------------------
+/** Reads the account from the game. `reload` shows the new one. */
+async function scanRow(summary, reload) {
   let state = await api("state");
-
-  function show() {
-    if (state.running) picked = state.mode;
-    Object.keys(MODES).forEach((mode, i) => {
-      rows[i].setAttribute("aria-checked", String(mode === picked));
-      rows[i].disabled = state.running;
-    });
-    limits.hidden = picked !== "farm" || state.running || !items.length;
-    head.textContent = state.running ? MODES[state.mode][2] : "쉬는 중";
-    notice.textContent = state.problem ?? state.warning ?? "";
-    notice.hidden = !notice.textContent;
-    go.textContent = state.running ? "중지" : "시작";
-    go.classList.toggle("stop", state.running);
-    go.disabled = !state.running && Boolean(state.problem) && picked !== "scan";
-    logGroup.hidden = !state.lines.length;
-    if (log.childElementCount !== state.lines.length || log.lastChild?.textContent !== state.lines.at(-1)) {
-      const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-      log.replaceChildren(...state.lines.map((line) => h("li", {
-        class: /error|실패|\[!\]/i.test(line) ? "bad" : /^\$|^\[대시보드\]/.test(line) ? "end" : "",
-      }, line)));
-      if (atEnd) log.scrollTop = log.scrollHeight;
-    }
-  }
-  go.addEventListener("click", attempt(async () => {
+  const text = h("small"), go = h("button", { type: "button", class: "small", onclick: attempt(async () => {
     go.disabled = true;
-    try { state = state.running ? await api("stop", {}) : await api("run", { mode: picked }); } finally { show(); }
-  }));
-  view.replaceChildren(
-    h("header", { class: "top" }, h("h1", {}, "실행"), head), notice,
-    h("div", { class: "split" },
-      h("div", {}, h("div", { role: "radiogroup", "aria-label": "할 일" }, group("할 일", rows)), limits),
-      h("div", {}, h("div", { class: "dock" }, go), logGroup)));
+    try { state = state.running ? await api("stop", {}) : await api("run", { mode: "scan" }); } finally { show(); }
+  }) });
+  const scanning = () => state.running && state.mode === "scan";
+  function show() {
+    const last = state.lines.findLast((line) => line.startsWith("[스캔]"));
+    text.textContent = scanning() ? last?.slice(5) ?? "게임 화면을 찾는 중" : state.running ? "지금은 게임을 진행하는 중이라 읽을 수 없습니다"
+      : state.last_mode === "scan" && !/끝났습니다/.test(state.progress?.result ?? "") ? state.progress?.result ?? summary : summary;
+    go.textContent = scanning() ? "멈추기" : "계정 읽기";
+    go.classList.toggle("stop", scanning());
+    go.disabled = state.running && !scanning();
+  }
   show();
-  log.scrollTop = log.scrollHeight;
-  return { every: () => (state.running ? 1500 : 5000), refresh: async () => { state = await api("state"); show(); } };
+  return {
+    row: h("div", { class: "row" }, h("span", { class: "what" }, "게임에서 계정 읽기", text), go),
+    every: () => (state.running ? 1500 : 5000),
+    refresh: async () => {
+      const before = scanning();
+      state = await api("state");
+      if (before && !scanning()) return reload();
+      show();
+    },
+  };
 }
+const SCAN_HELP = "서번트, 예장, 아이템을 목록에서 읽어 옵니다. 약 15분 걸립니다. 터미널이나 편성 화면을 띄우고 누르세요";
 
-// -- 2. my account ------------------------------------------------------------------------------
 const seen = { kind: "servants", cls: "all", stars: "all", sort: "level" };
 const SKILL = (levels, locked = []) => levels?.map((n, i) => (locked.includes(i + 1) || !n ? "잠김" : n)).join(" / ");
 
@@ -293,12 +276,11 @@ const EMBERS = { embers: "종화", fous: "포우 카드", np_up: "보구 강화�
 const count = (value) => (typeof value === "number" ? value : Object.values(value ?? {}).reduce((a, b) => a + count(b), 0));
 
 async function accountScreen(view) {
-  const account = await api("account");
+  const account = await api("account"), scan = await scanRow(SCAN_HELP, open);
   if (!account.exists) {
     view.replaceChildren(top_("내 계정"), group(null, h("div", { class: "empty" }, h("strong", {}, "아직 읽어 온 계정이 없습니다"),
-      h("p", {}, "게임에서 편성 화면을 띄우고 계정 스캔을 시작하세요."),
-      h("a", { class: "link", href: "#run", onclick: () => { picked = "scan"; } }, "계정 스캔으로 가기"))));
-    return {};
+      h("p", {}, "모의전과 덱 추천에 쓸 서번트와 예장을 게임에서 읽어 옵니다.")), scan.row));
+    return scan;
   }
   const stacks = new Map();  // the game splits an item by the date it expires
   account.items.forEach((i, n) => {
@@ -344,7 +326,7 @@ async function accountScreen(view) {
     ["QP", account.resources.qp && number(account.resources.qp)]].filter(([, v]) => v);
   view.replaceChildren(
     top_("내 계정", `${new Date(account.updated * 1000).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}에 읽음`),
-    have.length ? group(null, h("div", { class: "row" }, h("div", { class: "what" }, facts(have)))) : null,
+    group(null, have.length ? h("div", { class: "row" }, h("div", { class: "what" }, facts(have))) : null, scan.row),
     h("div", { class: "filters" },
       chips({ label: "종류", scroll: true, picked: seen.kind, onpick: pick("kind"), options: [
         { value: "servants", label: `서번트 ${account.servants.length}` }, { value: "ces", label: `개념예장 ${account.ces.length}` },
@@ -352,10 +334,10 @@ async function accountScreen(view) {
       classLine, starLine, h("div", { class: "line" }, found, sort)),
     list);
   show();
-  return {};
+  return scan;
 }
 
-// -- 3. mock battle -----------------------------------------------------------------------------
+// -- 2. mock battle -----------------------------------------------------------------------------
 const plan = { quest: null, effort: "normal" };
 const EFFORTS = { quick: "빠르게", normal: "보통", thorough: "꼼꼼하게" };
 
@@ -436,22 +418,38 @@ async function mockScreen(view) {
   return { every: () => (state.running ? 2000 : 0), refresh: async () => { state = await api("mock"); show(); } };
 }
 
-// -- 4. settings --------------------------------------------------------------------------------
+// -- 3. settings --------------------------------------------------------------------------------
+let advancedOpen = false;
+
+function logSheet({ lines }) {
+  const title = h("h2", {}, "실행 기록");
+  const log = h("ul", { class: "log" }, lines.map((line) => h("li", {
+    class: /error|실패|\[!\]/i.test(line) ? "bad" : /^\$|^\[대시보드\]/.test(line) ? "end" : "" }, line)));
+  openSheet(title, title, lines.length ? log : h("p", { class: "empty" }, "아직 실행한 것이 없습니다"));
+  log.scrollTop = log.scrollHeight;
+}
+
 async function settingsScreen(view) {
   const { groups, locked } = await api("settings");
-  view.replaceChildren(top_("설정", "바꾸면 바로 저장되고, 다음 실행부터 적용됩니다"),
-    h("div", { class: "columns" }, groups.map((g) => group(g.title, g.items.map(settingRow))),
+  const at = (place) => groups.filter((g) => g.place === place).map((g) => group(g.title, g.items.map(settingRow)));
+  view.replaceChildren(top_("설정", "바꾸면 바로 저장되고, 다음 실행부터 적용됩니다. 반복 횟수와 사과는 게임 위의 시작 버튼에서 정합니다"),
+    h("div", { class: "columns" }, at("app"),
       group("항상 막혀 있는 것", h("div", { class: "row" }, h("p", { class: "what" }, `${locked.join(", ")}`,
-        h("small", {}, "어떤 설정으로도 풀 수 없습니다. 필요하면 게임에서 직접 하세요"))))));
+        h("small", {}, "어떤 설정으로도 풀 수 없습니다. 필요하면 게임에서 직접 하세요"))))),
+    h("details", { class: "advanced", open: advancedOpen, ontoggle: (e) => { advancedOpen = e.target.open; } },
+      h("summary", {}, h("span", { class: "what" }, "고급", h("small", {}, "딜레이, 판단 방식, 서포트 찾기, 실행 기록"))),
+      h("div", { class: "columns" }, at("advanced"),
+        group("문제 찾기", h("button", { type: "button", class: "row", onclick: attempt(async () => logSheet(await api("state"))) },
+          what("실행 기록", "하네스가 남긴 마지막 기록 120줄"))))));
   return {};
 }
 
 // -- frame --------------------------------------------------------------------------------------
-const SCREENS = { run: runScreen, account: accountScreen, mock: mockScreen, settings: settingsScreen };
+const SCREENS = { account: accountScreen, mock: mockScreen, settings: settingsScreen };
 let turn = 0;
 
 async function open() {
-  const name = location.hash.slice(1) in SCREENS ? location.hash.slice(1) : "run", mine = ++turn;
+  const name = location.hash.slice(1) in SCREENS ? location.hash.slice(1) : "account", mine = ++turn;
   if (sheet.open) sheet.close();
   document.querySelectorAll(".tabs a").forEach((a) => (a.hash === `#${name}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   const view = h("div");

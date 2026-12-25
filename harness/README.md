@@ -202,25 +202,44 @@ apply_formation_preset(device, loc, plan_from_orchestrator(result, party_index=2
 
 ## 컨트롤러 앱: `app`
 
-실행, 내 계정, 모의전, 설정을 한 화면에서 다룹니다. 휴대폰 크기를 먼저 생각해 만들었고 PC에서도 씁니다.
+FGA처럼 **게임 위에 뜨는 버튼**에서 시작하고 멈춥니다. 계정, 모의전, 설정처럼 게임 밖에서 하는 일은 앱 화면에서 합니다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m harness.app          # http://127.0.0.1:8770
-.\.venv\Scripts\python.exe -m harness.app --lan    # 같은 공유기의 휴대폰에서도. 키가 들어간 주소를 출력
+.\.venv\Scripts\python.exe -m harness.app                # 게임 위의 버튼과 http://127.0.0.1:8770
+.\.venv\Scripts\python.exe -m harness.app --no-overlay   # 버튼 없이 앱 화면만
+.\.venv\Scripts\python.exe -m harness.app --lan          # 같은 공유기의 휴대폰에서도 앱 화면을 봄. 키가 들어간 주소를 출력
 ```
 
-| 탭 | 하는 일 |
+**게임 위의 버튼** (`harness/overlay.py`)
+- 에뮬레이터 창의 왼쪽 아래에 뜨고 창을 따라다닙니다. 끌어서 옮길 수 있고, 오른쪽 클릭하면 제자리로 돌리거나 끝낼 수 있습니다.
+- 누르면 할 일(반복 파밍, 지금 전투, 스토리), 반복 횟수, 사과, 정지 조건을 정하고 시작합니다.
+- 실행 중에는 `1/2판`, `2웨이브 3턴`처럼 진행 상황을 보여 줍니다. 한 번 누르면 "멈추기"가 나오고, 그것을 눌러야 멈춥니다. 끝나면 이유를 알려 줍니다.
+- 에뮬레이터 바로 위에만 있으므로, 다른 창이 에뮬레이터를 덮으면 버튼도 가려집니다. 하네스는 에뮬레이터 안의 화면을 찍으므로 버튼이 인식을 방해하지 않습니다.
+- 창을 따라다니는 기능은 Windows의 MuMu, LDPlayer, BlueStacks, Nox, MEmu용입니다. 실제로 확인한 것은 MuMu뿐입니다. 창을 찾지 못하면 모니터 왼쪽 아래에 뜹니다.
+
+| 앱 화면 | 하는 일 |
 |---|---|
-| 실행 | 배틀, 반복 파밍, 스토리, 계정 스캔을 시작하고 멈춤. 로그 보기 |
-| 내 계정 | `roster.json`의 서번트, 개념예장, 아이템을 클래스, 등급, 정렬로 보기 |
+| 내 계정 | `roster.json`의 서번트, 개념예장, 아이템을 클래스, 등급, 정렬로 보기. 게임에서 계정 읽기 |
 | 모의전 | 내 서번트로 스토리 보스를 이길 수 있는지, 아니면 누구부터 키울지 |
-| 설정 | 반복, AP 회복, 서포트, 전투, 안전 규칙. 바꾸면 바로 `harness_config.json`에 저장 |
+| 설정 | 서포트와 진행 방식. 접어 둔 "고급"에 딜레이, 판단 방식, 서포트 찾기, 실행 기록. 바꾸면 바로 `harness_config.json`에 저장 |
+
+`bridge.enabled`, `policy.spend`, `policy.apples`처럼 거의 바꾸지 않는 것은 설정 파일에만 있습니다.
 
 - 화면(`harness/ui/`)은 JSON API(`harness/app.py`의 `App`)만 부릅니다. `App`은 HTTP를 모르므로 다른 껍데기에서도 같은 화면을 쓸 수 있습니다.
 - **시작을 누르면 실제로 터치합니다.** 하네스를 따로 실행한 프로그램으로 돌리며, 한 번에 하나만 돕니다.
 - `bridge.enabled`가 `true`인데 모델 서버가 꺼져 있으면 `bridge_server.py`를 함께 켭니다(약 1초). 켜지 못하면 화면에 알리고 정해진 규칙으로 싸웁니다.
   이때는 스킬을 쓰지 않습니다. 이미 켜져 있는 서버는 그대로 쓰고, 앱을 끌 때도 직접 켠 서버만 끕니다.
-- `--lan`은 암호화되지 않습니다. 믿을 수 있는 네트워크에서만 쓰세요.
+- `--lan`은 암호화되지 않습니다. 믿을 수 있는 네트워크에서만 쓰세요. 휴대폰 화면에는 시작 버튼이 없습니다.
+
+### 딜레이
+
+```json
+"delays": { "multiplier": 1.0, "before_turn": 0.5, "skill_target": 0.5, "before_cards": 2.0, "after_order_change": 1.0, "master_menu": 1.5, "servant_details": 0.25, "navigation": 2.0, "poll": 0.3 }
+```
+
+단위는 초이고, FGA에 같은 항목이 있으면 그 기본값을 씁니다. 화면이 느려 누르는 것이 빗나가면 늘리세요. `multiplier`(0.5~2)는 따로 설정이 없는
+대기까지 모두 곱합니다. 파티 화면의 깜빡이는 글자를 읽는 간격(`party_read.interval_s`)과, `menu`·`formation` 명령 및 같은 일을 하는 도구의
+대기에는 적용되지 않습니다.
 
 ## 안전 규칙: `policy`
 

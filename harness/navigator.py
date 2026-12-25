@@ -378,7 +378,7 @@ class Navigator:
         cfg, frames = self.cfg.party_read, [frame]
         while True:
             # The later looks come at another interval, in case the first one matches the rhythm of the bars.
-            self.ex.sleep(cfg.interval_s if len(frames) == 1 else cfg.interval_s / 2)
+            self.ex.sleep_exactly(cfg.interval_s if len(frames) == 1 else cfg.interval_s / 2)
             frames.append(self._look())
             if self.recorder:
                 self.recorder.screen(self.result.steps, f"party{len(frames)}", frames[-1])

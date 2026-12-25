@@ -5,6 +5,7 @@ import argparse
 import json
 import logging
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -414,6 +415,7 @@ def _scan_account(cfg: Config, args, path: Path) -> bool:
         return False
     try:
         for part, old, roster in scan_into_roster(path, _device(cfg, args), parts, save_frames=args.save_frames,
+                                                  sleep=cfg.delays.stretch(time.sleep),
                                                   say=lambda text: print(f"[스캔] {text}", flush=True)):
             if part == "resources":
                 apples = roster["_resources"]["apples"]

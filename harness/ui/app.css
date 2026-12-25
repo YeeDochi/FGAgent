@@ -55,9 +55,16 @@ h1 + p { color: var(--muted); margin-top: 4px; }
 .row.stack > :not(.what) { flex-basis: 100%; }
 button.row:active, label.row:active { background: var(--raised); }
 
-.radio { flex: none; width: 22px; height: 22px; border: 2px solid var(--muted); border-radius: 50%; display: grid; place-items: center; }
-[aria-checked="true"] > .radio { border-color: var(--primary); }
-[aria-checked="true"] > .radio::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--primary); }
+/* -- what few people need, folded away -- */
+.advanced > summary { display: flex; align-items: center; min-height: 64px; padding: 10px 20px; margin-bottom: 20px; font-weight: 700;
+  background: var(--surface); border-block: 1px solid var(--line); cursor: pointer; list-style: none; }
+.advanced > summary::-webkit-details-marker { display: none; }
+.advanced > summary .what { flex: 1; }
+.advanced > summary small { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.advanced > summary::after { content: ""; flex: none; width: 9px; height: 9px; margin: 0 6px; border: solid var(--muted); border-width: 0 2px 2px 0; rotate: 45deg; translate: 0 -3px; }
+.advanced[open] > summary::after { rotate: 225deg; translate: 0 2px; }
+.advanced > summary:active { background: var(--raised); }
+
 
 .switch { appearance: none; flex: none; width: 50px; height: 30px; margin: 0; border-radius: 15px; border: 2px solid var(--muted); position: relative; cursor: pointer; transition: background .15s, border-color .15s; }
 .switch::after { content: ""; position: absolute; top: 5px; left: 5px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .15s ease-out, background .15s; }
@@ -69,6 +76,12 @@ button.row:active, label.row:active { background: var(--raised); }
 .stepper button:active { background: var(--raised); }
 .stepper button:disabled { opacity: .35; }
 .stepper input { width: 3.2em; height: 44px; padding: 0; border: 0; background: none; text-align: center; font-weight: 700; appearance: textfield; -moz-appearance: textfield; }
+.stepper input { user-select: text; -webkit-user-select: text; }
+.usual { display: block; min-height: 32px; margin-bottom: -6px; color: var(--primary); font-size: 13px; font-weight: 700; text-align: left; }
+.usual:disabled { color: var(--muted); font-weight: 400; cursor: default; }
+.small { flex: none; min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-weight: 700; }
+.small.stop { background: var(--stop); color: var(--on-stop); }
+.small:disabled { background: var(--raised); color: var(--muted); cursor: default; }
 .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 28px; }
 .counts > div { display: flex; align-items: center; justify-content: space-between; }
 .counts > div > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
@@ -157,7 +170,7 @@ dialog[open] { animation: rise .2s cubic-bezier(.2, .8, .2, 1); }
   .tabs a { flex: none; height: 76px; }
   main { max-width: 1120px; margin: auto; padding: 36px 24px; }
   header.top { padding-inline: 4px; }
-  .group, .notice { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .group, .notice, .advanced > summary { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
   .notice { margin-inline: 0; border-left: 4px solid var(--stop); border-radius: 0 12px 12px 0; }
   .columns { columns: 2; column-gap: 20px; } .columns .group { break-inside: avoid; }
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }

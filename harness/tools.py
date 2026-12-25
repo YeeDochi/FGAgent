@@ -263,6 +263,7 @@ class FGOToolbox:
         self.client = client or (BridgeClient(config.bridge) if config.bridge.enabled else None)
         self.roster_path = Path(config.roster_path or folder / "roster.json")
         self._sleep, self._clock = sleep, clock
+        self._wait = config.delays.stretch(sleep)
         self._ex: Executor | None = None
         self._battle: BattleLoop | None = None  # keeps track of the battle that is going on
         self._cards_played = False  # so the next battle screen is a new turn
@@ -407,7 +408,7 @@ class FGOToolbox:
         for _ in range(MINI_PEEKS - 1):
             if hand is not None:
                 break
-            self._sleep(self.cfg.delays.poll)  # the cards may still be moving
+            self._wait(self.cfg.delays.poll)  # the cards may still be moving
             hand = state.read_mini_hand(ex.frame(), ex.loc)
         return {
             "turn": state.turn,
@@ -475,7 +476,7 @@ class FGOToolbox:
             return {"dry_run": True, "parts": parts, "path": str(self.roster_path)}
         out: dict[str, Any] = {"dry_run": False, "path": str(self.roster_path)}
         device = self._executor().device
-        for part, old, new in scan_into_roster(self.roster_path, device, parts, sleep=self._sleep):
+        for part, old, new in scan_into_roster(self.roster_path, device, parts, sleep=self._wait):
             out[part] = ({"owned": len(new["servants"]), "changes": changes(old, new)} if part == "servants" else
                          {"kinds": len(new["_ces"]), "cards": sum(c["copies"] for c in new["_ces"])} if part == "ces" else
                          {**new["_resources"], "items": len(new["_items"])})
@@ -632,7 +633,7 @@ class FGOToolbox:
             raise ValueError("The daily quests are only known on the Korean server")
         if self.dry_run:
             return {"dry_run": True, "kind": kind, "class_name": class_name, "level": level}
-        quest = DailyWalk(self._executor().device, sleep=self._sleep).open(kind, class_name, level)
+        quest = DailyWalk(self._executor().device, sleep=self._wait).open(kind, class_name, level)
         return {"dry_run": False, "kind": quest.kind, "class_name": quest.class_name, "level": quest.level,
                 "screen": self.get_screen_state().get("data", {}).get("screen")}
 
@@ -766,7 +767,7 @@ class FGOToolbox:
             if run is None:
                 raise DeviceError("This device cannot run adb commands")
             run(*stop)
-            self._sleep(1.0)
+            self._wait(1.0)
             if b"No activities found" in (run(*launch) or b""):  # monkey may still report success
                 raise DeviceError(f"{package} is not installed on the device")
         return {"dry_run": self.dry_run, "package": package, "adb": [" ".join(stop), " ".join(launch)]}

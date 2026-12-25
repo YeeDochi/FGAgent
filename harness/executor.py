@@ -34,7 +34,8 @@ class Executor:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.device, self.cfg, self.sleep, self.clock = device, cfg, sleep, clock
+        self.device, self.cfg, self.clock = device, cfg, clock
+        self.sleep, self.sleep_exactly = cfg.delays.stretch(sleep), sleep
         self.loc: Locations | None = None
         self._confirm: bool | None = None
         self.last_frame: Frame | None = None
