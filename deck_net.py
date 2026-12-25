@@ -41,6 +41,7 @@ from simulator import formulas as F
 from simulator.models import append2_np, append5_uses
 from simulator.quests import load_quest_rules
 from simulator.servant_pool import _PRESETS, FIELD_TRAITS, parse_servant
+from simulator import story_db
 from simulator.story_quests import sample_story_quest
 
 ROOT = Path(__file__).parent
@@ -522,28 +523,62 @@ def _pool_records(pool_mode: str) -> tuple[dict[str, Any], ...]:
     return tuple([d for d in records if d["className"] in F.CLASS_ATK_MOD and d["noblePhantasms"]][part])
 
 
-def sample_box(n: int, pool_mode: str, rng: np.random.Generator) -> list[db.RosterEntry]:
-    """`n` different servants (fewer if the pool is small), about half of them fully raised and the rest half-way."""
+def sample_box(n: int, pool_mode: str, rng: np.random.Generator, *, early: bool = False) -> list[db.RosterEntry]:
+    """`n` different servants (fewer if the pool is small): full, mid, or early-account (Lv.1-50) growth."""
     records = list({d["collectionNo"]: d for d in _pool_records(pool_mode) if d["collectionNo"] > 0}.values())
     box = []
     for i in rng.choice(len(records), size=min(n, len(records)), replace=False):
-        if rng.random() < 0.5:
+        r = rng.random()
+        if early:
+            # New / early-story account: mostly Lv.1-55 with occasional Lv.70-90 carry
+            lv_scale = float(rng.uniform(0.75, 1.0)) if r < 0.2 else float(rng.uniform(0.15, 0.6))
+            growth = dict(
+                np_level=int(rng.choice([1, 2, 3, 5], p=[0.6, 0.2, 0.1, 0.1])),
+                skill_levels=[int(lv) for lv in rng.integers(1, 7, size=3)],
+                fou_atk=int(rng.integers(0, 31)) * 10,
+                fou_hp=int(rng.integers(0, 31)) * 10,
+                level_scale=lv_scale,
+            )
+        elif r < 0.45:
             growth = dict(np_level=int(rng.choice([1, 2, 3, 5], p=[0.5, 0.2, 0.1, 0.2])), fou_atk=1000, fou_hp=1000,
                           append2_level=int(rng.choice([0, 10])), append5_level=int(rng.integers(0, 11)))
-        else:
+        elif r < 0.8:
             growth = dict(np_level=int(rng.integers(1, 6)), skill_levels=[int(lv) for lv in rng.integers(1, 11, size=3)],
                           fou_atk=int(rng.integers(0, 101)) * 10, fou_hp=int(rng.integers(0, 101)) * 10,
-                          level_scale=float(rng.uniform(0.6, 1.0)))
+                          level_scale=float(rng.uniform(0.55, 1.0)))
+        else:
+            growth = dict(np_level=int(rng.integers(1, 4)), skill_levels=[int(lv) for lv in rng.integers(1, 7, size=3)],
+                          fou_atk=int(rng.integers(0, 41)) * 10, fou_hp=int(rng.integers(0, 41)) * 10,
+                          level_scale=float(rng.uniform(0.15, 0.6)))
         box.append(db.RosterEntry(parse_servant(records[i], **growth), str(records[i]["collectionNo"])))
     return box
 
 
-def sample_quest(rng: np.random.Generator) -> tuple[str, list[list[Enemy]], dict[str, Any]]:
-    """(kind, waves, rules for evaluate_deck) of a random "farming", "boss" or "story" quest.
+@lru_cache(maxsize=1)
+def _main_story_battles() -> tuple[dict[str, Any], ...]:
+    try:
+        return tuple(story_db.list_battles())
+    except Exception:
+        return ()
+
+
+def sample_quest(rng: np.random.Generator, *, early: bool = False) -> tuple[str, list[list[Enemy]], dict[str, Any]]:
+    """(kind, waves, rules for evaluate_deck) of a random "farming", "boss", "story", or "main_story" quest.
 
     Most are hard: the battle model wins easy ones with any deck, which teaches nothing about decks."""
-    kind = str(rng.choice(["farming", "boss", "story"], p=[0.25, 0.4, 0.35]))
+    main_story = _main_story_battles()
+    if early and main_story:
+        early_pool = [b for b in main_story if b["war_id"] <= 106] or list(main_story)
+        b = early_pool[int(rng.integers(len(early_pool)))]
+        waves = story_db.load_quest(b["key"])
+        rules = {"field_traits": story_db.load_quest_field(b["key"])}
+        return "story", waves, rules
+
+    kind = str(rng.choice(["farming", "boss", "story"], p=[0.25, 0.35, 0.40]))
     if kind == "story":
+        if main_story and rng.random() < 0.5:
+            b = main_story[int(rng.integers(len(main_story)))]
+            return kind, story_db.load_quest(b["key"]), {"field_traits": story_db.load_quest_field(b["key"])}
         spec = sample_story_quest(rng)
         return kind, spec.build_waves(), {"field_traits": spec.field_traits, "disable_order_change": spec.disable_order_change}
 
@@ -584,7 +619,8 @@ def default_policy() -> str:
 
 def collect_deck_dataset(
     n_samples: int, pool_mode: str = "atlas_na_train", policy_path: str | Path | None = None, seed: int = 0, *,
-    out_path: str | Path | None = None, n_eval: int = 2, decks_per_quest: int = 6, verbose: bool = False,
+    out_path: str | Path | None = None, n_eval: int = 2, decks_per_quest: int = 6, early_prob: float = 0.0,
+    verbose: bool = False,
 ) -> Path:
     """Play `n_samples` decks and save what they were and how they did. Returns the path of the .npz file.
 
@@ -601,9 +637,12 @@ def collect_deck_dataset(
     features, results, groups, kinds = [], [], [], []
     group, started = 0, time.perf_counter()
     while len(results) < n_samples:
-        kind, waves, rules = sample_quest(rng)
-        box = sample_box(int(rng.integers(12, 25)), pool_mode, rng)
-        ce_pool = [str(ce) for ce in rng.choice(list(CRAFT_ESSENCES), size=int(rng.integers(6, 19)))]
+        early = bool(early_prob > 0.0 and rng.random() < early_prob)
+        kind, waves, rules = sample_quest(rng, early=early)
+        box_size = int(rng.integers(6, 15)) if early else int(rng.integers(12, 25))
+        box = sample_box(box_size, pool_mode, rng, early=early)
+        ce_count = int(rng.integers(2, 8)) if early else int(rng.integers(6, 19))
+        ce_pool = [str(ce) for ce in rng.choice(list(CRAFT_ESSENCES), size=ce_count)]
         guests = [(s, str(rng.choice(list(CRAFT_ESSENCES)))) for s, _ in friends] if rng.random() < 0.5 else []
         pool = propose_decks(box, ce_pool, waves, 5 * decks_per_quest, rng, guests)
         size = min(decks_per_quest, n_samples - len(results), len(pool))
@@ -830,6 +869,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     train.add_argument("--dataset", default=None, metavar="NPZ", help="Train on this file of an earlier run instead of playing")
     train.add_argument("--dataset-out", default=None, metavar="NPZ", help="Where to keep the played decks (default: data/deck_dataset_<samples>_s<seed>.npz)")
     train.add_argument("--n-eval", type=int, default=2, help="Battles per deck")
+    train.add_argument("--early-prob", type=float, default=0.0, help="Share of quests using early Lv.1-55 accounts and Part 1 story battles")
     train.add_argument("--pool", default="atlas_na_train", choices=("preset", *_POOLS), help="Servants to draw boxes from")
     train.add_argument("--epochs", type=int, default=25)
     train.add_argument("--lr", type=float, default=1e-3)
@@ -855,7 +895,7 @@ def _train(args: argparse.Namespace) -> None:
     dataset = args.dataset
     if dataset is None:
         dataset = collect_deck_dataset(args.samples, args.pool, args.policy, args.seed, out_path=args.dataset_out,
-                                       n_eval=args.n_eval, verbose=True)
+                                       n_eval=args.n_eval, early_prob=args.early_prob, verbose=True)
         print(f"[저장] {dataset}")
     train_deck_net(dataset, args.save, args.epochs, args.lr, seed=args.seed)
     if args.onnx:
