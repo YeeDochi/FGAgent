@@ -14,9 +14,10 @@ from harness.executor import ScreenLost
 from harness.face_cache import Face
 from harness.geometry import SCRIPT_TO_IMAGE
 from harness.party_setup import CES, SERVANTS, Member, PartyError
-from harness.vision import ASSETS, Frame, load_template, locations_for
+from harness.vision import Frame, load_template, locations_for
 from test_account_scan import ListPhone
 from test_deck_builder import _enemy
+from samples import sample_picture
 from test_harness import needs_faces
 
 EMPTY = 14
@@ -310,7 +311,7 @@ def test_the_command_plans_within_the_limit_and_places_the_party(phone, monkeypa
 
 # -- reading ---------------------------------------------------------------------------------------
 def test_total_cost_of_real_screens():
-    rows = cv2.imread(str(ASSETS / "samples" / "party_cost.png"))
+    rows = sample_picture("party_cost.png")
     for i, cost in enumerate([(44, 58), (16, 61), (32, 61), (56, 61)]):
         image = np.zeros((1080, 1920, 3), np.uint8)
         image[ps.COST_AT] = rows[60 * i : 60 * i + 60]

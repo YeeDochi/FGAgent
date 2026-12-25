@@ -14,6 +14,7 @@ from harness.party_setup import CES, SERVANTS
 from harness.roster_scanner import load_roster, save_roster
 from harness.spirit_list import APPEND_LIST, SKILL_LIST, SPIRIT_LIST, Tile
 from harness.vision import ASSETS
+from samples import sample_picture
 
 
 # -- scrolling ----------------------------------------------------------------------------------
@@ -288,7 +289,7 @@ def titles_on(image):
 @pytest.mark.parametrize("title", ["terminal", "formation", "items"])
 def test_titles_of_the_first_part_of_the_story(title):
     image = np.full((1080, 1920, 3), 90, np.uint8)
-    image[0:110, 1100:1920] = cv2.imread(str(ASSETS / "samples" / f"part1_{title}.png"))
+    image[0:110, 1100:1920] = sample_picture(f"part1_{title}.png")
     assert titles_on(image) == [f"title_{title}"]
 
 

@@ -41,3 +41,7 @@ harness_digits/
 
 # Portraits of Atlas Academy for the roster scanner (python -m harness.face_cache)
 harness_cache/
+
+# Test pictures cut from screenshots of the game: new ones stay on this PC
+harness/assets/samples/*.png
+harness/assets/samples/*.jpg

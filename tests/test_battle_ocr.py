@@ -17,6 +17,7 @@ from harness.geometry import Geometry
 from harness.locations import Locations
 from harness.state import BattleState
 from harness.vision import ASSETS, DigitReader, Frame, load_template, locations_for
+from samples import sample_picture
 from test_harness import ENEMY, FakeGame, StubClient, draw_enemy, make_config, make_loop, save_png
 
 SIZES = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (2560, 1600)]  # the last one has black bars
@@ -143,7 +144,7 @@ def test_every_digit_in_every_place(size):
 
 def test_wide_screen():
     """The only wide Korean picture that FGA has, without the parts that are not read."""
-    img = cv2.imdecode(np.fromfile(ASSETS / "samples" / "battle_hud_wide_kr.png", np.uint8), cv2.IMREAD_COLOR)
+    img = sample_picture("battle_hud_wide_kr.png")
     loc = Locations(Geometry(img.shape[1], img.shape[0]))
     assert loc.wide
     assert read_battle_hud(img, loc) == BattleHud([16743, 16118, 20709], [50, 0, 0], [27220, 29589, 30188], 0, (1, 3))
@@ -197,7 +198,7 @@ def test_empty_slots_and_other_screens_read_as_none():
 
 @pytest.mark.parametrize("sample,size", [("break1_charge0of4_wide", (1521, 720)), ("break0_charge1of5_16x9", (1280, 720))])
 def test_the_japanese_font_is_not_guessed(sample, size):
-    crop = cv2.imdecode(np.frombuffer((ASSETS / "samples" / f"{sample}.png").read_bytes(), np.uint8), 1)
+    crop = sample_picture(f"{sample}.png")
     img = np.zeros((size[1], size[0], 3), np.uint8)
     img[: crop.shape[0], : crop.shape[1]] = crop
     assert read_enemy_hp(img, Locations(Geometry(*size), "Jp")) == [None] * 3

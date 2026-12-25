@@ -13,7 +13,8 @@ from harness.party_reader import (
     PartySlotRead, parse_skill_bar_text, party_places, party_support_slot, read_party_from_frames,
 )
 from harness.support_pick import ENOUGH, Support, good_tabs, read_supports
-from harness.vision import ASSETS, Frame
+from harness.vision import Frame
+from samples import sample_picture
 from test_harness import FakeWorld, PartyWorld, navigate, needs_faces, party_nav
 
 SIZES = [(1280, 720), (1920, 1080)]
@@ -21,7 +22,7 @@ ROWS = {"good": 280, "bad": 580, "both": 580}  # height on the screen that each 
 
 
 def sample(name):
-    return cv2.imread(str(ASSETS / "samples" / f"{name}.png"))
+    return sample_picture(f"{name}.png")
 
 
 def screen(size, parts):

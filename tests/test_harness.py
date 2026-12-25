@@ -49,6 +49,7 @@ from harness.vision import (
 )
 from servant_lookup import find_servant
 from simulator import MYSTIC_CODES, BattleEngine, CardChoice, Enemy
+from samples import sample_picture
 
 PARTY = ["artoria", "zhuge_liang", "cu_chulainn", "altria_caster", "heracles", "mash"]
 ENEMY = {"name": "Moriarty", "class_name": "archer", "max_hp": 218960, "break_bars": [177905]}
@@ -490,7 +491,7 @@ def test_battle_against_real_bridge_server(http_server):
 def test_skill_icons_on_real_screens():
     """Two rows of a Korean 1920x1080 battle: Mash without her third skill, all others lighting up, and Gilgamesh with only his
     first, next to one on cooldown."""
-    rows = np.vsplit(cv2.imread(str(ASSETS / "samples" / "skill_icons.png")), 2)
+    rows = np.vsplit(sample_picture("skill_icons.png"), 2)
     looks = [["ready", "ready", None, *["ready"] * 6], ["ready", None, None, "ready", "cooldown", *["ready"] * 4]]
     for row, expected in zip(rows, looks, strict=True):
         img = np.zeros((1080, 1920, 3), np.uint8)
@@ -526,7 +527,7 @@ def test_a_skill_icon_that_was_hidden_at_first_is_found_later():
 
 
 def test_skills_on_cooldown_are_known_when_joining_a_battle():
-    row = np.vsplit(cv2.imread(str(ASSETS / "samples" / "skill_icons.png")), 2)[1]
+    row = np.vsplit(sample_picture("skill_icons.png"), 2)[1]
     img = np.zeros((1080, 1920, 3), np.uint8)
     img[800:930, 20:1420] = row
     frame, state = Frame(img, "Kr"), make_state()
@@ -792,7 +793,7 @@ def test_break_bars_and_charge_are_read_from_the_screen(size):
     ],
 )
 def test_gauges_on_real_screenshots(sample, size, expected):
-    crop = cv2.imdecode(np.frombuffer((ASSETS / "samples" / f"{sample}.png").read_bytes(), np.uint8), 1)
+    crop = sample_picture(f"{sample}.png")
     img = np.zeros((size[1], size[0], 3), np.uint8)
     img[: crop.shape[0], : crop.shape[1]] = crop
     frame = Frame(img, "Jp")
@@ -1783,7 +1784,7 @@ def test_refill_stops_when_the_apple_is_not_where_expected():
 
 def korean_ap_list(part, size=(1920, 1080)):
     img = np.zeros((1080, 1920, 3), np.uint8)
-    img[160:860, 440:1480] = cv2.imread(str(ASSETS / "samples" / f"ap_list_{part}_kr.jpg"))
+    img[160:860, 440:1480] = sample_picture(f"ap_list_{part}_kr.jpg")
     return cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
 
@@ -1813,8 +1814,7 @@ def test_apples_are_told_apart_on_real_screenshots():
     r = loc.stamina_list
     seen = {}
     for name in ("top", "bottom"):
-        raw = (ASSETS / "samples" / f"ap_list_{name}_wide.png").read_bytes()
-        crop = cv2.imdecode(np.frombuffer(raw, np.uint8), 1)
+        crop = sample_picture(f"ap_list_{name}_wide.png")
         img = np.zeros((720, 1584, 3), np.uint8)
         x, y = round(r.x / 2), round(r.y / 2)
         img[y : y + crop.shape[0], x : x + crop.shape[1]] = crop
@@ -2213,7 +2213,7 @@ REAL_PARTY = [((7, 10, 1), 2), ((10, 1, 6), 1), ((10, 10, 10), 2), ((10, 9, 9), 
 def test_party_levels_on_a_real_screenshot(size):
     img = np.zeros((1080, 1920, 3), np.uint8)
     for name, y in (("ribbon", 272), ("status", 606)):
-        crop = cv2.imread(str(ASSETS / "samples" / f"party_{name}_16x9.png"))
+        crop = sample_picture(f"party_{name}_16x9.png")
         img[y : y + crop.shape[0]] = crop
     geo = Geometry(*size)
     full = np.zeros((size[1], size[0], 3), np.uint8)
@@ -3031,7 +3031,7 @@ def test_opencv_and_libpng_are_quiet():
 # -- story quests: eleven support tabs ---------------------------------------------------------
 def real_screen(sample, x, y, size=(1920, 1080)):
     """A crop of a real 1920x1080 screenshot at its place on an otherwise black screen."""
-    crop = cv2.imdecode(np.frombuffer((ASSETS / "samples" / f"{sample}.png").read_bytes(), np.uint8), 1)
+    crop = sample_picture(f"{sample}.png")
     img = np.zeros((1080, 1920, 3), np.uint8)
     img[y : y + crop.shape[0], x : x + crop.shape[1]] = crop
     return img if size == (1920, 1080) else cv2.resize(img, size, interpolation=cv2.INTER_AREA)
@@ -3255,7 +3255,7 @@ def mini_screen(sample, size=(1920, 1080)):
 
 def real_faces():
     """Artoria's slot gets Arcueid's face, the next Waver's, the third Koyanskaya's."""
-    faces = cv2.imread(str(ASSETS / "samples" / "mini_hand_faces.png"), cv2.IMREAD_GRAYSCALE)
+    faces = sample_picture("mini_hand_faces.png", cv2.IMREAD_GRAYSCALE)
     return [faces[30 * i : 30 * i + 30] for i in range(3)]
 
 
