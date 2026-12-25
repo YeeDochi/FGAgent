@@ -7,15 +7,17 @@ Not in that data, so approximated: enemy card types and hit counts (random card,
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
-from .formulas import CLASS_ATK_MOD
-from .models import CardType, Enemy, Skill
+from .formulas import VALID_CLASSES
+from .models import CardType, Enemy, Skill, normalize_class_name
 from .servant_pool import _CARDS, _PASSIVE_TARGETS, _TARGETS, BLANK, FIELD_TRAITS, _names, at_level, merge_damage, parse_effects, parse_identity, parse_special
 from .story_quests import STORY_QUESTS, StoryQuestSpec, get_story_quest, list_story_quests, sample_story_quest  # noqa: F401
 
 FIELD_SIZE = 3
+_DB_KEY = re.compile(r"([0-9]+)/([0-9]+)")  # "<quest_id>/<phase>"
 
 
 def _parse_skills(data: dict | list | None, skipped: list[str]) -> tuple[Skill, ...]:
@@ -36,7 +38,7 @@ def _parse_skills(data: dict | list | None, skipped: list[str]) -> tuple[Skill, 
 
 
 def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, dict] | None = None) -> Enemy:
-    if data["svt"]["className"] not in CLASS_ATK_MOD:
+    if normalize_class_name(data["svt"]["className"]) not in VALID_CLASSES:
         raise ValueError(f"unsupported enemy class {data['svt']['className']}")
     skipped = [] if skipped is None else skipped
     np_data = data["noblePhantasm"].get("noblePhantasm") or {"card": "1", "functions": []}
@@ -62,30 +64,50 @@ def parse_enemy(data: dict, skipped: list[str] | None = None, shifts: dict[int, 
     )
 
 
-def load_quest_field(path: str | Path) -> tuple[str, ...]:
+def _story_key(quest: str | Path | dict) -> str | None:
+    """The key if `quest` is one of STORY_QUESTS."""
+    return None if isinstance(quest, dict) or str(quest) not in STORY_QUESTS else str(quest)
+
+
+def _quest_data(quest: str | Path | dict) -> dict:
+    """The Atlas quest phase behind a "<quest_id>/<phase>" key of the story database, a path, or itself."""
+    if isinstance(quest, dict):
+        return quest
+    if isinstance(quest, str) and (key := _DB_KEY.fullmatch(quest)):
+        from . import story_db  # imports this module
+        return story_db.get_battle(int(key[1]), int(key[2]), story_db.DEFAULT_DB_DIR)
+    return json.loads(Path(quest).read_text(encoding="utf-8"))
+
+
+def load_quest_field(path: str | Path | dict) -> tuple[str, ...]:
     """What the battlefield of a downloaded quest phase is, for the `field_traits` of BattleEngine.reset.
 
-    `path` can also be a key of STORY_QUESTS.
+    `path` can also be a key of STORY_QUESTS, a "<quest_id>/<phase>" key of the story database such as "1000011/1", or
+    the quest phase itself as story_db.get_battle returns it.
     """
-    if str(path) in STORY_QUESTS:
-        return get_story_quest(str(path)).field_traits
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if key := _story_key(path):
+        return get_story_quest(key).field_traits
+    data = _quest_data(path)
     names = _names(data.get("phaseIndividuality") or data.get("individuality") or [])  # a phase can have its own
     return tuple(n for n in names if n in FIELD_TRAITS)
 
 
-def load_quest_rules(path: str | Path) -> dict[str, Any]:
+def load_quest_rules(path: str | Path | dict) -> dict[str, Any]:
     """What holds for the whole battle: `field_traits`, and `disable_order_change` where a story quest takes it away."""
-    spec = STORY_QUESTS.get(str(path))
+    spec = STORY_QUESTS.get(_story_key(path))
     return {"field_traits": load_quest_field(path), "disable_order_change": spec is not None and spec.disable_order_change}
 
 
-def load_quest(path: str | Path, skipped: list[str] | None = None) -> list[list[Enemy]]:
-    """Enemy waves of a downloaded quest phase or of a key of STORY_QUESTS, ready for BattleEngine.reset."""
-    if str(path) in STORY_QUESTS:
-        return get_story_quest(str(path)).build_waves()
+def load_quest(path: str | Path | dict, skipped: list[str] | None = None) -> list[list[Enemy]]:
+    """Enemy waves of a downloaded quest phase (its path or its content), of a key of STORY_QUESTS, or of a
+    "<quest_id>/<phase>" key of the story database, ready for BattleEngine.reset.
+
+    For a database key: FileNotFoundError if no war is saved at all, KeyError if this battle is not.
+    """
+    if key := _story_key(path):
+        return get_story_quest(key).build_waves()
     waves = []
-    for stage in json.loads(Path(path).read_text(encoding="utf-8"))["stages"]:
+    for stage in _quest_data(path)["stages"]:
         shifts = {e["npcId"]: e for e in stage["enemies"] if e.get("deck") == "shift" and "npcId" in e}
         front = sorted((e for e in stage["enemies"] if e["deck"] == "enemy"), key=lambda e: e["deckId"])
         enemies = [parse_enemy(e, skipped, shifts=shifts) for e in front]

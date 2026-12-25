@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from simulator import SERVANT_POOL, Servant, load_preset
-from simulator.servant_pool import parse_servant
+from simulator.servant_pool import STORY_FORMS, parse_servant
 
 FULL_NA_DB_PATH = Path("data/atlas_servants_na.json")
 FALLBACK_DB_PATH = Path("data/atlas_servants_60.json")
@@ -73,6 +73,13 @@ ALIASES: dict[str, str] = {
     "ibuki": "Ibuki-Douji",
 }
 
+# The same for STORY_FORMS. Apart from the others, because rosters (deck_builder.load_roster) only know final forms.
+STORY_ALIASES: dict[str, str] = {
+    "mash_base": "mash_base",
+    "mash_part1": "mash_base",
+    "part1_mash": "mash_base",
+}
+
 
 def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
@@ -115,14 +122,17 @@ class ServantIndex:
         self._ensure_loaded()
         return len(self._records)
 
-    def resolve(self, spec: str | int, np_level: int = 1) -> Servant:
-        """Resolve a servant from preset key, nickname, collectionNo, Atlas ID, or English name."""
+    def resolve(self, spec: str | int, np_level: int = 1, **growth: Any) -> Servant:
+        """Resolve a servant from preset key, nickname, collectionNo, Atlas ID, or English name.
+
+        `growth`: what else parse_servant takes, such as skill_levels.
+        """
         np_level = max(1, min(5, int(np_level)))
         if isinstance(spec, int):
             self._ensure_loaded()
             rec = self._by_col.get(spec) or self._by_id.get(spec)
             if rec is not None:
-                return parse_servant(rec, np_level=np_level)
+                return parse_servant(rec, np_level=np_level, **growth)
             raise ValueError(f"Unknown servant id/collectionNo: {spec}")
 
         key = spec.strip()
@@ -131,28 +141,30 @@ class ServantIndex:
 
         # 1. Numeric string -> collectionNo or id
         if key.isdigit():
-            return self.resolve(int(key), np_level=np_level)
+            return self.resolve(int(key), np_level=np_level, **growth)
 
         # 2. Direct preset key
         if key in SERVANT_POOL:
-            return load_preset(key, np_level=np_level)
+            return load_preset(key, np_level=np_level, **growth)
 
         # 3. Alias table
         low = key.lower()
+        if low in STORY_ALIASES:
+            return load_preset(STORY_ALIASES[low], np_level=np_level, **growth)
         if low in ALIASES:
             mapped = ALIASES[low]
             if mapped in SERVANT_POOL:
-                return load_preset(mapped, np_level=np_level)
+                return load_preset(mapped, np_level=np_level, **growth)
             low = mapped.lower()
 
         # 4. Full Atlas DB exact / normalized lookup
         self._ensure_loaded()
         rec = self._by_name.get(low) or self._by_norm.get(_norm(low))
         if rec is not None:
-            return parse_servant(rec, np_level=np_level)
+            return parse_servant(rec, np_level=np_level, **growth)
 
         raise ValueError(
-            f"Unknown servant '{spec}'. Use a preset key ({sorted(SERVANT_POOL)}), "
+            f"Unknown servant '{spec}'. Use a preset key ({sorted([*SERVANT_POOL, *STORY_FORMS])}), "
             f"collectionNo, nickname, or Atlas Academy NA name."
         )
 
@@ -187,5 +199,5 @@ class ServantIndex:
 SERVANT_INDEX = ServantIndex()
 
 
-def find_servant(spec: str | int, np_level: int = 1) -> Servant:
-    return SERVANT_INDEX.resolve(spec, np_level=np_level)
+def find_servant(spec: str | int, np_level: int = 1, **growth: Any) -> Servant:
+    return SERVANT_INDEX.resolve(spec, np_level=np_level, **growth)

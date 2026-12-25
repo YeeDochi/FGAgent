@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .models import CardType
+from .models import ENEMY_ONLY_CLASSES, CardType, normalize_class_name
 
 B, A, Q, EX = CardType.BUSTER, CardType.ARTS, CardType.QUICK, CardType.EXTRA
 
@@ -39,6 +39,10 @@ CLASS_ATK_MOD = {
     "berserker": 1.1, "ruler": 1.1, "avenger": 1.1, "shielder": 1.0,
     "alterEgo": 1.0, "moonCancer": 1.0, "foreigner": 1.0, "pretender": 1.0,
 }
+# Kept apart, because CLASS_ATK_MOD is also the list of playable classes, and deck_net has an input for each of those
+ENEMY_CLASS_ATK_MOD = dict.fromkeys(ENEMY_ONLY_CLASSES, 1.0)
+VALID_CLASSES = frozenset(CLASS_ATK_MOD | ENEMY_CLASS_ATK_MOD)
+_ATK_MOD = CLASS_ATK_MOD | ENEMY_CLASS_ATK_MOD
 
 # attacker -> defender; pairs not listed are 1.0
 CLASS_AFFINITY = {
@@ -59,6 +63,21 @@ CLASS_AFFINITY = {
     "pretender": {"saber": 1.5, "archer": 1.5, "lancer": 1.5, "rider": 0.5, "caster": 0.5, "assassin": 0.5,
                   "berserker": 2.0, "alterEgo": 2.0, "foreigner": 0.5},
 }
+# Enemy-only boss classes, matched to Atlas NiceClassRelation (NA, 2026-12):
+_PILLAR_ATTACK = {"saber": 2.0, "archer": 2.0, "lancer": 2.0, "berserker": 2.0, "avenger": 0.5}
+CLASS_AFFINITY |= {c: {} for c in ENEMY_ONLY_CLASSES} | {
+    "demonGodPillar": dict(_PILLAR_ATTACK),
+    "beastI": dict(_PILLAR_ATTACK),
+    "beastIV": {"caster": 0.5},
+}
+for _attacker, _rates in {
+    **dict.fromkeys(("rider", "caster", "assassin"), {"demonGodPillar": 2.0, "beastI": 2.0}),
+    "berserker": {"demonGodPillar": 1.5, "beastI": 1.5},
+    "alterEgo": {"beastIII": 1.2, "beastIIIR": 1.2, "beastIIIL": 1.2},
+    "moonCancer": {"beastIIIR": 1.2},
+    "foreigner": {"beastIIIL": 1.2},
+}.items():
+    CLASS_AFFINITY[_attacker] |= _rates
 
 # Hidden attribute (sky / earth / human ...), attacker -> defender; missing pairs are 1.0
 ATTRIBUTE_AFFINITY = {
@@ -85,7 +104,7 @@ def damage_roll(rng: np.random.Generator) -> float:
 
 
 def class_advantage(atk_class: str, def_class: str) -> float:
-    return CLASS_AFFINITY[atk_class].get(def_class, 1.0)
+    return CLASS_AFFINITY[normalize_class_name(atk_class)].get(normalize_class_name(def_class), 1.0)
 
 
 def attribute_advantage(atk_attr: str | None, def_attr: str | None) -> float:
@@ -96,7 +115,7 @@ def attribute_advantage(atk_attr: str | None, def_attr: str | None) -> float:
 
 
 def _common_damage(atk, atk_class, def_class, atk_attr, def_attr, atk_mod, def_mod, rand, class_mod) -> float:
-    return (atk * ATTACK_RATE * CLASS_ATK_MOD[atk_class]
+    return (atk * ATTACK_RATE * _ATK_MOD[normalize_class_name(atk_class)]
             * (class_advantage(atk_class, def_class) if class_mod is None else class_mod)
             * attribute_advantage(atk_attr, def_attr) * max(1 + atk_mod - def_mod, 0) * rand)
 

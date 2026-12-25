@@ -14,7 +14,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD
+from .formulas import ATTRIBUTE_AFFINITY, CLASS_ATK_MOD, VALID_CLASSES
 from .models import (
     ATTACK_TRAITS, BUFF_STATE, CARD_BUFF, CARD_TRAIT, COUNTERS, DEBUFF_STATE, DEBUFF_TRAITS, DEBUFFS, NEUTRAL, POSITIVE_TRAITS,
     TRACKED_STATES, CardType, Effect, EffectType as E,
@@ -296,7 +296,7 @@ def _parse_affinity(buff: dict) -> tuple[tuple[E, float], CardType | None, dict]
         return None
     return (E.CLASS_AFFINITY, 0), None, dict(affinity=tuple(
         (when, own, foe, rule["damageRate"] / 1000, _AFFINITY_RULES[rule["type"]]) for when, own, foe, rule in found
-        if own in CLASS_ATK_MOD and foe in CLASS_ATK_MOD))
+        if own in VALID_CLASSES and foe in VALID_CLASSES))
 
 
 def _parse_scripted(buff: dict) -> tuple[E, float] | None:
@@ -850,22 +850,87 @@ def parse_servant(
     )
 
 
+def read_servant_data(path: str | Path) -> list[dict]:
+    """The entries of a downloaded nice_servant.json that parse_servant can build, in the order of load_servants."""
+    return [d for d in json.loads(Path(path).read_text(encoding="utf-8"))
+            if d["className"] in CLASS_ATK_MOD and d["noblePhantasms"] and _CARDS.keys() <= d["hitsDistribution"].keys()]
+
+
 def load_servants(path: str | Path, np_level: int = 1, **growth) -> list[Servant]:
     """Load a downloaded nice_servant.json, skipping classes and card layouts the simulator does not support.
 
     `growth`: skill_levels, fou_atk, fou_hp, level_scale and append levels of parse_servant, the same for everyone.
     """
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return [parse_servant(d, np_level=np_level, **growth) for d in data
-            if d["className"] in CLASS_ATK_MOD and d["noblePhantasms"] and _CARDS.keys() <= d["hitsDistribution"].keys()]
+    return [parse_servant(d, np_level=np_level, **growth) for d in read_servant_data(path)]
 
+
+def _function(kind: str, target: str, values: Sequence[int | None], buff: str = "", states: Sequence[str] = (),
+              turns: int = -1, about: dict | None = None) -> dict:
+    """A function in the Atlas format from its "Value" at every level. `about`: conditions of its buff."""
+    vals = {"Turn": turns, "Count": -1} if buff else {}
+    return {"funcType": kind, "funcTargetType": target, "funcTargetTeam": "playerAndEnemy", "functvals": [],
+            "funcquestTvals": [], "traitVals": [],
+            "buffs": [{"type": buff, "ckSelfIndv": [], "ckOpIndv": [], "script": {},
+                       "vals": [{"name": n} for n in (BUFF_STATE, *states)]} | (about or {})] if buff else [],
+            "svals": [{"Rate": 1000} | vals | ({} if v is None else {"Value": v}) for v in values]}
+
+
+# Mash as she is from Fuyuki until the Lostbelts: Atlas NA servant 800101 (the story's own entry for her, with the skills
+# and stats of servant 800100), fetched 2026-12. The downloaded lists only have the last version of every skill.
+# - Skills are the first versions. Skill 1 becomes "Honorable Wall of Snowflakes" during Camelot (quest 1000624).
+# - Stats are those of 3 stars, which she has until her third ascension; the maximum is at Lv.70.
+# - The NP is the one she gets at the end of Fuyuki (quest 1000008). Before that, it does nothing.
+_MASH_BASE: dict = {
+    "id": 800101, "collectionNo": 1, "name": "Mash Kyrielight (Part 1)", "className": "shielder", "rarity": 3,
+    "attribute": "earth", "hpMax": 10302, "atkMax": 6791, "instantDeathChance": 245, "cards": ["3", "1", "1", "2", "2"],
+    "hitsDistribution": {"1": [33, 67], "2": [100], "3": [25, 75], "4": [12, 25, 63]}, "starGen": 99, "starAbsorb": 99,
+    "traits": [{"name": n} for n in (
+        "genderFemale", "classShielder", "attributeEarth", "alignmentLawful", "alignmentGood", "threeStarServant", "servant",
+        "humanoid", "weakToEnumaElish", "riding", "skyOrEarthServant", "hominidaeServant", "livingHuman", "hasCostume",
+        "knightsOfTheRound", "canBeInBattle")] + [{"id": 800101, "name": "unknown"}],
+    "skills": [
+        {"num": 1, "priority": 1, "name": "Transient Wall of Snowflakes", "coolDown": [7] * 5 + [6] * 4 + [5], "functions": [
+            _function("addState", "ptAll", (100, 105, 110, 115, 120, 125, 130, 135, 140, 150), "upDefence",
+                      ("buffIncreaseDefence", "buffDefenceUp", "buffDefUp"), turns=3)]},
+        {"num": 2, "priority": 1, "name": "Obscurant Wall of Chalk", "coolDown": [9] * 5 + [8] * 4 + [7], "functions": [
+            _function("addState", "ptOne", (None,) * 10, "invincible",
+                      ("buffEvadeAndInvincible", "buffInvincible", "buffIncreaseDefence"), turns=1),
+            _function("gainNp", "ptOne", (1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 2000))]},
+        {"num": 3, "priority": 1, "name": "Shield of Rousing Resolution", "coolDown": [8] * 5 + [7] * 4 + [6], "functions": [
+            _function("addState", "self", (1000, 1200, 1400, 1600, 1800, 2000, 2200, 2400, 2600, 3000), "upHate",
+                      ("buffTargetFocus",), turns=1),
+            _function("addStateShort", "self", (2000, 2200, 2400, 2600, 2800, 3000, 3200, 3400, 3600, 4000), "upDropnp",
+                      turns=1)]},
+    ],
+    "noblePhantasms": [{
+        "priority": 101, "name": "Lord Chaldeas", "card": "1", "npDistribution": [100],
+        "npGain": {k: [84] * 5 for k in ("buster", "arts", "quick", "extra", "np")} | {"defence": [300] * 5},
+        "functions": [
+            _function("addState", "ptAll", (300,) * 5, "upDefence", ("buffIncreaseDefence", "buffDefenceUp", "buffDefUp"),
+                      turns=3) | {f"svals{oc}": [{"Rate": 1000, "Turn": 3, "Count": -1, "Value": 250 + 50 * oc}] * 5
+                                  for oc in range(2, 6)},
+            _function("addState", "ptAll", (100, 550, 775, 888, 1000), "subSelfdamage",
+                      ("buffIncreaseDefence", "buffDamageCut", "buffDefenceUp"), turns=3)],
+    }],
+    "classPassive": [
+        {"name": "Magic Resistance A", "functions": [
+            _function("addState", "self", (200,), "upTolerance", about={"ckOpIndv": [{"name": DEBUFF_STATE}]})]},
+        {"name": "Riding Skill C", "functions": [
+            _function("addStateShort", "self", (60,), "upCommandall", ("buffIncreaseDamage", "quickBuff"),
+                      about={"ckSelfIndv": [{"name": "cardQuick"}]})]},
+    ],
+}
+# How a servant is at some point of the story, for load_preset. The servant's own preset or Atlas entry is the final form.
+# They are not in SERVANT_POOL, because random parties are drawn from it and a servant should not be in there twice.
+STORY_FORMS: dict[str, dict] = {"mash_base": _MASH_BASE}
 
 _PRESETS: dict[str, dict] = json.loads(Path(__file__).with_name("data").joinpath("servants.json").read_text("utf-8"))
 
 
 def load_preset(key: str, np_level: int = 1, **growth) -> Servant:
-    """`growth`: skill_levels, fou_atk, fou_hp, level_scale, append2_level and append5_level of parse_servant."""
-    return parse_servant(_PRESETS[key], np_level=np_level, **growth)
+    """`key`: of SERVANT_POOL or STORY_FORMS. `growth`: skill_levels, fou_atk, fou_hp, level_scale, append2_level and
+    append5_level of parse_servant."""
+    return parse_servant(STORY_FORMS[key] if key in STORY_FORMS else _PRESETS[key], np_level=np_level, **growth)
 
 
 SERVANT_POOL: dict[str, Servant] = {key: load_preset(key) for key in _PRESETS}

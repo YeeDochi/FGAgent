@@ -145,7 +145,8 @@ _SPECS = (
         recommended_classes=("saber",),
     ),
     # Absolute Demonic Front Mesopotamia (II), quest 1000721 phase 6.
-    # The engine has no Beast II. It neither has nor gives any class advantage, which is just what "shielder" does here.
+    # Played as "shielder", which like "beastII" neither has nor gives any class advantage: checkpoints and the inputs of
+    # deck_net, which has none for enemy-only classes, know this boss that way.
     StoryQuestSpec(
         key="babylonia_tiamat",
         title="Tiamat, Beast II",

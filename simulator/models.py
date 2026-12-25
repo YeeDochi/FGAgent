@@ -425,6 +425,27 @@ class CommandCard:
     deck_idx: int = 0  # position in the servant's own 5-card deck
 
 
+# Classes that only enemies have, by their Atlas Academy names. "beastIII" is for data that does not tell R from L.
+ENEMY_ONLY_CLASSES = ("demonGodPillar", "beastI", "beastII", "beastIII", "beastIIIR", "beastIIIL", "beastIV")
+_ENEMY_CLASS_SPELLINGS = {
+    **{name.lower(): name for name in ENEMY_ONLY_CLASSES},
+    # Story-specific boss class aliases from Atlas NA main story quests (Part 1 ~ Lostbelt 7)
+    "ushichaostide": "beastII",
+    "agarthapenth": "berserker",
+    "salemabby": "foreigner",
+    "beastunknown": "beastII",
+    "uolgamariealiengod": "beastII",
+    "uolgamarie": "beastII",
+    "beastilost": "beastI",
+}
+
+
+@lru_cache(maxsize=256)
+def normalize_class_name(name: str) -> str:
+    """Atlas name of an enemy-only class written in another way ("beastIII_r"); any other name comes back unchanged."""
+    return _ENEMY_CLASS_SPELLINGS.get(name.replace("_", "").lower(), name)
+
+
 @dataclass(kw_only=True)
 class Combatant:
     name: str
@@ -438,6 +459,9 @@ class Combatant:
     hp: int = 0  # set by BattleEngine.reset
     buffs: list[Buff] = field(default_factory=list)
     field_traits: frozenset[str] = frozenset()  # of the battlefield, kept up to date by BattleEngine
+
+    def __post_init__(self) -> None:
+        self.class_name = normalize_class_name(self.class_name)
 
     @property
     def alive(self) -> bool:

@@ -126,6 +126,17 @@ write_html(eng.frames, "my_battle.html")  # 실행한 폴더에 생김
 - **서번트 전체:** `nice_servant.json`을 받아 `load_servants("파일 경로")`를 부르면 목록이 나옵니다. 보구 레벨은 `np_level=5`처럼 지정합니다(기본 1).
 - **퀘스트:** `https://api.atlasacademy.io/nice/JP/quest/{퀘스트 ID}/{단계}`를 저장해 `load_quest("파일 경로")`를 부르면 `reset`에 넣을 웨이브가 나옵니다. 필드 특성은 `load_quest_field("파일 경로")`로 읽어 `reset(..., field_traits=...)`에 넣습니다.
 
+- **메인 스토리 전체:** `.venv\Scripts\python scripts\build_story_db.py`가 장별로 `data/story_quests/war_{장}.json.gz`를 만듭니다. 약 90 MB를 내려받습니다. `--wars 100 101`로 일부만 받을 수 있고, 이미 받은 장은 건너뜁니다. 읽을 때는 인터넷이 필요 없습니다.
+
+```python
+from simulator import story_db
+
+for battle in story_db.find_by_korean_name("불타는 도시"):  # 이름 전체가 같은 퀘스트가 없으면 일부가 같은 퀘스트
+    waves, field_traits = story_db.load_battle_waves(battle["quest_id"], battle["phase"])
+```
+
+**마신주와 비스트:** 적의 클래스로 `demonGodPillar`, `beastI`, `beastII`, `beastIII`, `beastIIIR`, `beastIIIL`, `beastIV`를 쓸 수 있습니다. 서번트 클래스로는 쓰지 않습니다.
+
 지원하지 않는 효과는 조용히 빠집니다. 무엇이 빠졌는지는 `load_quest(경로, skipped=목록)`이나 `parse_servant(데이터, skipped=목록)`으로 확인하세요. 새 서번트 이름은 `data/ko.json`에 추가하지 않으면 화면에 영어로 나옵니다.
 
 ## 6. 강화학습에 연결하기

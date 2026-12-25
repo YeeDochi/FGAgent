@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from simulator import (
 from simulator import formulas as F
 from simulator.engine import TurnResult
 from simulator.replay import RecordingEngine
+from simulator.servant_pool import _PRESETS, parse_servant, read_servant_data
 from simulator.story_quests import StoryQuestSpec, sample_story_quest
 
 
@@ -89,6 +91,30 @@ _BUDGET_SUPPORTS = {(name, "caster") for name in (
 _RELAY_EXITS = {("Arash", "archer"), ("Habetrot", "rider"), ("Oda Nobukatsu", "archer"), ("Chen Gong", "caster")}
 RELAY_EXIT_PROB = 0.4  # chance that one is in front for certain; as batteries they can also come by themselves
 RELAY_MIN_CHARGE, MULTICORE_MIN_CHARGE = 20.0, 30.0  # NP % a dealer can give itself
+
+# `newbie_prob`: the party of an account that has just started, against quests of the first chapters
+NEWBIE_MAX_RARITY = 3
+NEWBIE_MAX_LEVEL = 60
+NEWBIE_LEVEL_SPREAD = 8  # how far the servants of one party are from each other, up and down
+NEWBIE_MAX_SKILL_LEVEL = 4
+NEWBIE_MAX_NP_LEVEL = 2
+NEWBIE_SKILL_UNLOCKS = (1, 30, 50)  # servant level at which skill 1, 2 and 3 are there
+NEWBIE_MASH_PROB = 0.5
+MASH_NUMBER = 1  # collectionNo
+# A locked skill keeps its place and never comes off cooldown. harness/state.py reports it with the same number.
+LOCKED_COOLDOWN = 99
+NEVER_STARS = 10_000  # what a locked skill needs, as in deck_builder.py
+# As in orchestrator.py: stats grow about linearly from this share of the maximum at Lv.1 to the natural maximum level
+NATURAL_LEVEL = {0: 65, 1: 60, 2: 65, 3: 70, 4: 80, 5: 90}
+LEVEL_1_SHARE = {0: 0.19, 1: 0.19, 2: 0.183, 3: 0.183, 4: 0.163, 5: 0.15}
+# (HP, ATK) at party level 1 and at NEWBIE_MAX_LEVEL, for a party of three. Set so that a simple rule (all skills, then
+# NPs, then the hardest hitting cards) wins about 80% of the battles and random play about 60%.
+NEWBIE_ENEMIES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
+    "mob": ((2_000, 800), (15_000, 4_200)),
+    "midboss": ((5_000, 1_100), (37_000, 6_000)),
+    "boss": ((10_000, 1_450), (81_000, 8_000)),
+}
+NEWBIE_ENEMY_NAMES = {"mob": "잡몹", "midboss": "중보스", "boss": "보스"}
 
 # Enemies per wave of quests that an AoE dealer alone is a poor fit for, with this chance for "2dps_multicore" parties
 IRREGULAR_WAVES: tuple[tuple[int, int, int], ...] = ((1, 2, 1), (2, 1, 1), (1, 1, 3), (2, 1, 2), (1, 3, 1))
@@ -171,8 +197,11 @@ def get_servant_pool(pool_mode: str = "atlas_train", atlas_path: str | Path = AT
     cache_key = str(path.resolve())
     if cache_key not in _ATLAS_CACHE:
         _ATLAS_CACHE[cache_key] = load_servants(path)
-    pool = _ATLAS_CACHE[cache_key]
+    return _pool_part(_ATLAS_CACHE[cache_key], pool_mode)
 
+
+def _pool_part(pool: list, pool_mode: str) -> list:
+    """The servants of an Atlas file that belong to the pool mode."""
     if pool_mode == "atlas_train":
         return pool[:ATLAS_TRAIN_SPLIT]
     if pool_mode == "atlas_unseen":
@@ -186,6 +215,26 @@ def get_servant_pool(pool_mode: str = "atlas_train", atlas_path: str | Path = AT
     if pool_mode == "atlas_na_all":
         return list(pool)
     raise ValueError(f"Unknown pool_mode: {pool_mode}")
+
+
+@lru_cache(maxsize=None)
+def get_newbie_records(pool_mode: str) -> tuple[tuple[dict, ...], dict | None]:
+    """Atlas entries, for parse_servant, of (the servants in the pool that a new account can have, Mash if she is in it).
+
+    Those are the ones up to NEWBIE_MAX_RARITY. Where fewer than a front line of them are known, the half of the pool with
+    the lowest ATK takes their place.
+    """
+    path = ATLAS_NA_PATH if pool_mode.startswith("atlas_na_") else ATLAS_DEFAULT_PATH
+    if pool_mode == "preset" or not path.exists():
+        records = list(_PRESETS.values())
+    else:
+        records = _pool_part(read_servant_data(path), pool_mode)
+    mash = next((d for d in records if d["collectionNo"] == MASH_NUMBER), None)
+    others = [d for d in records if d is not mash]
+    low = [d for d in others if d.get("rarity", NEWBIE_MAX_RARITY + 1) <= NEWBIE_MAX_RARITY]
+    if len(low) < FRONT_SIZE:
+        low = sorted(others, key=lambda d: d["atkMax"])[:max(FRONT_SIZE, len(others) // 2)]
+    return tuple(low), mash
 
 
 CARD_TO_IDX = {CardType.BUSTER: 0, CardType.ARTS: 1, CardType.QUICK: 2}
@@ -314,6 +363,7 @@ class FGOSimEnv(gym.Env):
       - Mystic Codes (Chaldea Combat Uniform with Order Change, Chaldea default)
       - Manual enemy targeting, critical stars, class/attribute affinity, Overcharge
       - Farming party archetypes (`meta_prob`): 1-DPS systems, 2-DPS multi-core and 3-DPS relays (PARTY_ARCHETYPES)
+      - New accounts (`newbie_prob`): 1-3 low rarity servants at Lv.1-60 without CEs or appends, in early story quests
       - Main story bosses (`story_boss_prob`) with their own battlefield, and without Order Change where the quest forbids it
       - Recording mode (`record_replay=True`) to export interactive HTML replays
     """
@@ -343,9 +393,13 @@ class FGOSimEnv(gym.Env):
         story_boss_prob: float = 0.0,
         custom_field_traits: Collection[str] | None = None,
         disable_order_change: bool = False,
+        newbie_prob: float = 0.0,
     ) -> None:
         """`custom_field_traits` (instead of a random field) and `disable_order_change` go with `custom_waves`: see
-        quests.load_quest_rules. Quests of `story_boss_prob` bring their own; it does nothing with `custom_waves`."""
+        quests.load_quest_rules. Quests of `story_boss_prob` bring their own; it does nothing with `custom_waves`.
+
+        `newbie_prob` does nothing with `custom_party` or `fixed_party_keys`. Its parties meet `custom_waves` if there are
+        any and otherwise early story waves, never a quest of `story_boss_prob`."""
         super().__init__()
         self.max_turns = max_turns
         self.enable_logging = enable_logging
@@ -366,6 +420,8 @@ class FGOSimEnv(gym.Env):
         self.meta_prob = float(np.clip(meta_prob, 0.0, 1.0))
         self.field_prob = float(np.clip(field_prob, 0.0, 1.0))
         self.story_boss_prob = float(np.clip(story_boss_prob, 0.0, 1.0))
+        self.newbie_prob = float(np.clip(newbie_prob, 0.0, 1.0))
+        self.newbie_level: float | None = None  # average level of the party of this battle, if it is one of `newbie_prob`
         self.custom_field_traits = custom_field_traits
         self.disable_order_change = disable_order_change
         self.story_quest_key: str | None = None  # the story quest of this battle, if it is one of `story_boss_prob`
@@ -410,7 +466,10 @@ class FGOSimEnv(gym.Env):
         return tuple(a for a in PARTY_ARCHETYPES if possible[a])
 
     def _sample_party(self) -> list[Servant]:
-        self.meta_archetype = self.meta_system = None
+        self.meta_archetype = self.meta_system = self.newbie_level = None
+        if (self.newbie_prob > 0.0 and self.custom_party is None and self.fixed_party_keys is None
+                and self.np_random.random() < self.newbie_prob):
+            return self._sample_newbie_party()  # without CEs and appends
         if self.custom_party is not None:
             party = list(self.custom_party)
         elif self.fixed_party_keys is not None:
@@ -438,6 +497,42 @@ class FGOSimEnv(gym.Env):
         if self.append_prob > 0.0:
             party = [self._roll_appends(s) for s in party]
         return party
+
+    def _sample_newbie_party(self) -> list[Servant]:
+        """1-3 servants of about the same level, often with Mash."""
+        rng = self.np_random
+        low, mash = get_newbie_records(self.pool_mode)
+        size = int(rng.integers(1, FRONT_SIZE + 1))
+        records = []
+        if mash is not None and rng.random() < NEWBIE_MASH_PROB:
+            size = max(size, 2)
+            records.append(mash)
+        picked = rng.choice(len(low), size=min(size - len(records), len(low)), replace=False)
+        records += [low[int(i)] for i in picked]
+
+        around, levels, party = int(rng.integers(1, NEWBIE_MAX_LEVEL + 1)), [], []
+        for i in rng.permutation(len(records)):
+            level = around + int(rng.integers(-NEWBIE_LEVEL_SPREAD, NEWBIE_LEVEL_SPREAD + 1))
+            level = int(np.clip(level, 1, NEWBIE_MAX_LEVEL))
+            levels.append(level)
+            party.append(self._raise_newbie(records[int(i)], level))
+        self.newbie_level = sum(levels) / len(levels)
+        return party
+
+    def _raise_newbie(self, record: dict, level: int) -> Servant:
+        rng = self.np_random
+        unlocked = sum(level >= needed for needed in NEWBIE_SKILL_UNLOCKS)
+        skill_levels = [int(lv) for lv in rng.integers(1, NEWBIE_MAX_SKILL_LEVEL + 1, size=NUM_SKILLS)]
+        rarity = record.get("rarity", NEWBIE_MAX_RARITY)
+        first = LEVEL_1_SHARE[rarity]
+        s = parse_servant(
+            record, np_level=int(rng.integers(1, NEWBIE_MAX_NP_LEVEL + 1)),
+            skill_levels=skill_levels[:unlocked] + [1] * (NUM_SKILLS - unlocked),
+            level_scale=first + (1 - first) * (level - 1) / (NATURAL_LEVEL[rarity] - 1),
+        )
+        # No number of stars is enough for a locked skill, as in deck_builder
+        return replace(s, skills=tuple(
+            sk if k < unlocked else replace(sk, min_stars=NEVER_STARS) for k, sk in enumerate(s.skills)))
 
     def _sample_meta_party(self) -> list[Servant]:
         """One of PARTY_ARCHETYPES: its core in front and in the first reserve slot, everyone else random."""
@@ -592,6 +687,33 @@ class FGOSimEnv(gym.Env):
             waves.append(enemies)
         return waves
 
+    def _generate_newbie_waves(self, party_size: int) -> list[list[Enemy]]:
+        """1-3 waves as in the first chapters of the story, as strong as the level and size of the party allow for."""
+        rng = self.np_random
+        total = (int(rng.integers(1, MAX_WAVES + 1)) if self.fixed_total_waves is None
+                 else int(np.clip(self.fixed_total_waves, 1, MAX_WAVES)))
+        quest_classes = [ENEMY_CLASSES[int(i)] for i in rng.choice(len(ENEMY_CLASSES), size=2, replace=False)]
+        progress = float(np.clip((self.newbie_level - 1) / (NEWBIE_MAX_LEVEL - 1) + rng.uniform(-0.08, 0.08), 0.0, 1.0))
+        crowd = (min(party_size, FRONT_SIZE) + 2) / (FRONT_SIZE + 2)  # one servant alone still faces 60%
+
+        def enemy(kind: str, idx: int) -> Enemy:
+            low, high = NEWBIE_ENEMIES[kind]
+            hp, atk = (a + (b - a) * progress for a, b in zip(low, high))
+            cls = quest_classes[idx % 2]
+            return Enemy(
+                name=f"{NEWBIE_ENEMY_NAMES[kind]}{idx + 1}({cls})", class_name=cls,
+                attribute=ENEMY_ATTRS[int(rng.integers(len(ENEMY_ATTRS)))],
+                max_hp=int(hp * crowd * rng.uniform(0.8, 1.2)), atk=int(atk * crowd * rng.uniform(0.85, 1.15)),
+                charge_max=int(rng.integers(3, 6)), np_aoe=kind == "boss" and rng.random() < 0.5,
+            )
+
+        waves = []
+        for w in range(total):
+            leader = "boss" if w == total - 1 else "midboss" if rng.random() < 0.3 else "mob"
+            count = int(rng.integers(1, (3 if leader == "mob" else party_size) + 1))
+            waves.append([enemy(leader if i == 0 else "mob", i) for i in range(count)])
+        return waves
+
     def _irregular_waves(self, counts: tuple[int, ...], quest_classes: list[str]) -> list[list[Enemy]]:
         """Farming waves with this many enemies. Whoever stands alone is a midboss, and the last wave has the boss."""
         waves = []
@@ -612,7 +734,7 @@ class FGOSimEnv(gym.Env):
         return tuple(TRAINING_FIELD_TRAITS[int(i)] for i in picked)
 
     def _sample_story_quest(self) -> StoryQuestSpec | None:
-        if self.custom_waves is not None or self.story_boss_prob <= 0.0 or self.np_random.random() >= self.story_boss_prob:
+        if self.custom_waves is not None or self.newbie_level is not None or self.story_boss_prob <= 0.0 or self.np_random.random() >= self.story_boss_prob:
             return None
         return sample_story_quest(self.np_random)
 
@@ -631,7 +753,9 @@ class FGOSimEnv(gym.Env):
         if story:
             waves = story.build_waves()
         else:
-            waves = self.custom_waves if self.custom_waves is not None else self._generate_waves()
+            waves = self.custom_waves
+            if waves is None:
+                waves = self._generate_waves() if self.newbie_level is None else self._generate_newbie_waves(len(party))
         mc: MysticCode | None = MYSTIC_CODES.get(self.mystic_code_key)
         eng_seed = int(self.np_random.integers(0, 2**31 - 1))
 
@@ -642,6 +766,11 @@ class FGOSimEnv(gym.Env):
         else:
             field = self._sample_field()  # rolled last, so that a seed gives the same party and waves with and without it
         self.eng.reset(party, waves, seed=eng_seed, mystic_code=mc, field_traits=field)
+        if self.newbie_level is not None:
+            for s in self.eng.party:
+                for k, sk in enumerate(s.skills):
+                    if sk.min_stars >= NEVER_STARS:
+                        s.cooldowns[k] = LOCKED_COOLDOWN
         self.party_names = [s.name for s in party]
         self.selected_cards = []
         self.target_switched_this_turn = False
