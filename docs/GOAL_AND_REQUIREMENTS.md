@@ -402,3 +402,21 @@ v9 모델, 미리 보기 없음, 파티 후보 8개이고, **게임이 아니라
 - 실제 게임에서 게스트 Lv.18 대신 에우리알레 Lv.120을 골라 파티 확인 화면까지 갔습니다. 출격은 하지 않았습니다.
 - 새 앱(Laplace)도 실제 게임에서 확인했습니다. 스토리 전투 1000008/1을 스스로 알아보고, v9가 스킬과 보구를 써서 1턴에 첫 웨이브를 정리했습니다. 이기기 전에 철수했습니다.
 - 앱에는 서포트 고르기가 아직 없습니다. 다음 일은 앱에 옮기기와, 스토리에서 파티까지 고르기입니다.
+
+## 17. 형님 브랜치 머지 + Laplace APK `token_v1` (1,611차원) 온디바이스 포팅 (Antigravity → Claude, 형님)
+
+1. **`brother/feat/macos-launcher` 머지 완료 (`c29a4bd`, `harness-account-scan-app` 푸시 완료)**
+   - 충돌 5곳(`advisor.py`, `env/fgo_sim_env.py`, `harness/state.py`, `harness/config.example.json`, `train.py`)에서 양쪽 기능을 모두 유지했습니다 (`source`/`field_traits` + `quest`/`disable_order_change`/`rich_obs`, `newbie_prob` + `rich_obs`/`draft`).
+   - 통합 `pytest` **619 passed, 1 skipped, 0 failed**.
+   - `resolve_default_model`은 `tests/test_lookahead.py` 호환을 위해 `v5` 우선순위를 유지했고, `harness/config.example.json`의 `bridge.model`은 `models/fgo_sim_token_v1_best.onnx`로 갱신했습니다.
+2. **Laplace Android APK (`C:\Users\ghksq\FGA`)에 `token_v1` (1,611차원 Attention) 온디바이스 포팅 완료**
+   - `scripts/export_android_tables.py` 확장: `fgo_android_tables.json` (997 KB)에 424서번트 + 마술예장 43차원 `rich_code`, `damage_mult`, `ignore_def`, `attribute`, `star_weight`, `card_np_gain`, `card_hits` 및 `BuffKind` 16종(`CRIT_DMG_UP`, `ATK_DOWN`, `NP_DMG_DOWN`, `POWER_UP`, `NP_REGEN`, `HP_DRAIN`, `OVERCHARGE_UP`, `DAMAGE_CUT`, `IGNORE_DEF` 등) 추가.
+   - `ObsBuilder1611.kt` 신규 구현 (`ObsBuilder338` + `env/rich_obs.py` 1:1 포트, 보구/커맨드 기대 대미지 공식 포함).
+   - `OnnxBattlePolicy.kt` + `AiBattleDecider.kt` + `TurnPlayer.WatchedPolicy`: ONNX 입력 차원(338 vs 1,611)을 자동 감지해 `ObsBuilder338` 또는 `ObsBuilder1611`을 선택합니다.
+   - 기본 번들 모델: `assets/ai/fgo_sim_token_v1_best.onnx` (3.07 MB). `fgo_sim_ppo_v9_best.onnx` (`BUNDLED_V9_MODEL`)도 폴백/338차원 패리티 검증용으로 유지했습니다.
+   - **검증 (`Obs1611ParityTest`, `ObsParityTest`, `SkillBuffParityTest`, `TurnPlayerTest`):**
+     - `token_v1` ONNX 추론 패리티: **12/12 행동 100% 일치**, confidence 최대 오차 `2.38e-7`
+     - `ObsBuilder1611` 파이썬-코틀린 패리티: **15,262 / 15,276 rich 차원 99.91% 일치**, 엔드투엔드 `token_v1` 행동 **12/12 (100%) 일치**
+     - `SkillBuffParityTest`: 1,277/1,277 스킬 버프 100% 일치
+     - `TurnPlayerTest.realModelPlaysAWholeBattle`: `token_v1` 12턴 풀전투 폴백 0회 통과
+   - `EnemyState` / `AiBattleState`에 추가한 선택 필드(`remainingWavesHp`, `nextWaveEnemyCount`, `breakBars`, `barsBroken`, `atk`, `attribute`, `npAoe`, `npMult`, `maxActions`, `critRate`, `skillCount`)는 모두 기본값이 있어 기존 호출부를 깨지 않습니다. 앱에서 스토리 전투를 알아볼 때(`StoryBattle`) 이 값들을 채워 주면 `token_v1`의 보스전 판단력이 더 올라갑니다.

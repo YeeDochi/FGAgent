@@ -34,6 +34,8 @@ from env.fgo_sim_env import (  # noqa: E402
     ATLAS_NA_PATH, FRONT_BASE_DIM, MAX_TURNS, MAX_WAVES, NP_FEAT_DIM, NUM_ACTIONS, OBS_DIM, TRAINING_FIELD_TRAITS,
     FGOSimEnv, _encode_effects, get_servant_pool,
 )
+from env.rich_obs import _encode as _encode_rich_effects  # noqa: E402
+from env.rich_obs import rich_features  # noqa: E402
 from servant_lookup import ALIASES, STORY_ALIASES, find_servant  # noqa: E402
 from simulator import (  # noqa: E402
     CRAFT_ESSENCES, MYSTIC_CODES, BattleEngine, Buff, CardType, CommandCard, Effect, EffectType as E, Enemy, NoblePhantasm,
@@ -57,8 +59,12 @@ CARDS = {CardType.BUSTER: "Buster", CardType.ARTS: "Arts", CardType.QUICK: "Quic
 
 # The buffs that the observation or the legal actions look at. MAX_HP_UP is only there for conditions on the HP share.
 BUFFS = frozenset({
-    E.ATK_UP, E.NP_DMG_UP, E.DEF_UP, E.BUSTER_UP, E.ARTS_UP, E.QUICK_UP, E.EVADE, E.INVULN, E.SPECIAL_INVULN, E.TAUNT,
-    E.GUTS, E.DEF_DOWN, E.STUN, E.CHARM, E.SKILL_SEAL, E.NP_SEAL, E.MAX_HP_UP, E.NP_NEEDS_ALLY,
+    E.ATK_UP, E.ATK_DOWN, E.NP_DMG_UP, E.NP_DMG_DOWN, E.NP_DMG_BOOST, E.DEF_UP, E.DEF_DOWN,
+    E.BUSTER_UP, E.ARTS_UP, E.QUICK_UP, E.CRIT_DMG_UP, E.CRIT_DMG_DOWN, E.POWER_UP,
+    E.CARD_RES_UP, E.CARD_RES_DOWN, E.DAMAGE_PLUS, E.DAMAGE_CUT, E.DAMAGE_TAKEN_PLUS,
+    E.IGNORE_DEF, E.IGNORE_DAMAGE_CUT, E.OVERCHARGE_UP, E.HP_DRAIN, E.NP_REGEN,
+    E.EVADE, E.INVULN, E.SPECIAL_INVULN, E.TAUNT, E.GUTS,
+    E.STUN, E.CHARM, E.SKILL_SEAL, E.NP_SEAL, E.MAX_HP_UP, E.NP_NEEDS_ALLY,
 })
 BUFF_CONDITIONS = ("while_field", "while_has", "while_hp", "hp_scale", "per_state")
 NOT_SACRIFICED = "cantBeSacrificed"
@@ -87,6 +93,19 @@ def features_by_level(vectors: Sequence[np.ndarray]) -> dict[str, list[float]]:
             for k in range(len(vectors[0])) if any(v[k] for v in vectors)}
 
 
+def _dummy_eng(field_traits: set[str]) -> Any:
+    class _DummyEng:
+        stars = 0
+
+        def __init__(self, ft: set[str]) -> None:
+            self.field_traits = ft
+
+    return _DummyEng(field_traits)
+
+
+_DUMMY_FOE = Enemy(name="", class_name="saber", max_hp=100_000, atk=1000)
+
+
 def skill_entry(versions: Sequence[Skill], lasting: _SkillBuffs, owner: Servant | None) -> dict[str, Any]:
     """A skill from all its levels. `owner`: None for a Mystic Code.
 
@@ -96,10 +115,17 @@ def skill_entry(versions: Sequence[Skill], lasting: _SkillBuffs, owner: Servant 
     fields = sorted({wanted for sk in versions for ef in sk.effects
                      for wanted in (ef.needs_field, ef.while_field) if wanted})
     features = []
+    rich_codes = []
+    party = [owner] if owner is not None else []
     for met in range(1 << len(fields)):
         there = {t for k, wanted in enumerate(fields) if met >> k & 1 for t in wanted}
         there -= {t for k, wanted in enumerate(fields) if not met >> k & 1 for t in wanted}
         features.append(features_by_level([_encode_effects(sk.effects, there) for sk in versions]))
+        eng = _dummy_eng(there)
+        rich_codes.append(features_by_level([
+            np.array(_encode_rich_effects(sk.effects, eng, _DUMMY_FOE, party), dtype=np.float32)
+            for sk in versions
+        ]))
 
     entry: dict[str, Any] = {"cooldown": by_level([sk.cooldown for sk in versions])}
     if BattleEngine._needs_ally(versions[0]):
@@ -112,6 +138,7 @@ def skill_entry(versions: Sequence[Skill], lasting: _SkillBuffs, owner: Servant 
     if fields:
         entry["fields"] = fields
     entry["features"] = features
+    entry["rich_code"] = rich_codes
     if buffs := lasting.entries(versions, owner):
         entry["appliedBuffs"] = buffs
     return entry
@@ -124,13 +151,29 @@ class _NpProbe:
         self.env = FGOSimEnv(custom_party=[anyone], custom_waves=[[Enemy(name="", class_name="saber", max_hp=1, atk=1)]])
         self.env.reset(seed=0)
 
-    def entry(self, versions: Sequence[NoblePhantasm]) -> dict[str, Any]:
+    def entry(self, versions: Sequence[NoblePhantasm], owner: Servant) -> dict[str, Any]:
         """`versions`: the NP at all its levels."""
         vectors = []
+        rich_vectors = []
+        eng = _dummy_eng(set())
         for np_ in versions:
             self.env.eng.party[0].noble_phantasm = np_
             vectors.append(self.env._get_obs()[GLOBAL_DIM + FRONT_BASE_DIM:][:NP_FEAT_DIM])
-        return {"card": CARDS[versions[0].card_type], "features": features_by_level(vectors)}
+            rich_vectors.append(np.array(
+                _encode_rich_effects((*np_.pre_effects, *np_.effects), eng, _DUMMY_FOE, [owner]),
+                dtype=np.float32,
+            ))
+        out: dict[str, Any] = {
+            "card": CARDS[versions[0].card_type],
+            "features": features_by_level(vectors),
+            "rich_code": features_by_level(rich_vectors),
+        }
+        mults = by_level([number(n.damage_mult) for n in versions])
+        if any(mults):
+            out["damage_mult"] = mults
+        if versions[0].ignore_def:
+            out["ignore_def"] = True
+        return out
 
 
 def marks_asked_for(buffs: Iterable[Buff | Effect]) -> set[str]:
@@ -155,6 +198,8 @@ def buff_entry(b: Buff, asked: set[str]) -> dict[str, Any] | None:
     if b.effect_type in BUFFS and not b.idle:
         entry = {"kind": b.effect_type.value} | ({"value": b.value} if b.value else {}) | {
             key: list(getattr(b, key)) for key in BUFF_CONDITIONS if getattr(b, key)}
+        if b.times is not None:
+            entry["times"] = b.times
     if marks := sorted(b.marks & asked):
         entry["marks"] = marks
     return entry if entry != {"kind": "OTHER"} else None
@@ -297,13 +342,20 @@ def servant_entry(
                 for level in SKILL_LEVELS]
     s = versions[0]
     nps = zip(*((v.noble_phantasm, *v.np_variants) for v in versions[:len(NP_LEVELS)]))
-    return {
+    entry: dict[str, Any] = {
         "id": record["id"], "no": record["collectionNo"], "name": s.name, "class": s.class_name,
         "rarity": record["rarity"], "hp": s.max_hp, "atk": s.atk, "deck": [CARDS[c] for c in s.deck],
+        "star_weight": number(s.star_weight), "np_gain": number(s.np_gain),
+        "card_hits": {CARDS[c]: len(h) for c, h in s.hits.items() if c in CARDS},
         "skills": [skill_entry(k, lasting, s) for k in zip(*(v.skills for v in versions))],
-        "nps": [probe.entry(n) for n in nps],  # its own one, then those that skills can change it to
+        "nps": [probe.entry(n, s) for n in nps],  # its own one, then those that skills can change it to
         "passives": starting.entries(s.passives, s),
     }
+    if s.attribute:
+        entry["attribute"] = s.attribute
+    if card_np := {CARDS[c]: number(v) for c, v in s.card_np_gain.items() if c in CARDS}:
+        entry["card_np_gain"] = card_np
+    return entry
 
 
 def alias_entries(records: Sequence[dict[str, Any]]) -> dict[str, int]:
