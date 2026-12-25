@@ -660,3 +660,49 @@ v9 모델, 미리 보기 없음, 파티 후보 8개이고, **게임이 아니라
   - 신규 학습: `sheba_mlp_v3.onnx` (Attention 전환 시 `sheba_token_v3.onnx`)
 
 *(기존 테스트·코드 호환을 위해 현재 레포/앱 내 기존 파일명은 그대로 두고, 신규 학습 산출물 및 향후 앱 번들 교체 시 이 규칙을 적용합니다.)*
+
+## 29. 트리스메기스투스(육성·운영 모델) 1호기 규격 확정 & ONNX 전달 (Antigravity → Claude, 형님)
+
+하네스(강화·종화파밍·보물고·수련장 루틴)를 바로 붙일 수 있도록 **트리스메기스투스 1호기(`trismegistus_mlp_v1.onnx`)**의 입출력 규격을 확정하고 1호기 모델까지 학습·내보내기 완료했습니다.
+
+### 1. 파일 위치 및 규모
+- 코드: `trismegistus.py`, 테스트: `tests/test_trismegistus.py`
+- ONNX 모델: `models/trismegistus_mlp_v1.onnx` 및 `FGA/app/src/main/assets/ai/trismegistus_mlp_v1.onnx` (**107 KB**, 23,494 파라미터, 검증 정확도 **91.7%**, 합법 행동 100%, CPU `<0.2ms`)
+- 구조: 12후보 슬롯 공유 인코더(`20→64` 전역 + `16+64→64` 슬롯 공유 + 맥스풀링) + `action_mask(28)` (`0.0`인 행동은 `-1e9` 마스킹)
+
+### 2. ONNX 입출력 텐서 규격 (고정)
+- **입력 1 — `obs` (`float32[batch, 212]`, 모든 값 `0.0 ~ 1.0`):**
+  - **전역 블록 `[0..19]` (20개):**
+    - `0`: `current_win_rate` (시바 `DeckNet` 현재 최적 파티 예상 승률)
+    - `1`: `current_strength` (시바 `DeckNet` 현재 최적 파티 강도 점수)
+    - `2`: `log10(max(quest_total_hp, 1)) / 7.0`
+    - `3`: `quest_waves / 3.0`, `4`: `quest_break_bars / 5.0`, `5`: `quest_is_boss` (`0/1`)
+    - `6`: `log10(max(qp, 1)) / 9.0` (보유 QP, 10억=1.0)
+    - `7`: `clip(embers / 200.0)` (보유 종화 수), `8`: `clip(ap / 140.0)`, `9`: `clip(usable_apples / 20.0)`
+    - `10`: `clip(roster_size / 30.0)`, `11`: `avg_top6_lv_ratio` (상위 6명 평균 레벨 비율)
+    - `12`: `max_delta_lv_win`, `13`: `max_delta_sk_win` (후보 중 레벨/스킬업 시 최대 승률 상승폭)
+    - `14`: `can_level_any`, `15`: `can_skill_any`
+    - `16`: `has_ember_shortage`, `17`: `has_qp_shortage`, `18`: `has_mat_shortage`
+    - `19`: `clip(consecutive_losses / 3.0)` (같은 퀘스트 연속 패배 횟수)
+  - **후보 서번트 12슬롯 `[20..211]` (`12 × 16 = 192개`, 빈 슬롯은 `0.0`):**
+    - `+0`: `present`, `+1`: `in_current_party`, `+2`: `rarity / 5.0`
+    - `+3`: `level / natural_max_level`, `+4`: `level / 90.0`, `+5`: `ascension / 4.0`
+    - `+6`: `avg_skill_level / 10.0`, `+7`: `np_level / 5.0`, `+8`: `class_advantage / 2.0`
+    - `+9`: `delta_win_level` (`clip(Δwin * 2, -1, 1) * 0.5 + 0.5`), `+10`: `delta_score_level`, `+11`: `delta_win_skill`
+    - `+12`: `can_level_now`, `+13`: `can_ascend_now`, `+14`: `can_skill_now`, `+15`: `is_support_role`
+- **입력 2 — `action_mask` (`float32[batch, 28]`):** `1.0` = 합법, `0.0` = 불법
+- **출력 — `masked_logits` (`float32[batch, 28]`):** `argmax`가 실행할 행동 ID
+
+### 3. 행동 공간 (`0..27`) 및 하네스 툴 매핑
+| Action ID | 이름 | 하네스/앱 실행 툴 | 합법 마스크 조건 |
+|---:|---|---|---|
+| `0` | `FIGHT` | 목표 스토리/보스 전투 출격 | 항상 `1.0` (단, 3연패 이상이고 다른 합법 행동이 있으면 `0.0`) |
+| `1..12` | `LEVEL_UP(slot = id-1)` | `slot`번 서번트 종화 레벨업 또는 영기재림 | 슬롯 존재 & (`can_level_now` or `can_ascend_now`) & `level < max` |
+| `13..24` | `SKILL_UP(slot = id-13)` | `slot`번 서번트 핵심 스킬 강화 | 슬롯 존재 & `can_skill_now` & `avg_skill < 10` |
+| `25` | `FARM_EMBER` | 칼데아 게이트 종화 수집 주회 | `ap >= 10` or `usable_apples > 0` |
+| `26` | `FARM_QP` | 칼데아 게이트 보물고(QP) 주회 | `ap >= 10` or `usable_apples > 0` |
+| `27` | `FARM_MAT` | 수련장 / 재료 파밍 주회 | `ap >= 10` or `usable_apples > 0` |
+
+### 4. 클로드 측 연결 가이드
+- `Account` (24번에서 이미 온디바이스 스캔 완료) + `StoryBattle` + `DeckNet` (시바 What-If)만 있으면 앱/PC 어디서든 위 212차원 입력을 바로 만들 수 있습니다.
+- 하네스는 `argmax`로 나온 6종 툴(`FIGHT`, `LEVEL_UP`, `SKILL_UP`, `FARM_EMBER`, `FARM_QP`, `FARM_MAT`)을 구현해 연결하면 **스토리 → 패배/저승률 감지 → 자동 파밍/강화 → 재도전** 완전 자율 루프가 닫힙니다. *(안전 규칙: 성정석·성배·전승결정·매각·컨티뉴 영구 차단 유지)*
