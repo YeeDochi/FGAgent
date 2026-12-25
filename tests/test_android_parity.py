@@ -197,8 +197,8 @@ def test_classes_craft_essences_and_mystic_codes(tables):
     assert {"combat_uniform", "chaldea"} <= tables["mystic_codes"].keys()
     assert [bool(k.get("order_change")) for k in tables["mystic_codes"]["combat_uniform"]["skills"]] == [False, False, True]
     assert tables["craft_essences"]["golden_sumo"]["effects"] == [{"buff": {"kind": "ATK_UP", "value": 0.15}}]
-    # Its drain is a debuff, and some passives ask whether there is one
-    assert {"buff": {"kind": "OTHER", "marks": ["buffNegativeEffect"]}} in tables["craft_essences"]["black_grail"]["effects"]
+    # Its drain is a debuff (tracked as HP_DRAIN for rich_obs), and some passives ask whether there is one
+    assert {"buff": {"kind": "HP_DRAIN", "value": 500, "marks": ["buffNegativeEffect"]}} in tables["craft_essences"]["black_grail"]["effects"]
 
 
 def test_battles_are_valid_and_diverse(cases):
