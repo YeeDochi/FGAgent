@@ -18,7 +18,7 @@ PC 하네스(ADB)뿐 아니라 PC·인터넷 연결 없이 스마트폰에서 �
 | **라플라스 (LAPLACE)** | 매 턴 스킬·보구·커맨드 카드 선택을 결정하는 전투 모델 (및 단독 실행 안드로이드 앱 이름) | `models/fgo_sim_token_v1_best.onnx` (1,611d Attention), `token_policy.py`, `train.py`, `lookahead.py` |
 | **시바 (SHEBA)** | 보유 계정으로 전투별 최적 파티와 프렌드 서포트를 평가·추천하는 편성/모의전 모델 | `models/deck_net.onnx` (`sheba_mlp_v2`, 445d MLP), `deck_net.py`, `deck_builder.py`, `sheba_token.py` |
 | **트리스메기스투스 (TRISMEGISTUS)** | 현재 계정과 목표 전투를 보고 출전(`FIGHT`)·레벨업·스킬업·파밍을 결정하는 육성 모델 | `models/trismegistus_mlp_v1.onnx` (212d → 28a), `trismegistus.py`, `orchestrator.py` |
-| **하네스 / 앱** | 화면 인식·조작, 계정 스캔, 스토리 자동 진행 및 파티 자동 편성 | `harness/` (PC ADB), Laplace Android APK (온디바이스 단독 실행) |
+| **하네스 / 앱** | 화면 인식·조작, 계정 스캔, 스토리 자동 진행 및 파티 자동 편성 | `harness/` (PC ADB), `android/` (Laplace 앱, 휴대폰 단독 실행) |
 
 ```text
 [PC 하네스 모드]
@@ -146,6 +146,7 @@ FGAgent/
 ├── bridge_server.py      모델 서버 (HTTP)
 ├── advisor.py            명령줄 전투 조언
 ├── harness/              화면 인식, 기기 조작, 스토리 자동 편성, MCP 서버, 모바일 UI
+├── android/              Laplace Android 앱 (FGA 기반, 빌드 방법은 android/README.md)
 ├── dashboard.py          통합 대시보드
 ├── live_viewer.py        실시간 인식 화면
 ├── web_advisor.py        웹 조언, 덱 편성

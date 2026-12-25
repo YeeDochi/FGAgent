@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>라플라스</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#e6f0f4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#001f25">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="app.webmanifest">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<nav class="tabs" aria-label="화면">
+  <a href="#account"><svg viewBox="0 0 24 24"><path d="M7 3h10l3 3v15H4V6zM8 17h8M12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg><span>내 계정</span></a>
+  <a href="#mock"><svg viewBox="0 0 24 24"><path d="M4 4l11 11M20 4L9 15M5.5 13.5l5 5M18.5 13.5l-5 5M4 20l3-3M20 20l-3-3"/></svg><span>모의전</span></a>
+  <a href="#settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg><span>설정</span></a>
+</nav>
+<main id="screen" tabindex="-1"></main>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js" type="module"></script>
+</body>
+</html>
