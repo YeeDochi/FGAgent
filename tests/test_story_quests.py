@@ -264,6 +264,8 @@ ORDER_CHANGE = slice(36, 45)
 
 class AttackOnly:
     """A policy without a model: NPs and cards, never a skill."""
+    rich_obs = False
+
     def action_probs(self, obs, mask):
         return mask * np.arange(1, len(mask) + 1)
 

@@ -648,6 +648,8 @@ class BattleState:
             "enemies": enemies,
             "remaining_waves": wave_specs(self.cfg.waves[max(self.wave, 0) + 1 :]),
         }
+        if self.cfg.quest:
+            req["quest"] = self.cfg.quest
         if self.cfg.bridge.lookahead:
             req["lookahead"] = True
         if hand is not None and hand.complete:

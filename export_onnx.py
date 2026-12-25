@@ -72,7 +72,7 @@ def verify_onnx(model_path: str | Path, onnx_path: str | Path, n_steps: int = 10
     import onnxruntime as ort
     from sb3_contrib import MaskablePPO
 
-    from env.fgo_sim_env import FGOSimEnv
+    from env.fgo_sim_env import OBS_DIM, FGOSimEnv
 
     onnx_model = onnx.load(str(onnx_path))
     onnx.checker.check_model(onnx_model)
@@ -84,7 +84,7 @@ def verify_onnx(model_path: str | Path, onnx_path: str | Path, n_steps: int = 10
     )
     sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
 
-    env = FGOSimEnv(enable_logging=False, pool_mode="atlas_unseen")
+    env = FGOSimEnv(enable_logging=False, pool_mode="atlas_unseen", rich_obs=ppo.observation_space.shape[0] > OBS_DIM)
     obs, _ = env.reset(seed=42)
     matches = 0
     tested = 0

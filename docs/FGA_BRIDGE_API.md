@@ -13,7 +13,7 @@ Fate-Grand-Automata (FGA, Android/Kotlin) 하네스와 **FGAgent** 정책 엔진
 ## 1. Endpoints
 
 ### `GET /v1/health`
-서버 생존 여부와 로드된 모델 메타데이터를 확인합니다.
+서버 생존 여부와 로드된 모델 메타데이터를 확인합니다. `obs_dim`은 모델마다 다릅니다(기본 338, 토큰 모델 1611).
 
 **Response `200 OK`**
 ```json
@@ -138,6 +138,7 @@ Atlas Academy NA 전체 플레이어블 서번트 DB(423명)에서 이름·도�
 | `party[].buffs`, `reserve[].buffs`, `enemies[].buffs` | `object[]` | 선택 (기본 `[]`) | 스킬·보구로 지금 걸려 있는 버프/디버프 목록([§1.3](#13-활성-버프-buffs)). 못 쓰는 항목은 `warnings`에 표시하고 그 항목만 무시 |
 | `lookahead` | `bool` | 선택 (기본: 서버의 `--lookahead` 설정) | `true`: 시뮬레이터로 여러 수를 미리 두어 보고 이번 턴을 결정([§1.2](#12-lookahead-수읽기-모드)). `false`: 서버 기본값이 켜져 있어도 끔. `true`/`false` 이외의 값은 `422` |
 | `remaining_waves` | `object[][]` | 선택 (기본 없음) | **현재 웨이브 다음**에 나올 웨이브들의 적 목록(순서대로). 마지막 웨이브면 `[]`. 형식은 [§1.2](#12-lookahead-수읽기-모드) |
+| `quest` | `string` | 선택 (기본 없음) | 스토리 퀘스트 키(예: `"camelot_gawain"`, `simulator/story_quests.py`). 화면에 보이지 않는 적 스킬·특성·보구 효과·브레이크 효과, 필드, 오더 체인지 금지를 서버가 채웁니다. **보스전에서 수읽기를 쓰면 꼭 보내세요.** 현재 웨이브의 적 클래스가 다르면 `warnings`에 표시하고 무시 |
 | `enemies[].class_name` | `string` | 필수 | `"saber"`, `"archer"`, `"lancer"`, `"rider"`, `"caster"`, `"assassin"`, `"berserker"`, `"ruler"`, `"avenger"`, `"shielder"`, `"alterEgo"`, `"moonCancer"`, `"foreigner"`, `"pretender"` |
 | `enemies[].hp`, `name` | `int`, `string` | 선택 | 화면에서 못 읽으면 생략 가능. `hp`는 `max_hp`(없으면 100,000)로 가정하고 `warnings`에 표시 |
 | `enemies[].break_bars` | `int[]` | 선택 | 남은 브레이크 게이지 HP 목록 (정확한 수치를 모르면 `[100000]`처럼 개수만 맞춰도 됨) |
@@ -244,6 +245,7 @@ Lookahead로 결정한 응답에는 `"lookahead_used": true`가 추가됩니다.
 }
 ```
 
+- 서버를 `--lookahead --to-the-end`로 켜면 몇 턴이 아니라 **전투가 끝날 때까지** 두어 보고 이길 확률이 높은 턴을 고릅니다. 더 강하지만 한 요청에 보통 몇 초, 길면 10초 넘게 걸리므로 클라이언트의 대기 시간을 30초로 잡으세요. 남은 웨이브를 모르면 약한 적으로 가정하므로 `remaining_waves`가 더 중요합니다.
 - 적 필드는 `enemies[]`와 같습니다: `name`, `class_name`, `max_hp`, `atk`, `charge_max`, `break_bars`, `np_aoe`. 아직 등장하지 않았으므로 HP는 `max_hp`로 가득 찬 상태로 시작합니다(`max_hp`가 없으면 `hp`를 대신 사용, 둘 다 없으면 100,000으로 가정하고 `warnings`에 표시).
 - 전체 웨이브 수는 `total_waves`와 `wave + remaining_waves 길이` 중 큰 값입니다. 모자란 웨이브는 위의 약한 적으로 채웁니다.
 - **`buffs`도 함께 보내세요.** 요청은 매번 독립적으로 계산되므로, 앞 턴이나 같은 턴의 앞선 요청에서 건 버프는 [`buffs`](#13-활성-버프-buffs)로 알려야 합니다. 생략하면 화력을 과소평가해 스킬을 더 쓰거나 3턴 클리어를 놓칠 수 있습니다.

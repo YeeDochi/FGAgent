@@ -42,7 +42,7 @@ def _build(cls, data: Any, where: str):
 class BridgeConfig:
     enabled: bool = True
     url: str = "http://127.0.0.1:8765"
-    timeout_s: float = 2.0
+    timeout_s: float = 30.0  # bridge_server.py --to-the-end takes seconds per turn
     lookahead: bool = False  # ask for turns planned by simulator lookahead; False leaves it to the server
     api_key: str = field(default="", repr=False)  # the server's --api-key, "" = none
 
@@ -184,7 +184,8 @@ class StoryConfig:
 @dataclass
 class Config:
     party: list[str]
-    waves: list[list[EnemyConfig]]
+    waves: list[list[EnemyConfig]]  # may be left out with a `quest`
+    quest: str = ""  # key of simulator STORY_QUESTS: lets the server plan with everything its enemies can do
     server: str = "Kr"
     mystic_code: str = "combat_uniform"
     np_levels: list[int] = field(default_factory=lambda: [1] * 6)
@@ -241,6 +242,8 @@ class Config:
         _flag("read_party_on_confirm", self.read_party_on_confirm)
         if not all(isinstance(ce, str) for ce in self.ces):
             raise ConfigError('ces must list craft essence keys, "" for none')
+        if not isinstance(self.quest, str):
+            raise ConfigError(f"quest must be the key of a story quest, \"\" for none: {self.quest!r}")
         if not self.waves or any(not 1 <= len(w) <= 3 for w in self.waves):
             raise ConfigError("waves must list 1 to 3 enemies per wave")
         for name, regions in self.ocr.items():
@@ -262,6 +265,15 @@ SECTIONS = {"bridge": BridgeConfig, "delays": DelayConfig, "support": SupportCon
             "story": StoryConfig, "party_read": PartyReadConfig}
 
 
+def _quest_waves(key: Any) -> list[list[dict]]:
+    from simulator.quests import STORY_QUESTS, load_quest
+
+    if key not in STORY_QUESTS:
+        raise ConfigError(f"quest must be one of {', '.join(STORY_QUESTS)}: {key!r}")
+    return [[{"name": e.name, "class_name": e.class_name, "max_hp": e.max_hp, "charge_max": e.charge_max,
+              "break_bars": list(e.break_bars), "np_aoe": e.np_aoe} for e in wave] for wave in load_quest(key)]
+
+
 def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("Config must be a JSON object")
@@ -270,6 +282,8 @@ def parse_config(data: dict[str, Any], base_dir: Path = Path(".")) -> Config:
         for name, cls in SECTIONS.items():
             if name in data:
                 data[name] = _build(cls, data[name], name)
+        if data.get("quest") and "waves" not in data:
+            data["waves"] = _quest_waves(data["quest"])
         if "waves" in data:
             data["waves"] = [
                 [_build(EnemyConfig, e, f"waves[{w}][{i}]") for i, e in enumerate(wave)]

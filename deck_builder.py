@@ -247,7 +247,8 @@ def evaluate_deck(
     if episodes < 1:
         raise ValueError("episodes must be at least 1")
     env = FGOSimEnv(custom_party=candidate.equipped(), custom_waves=waves, mystic_code_key=MYSTIC_CODE,
-                    custom_field_traits=field_traits, disable_order_change=disable_order_change)
+                    custom_field_traits=field_traits, disable_order_change=disable_order_change,
+                    rich_obs=runner.rich_obs)
     total_hp = _total_hp(waves)
     scores, turns, survivors, progress = [], [], [], []
     for i in range(episodes):
@@ -648,7 +649,7 @@ def to_harness_config(result: DeckEval, waves: Sequence[Sequence[Enemy]], base: 
     deck = result.candidate
     if len(deck.keys) != len(deck.party):
         raise ValueError("this deck has no roster keys to export")
-    config = {k: v for k, v in (base or {}).items() if k != "choice_skills"}
+    config = {k: v for k, v in (base or {}).items() if k not in ("choice_skills", "quest")}  # not this one's enemies
     if choices := {k: v for k, v in (base or {}).get("choice_skills", {}).items() if k in deck.keys}:
         config["choice_skills"] = choices  # the harness rejects entries for servants outside the party
     return config | {

@@ -30,6 +30,8 @@ from simulator.engine import TurnResult
 from simulator.replay import RecordingEngine
 from simulator.story_quests import StoryQuestSpec, sample_story_quest
 
+from .rich_obs import RICH_DIM, rich_features
+
 
 _ATLAS_CACHE: dict[str, list[Servant]] = {}
 ATLAS_DEFAULT_PATH = Path("data/atlas_servants_60.json")
@@ -343,6 +345,7 @@ class FGOSimEnv(gym.Env):
         story_boss_prob: float = 0.0,
         custom_field_traits: Collection[str] | None = None,
         disable_order_change: bool = False,
+        rich_obs: bool = False,
     ) -> None:
         """`custom_field_traits` (instead of a random field) and `disable_order_change` go with `custom_waves`: see
         quests.load_quest_rules. Quests of `story_boss_prob` bring their own; it does nothing with `custom_waves`."""
@@ -359,6 +362,7 @@ class FGOSimEnv(gym.Env):
         self.party_size = int(np.clip(party_size, 3, 6))
         self.break_bar_prob = float(np.clip(break_bar_prob, 0.0, 1.0))
         self.include_break_obs = include_break_obs
+        self.rich_obs = rich_obs  # append the block of env/rich_obs.py
         self.ce_prob = float(np.clip(ce_prob, 0.0, 1.0))
         self.speed_clear_mode = speed_clear_mode
         self.append_prob = float(np.clip(append_prob, 0.0, 1.0))
@@ -379,6 +383,8 @@ class FGOSimEnv(gym.Env):
         self.meta_archetype: str | None = None  # one of PARTY_ARCHETYPES; None = the party was not sampled as one
         self.meta_system: str | None = None  # "1dps_system" only: which of META_ARCHETYPES
         self.obs_dim = OBS_DIM + (NUM_ENEMY_SLOTS if include_break_obs else 0)
+        self.base_obs_dim = self.obs_dim
+        self.obs_dim += RICH_DIM if rich_obs else 0
         self.action_space = spaces.Discrete(NUM_ACTIONS)
         self.observation_space = spaces.Box(
             low=0.0, high=1.0, shape=(self.obs_dim,), dtype=np.float32
@@ -847,7 +853,7 @@ class FGOSimEnv(gym.Env):
         return self._get_obs(), float(reward), terminated, truncated, self._get_info()
 
     def _get_obs(self) -> np.ndarray:
-        obs = np.zeros(self.obs_dim, dtype=np.float32)
+        obs = np.zeros(self.base_obs_dim, dtype=np.float32)
         eng = self.eng
         # `_encode_effects` gets the effects already filtered, and no field: lookahead.py runs this method with a version
         # of it that takes the effects alone and caches them, while the field can change during a battle.
@@ -981,7 +987,7 @@ class FGOSimEnv(gym.Env):
                 obs[idx + 7] = 1.0 if CardChoice("card", c_i) in self.selected_cards else 0.0
             idx += HAND_DIM
 
-        return obs
+        return np.concatenate((obs, rich_features(self))) if self.rich_obs else obs
 
     def _get_info(self) -> dict[str, Any]:
         allies_alive = sum(1 for s in (*self.eng.party, *self.eng.reserve) if s.alive)

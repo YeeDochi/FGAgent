@@ -121,7 +121,8 @@ def play_quest(
 ) -> BattleResult:
     """One battle played by the battle model."""
     env = FGOSimEnv(custom_party=list(party), custom_waves=waves, mystic_code_key=db.MYSTIC_CODE,
-                    custom_field_traits=field_traits, disable_order_change=disable_order_change)
+                    custom_field_traits=field_traits, disable_order_change=disable_order_change,
+                    rich_obs=runner.rich_obs)
     obs, info = env.reset(seed=seed)
     done = False
     while not done:

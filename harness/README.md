@@ -39,6 +39,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 
 | 설정 | 뜻 |
 |---|---|
+| `quest` | 스토리 보스전이면 퀘스트 키(예: `"camelot_gawain"`). 서버가 보스의 스킬·특성·브레이크 효과까지 알고 계획함. `waves`를 생략하면 이 퀘스트의 적으로 채움. 다른 퀘스트로 갈 때는 지우거나 바꿀 것. `bridge.lookahead: true`(수읽기)는 보스전에서 이 값과 함께 쓸 때만 권장 |
 | `support.class_tab` | `recommended`, `all`, `saber`, `archer`, `lancer`, `rider`, `caster`, `assassin`, `berserker`, `extra`, `mix`. `recommended`는 스토리 퀘스트의 `[추천]` 탭이고, 그 탭이 없는 퀘스트에서는 `all`로 처리 |
 | `support.mode` | `first`: 첫 번째 서포트. `template`: `template_path` 그림과 같은 서포트를 스크롤과 목록 갱신으로 찾음 |
 | `support.template_path` | **같은 기기**에서 `harness capture`로 찍은 화면에서 서번트 얼굴이나 예장을 잘라 낸 그림. 설정 파일 기준 경로 |

@@ -19,7 +19,7 @@
       }
     ]
   ],
-  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 2.0, "lookahead": false, "api_key": "" },
+  "bridge": { "enabled": true, "url": "http://127.0.0.1:8765", "timeout_s": 30.0, "lookahead": false, "api_key": "" },
   "read_cards_first": true,
   "mini_card_peek": false,
   "visual_gauges": true,
