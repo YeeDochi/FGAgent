@@ -589,3 +589,22 @@ v9 모델, 미리 보기 없음, 파티 후보 8개이고, **게임이 아니라
    - `models/deck_net.pt`, `models/deck_net.onnx`, `FGA/app/src/main/assets/ai/deck_net.onnx` 정식 승격 + `port_decks samples` 갱신 → `DeckParityTest` **167/167 통과**, `test_deck_net.py` **30/30 통과**.
 2. **`token_v2` 파인튜닝 실험 결과 (기본 모델 `token_v1` 유지)**
    - `token_v1`에서 `story_boss_prob=0.35`, `lr=1e-4`로 63.8만 스텝 추가 학습한 결과 데메테르(`0→2/5`), 케르눈노스(`0→2/5`), 아르주나 얼터(`0→1/5`) 돌파에는 성공했으나 일반 보스·초반 뉴비 총합 승률이 소폭 하락(`33/60 → 31/60`, `50/100 → 47/100`)하여 **기본 전투 모델은 `token_v1`을 그대로 유지**합니다.
+
+## 26. 실기기(삼성 폰) 계정 스캔 바닥 스크롤 멈춤/뻗음 버그 수정 부탁 (사용자 제보 → Antigravity 분석 → Claude)
+
+### 증상 (실제 삼성 폰 테스트)
+- 폰 단독 앱에서 `계정 읽기` 실행 시 목록 스크롤을 내리다가 **목록 끝(최대치)을 넘기면 그대로 인식이 뻗음**.
+
+### 원인 (`FGA` `scripts/fgagent/account/ListScroller.kt` & `FGAgent` `harness/list_scroll.py`)
+1. **끝 도달 상태에서 불필요한 추가 스와이프 (`ListScroller.kt:95-99`):**
+   - `isAtEnd(last)`가 이미 `true`(1페이지짜리 짧은 목록이라 `bar == null`이거나 이미 바닥)인데도 `repeat` 안에서 `swipe(by)`를 먼저 실행합니다.
+   - 실기기에서 바닥을 지나쳐 스와이프하면 오버스크롤 바운스로 `top`이 미세하게 흔들리거나 `look()`이 멈춤/인식 실패로 이어질 수 있습니다.
+2. **바닥 판정 여유치 `BAR_SLACK = 5`가 실기기 해상도에서 너무 빡빡함 (`ListScroller.kt:55, 98-100, 154`):**
+   - 와이드 비율/DPI에서 스크롤바 핸들이 `barY.last`보다 몇 픽셀 덜 내려가면, 실제 바닥에서 더 이상 안 움직이는데도 `isAtEnd(look) == false`가 되어 5회 재시도 후 `ScreenLostException("The list does not move, but this is not its end")`로 종료됩니다.
+3. **짧은 목록의 마지막 부분 스와이프 (`ListScroller.kt:123-134`):**
+   - `farBar - firstBar < MIN_BAR_WAY (40)`인 짧은 목록에서 마지막 스와이프가 바닥에 걸려 `by`보다 덜 움직이면 `byBar` 보정이 안 돌고 `guess`가 실제보다 커져 `row` 오차(`MAX_ROW_ERROR = 0.15`)로 종료될 수 있습니다.
+
+### 수정 요청
+- `forEachPage`에서 `swipe(by)` 전에 `if (isAtEnd(last)) return`으로 바닥 도달 시 즉시 종료(단, 스크롤바가 바닥에 걸쳐 있을 때 마지막 몇 픽셀을 보기 위한 처리가 필요하다면 1회만 안전하게 확인 후 종료).
+- `BAR_SLACK` 여유 확대 및 바닥 근처에서 연속 무변화 시 예외 대신 정상 종료로 처리.
+- `ListScroller.kt`와 `harness/list_scroll.py` 양쪽 동기화 및 단위 테스트 추가 부탁드립니다.
