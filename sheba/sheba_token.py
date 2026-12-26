@@ -200,7 +200,7 @@ class ShebaTokenEncoder:
         for i in range(SERVANT_SLOTS):
             if i < len(party):
                 ce = ce_keys[i] if i < len(ce_keys) else ""
-                s_vecs.append(_encode_servant(party[i], ce, i, self.waves, self.field_traits, is_friend=(i == friend_slot)))
+                s_vecs.append(_encode_servant(db.rated(party[i]), ce, i, self.waves, self.field_traits, is_friend=(i == friend_slot)))
             else:
                 s_vecs.append(np.zeros(SERVANT_DIM, dtype=np.float32))
         return np.concatenate([*s_vecs, self.wave_vec]).astype(np.float32)
@@ -264,10 +264,16 @@ def collect_sheba_dataset(
     n_eval: int = 2,
     decks_per_quest: int = 6,
     early_prob: float = 0.35,
+    friend_pair_prob: float = 0.40,
     out_path: Path | None = None,
     verbose: bool = True,
 ) -> Path:
-    """Collect 384-dim token features + (win_rate, strength, norm_turns) using token_v1."""
+    """Collect 384-dim token features + (win_rate, strength, norm_turns) using token_v1.
+
+    With probability `friend_pair_prob`, generates a friend-comparison group: the SAME user 5-servant party
+    paired with `decks_per_quest` different Lv.90-120 friend carries/supports so pairwise ranking directly
+    sharpens Part 2 friend discrimination (Req 31/32).
+    """
     runner = PolicyRunner(str(policy_path))
     rng = np.random.default_rng(seed)
     friends = [db._support_member(spec, "friend") for spec in dn.FRIEND_SUPPORTS]
@@ -276,15 +282,42 @@ def collect_sheba_dataset(
     group = 0
     t0 = time.perf_counter()
     while len(wins) < n_samples:
-        early = bool(early_prob > 0.0 and rng.random() < early_prob)
+        is_friend_pair = bool(friend_pair_prob > 0.0 and rng.random() < friend_pair_prob)
+        early = bool((not is_friend_pair) and early_prob > 0.0 and rng.random() < early_prob)
         _, waves, rules = dn.sample_quest(rng, early=early)
-        box_size = int(rng.integers(6, 15)) if early else int(rng.integers(12, 25))
-        box = dn.sample_box(box_size, pool_mode, rng, early=early)
+        box_size = int(rng.integers(6, 15)) if early else int(rng.integers(10, 22))
+        box = dn.sample_box(box_size, pool_mode, rng, early=early or (is_friend_pair and rng.random() < 0.5))
         ce_pool = [str(c) for c in rng.choice(list(CRAFT_ESSENCES), size=int(rng.integers(2, 8) if early else rng.integers(6, 19)))]
-        guests = [(s, str(rng.choice(list(CRAFT_ESSENCES)))) for s, _ in friends] if rng.random() < 0.5 else []
-        pool = dn.propose_decks(box, ce_pool, waves, 5 * decks_per_quest, rng, guests)
-        size = min(decks_per_quest, n_samples - len(wins), len(pool))
-        chosen = [pool[i] for i in rng.choice(len(pool), size=size, replace=False)]
+
+        if is_friend_pair:
+            # Fix the user's 5-servant core and swap diverse Lv.90-120 friend carries/supports
+            base_pool = dn.propose_decks(box, ce_pool, waves, 8, rng, [])
+            if not base_pool:
+                continue
+            base = base_pool[0]
+            user_party = list(base.deck.party[:5])
+            user_ces = list(base.deck.ce_keys[:5])
+            # Candidate friends: meta supports + random high-level carries from pool
+            carry_box = dn.sample_box(8, pool_mode, rng, early=False)
+            cand_friends = [(s, str(rng.choice(list(CRAFT_ESSENCES)))) for s, _ in friends] + [
+                (getattr(s, "servant", s), str(rng.choice(["kaleidoscope_mlb", "black_grail_mlb", "golden_sumo", "aerial_drive", ""])))
+                for s in carry_box
+            ]
+            size = min(decks_per_quest, n_samples - len(wins), len(cand_friends))
+            picked_idx = rng.choice(len(cand_friends), size=size, replace=False)
+            chosen = []
+            for fi in picked_idx:
+                f_svt, f_ce = cand_friends[int(fi)]
+                # Place friend in slot 0 (front carry/support) to maximize impact
+                party = (f_svt, *user_party)
+                ces = (f_ce, *user_ces)
+                new_deck = type(base.deck)(party=party, ce_keys=ces)
+                chosen.append(dn.Proposal(new_deck, friend_slot=0))
+        else:
+            guests = [(s, str(rng.choice(list(CRAFT_ESSENCES)))) for s, _ in friends] if rng.random() < 0.5 else []
+            pool = dn.propose_decks(box, ce_pool, waves, 5 * decks_per_quest, rng, guests)
+            size = min(decks_per_quest, n_samples - len(wins), len(pool))
+            chosen = [pool[i] for i in rng.choice(len(pool), size=size, replace=False)]
 
         enc = ShebaTokenEncoder(waves, rules.get("field_traits", ())).encode_batch(chosen)
         bseed = int(rng.integers(2**31))
@@ -297,7 +330,7 @@ def collect_sheba_dataset(
             groups.append(group)
         group += 1
         if verbose and (group % 25 == 0 or len(wins) >= n_samples):
-            print(f"[Sheba v3 데이터] {len(wins)}/{n_samples}덱, 퀘스트 {group}개, {time.perf_counter() - t0:.0f}초", flush=True)
+            print(f"[Sheba v4 데이터] {len(wins)}/{n_samples}덱, 퀘스트 {group}개, {time.perf_counter() - t0:.0f}초", flush=True)
 
     out = out_path or Path(f"data/sheba_token_{n_samples}_s{seed}.npz")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -317,13 +350,15 @@ def train_sheba_token(
     save_pt: Path = DEFAULT_PT,
     save_onnx: Path = DEFAULT_ONNX,
     *,
+    extra_dataset: str | Path | None = None,
     epochs: int = 30,
     lr: float = 1e-3,
-    rank_weight: float = 1.0,
+    rank_weight: float = 1.2,
+    calibrate: float = 0.15,
     seed: int = 42,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    """Train ShebaTokenNet with MSE (win, strength, turns) + within-quest pairwise ranking loss."""
+    """Train ShebaTokenNet with MSE (win, strength, turns) + pairwise ranking + win-rate calibration."""
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
 
@@ -331,6 +366,15 @@ def train_sheba_token(
         X = data["tokens"].astype(np.float32)
         y = np.stack([data["win_rate"], data["strength"], data["norm_turns"]], axis=1).astype(np.float32)
         groups = data["group"].astype(np.int32)
+
+    if extra_dataset is not None:
+        with np.load(extra_dataset) as ed:
+            X2 = ed["tokens"].astype(np.float32)
+            y2 = np.stack([ed["win_rate"], ed["strength"], ed["norm_turns"]], axis=1).astype(np.float32)
+            g2 = ed["group"].astype(np.int32) + (int(groups.max()) + 1 if len(groups) else 0)
+        X = np.concatenate([X, X2], axis=0)
+        y = np.concatenate([y, y2], axis=0)
+        groups = np.concatenate([groups, g2], axis=0)
 
     uniq = np.unique(groups)
     rng.shuffle(uniq)
@@ -354,6 +398,7 @@ def train_sheba_token(
 
     def _loss(preds: torch.Tensor, target: torch.Tensor, g_indices: list[np.ndarray]) -> torch.Tensor:
         mse = nnf.mse_loss(preds[:, 0], target[:, 0]) + nnf.mse_loss(preds[:, 1], target[:, 1]) + 0.5 * nnf.mse_loss(preds[:, 2], target[:, 2])
+        cal = (preds[:, 0].mean() - target[:, 0].mean()).pow(2) if calibrate > 0 else torch.tensor(0.0)
         rank_losses = []
         for idx in g_indices:
             if len(idx) < 2:
@@ -366,7 +411,7 @@ def train_sheba_token(
             if valid.any():
                 rank_losses.append(nnf.softplus(-diff_p[valid] * 6.0).mean())
         rk = torch.stack(rank_losses).mean() if rank_losses else torch.tensor(0.0)
-        return mse + rank_weight * rk
+        return mse + rank_weight * rk + calibrate * cal
 
     for ep in range(1, epochs + 1):
         model.train()
@@ -451,18 +496,31 @@ def train_sheba_token(
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Train Sheba Token v3 (9-token Attention + 3 outputs)")
+    parser = argparse.ArgumentParser(description="Train Sheba Token v3/v4 (9-token Attention + friend-pair ranking)")
     parser.add_argument("--samples", type=int, default=3600)
     parser.add_argument("--dataset", type=Path, default=None)
+    parser.add_argument("--extra-dataset", type=Path, default=None)
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--early-prob", type=float, default=0.35)
+    parser.add_argument("--friend-pair-prob", type=float, default=0.40)
+    parser.add_argument("--calibrate", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--save-pt", type=Path, default=DEFAULT_PT)
     parser.add_argument("--save-onnx", type=Path, default=DEFAULT_ONNX)
     args = parser.parse_args(argv)
 
-    ds = args.dataset or collect_sheba_dataset(args.samples, early_prob=args.early_prob, seed=args.seed)
-    train_sheba_token(ds, args.save_pt, args.save_onnx, epochs=args.epochs, seed=args.seed)
+    ds = args.dataset or collect_sheba_dataset(
+        args.samples, early_prob=args.early_prob, friend_pair_prob=args.friend_pair_prob, seed=args.seed
+    )
+    train_sheba_token(
+        ds,
+        args.save_pt,
+        args.save_onnx,
+        extra_dataset=args.extra_dataset,
+        epochs=args.epochs,
+        calibrate=args.calibrate,
+        seed=args.seed,
+    )
 
 
 if __name__ == "__main__":

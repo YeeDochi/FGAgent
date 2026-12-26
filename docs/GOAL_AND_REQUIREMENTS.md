@@ -1036,3 +1036,105 @@ v9 모델, 미리 보기 없음, 파티 후보 8개이고, **게임이 아니라
 - 그래서 `android/app/src/main/assets`의 `faces`, `account/pictures`, `Kr/ces`(23 MB)를 올렸습니다. 이제 저장소를 받아 바로 APK를 만들 수 있습니다.
 - 이 그림은 Atlas Academy에서 받은 게임 그림입니다. 문제가 생기면 git에서 빼고, 앱이 처음 켤 때 내려받거나 zip 파일로 따로 넣는 방식으로 바꿉니다.
 - 새 서번트가 나오면 `android/README.md`의 명령으로 다시 만들어 커밋합니다. 다시 만들 때마다 저장소가 커지므로 필요할 때만 하세요.
+
+## 40. 트리스메기스투스 v2 (`CampaignEnv` RL) 설계·학습·ONNX 전달 & 시바 v4 프렌드 비교 쌍 파이프라인 (`feat/trismegistus-v2`, Antigravity → Claude, 사용자, 형님)
+
+32·33·37번 요구사항을 모두 반영해, 1수 앞 규칙 모방(v1)에서 **다단계 스토리 구간 돌파 강화학습(`CampaignEnv` Masked PPO)**으로 진화한 **트리스메기스투스 v2 (`models/trismegistus_mlp_v2.onnx`)**를 설계·학습·검증했습니다. *(기존 v1 `trismegistus_mlp_v1.onnx` 및 하네스/앱 패리티는 그대로 유지)*
+
+### 1. 파일 위치 및 규모
+- 코드: `trismegistus/trismegistus_v2.py` (규격·네트워크·ONNX), `trismegistus/campaign_env.py` (시바 대리 전투기 기반 다단계 캠페인 RL 환경), `trismegistus/train_v2.py` (BC Warmstart + Masked PPO + Live 시바 파인튜닝 & 벤치마크)
+- 테스트: `tests/test_trismegistus_v2.py`
+- ONNX 모델: `models/trismegistus_mlp_v2.onnx` (**224 KB**, 70,666 파라미터, PyTorch vs ORT 최대 오차 `6.68e-6`, 합법 행동 100%)
+
+### 2. 트리스메기스투스 v2 확정 ONNX 텐서 규격 (하네스/앱 연결용)
+- **입력 1 — `obs` (`float32[batch, 242]`, 모든 값 `0.0 ~ 1.0`):**
+  - **전역 블록 `[0..19]` (20개):** v1 규격과 100% 동일.
+  - **전역 소환·픽업 블록 `[20..25]` (+6개, 33·37번 요구):**
+    - `20`: `clip(log10(saint_quartz) / 3.0)` (`0`이면 `0.0`, 1,000돌=1.0)
+    - `21`: `clip(summon_tickets / 30.0)`
+    - `22`: `clip(log10(friend_points) / 6.0)` (`0`이면 `0.0`, 100만 FP=1.0)
+    - `23`: `pickup_known` (`0.0` 또는 `1.0` — 픽업 모름 `0.0` 상태 포함 학습 완료)
+    - `24`: `pickup_delta_win` (`clip(Δwin * 2, -1, 1) * 0.5 + 0.5`; 픽업 모름이면 `0.5`, 하네스 `rate_pickups` 연동)
+    - `25`: `pickup_already_owned` (`0.0` 또는 `1.0`, 픽업 모름이면 `0.0`)
+  - **후보 서번트 12슬롯 `[26..241]` (`12 × 18 = 216개`, 빈 슬롯은 `0.0`):**
+    - `+0..+15`: v1 규격과 100% 동일.
+    - `+16`: `has_open_rankup` (`0.0` 또는 `1.0` — 미완료 강화퀘/막간 보유 여부, 32번 요구)
+    - `+17`: `delta_win_rankup` (`clip(Δwin * 2, -1, 1) * 0.5 + 0.5`, 미보유 시 `0.5` — 강화퀘 클리어 시 시바 What-If 승률 상승폭)
+- **입력 2 — `action_mask` (`float32[batch, 42]`):** `1.0` = 합법, `0.0` = 불법
+- **출력 — `masked_logits` (`float32[batch, 42]`):** 불법 행동 `-1e9` 마스킹, `argmax`가 실행할 행동 ID
+
+### 3. 행동 공간 (`0..41`) 및 마스킹/안전 규칙
+| Action ID | 이름 | 설명 | 합법 마스크 조건 |
+|---:|---|---|---|
+| `0` | `FIGHT` | 목표 스토리/보스 전투 출격 | 기본 `1.0`. **3연패 예외 보완(30·32번):** `consecutive_losses >= 3`일 때, 유의미한 대안(Δwin ≥ 1%p 강화·강화퀘 또는 파밍·소환)이 있고 `current_win_rate < 0.85`일 때만 `0.0` |
+| `1..12` | `LEVEL_UP(slot)` | 종화 레벨업 또는 영기재림 | 슬롯 존재 & (`can_level_now` or `can_ascend_now`) & `level < max` |
+| `13..24` | `SKILL_UP(slot)` | 핵심 스킬 강화 | 슬롯 존재 & `can_skill_now` & `avg_skill < 10` |
+| `25..27` | `FARM_EMBER` / `FARM_QP` / `FARM_MAT` | 종화·보물고·수련장 파밍 | `ap >= 10` or `usable_apples > 0` |
+| `28..39` | `RANK_UP(slot = id - 28)` | 강화퀘/막간 수행 (AP ~80 비용 반영) | 슬롯 존재 & `has_open_rankup` & (`ap >= 80` or `usable_apples > 0`) |
+| `40` | `SUMMON_FP` | 프렌드 포인트 10회 소환 | 하네스 `allow_fp_summon` 허용 & `friend_points >= 2,000` |
+| `41` | `SUMMON_SQ` | 성정석 11회 소환 | 하네스 `allow_sq_summon` (`saint_quartz_summons`) 허용 & `saint_quartz >= 30` *(기본 차단 유지)* |
+
+### 4. 오프라인 캠페인 벤치마크 결과 (에뮬레이터 불필요)
+- 학습: BC Warmstart(16K) → `CampaignEnv(mode="fast")` Masked PPO(220K) → **Live 시바(`models/deck_net.onnx` + `data/story_quests/` + `data/servant_rankup_mats.json`) 파인튜닝(2,048스텝)**
+
+| 벤치마크 환경 | 정책 | 5스테이지 완주율 | 평균 돌파 | 평균 리턴 | 전투 승률 | 평균 AP | `RANK_UP` / `FARM_MAT` / `FP` / `SQ` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Fast Surrogate (200캠페인 × 5스테이지) | `v1_onnx` | 23.0% | 3.40/5 | +2.16 | 66.6% | 1,406 | 0 / 0 / 51 / 2 |
+| Fast Surrogate (200캠페인 × 5스테이지) | `oracle_v2` | 29.5% | 3.79/5 | +9.99 | 76.3% | 754 | 66 / 1,324 / 60 / 1 |
+| Fast Surrogate (200캠페인 × 5스테이지) | **`v2_rl_onnx`** | **88.0%** | **4.70/5** | **+13.61** | **75.2%** | **624** | 297 / 800 / 461 / 0 |
+| **Live 시바 + 실제 스토리 DB (40캠페인 × 5스테이지)** | `v1_onnx` | 25.0% | 3.15/5 | +2.81 | 67.0% | 1,250 | 0 / 0 / 11 / 5 |
+| **Live 시바 + 실제 스토리 DB (40캠페인 × 5스테이지)** | `oracle_v2` | 25.0% | 3.15/5 | +8.68 | 76.8% | 728 | 21 / 197 / 9 / 3 |
+| **Live 시바 + 실제 스토리 DB (40캠페인 × 5스테이지)** | **`v2_rl_onnx`** | **47.5%** | **4.00/5** | **+4.81** | **56.7%** | **794** | 31 / 366 / 140 / 6 |
+
+### 5. 시바 v4 (`sheba/sheba_token.py`) 프렌드 비교 쌍 실험 & 벤치마크 (`sheba/bench_friend_pair.py`)
+- `ShebaTokenEncoder.encode_one`에 `deck_builder.rated(...)` 적용 (31번 잠긴 스킬 패리티 일치), `collect_sheba_dataset`에 `--friend-pair-prob` 추가, `train_sheba_token`에 `--extra-dataset` 병합 및 `--calibrate` 승률 보정 손실 추가.
+- 기존 3,600덱 + 신규 프렌드 비교 쌍 1,800덱(총 5,400덱) 병합 학습(`models/sheba_token_v4.onnx`, 736 KB, `win_mse=0.0676`, `turn_mae=3.31T`) 후 미학습 풀 2부 고난도 30퀘스트 × 6프렌드 정면 벤치마크:
+  - `rule_baseline`: 선택 승률 `76.7%`, score `0.651`, pairwise `74.9%`
+  - **`sheba_mlp_v3` (`models/deck_net.onnx`, 현 기본):** 선택 승률 **`76.7%`**, pred_bias `-3.8%p`, score `0.650`, pairwise **`79.2%`** *(1위 유지)*
+  - `sheba_token_v3`: 선택 승률 `76.7%`, pred_bias `-0.3%p`, score `0.646`, pairwise `68.1%`
+  - `sheba_token_v4`: 선택 승률 `73.3%`, pred_bias `+4.5%p`, score `0.626`, pairwise `72.0%` (`v3` 대비 +3.9%p 개선이나 5,400덱 소규모로 10에폭 이후 과적합 → 기본 모델은 `sheba_mlp_v3` 유지)
+  - `oracle_best`: 선택 승률 `80.0%`, score `0.685`, pairwise `100.0%`
+  - **다음 방향:** 앱 100% 호환 445d `deck_net`에 프렌드 비교 쌍 데이터 + 앙상블/랭킹 강화를 적용하거나, 대규모 데이터(2만+ 덱) 확보 시 Attention 전환 재평가.
+
+### 6. 다각도 모델 고도화 탐색 실험 요약 (실험 A~E)
+- **실험 A/D — 시바 445d 아키텍처 & 이종 앙상블 (`sheba/exp_architectures.py`, 미학습 풀 2부 40퀘스트 × 6프렌드):**
+  - `sheba_mlp_v3` (`deck_net.onnx`, 현 기본): 선택 승률 `78.8%`, score `0.672`, pairwise `78.4%`
+  - `res_ensemble_3` (23,820덱 2단계 학습, `models/sheba_res_ens_v4.onnx`): 선택 승률 `78.8%`, score `0.674`, pairwise **`81.1%` (+2.7%p)**
+  - **`group_attn_445d` (445d → 8토큰 Transformer, 5,820덱):** 선택 승률 **`80.0%` (+1.2%p, 오라클 81.2%의 98.5%)**, score **`0.684` (1위)**, pairwise `79.9%`
+  - **`hybrid_mlp+res+tok`:** pairwise **`81.8%` (+3.4%p, 역대 최고)**
+- **실험 B — 트리스메기스투스 v2 Model-Based 2-Step Lookahead Planner (`trismegistus/planner_v2.py`, Live 시바 30캠페인 × 5스테이지):**
+  - 순수 `v2_rl_pure` 완주율 `46.7%` (리턴 `+3.40`, `MAT` 265 / `FP` 134) → **`v2_rl+plan2` 완주율 `56.7%` (+10.0%p)**, 리턴 **`+5.07`**, `MAT` 98 / `FP` 67 (불필요 파밍·소환 절반 이하 감소).
+- **실험 C/E — 라플라스 2부 초고난도 보스 탐색 비교 (`laplace/exp_distill_probe.py`, 시바 카운터 파티+예장, 5판/보스):**
+  - 2턴 단기 Lookahead(`horizon_turns=2`)는 단기 휴리스틱 편향으로 데메테르·케르눈노스 모두 `0/5`였으나,
+  - **턴 제약을 제거한 `Rollout-To-The-End` (`plan_turn_to_the_end`)** 적용 시 `Bare token_v1`이 `0/5`였던 **데메테르 `0/5 → 1/5 (20%)`**, **케르눈노스 `0/5 → 1/5 (20%)`** 0% 벽 돌파에 성공, 아르주나 얼터 잔여 HP도 `26.9% → 23.5%`로 개선.
+  - 이를 연결한 KL-정규화 DAgger 증류(`laplace/boss_distill.py`, 276승리 스텝, acc `87.3%`, `models/laplace_token_v2_dagger.onnx`): 12종 보스 총합 `33/60` 유지하면서 케르눈노스 잔여 HP `28.5% → 14.4%`, 오베론 `3/5 → 4/5 (+1승)` 개선 확인.
+- **Colab T4 GPU 라플라스 `token_v2` 150만 스텝 순수 PPO 실험 (`--resume fgo_sim_token_v1_best.zip --story-boss-prob 0.25 --newbie-prob 0.15 --lr 1.5e-4`):**
+  - 12종 보스 (60전투): `token_v1` **33/60 (55.0%, 잔여 14.9%)** vs `v2_best` 31/60 (51.7%, 잔여 18.0%; 오베론 `3/5 → 5/5` 돌파했으나 바게스트 `5/5 → 2/5`·아프로디테 `5/5 → 4/5` 퇴행) vs `v2_final` 30/60 (50.0%).
+  - 초반 뉴비 스토리 (40전투): `token_v1` **29/40 (72.5%)** vs `v2_best`/`v2_final` 24/40 (60.0%).
+  - **판정:** 승격 기준 미달로 **기본 전투 모델 `fgo_sim_token_v1_best.onnx` 유지**. 0% 보스에 대한 순수 PPO 장기 학습은 패배 누적에 의한 기존 정책 망각을 유발함을 재확인 → 향후 `plan_turn_to_the_end` 승리 궤적 대량 수집 + **KL-DAgger 증류** 방향이 우세.
+- **시바 `GroupAttn` 23.8k 3-Seed 앙상블 (`sheba/train_group_attn.py`, `models/sheba_group_attn_v4.onnx`, 2.3 MB, 445d 앱 드롭인 호환):** 40퀘스트 미학습 풀 벤치마크에서 `sheba_mlp_v3` 대비 Pairwise `78.4% → 80.3% (+1.9%p)`, 승률 오차 `-3.8%p → -3.4%p` 개선.
+
+### 7. 검증
+- **Python pytest:** 핵심 70개(`test_trismegistus`, `test_trismegistus_v2`, `test_sheba_token`, `test_deck_net`, `test_growth`) **70 passed, 0 failed**.
+- **Android Gradle (`android/`):** `DeckParityTest`, `GrowthParityTest` **전원 통과 (`BUILD SUCCESSFUL`)**.
+
+## 41. 신규 정식 기능 요구사항 — 이벤트 3턴클 FGA 스크립트 자동 생성 (사용자 → Antigravity, Claude, 형님)
+
+단순 성능 개선이 아닌 **독립 핵심 기능**으로 등록합니다. 이벤트 프리퀘스트(90+, 90++ 포함)에서 사용자가 일일이 3턴클 파티와 FGA 스크립트를 짜지 않아도, 앱/하네스가 정찰 → 시뮬레이션 도출 → 실전 검증 → FGA 스크립트 생성까지 자동으로 수행합니다.
+
+### 전체 동작 흐름 (4단계)
+1. **1회 정찰 트라이 (`scout`):**
+   - 이벤트 프리퀘스트에 1판 진입해 1·2·3웨이브 적 구성(클래스, HP, 개체 수, 브레이크/특성)을 자동으로 읽음.
+2. **이벤트 제약 기반 3턴클 도출 (`칼데아스 + 시바 + 라플라스`):**
+   - **공뻥 예장 유무 설정 & 등록:** 공뻥 예장이 있으면 사용자가 공뻥 예장(공뻥 배율 +100%/+200%, 선차지 NP %, 카드/보구 버프, 보유 장수)을 등록하고, 시바·라플라스가 딜러 공뻥 예장 장착을 반영해 탐색.
+   - **단계적 일반 예장 허용 (0장 → 1장 → 2장 …):**
+     - **1순위 (일반 예장 0장):** 공뻥 예장 외 전 슬롯을 빈 예장(이벤트 드랍 예장 자리)으로 취급해 3턴클 탐색.
+     - 클리어 불가 시 자동으로 **일반 예장 1장 허용 → 2장 허용 …** 순으로 완화해, 이벤트 드랍 효율을 최대한 유지하면서 3턴클이 처음 성립하는 최소 예장 조합을 도출.
+   - **최소 서번트 수 우선 (3인 → 4인 오더체인지):** 3턴클에 꼭 필요한 서번트만 배치하고 남는 후열 슬롯은 비워 두어, 사용자가 **인연작 서번트**를 자유롭게 채울 수 있게 함.
+   - **보수적 확정 검증:** 칼데아스 시뮬레이터에서 **최악의 난수(0.9배)·크리티컬 0%** 조건으로 3턴클 및 보구 리차지 확정 여부를 검증.
+3. **실전 2~3판 검증 주행:**
+   - 도출된 파티와 스킬 순서로 실제 게임에서 2~3회 직접 돌려, 난수·리차지·예상치 못한 기믹 없이 안정적으로 3턴클이 되는지 확인.
+4. **FGA 배틀 스크립트 자동 출력 및 앱 등록:**
+   - 검증을 통과한 턴별 스킬·타겟·마술예장·오더체인지·보구 순서를 FGA 명령 문자열(`a1,b1,4,#,...`)로 변환해 출력하고, Laplace 앱 내 FGA 주회 설정에 바로 등록 → 이후 AI 대기 없이 FGA 고속 주회로 반복 실행.
+
+
