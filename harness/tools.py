@@ -33,9 +33,9 @@ from typing import Any
 
 import numpy as np
 
-from . import formation, menus
+from . import formation, menus, summons as gacha
 from .account_scan import ScanError, changes
-from .account_walk import PARTS as ACCOUNT_PARTS, UPDATE, scan_into_roster
+from .account_walk import EMBERS, PARTS as ACCOUNT_PARTS, UPDATE, scan_into_roster
 from .battle_ocr import read_battle_hud, read_wave_counter
 from .client import BridgeClient, BridgeError, CardChain, CardPick, MasterSkill, OrderChange, ServantSkill, SetTarget, wave_specs
 from .config import APPLES, Config, ConfigError, load_config, parse_config
@@ -44,15 +44,17 @@ from .device import MAX_SWIPE_MS, Device, DeviceError, open_device
 from .executor import Executor, MasterSkillFailed, ScreenLost
 from .formation import PARTIES, PARTY_SIZE
 from .geometry import SCRIPT_TO_IMAGE, Geometry, Point, Region
-from .growth import GrowthStep, next_step, summons
+from .growth import GrowthStep, next_step, rate_pickups, summons
 from .locations import ENHANCE_CARD_Y, FORMATION_CARD_Y, PARTY_COUNT, Locations
 from .logging_fmt import describe
 from .loop import MINI_PEEKS, BattleLoop
+from .materials import Cost
 from .menus import SECTIONS, MenuStep
 from .navigator import RECOMMEND_TIMEOUT_S, Navigator
 from .party_reader import party_support_slot, read_party_from_frames
 from .party_setup import PartyWalk, cost_limit, member
 from .policy import GuardedDevice, allowed_apples, check_spending
+from .raising import ascend, ascension_price, raise_skill, skill_price
 from .roster_scanner import load_roster
 from .screens import RAISING, SCREENS as GAME_SCREENS, ScreenWalk
 from .state import BattleState
@@ -96,6 +98,10 @@ def _count(text: str, top: int) -> dict[str, Any]:
 
 def _share(text: str) -> dict[str, Any]:
     return {"type": "number", "description": text, "minimum": 0, "maximum": 1}
+
+
+_RAISED = {"type": "string", "description": "Name, nickname or collection number of the servant"}
+_CARD = _count("Level of the card, if there are several of this servant. Left out: the highest", 120)
 
 
 def _servants(text: str, top: int | None = None) -> dict[str, Any]:
@@ -476,11 +482,12 @@ class FGOToolbox:
     @_tool("Read the account from the lists of the game into the roster file. It opens lists, sorts and scrolls them, and never "
            "presses a button that enhances, sells or uses something. Start on the Terminal, My Room, Formation or Enhance menu. "
            "Blocks: servants take 9 minutes, ces (craft essences) 4, resources (QP and items) 2. changes takes 2 and reads only "
-           "the servants that are new or have grown, once all were read. A part that cannot be read with certainty is not saved.",
-           parts={"type": "array", "items": {"type": "string", "enum": [*ACCOUNT_PARTS, UPDATE]}, "minItems": 1,
+           "the servants that are new or have grown, once all were read. embers takes 1 and only counts the cards that raise "
+           "servants. A part that cannot be read with certainty is not saved.",
+           parts={"type": "array", "items": {"type": "string", "enum": [*ACCOUNT_PARTS, UPDATE, EMBERS]}, "minItems": 1,
                   "description": "What to read. Left out: everything"})
     def scan_account(self, parts: list[str] | None = None) -> dict[str, Any]:
-        parts = [p for p in (*ACCOUNT_PARTS, UPDATE) if p in (parts or ACCOUNT_PARTS)]
+        parts = [p for p in (*ACCOUNT_PARTS, UPDATE, EMBERS) if p in (parts or ACCOUNT_PARTS)]
         if self.dry_run:
             return {"dry_run": True, "parts": parts, "path": str(self.roster_path)}
         out: dict[str, Any] = {"dry_run": False, "path": str(self.roster_path)}
@@ -488,6 +495,7 @@ class FGOToolbox:
         for part, old, new in scan_into_roster(self.roster_path, device, parts, sleep=self._wait):
             out[part] = ({"owned": len(new["servants"]), "changes": changes(old, new)} if part in ("servants", UPDATE) else
                          {"kinds": len(new["_ces"]), "cards": sum(c["copies"] for c in new["_ces"])} if part == "ces" else
+                         new["_materials"] if part == EMBERS else
                          {**new["_resources"], "items": len(new["_items"])})
         return out
 
@@ -623,7 +631,7 @@ class FGOToolbox:
                    "servant_ascension = raise the level limit, servant_skill and servant_append = raise skills, items = materials, "
                    "spirit_origins = all servants and craft essences"},
            servant={"type": "string", "description": f"Name, nickname or collection number. Only for {', '.join(RAISING)}"},
-           level=_count("Level of the card, if there are several of this servant. Left out: the highest", 120))
+           level=_CARD)
     def open_screen(self, screen: str, servant: str | None = None, level: int | None = None) -> dict[str, Any]:
         self._only_korean("The menus")
         ScreenWalk.check(screen, servant, level)
@@ -728,18 +736,73 @@ class FGOToolbox:
         device, loc = self._start("unknown")  # that screen has no name yet, but no other known one is right
         return self._report(loc, menus.enhance_servant_auto_embers(device, loc, rounds=rounds, dry_run=self.dry_run))
 
+    @_tool("Raise a skill by one level, with materials and QP. Goes to the screen by itself, from any screen of the menus, and "
+           "only does it if the game asks for what the cost table says. The roster file is brought up to date. Never takes "
+           "Crystallized Lore, so 9 is the highest level. Needs \"materials\" and \"qp\" in policy.spend of the config, and what "
+           "it takes in the roster file. Korean server only.",
+           servant=_RAISED, skill={"type": "integer", "minimum": 1, "maximum": 3, "description": "1 = the left one"}, level=_CARD)
+    def raise_skill(self, servant: str, skill: int, level: int | None = None) -> dict[str, Any]:
+        return self._with_materials(skill_price(load_roster(self._roster_file()), servant, level, skill),
+                                    lambda device: raise_skill(self.roster_path, device, servant, level, skill, sleep=self._wait))
+
+    @_tool("Ascend a servant once, with materials and QP, for ten more levels. It has to be at its highest level. Like raise_skill "
+           "otherwise.", servant=_RAISED, level=_CARD)
+    def ascend_servant(self, servant: str, level: int | None = None) -> dict[str, Any]:
+        return self._with_materials(ascension_price(load_roster(self._roster_file()), servant, level),
+                                    lambda device: ascend(self.roster_path, device, servant, level, sleep=self._wait))
+
+    def _with_materials(self, cost: Cost, act: Callable[[Device], bool]) -> dict[str, Any]:
+        for what in ("materials", "qp"):
+            self._spend(what)
+        self._only_korean("The enhancement menus")
+        answer = {"dry_run": self.dry_run, "qp": cost.qp, "items": dict(cost.items)}
+        if not self.dry_run:
+            self._start("menu", "unknown", "notice", "news", "help")
+            if not act(self._executor().device):
+                raise ValueError("The game did not offer it at this price. The roster file may be out of date: scan_account")
+        return answer
+
     @_tool("Go to the banner of the Friend Point summon. Start on a screen with the MENU button. Summons nothing.")
     def open_summon(self) -> dict[str, Any]:
         device, loc = self._start("menu")
-        return self._report(loc, menus.open_fp_summon(device, loc, dry_run=self.dry_run))
+        return self._report(loc, gacha.open_fp_summon(device, loc, dry_run=self.dry_run, sleep=self._wait))
 
-    @_tool("Summon ten times with Friend Points, `multis` times in a row. Start on the Friend Point banner, e.g. by open_summon. Never spends "
-           "Saint Quartz: every screen is checked before the tap, and it stops on any other banner or a full inventory.",
+    @_tool("Summon ten times with Friend Points, `multis` times in a row, for 2,000 points each and nothing for the free ones of the day. "
+           "Start on the Friend Point banner, e.g. by open_summon. Never spends Saint Quartz: the price is checked before every summon, "
+           "and it stops on any other banner or a full inventory.",
            multis=_count("How many summons of ten", 500))
     def roll_fp_summon(self, multis: int = 1) -> dict[str, Any]:
         self._spend("friend_points")
         device, loc = self._start()  # checks the screen by itself
-        return self._report(loc, menus.roll_fp_summon(device, loc, multis=multis, fp_only=True, dry_run=self.dry_run))
+        return self._report(loc, gacha.roll_fp_summon(device, loc, multis=multis, dry_run=self.dry_run, sleep=self._wait))
+
+    @_tool("Who is picked up on each banner for Saint Quartz, as collection numbers. Start on the Friend Point banner, e.g. by "
+           "open_summon, and it ends there. Takes about a minute and summons nothing. With `quest_key`, \"gain\" says how much more often that "
+           "battle is won after eleven summons there, or null if nobody helps.",
+           quest_key={"type": "string", "description": "A battle as in list_quests"})
+    def read_pickups(self, quest_key: str | None = None) -> dict[str, Any]:
+        self._only_korean("The summon screens")
+        if self.dry_run:
+            return {"dry_run": True}
+        device, loc = self._start("menu")
+        left = gacha.quartz(device, loc, sleep=self._wait)
+        found = gacha.read_pickups(device, loc, sleep=self._wait)
+        rated = rate_pickups(self.roster_path, quest_key, [p for p in found if p]) if quest_key else {}
+        return {"dry_run": False, "saint_quartz": left, "cost": gacha.QUARTZ.cost,
+                "banners": [{"pickup": list(p)} | ({"gain": rated.get(p)} if quest_key else {}) for p in found]}
+
+    @_tool("Summon eleven times with 30 Saint Quartz, on the banner that picks up exactly these servants. Refused unless the player "
+           "has switched it on in the settings. Start on the Friend Point banner, where read_pickups ends. The price is checked on the banner, "
+           "in the dialog and afterwards.",
+           pickup={"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 9999}, "minItems": 1, "maxItems": 5,
+                   "description": "Collection numbers as from read_pickups, in the same order"})
+    def roll_quartz_summon(self, pickup: Sequence[int]) -> dict[str, Any]:
+        self._spend("saint_quartz_summons")
+        self._only_korean("The summon screens")
+        if self.dry_run:
+            return {"dry_run": True, "cost": gacha.QUARTZ.cost}
+        device, loc = self._start("menu")
+        return {"dry_run": False, "saint_quartz": gacha.roll_quartz_summon(device, loc, tuple(pickup), sleep=self._wait)}
 
     # -- autopilot -----------------------------------------------------------------------------
     def _navigate(self, cfg: Config, mode: str) -> dict[str, Any]:
@@ -777,7 +840,7 @@ class FGOToolbox:
            "up to story.max_defeats times for each battle. Reading the account after that takes 4 minutes each time. "
            "Blocks until it stops. \"outcome\" says why: max_steps (call again to go on), no_story_quest, support, "
            "support_not_found, out_of_ap, defeated (the lost battle is still on the screen), too_hard (nothing helps), not_allowed "
-           "(raising somebody would help, but policy.spend has no embers or qp), raise_failed, no_daily_quest, inventory_full, "
+           "(raising somebody would help, but policy.spend has no embers, materials or qp), raise_failed, no_daily_quest, inventory_full, "
            "friend_request, max_turns, or what policy.stop_on of the config asks for: bond10, new_ce or first_reward. Never uses "
            "Saint Quartz.",
            max_steps=_count("Number of screens to handle", 10_000))
@@ -877,25 +940,19 @@ class FGOToolbox:
                                                cost_limit=cost_limit(max_cost) if max_cost else None)
 
     @_tool("Ask Trismegistus what to do next to beat a battle: FIGHT, LEVEL_UP or SKILL_UP a servant, or FARM_EMBER, FARM_QP or "
-           "FARM_MAT. Answers from the roster file in a second or two. \"calls\" has the tools that do it, in order; with \"by_hand\" "
-           "the last button has no tool and is for the player. \"spends\" is what policy.spend has to allow. "
-           "\"summons\" are what else policy.spend allows: the model does not know them, so whether to summon is up to you. \"pickup\" "
-           "is null as long as nobody knows whose chance is higher. Touches no device unless `run` is true. The roster file does not change by itself, so scan_account after somebody was raised.",
+           "FARM_MAT. Answers from the roster file in a second or two. \"calls\" has the tools that do it, in order. "
+           "\"spends\" is what policy.spend has to allow. "
+           "\"summons\" are what else policy.spend allows: the model does not know them, so whether to summon is up to you, and for "
+           "Saint Quartz read_pickups says where it helps. Touches no device unless `run` is true. Call scan_account after "
+           "embers were used or something was farmed, because the roster file does not change by itself then.",
            quest_key={"type": "string", "description": "Main story battle as <quest id>/<phase>, such as 1000011/1, or a boss such as "
                       "camelot_gawain"},
            losses=_index("How often this battle was lost since somebody was raised", 100),
            ap={"type": "integer", "minimum": 0, "maximum": 999, "description": "AP left. Left out: not known"},
-           ascendable={"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 9999},
-                       "description": "Collection numbers of servants who were seen to have all materials for their next "
-                                      "ascension. Without them it is never recommended"},
-           skillable={"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 9999}, "description": "The same for skills"},
-           materials_short={"type": "boolean", "description": "Somebody of the party was seen to need more materials"},
-           run={"type": "boolean", "description": "Also do it, except what is by hand or not allowed by the config"})
-    def next_growth_step(self, quest_key: str, losses: int = 0, ap: int | None = None, ascendable: list[int] | None = None,
-                         skillable: list[int] | None = None, materials_short: bool = False, run: bool = False) -> dict[str, Any]:
+           run={"type": "boolean", "description": "Also do it, unless the config does not allow it"})
+    def next_growth_step(self, quest_key: str, losses: int = 0, ap: int | None = None, run: bool = False) -> dict[str, Any]:
         roster = self._roster_file()
-        step = next_step(roster, quest_key, losses=losses, ap=ap, apples=self._usable_apples(roster),
-                         ascendable=ascendable or (), skillable=skillable or (), materials_short=materials_short)
+        step = next_step(roster, quest_key, losses=losses, ap=ap, apples=self._usable_apples(roster))
         answer = {"dry_run": self.dry_run, **step.to_json(), "summons": [s.to_json() for s in summons(self.cfg.policy.spend)]}
         if run and not self.dry_run:
             answer["results"] = self._run_step(step)

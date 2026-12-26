@@ -660,8 +660,8 @@ class Locations:
         """Speeds up the level-up animation; nothing reacts here on the enhancement screen."""
         return self._pc(0, 1400)
 
-    # Friend Point summon. Quartz banners have their buttons at almost the same height, so check
-    # `vision.fp_summon_screen` before tapping anything here.
+    # Summons. Banners of every currency have their buttons at almost the same height, so check `vision.fp_summon_screen` or
+    # `summons.quartz_screen` before tapping anything here.
     @property
     def summon_prev_banner(self) -> Point:
         return self._pc(-655, 1305)
@@ -681,14 +681,23 @@ class Locations:
         return self._pc(390, 1150)
 
     @property
-    def summon_continue(self) -> Point:
-        """Summon again, on the result screen; from FGA."""
-        return self._pc(320, 1325)
+    def summon_cancel(self) -> Point:
+        return self._pc(-390, 1150)
+
+    # "Summon again" on the result is left out: see `summons`. The one to the right of it sells what came.
+    @property
+    def summon_quartz_11_roll(self) -> Point:
+        """Eleven for 30 Saint Quartz. To the left of it are one for paid quartz and one for a ticket."""
+        return self._pc(477, 1104)
 
     @property
-    def summon_to_banner(self) -> Point:
-        """The button left of `summon_continue`, back to the banner. [!] By its mirror image, not seen on a screen."""
-        return self._pc(-320, 1325)
+    def summon_pickup_page(self) -> Point:
+        """Which of the servants who are picked up the account has. The wide-screen place is a guess from `back_button`."""
+        return Point(200 + self._header_x, 1391)
+
+    @property
+    def summon_pickup_close(self) -> Point:
+        return self._pc(0, 1143)
 
     @property
     def summon_skip(self) -> Point:

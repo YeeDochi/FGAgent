@@ -96,6 +96,9 @@ class PreferencesImpl @Inject constructor(val prefs: PrefsCore, private val comp
     override val storyParties by prefs.storyParties
     override val storyMaxDefeats by prefs.storyMaxDefeats
     override val storyRaises by prefs.storyRaises
+    override val storyMaterials by prefs.storyMaterials
+    override val storySummons by prefs.storySummons
+    override val storyQuartzSummons by prefs.storyQuartzSummons
 
     override val waitBeforeTurn by prefs.waitBeforeTurn.map { it.milliseconds }
 

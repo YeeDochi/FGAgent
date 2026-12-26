@@ -175,6 +175,28 @@ fun partySettings(prefs: PrefsCore) = listOf(
         prefs.storyRaises::get,
         prefs.storyRaises::set,
     ),
+    SwitchSetting(
+        "story.materials",
+        "AI가 강화 재료 쓰기",
+        "졌을 때 스킬 강화와 영기재림에 재료와 QP를 씁니다. 모자라면 수련장을 돌아 모읍니다. 전승결정과 성배는 쓰지 않습니다. 16:9 화면에서만 됩니다",
+        prefs.storyMaterials::get,
+        prefs.storyMaterials::set,
+    ),
+    SwitchSetting(
+        "story.summon",
+        "AI가 프렌드 포인트로 소환",
+        "키울 방법이 더 없을 때 한 번에 최대 50회, 전투마다 세 번까지 소환합니다. 16:9 화면에서만 됩니다",
+        prefs.storySummons::get,
+        prefs.storySummons::set,
+    ),
+    SwitchSetting(
+        "story.summon_quartz",
+        "AI가 성정석으로 소환",
+        "키울 방법이 더 없고, 이 전투에 도움이 되는 서번트가 픽업 중일 때만 30개로 11회 소환합니다. " +
+            "성정석은 다른 데에는 쓰지 않습니다. 16:9 화면에서만 됩니다",
+        prefs.storyQuartzSummons::get,
+        prefs.storyQuartzSummons::set,
+    ),
 )
 
 /** Those delays of FGA that a run of the model goes by */

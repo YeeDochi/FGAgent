@@ -28,7 +28,8 @@ from test_harness import (
     ENEMY, PARTY, REAL_PARTY, Clock, FakeGame, FakeWorld, MiniGame, PartyWorld, Recommender, draw_enemy, make_config,
     recommended, needs_faces,
 )
-from test_out_of_battle import Enhancing, Recorder, Screen, SummonGame, expected_calls
+from test_out_of_battle import Enhancing, Recorder, Screen, expected_calls
+from test_summons import PICKUPS, SummonGame
 
 ROOT = Path(__file__).parents[1]
 OFF = {"bridge": {"enabled": False}, "policy": {"spend": ["ap", "friend_points", "embers", "qp"]}}
@@ -51,8 +52,12 @@ TOOLS = {
     "set_party": ({"members": [{"name": "Gilgamesh"}]}, {"party_index": 3, "overwrite": True}),
     "select_mystic_code": ({"current_idx": 0, "target_idx": 2}, {}),
     "enhance_servant_embers": ({}, {"rounds": 2}),
+    "raise_skill": ({"servant": "Heracles", "skill": 1}, {"level": 15}),
+    "ascend_servant": ({"servant": "Heracles"}, {"level": 40}),
     "open_summon": ({}, {}),
     "roll_fp_summon": ({}, {"multis": 2}),
+    "read_pickups": ({}, {"quest_key": "camelot_gawain"}),
+    "roll_quartz_summon": ({"pickup": [316, 335]}, {}),
     "run_farm": ({}, {"runs": 2, "refill_apple": "gold"}),
     "advance_story": ({}, {"max_steps": 5}),
     "tap": ({"x_norm": 0.5, "y_norm": 0.5}, {}),
@@ -62,12 +67,12 @@ TOOLS = {
     "recommend_support": ({"my_servants": ["arcueid"]}, {"candidates": [{"name": "koyan", "np_level": 2}], "use_lookahead": False}),
     "check_quest_readiness": ({"quest_key": "camelot_gawain"}, {"roster_path": "r.json", "friends": ["waver"], "n_eval": 1,
                                                                     "max_cost": 113, "must_borrow": True}),
-    "next_growth_step": ({"quest_key": "camelot_gawain"}, {"losses": 1, "ap": 40, "ascendable": [2], "skillable": [2],
-                                                           "materials_short": True, "run": True}),
+    "next_growth_step": ({"quest_key": "camelot_gawain"}, {"losses": 1, "ap": 40, "run": True}),
 }
 PERCEPTION = {"get_screen_state", "read_battle_state", "read_party_screen", "get_roster", "get_resources", "scan_account", "open_daily_quest",
-              "open_screen"}
-ACTIONS = [name for name in TOOLS if name not in PERCEPTION | {"recommend_support", "check_quest_readiness", "next_growth_step"}]
+              "open_screen", "read_pickups"}
+ACTIONS = [name for name in TOOLS if name not in PERCEPTION | {"recommend_support", "check_quest_readiness", "next_growth_step",
+                                                              "raise_skill", "ascend_servant"}]  # these read the roster file
 
 
 class Taps:
@@ -138,7 +143,7 @@ def error(result: dict) -> str:
 # -- schemas -----------------------------------------------------------------------------------
 def test_every_tool_that_was_asked_for_exists():
     assert [t["name"] for t in TOOL_SCHEMAS] and {t["name"] for t in TOOL_SCHEMAS} == set(TOOLS)
-    assert len(TOOL_SCHEMAS) == len(TOOLS) == 31
+    assert len(TOOL_SCHEMAS) == len(TOOLS) == 35
 
 
 def check_schema(schema, where):
@@ -656,10 +661,22 @@ def test_set_party(monkeypatch):
 def test_summon_spends_friend_points_only():
     game = SummonGame()
     done = data(box(game).roll_fp_summon(2))
-    assert (game.fp_rolls, game.quartz_rolls) == (2, 0) and len(done["steps"]) < 10 < len(game.calls)  # skips are summed up
-    for screen in ("quartz", "quartz_dialog", "inventory_full"):
+    assert game.rolls == [("fp", 2000)] * 2 and game.quartz == 93 and len(done["steps"]) < 10 < len(game.calls)  # skips are summed up
+    for screen in ("quartz", "dialog", "inventory_full"):
         game = SummonGame(screen=screen)
-        assert "Friend Point banner" in error(box(game).roll_fp_summon()) and not game.calls and not game.quartz_rolls
+        assert "Friend Point banner" in error(box(game).roll_fp_summon()) and not game.calls and not game.rolls
+
+
+def test_quartz_summons(monkeypatch):
+    monkeypatch.setattr(tools, "rate_pickups", lambda roster, quest, pickups: {PICKUPS[1]: 0.05})
+    allowed = {"policy": {"spend": ["ap", "saint_quartz_summons"]}}
+    game = SummonGame(banners=(*PICKUPS, ()))
+    assert data(box(game).read_pickups()) == {"dry_run": False, "saint_quartz": 93, "cost": 30, "banners": [{"pickup": list(p)} for p in (*PICKUPS, ())]}
+    assert [b["gain"] for b in data(box(game).read_pickups("camelot_gawain"))["banners"]] == [None, 0.05, None, None]
+    assert "saint_quartz_summons" in error(box(game).roll_quartz_summon(list(PICKUPS[1]))) and not game.rolls  # off by default
+    assert data(box(game, dry_run=True, **allowed).roll_quartz_summon([1])) == {"dry_run": True, "cost": 30}
+    assert data(box(game, **allowed).roll_quartz_summon(list(PICKUPS[1]))) == {"dry_run": False, "saint_quartz": 63}
+    assert game.rolls == [(PICKUPS[1], 30)] and game.points == 44_210
 
 
 # -- autopilot ---------------------------------------------------------------------------------

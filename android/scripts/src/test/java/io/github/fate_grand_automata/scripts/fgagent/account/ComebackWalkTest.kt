@@ -2,6 +2,7 @@ package io.github.fate_grand_automata.scripts.fgagent.account
 
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest.Kind
+import io.github.fate_grand_automata.scripts.fgagent.growth.GrowthCost
 import io.github.fate_grand_automata.scripts.hud.BattleSamples
 import io.github.lib_automata.Pixels
 import org.junit.jupiter.api.TestFactory
@@ -23,7 +24,10 @@ class ComebackWalkTest {
         val seen = reader.read(AccountSamples.picture(file))
         val expected = quests.split(" | ").map { it.split(' ') }
 
-        assertEquals(expected.map { it.take(2) }, seen.map { listOf(it.kind.name.lowercase(), "${it.level}") })
+        assertEquals(
+            expected.map { listOf(it[0], it[1], it[3]) },
+            seen.map { listOf(it.kind.name.lowercase(), "${it.level}", it.className ?: "-") },
+        )
         for ((quest, line) in seen.zip(expected)) {
             assert(abs(quest.y - line[2].toInt()) <= 2) {
                 "$quest instead of $line"
@@ -42,12 +46,21 @@ class ComebackWalkTest {
 
     // -- the daily quests -------------------------------------------------------------------------
 
-    /** The menus from the Terminal to the daily quests, and the list of those with [quests] */
-    private class DailyPhone(private val quests: List<Pair<Kind, Int>>, var at: String = "terminal") : MenuScreen {
+    /**
+     * The menus from the Terminal to the daily quests, and the list of those with [quests]
+     *
+     * @param classes of the training grounds, one after the other
+     */
+    private class DailyPhone(
+        private val quests: List<Pair<Kind, Int>>,
+        var at: String = "terminal",
+        private val classes: List<String> = emptyList(),
+    ) : MenuScreen {
         override val stage = MenuStage(Drawing.WIDTH)
         private var offset = 0
         private val end = maxOf(FIRST + PITCH * quests.size - 1000, 0)
         var opened: Pair<Kind, Int>? = null
+        var openedClass: String? = null
         var swipes = 0
             private set
 
@@ -75,9 +88,16 @@ class ComebackWalkTest {
                 fill(937..1840, y..y + 98, *COLORS.getValue(kind))
                 fill(937..1840, y + 99..y + 200, 160)
                 if (y in -90..1040) paste(LEVELS.getValue("level_$level"), 1728, y + 40)
+                classOf(i)?.let { paste(LEVELS.getValue("class_$it"), 985, y + 60) }
             }
             fill(0 until Drawing.WIDTH, 0..110, 120, 90, 40)
             paste(MenuMark.TitleDaily)
+        }
+
+        private fun classOf(quest: Int) = if (quests[quest].first == Kind.Training) {
+            classes.getOrNull(quests.take(quest).count { it.first == Kind.Training })
+        } else {
+            null
         }
 
         override fun tap(x: Int, y: Int) {
@@ -97,7 +117,9 @@ class ComebackWalkTest {
                 }
 
                 else -> {
-                    opened = quests[(y + offset - FIRST) / PITCH]
+                    val quest = (y + offset - FIRST) / PITCH
+                    opened = quests[quest]
+                    openedClass = classOf(quest)
                     at = "support"
                 }
             }
@@ -124,11 +146,8 @@ class ComebackWalkTest {
         }
     }
 
-    private fun DailyPhone.open(kind: Kind, level: Int) = DailyWalk(this, AccountSamples.readers.menus, reader) {
-        at ==
-            "support"
-    }
-        .open(kind, level)
+    private fun DailyPhone.open(kind: Kind, level: Int, className: String? = null) =
+        DailyWalk(this, AccountSamples.readers.menus, reader) { at == "support" }.open(kind, level, className)
 
     private val today = DailyQuest.LEVELS.map { Kind.Embers to it } +
         listOf(10, 25, 40).map { Kind.Training to it } + listOf(5, 10, 25, 40).map { Kind.Qp to it }
@@ -168,6 +187,25 @@ class ComebackWalkTest {
             assertEquals(wanted.first to level, phone.opened)
             assertTrue(phone.swipes <= 6)
         }
+    }
+
+    @Test
+    fun `the training ground of a class`() {
+        val levels = listOf(10, 25, 40, 60, 80)
+        val quests = today.filter { it.first == Kind.Embers } + (levels + levels).map { Kind.Training to it } +
+            today.filter { it.first == Kind.Qp }
+        val classes = levels.map { "saber" } + levels.map { "rider" }
+        for ((className, level) in listOf("saber" to 40, "rider" to 60, "rider" to 10)) {
+            val phone = DailyPhone(quests, at = "daily", classes = classes)
+            val opened = phone.open(Kind.Training, level, className)
+
+            assertEquals(level to className, opened?.level to opened?.className)
+            assertEquals(Kind.Training to level, phone.opened)
+            assertEquals(className, phone.openedClass)
+        }
+        val phone = DailyPhone(quests, at = "daily", classes = classes)
+        assertNull(phone.open(Kind.Training, 40, "caster"))
+        assertNull(phone.opened)
     }
 
     @Test
@@ -257,7 +295,7 @@ class ComebackWalkTest {
         }
     }
 
-    private fun RaisePhone.raise(servant: Int, level: Int) = RaiseWalk(this, readers).raise(servant, level)
+    private fun RaisePhone.raise(servant: Int, level: Int) = RaiseWalk(this, readers, BUTTONS).raise(servant, level)
 
     @Test
     fun `a servant is chosen and gets the embers of the game`() {
@@ -315,6 +353,243 @@ class ComebackWalkTest {
 
         assertFailsWith<ScreenLostException> { phone.raise(47, 15) }
         assertEquals(emptyList(), phone.buttons)
+    }
+
+    // -- skills and ascensions --------------------------------------------------------------------
+
+    /**
+     * Real pictures of the screens for a skill or an ascension, one after the other
+     *
+     * @param takes how much QP is gone afterwards
+     * @param asks whether the game offers it
+     * @param isRefused whether the question stays after OK
+     * @param news whether a window about a new story follows the animation
+     * @param isRecorded a whole ascension as it was in the game, with its own titles
+     */
+    private class EnhancePhone(
+        private val isSkill: Boolean,
+        private val takes: Int,
+        private val asks: Boolean = true,
+        private val isRefused: Boolean = false,
+        private val news: Boolean = false,
+        private val takesChoice: Boolean = true,
+        private val isRecorded: Boolean = false,
+    ) : MenuScreen {
+        override val stage = MenuStage(Drawing.WIDTH)
+        val readers = AccountSamples.readers
+        var at = "menu"
+            private set
+        val taps = mutableListOf<String>()
+        private var skill = 1
+        private var qp = QP
+        private var animation = if (isRecorded) RECORDED.size else 5
+        private var looksAfter = 0
+        private val title = if (isSkill) MenuMark.TitleSkills else MenuMark.TitleAscension
+        private val pictures = mutableMapOf<Any, MenuPicture>()
+
+        override fun look() = if (isRecorded && at in listOf("servant", "dialog", "animation")) recorded() else drawn()
+
+        private fun recorded() = AccountSamples.picture(
+            when (at) {
+                "dialog" -> "raises-05.png"
+
+                "animation" -> RECORDED[RECORDED.size - animation]
+
+                else -> if (qp == QP) {
+                    "raises-03.png"
+                } else if (looksAfter++ == 0) {
+                    "raises-06.png"
+                } else {
+                    "raises-07.png"
+                }
+            },
+        )
+
+        private fun drawn() = pictures.getOrPut(listOf(at, skill, qp)) {
+            when (at) {
+                "menu" -> Drawing(BLUE).run {
+                    paste(MenuMark.TitleEnhance)
+                    val entry = if (isSkill) MenuMark.EntrySkills else MenuMark.EntryAscension
+                    paste(MARKS.getValue(entry.file), 1150, 300)
+                    toPicture()
+                }
+
+                "empty" -> titled("levels-00.png")
+
+                "list" -> AccountSamples.picture(if (isSkill) "lists-13.png" else "levels-01.png")
+
+                "dialog" -> titled(if (isSkill) "raises-08.png" else "raises-04.png")
+
+                "animation" -> Drawing(intArrayOf(60, 40, 20)).toPicture()
+
+                "news" -> Drawing(intArrayOf(60, 40, 20)).run {
+                    paste(CLOSE, 878, 816, 1.5)
+                    toPicture()
+                }
+
+                else -> titled(
+                    if (!isSkill) {
+                        "raises-03.png"
+                    } else if (skill == 3) {
+                        "raises-02.png"
+                    } else {
+                        "raises-00.png"
+                    },
+                )
+            }
+        }
+
+        private fun titled(file: String) = Drawing(BLUE).run {
+            paste(AccountSamples.picture(file).screen, 0, 0, 1.5)
+            fill(1300 until Drawing.WIDTH, 0..80, *BLUE)
+            paste(title)
+            if (qp != QP && at == "servant") {
+                fill(1050..1320, 1014..1062, 20)
+                number(qp, Point(1296, 1038), 1.23)
+            }
+            toPicture()
+        }
+
+        private fun Drawing.paste(mark: MenuMark) = paste(MARKS.getValue(mark.file), mark.at!!.x, mark.at.y)
+
+        override fun tap(x: Int, y: Int) {
+            val point = Point(x, y)
+            when (at) {
+                "menu" -> at = "empty"
+
+                "empty" -> at = "list"
+
+                "list" -> at = "servant"
+
+                "servant" -> when (point) {
+                    Point(1709, 1007) -> {
+                        taps += "enhance"
+                        if (asks) at = "dialog"
+                    }
+
+                    else -> {
+                        val chosen = listOf(706, 1138, 1570).indexOf(x) + 1
+                        check(isSkill && chosen > 0 && y == 389) { "$point" }
+                        taps += "skill $chosen"
+                        if (takesChoice) skill = chosen
+                    }
+                }
+
+                "dialog" -> when (point) {
+                    Point(1264, 881) -> {
+                        taps += "ok"
+                        if (!isRefused) at = "animation"
+                    }
+
+                    Point(665, 881) -> {
+                        taps += "cancel"
+                        at = "servant"
+                    }
+
+                    else -> error("$point in the dialog")
+                }
+
+                "animation" -> if (--animation <= 0) {
+                    qp = QP - takes
+                    at = if (news) "news" else "servant"
+                }
+
+                "news" -> if (point == Point(959, 843)) at = "servant"
+            }
+        }
+
+        override fun swipe(x: Int, fromY: Int, toY: Int) = Unit
+        override fun wait(duration: Duration) = Unit
+        fun walk() = RaiseWalk(this, readers, BUTTONS)
+
+        private companion object {
+            const val QP = 29_085_090
+
+            /** From the light of the animation to the result, the words of the servant, the reward, and the way back */
+            val RECORDED = (30..36).map { "summons-$it.png" }
+            val BLUE = intArrayOf(120, 90, 40)
+            val MARKS by lazy { AccountSamples.pictures("account") }
+        }
+    }
+
+    /** What they take, the QP of the player, and whether there is a dialog with OK. The skill is chosen in the tests below. */
+    @TestFactory
+    fun `real screens of skills and ascensions as FGAgent reads them`() = AccountSamples.each("raises") { columns ->
+        val picture = AccountSamples.picture(columns[0])
+        val readers = AccountSamples.readers
+        val isAsked = BUTTONS.ok.any { it.isIn(picture, 1201..1328, 844..918) }
+
+        assertEquals(columns[1].toIntOrNull(), readers.items.neededQp(picture))
+        assertEquals(columns[2].toIntOrNull(), readers.items.qp(picture))
+        assertEquals(columns[4] == "ok", isAsked)
+    }
+
+    private val skillCost = GrowthCost(200_000, mapOf("skill_blue_saber" to 5))
+    private val ascension = GrowthCost(100_000, mapOf("piece_saber" to 5))
+
+    @Test
+    fun `a skill is raised`() {
+        val phone = EnhancePhone(isSkill = true, takes = 200_000)
+        assertTrue(phone.walk().raiseSkill(47, 15, 1, skillCost))
+        assertEquals(listOf("enhance", "ok"), phone.taps)
+
+        val other = EnhancePhone(isSkill = true, takes = 200_000)
+        assertTrue(other.walk().raiseSkill(47, 15, 3, skillCost))
+        assertEquals(listOf("skill 3", "enhance", "ok"), other.taps)
+    }
+
+    @Test
+    fun `somebody is ascended`() {
+        for (news in listOf(false, true)) {
+            val phone = EnhancePhone(isSkill = false, takes = 100_000, news = news)
+
+            assertTrue(phone.walk().ascend(47, 15, ascension))
+            assertEquals(listOf("enhance", "ok"), phone.taps)
+        }
+    }
+
+    @Test
+    fun `an ascension as it was in the game`() {
+        val phone = EnhancePhone(isSkill = false, takes = 100_000, isRecorded = true)
+
+        assertTrue(phone.walk().ascend(47, 15, ascension))
+        assertEquals(listOf("enhance", "ok"), phone.taps)
+        assertEquals("servant", phone.at)
+    }
+
+    @Test
+    fun `nothing is tapped at another price or if another skill is chosen`() {
+        val phone = EnhancePhone(isSkill = false, takes = 100_000)
+        assertFalse(phone.walk().ascend(47, 15, ascension.copy(qp = 300_000)))
+        assertEquals(emptyList(), phone.taps)
+
+        val stuck = EnhancePhone(isSkill = true, takes = 200_000, takesChoice = false)
+        assertFailsWith<ScreenLostException> { stuck.walk().raiseSkill(47, 15, 2, skillCost) }
+        assertEquals(setOf("skill 2"), stuck.taps.toSet())
+    }
+
+    @Test
+    fun `it says if nothing was raised`() {
+        val short = EnhancePhone(isSkill = true, takes = 200_000, asks = false)
+        assertFalse(short.walk().raiseSkill(47, 15, 1, skillCost))
+        assertEquals(listOf("enhance"), short.taps)
+
+        val refused = EnhancePhone(isSkill = false, takes = 100_000, isRefused = true)
+        assertFalse(refused.walk().ascend(47, 15, ascension))
+        assertEquals(listOf("enhance", "ok", "cancel"), refused.taps)
+
+        // Something else than expected
+        assertFalse(EnhancePhone(isSkill = true, takes = 400_000).walk().raiseSkill(47, 15, 1, skillCost))
+    }
+
+    @Test
+    fun `Crystallized Lore is never used`() {
+        val phone = EnhancePhone(isSkill = true, takes = 200_000)
+
+        assertFailsWith<IllegalArgumentException> {
+            phone.walk().raiseSkill(47, 15, 1, GrowthCost(200_000, mapOf("lore" to 1)))
+        }
+        assertEquals("menu", phone.at)
     }
 
     // -- leaving the battle -----------------------------------------------------------------------
@@ -415,5 +690,10 @@ class ComebackWalkTest {
 
         assertFailsWith<ScreenLostException> { phone.leave() }
         assertEquals(emptyList(), phone.done)
+    }
+
+    private companion object {
+        val CLOSE by lazy { BattleSamples.asset("Kr/close.png") }
+        val BUTTONS by lazy { RaiseButtons(listOf("ok-kr", "ok").map { BattleSamples.asset("Kr/$it.png") }, CLOSE) }
     }
 }

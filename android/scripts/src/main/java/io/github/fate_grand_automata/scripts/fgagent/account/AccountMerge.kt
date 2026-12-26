@@ -244,6 +244,9 @@ fun Account.with(changes: ServantChanges): Account {
 /** Rarity -> the highest level before the first ascension */
 private val FIRST_MAX_LEVEL = mapOf(5 to 50, 4 to 40, 3 to 30, 2 to 25, 1 to 20, 0 to 25)
 
+/** Counts the embers and Fous again. */
+internal fun Account.withMaterials(cards: Cards) = copy(materials = countMaterials(cards).copy(ceExp = materials.ceExp))
+
 private fun countMaterials(cards: Cards): OwnedMaterials {
     fun <K> count(keys: List<K>) = keys.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
         .associate { it.key to it.value }

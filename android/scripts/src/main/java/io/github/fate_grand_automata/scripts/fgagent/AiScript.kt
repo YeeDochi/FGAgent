@@ -72,8 +72,20 @@ abstract class AiScript(
         class Unexpected(cause: Exception) : ExitReason(cause)
     }
 
-    /** What was done after battles of the story that were lost. @param raises how often a servant got a higher level */
-    data class Comebacks(val defeats: Int = 0, val raises: Int = 0, val dailyQuests: Int = 0)
+    /**
+     * What was done after battles of the story that were lost.
+     *
+     * @param raises how often a servant got a higher level, a better skill or an ascension
+     * @param summons how many times ten with Friend Points
+     * @param quartzSummons how many times eleven with Saint Quartz
+     */
+    data class Comebacks(
+        val defeats: Int = 0,
+        val raises: Int = 0,
+        val dailyQuests: Int = 0,
+        val summons: Int = 0,
+        val quartzSummons: Int = 0,
+    )
 
     /**
      * @param wins battles that were won

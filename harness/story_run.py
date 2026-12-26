@@ -2,11 +2,12 @@
 
 The navigator stops when a battle is lost. This goes on from there: it leaves the battle, asks Trismegistus (`growth.py`) what
 to do, raises or farms as far as the player allows it, reads what has changed of the account, and tries again. Sheba then
-chooses the friend and the party anew, so a servant who was raised can take part. It can also summon, but only if `choose`
-says so, because Trismegistus v1 cannot.
+chooses the friend and the party anew, so a servant who was raised can take part. Trismegistus v1 does not know about summons.
+They come when it has nothing left that helps: somebody new may, and so may the embers among what is summoned.
 
 It never continues a lost battle for Saint Quartz or Command Spells. What it takes from the account besides AP is in
-`policy.spend`: without "embers" and "qp" nobody is raised, and nothing is farmed for it either.
+`policy.spend`: without "embers" and "qp" nobody gets more levels, without "materials" and "qp" no ascension and no better
+skill, and nothing is farmed for it either.
 """
 from __future__ import annotations
 
@@ -18,27 +19,33 @@ from pathlib import Path
 from typing import Any
 
 from .account_scan import ScanError, is_scanned
-from .account_walk import UPDATE, find, scan_into_roster
+from .account_walk import EMBERS, UPDATE, find, scan_into_roster
 from .client import BridgeClient
 from .config import Config
 from .daily_quests import LEVELS, DailyWalk
 from .executor import Executor, ScreenLost
-from .growth import GrowthStep, Summon, next_step, summons
-from .menus import enhance_servant_auto_embers, leave_summon, open_fp_summon, roll_fp_summon
+from .growth import GrowthStep, Summon, next_step, rate_pickups, summons
+from .menus import enhance_servant_auto_embers
 from .navigator import NavResult, Navigator, UnknownScreenHandler
 from .policy import check_spending, withdraw_button
+from .raising import ascend, raise_skill
 from .roster_scanner import canonical_name, load_roster
 from .screens import NotInList, ScreenWalk
 from .spirit_list import normalized
 from .story_battles import StoryBattle
 from .story_menu import way_back
+from .summons import (
+    QUARTZ, fp_tens, leave_summon, open_fp_summon, quartz, read_pickups, roll_fp_summon, roll_quartz_summon,
+)
 from .vision import is_loading, screen_name
 
 log = logging.getLogger("harness")
 
 RETRY_WIN = 0.5  # a battle that is won at least this often is tried again even if nobody can be raised for it
 MAX_STEPS = 12  # servants raised and quests farmed between two tries
-FOR_RAISING = ("embers", "qp")  # what a servant takes, and so what farming is for
+# What the farming is for. It is no use without these
+FARMS_FOR = {"FARM_EMBER": ("embers", "qp"), "FARM_QP": ("embers", "qp"), "FARM_MAT": ("materials", "qp")}
+MAX_SUMMONS, TENS = 3, 5  # how often for one battle, and how many times ten at once
 LEAVE_S, MAX_WITHDRAWS = 60.0, 3
 TO_TERMINAL_S = 60.0
 
@@ -46,7 +53,7 @@ Step = GrowthStep | Summon
 
 
 def as_told(step: GrowthStep, summons: tuple[Summon, ...]) -> Step:
-    """What Trismegistus says. Version 1 does not know about summons, so there are none by this one."""
+    """What Trismegistus says."""
     return step
 
 
@@ -57,7 +64,7 @@ class StoryRun:
                  on_unknown: UnknownScreenHandler | None = None, save_frames: str | Path | None = None,
                  roster: str | Path | None = None, choose: Callable[[GrowthStep, tuple[Summon, ...]], Step] = as_told) -> None:
         """`choose`: gets every step of Trismegistus and the summons that are allowed, and returns what to do. This is the
-        place for a model that knows when to summon."""
+        place for a model that knows better when to summon."""
         self.cfg, self.ex, self.client, self.on_unknown, self.choose = cfg, executor, client, on_unknown, choose
         self.root = Path(save_frames) if save_frames else None
         self.roster = Path(roster or cfg.roster_path) if roster or cfg.roster_path else None
@@ -67,6 +74,8 @@ class StoryRun:
         self._too_hard = LEVELS[-1] + 1  # daily quests are farmed below this level
         self._in_menus = False  # away from the story
         self._stuck: str | None = None  # who should have been raised the last time, but was not
+        self.summoned: Counter[str] = Counter()  # for each battle
+        self._out_of: set[str] = set()  # summons that there is nothing left for
 
     def run(self) -> NavResult:
         """Play until something stops it; `outcome` says what. Raises ScreenLost like the navigator."""
@@ -93,11 +102,13 @@ class StoryRun:
         self.losses[battle.key] += 1
         log.info("Lost %s (%s), try %d of %d", battle.name, battle.key, self.tries[battle.key], self.cfg.story.max_defeats)
         for n in range(MAX_STEPS):
-            told = next_step(self.roster, battle.key, losses=self.losses[battle.key])
-            step = self.choose(told, summons(self.cfg.policy.spend))
-            verdict = "prepare" if isinstance(step, Summon) else self._judge(step)
+            offers = tuple(s for s in summons(self.cfg.policy.spend) if s.action not in self._out_of)
+            step = self.choose(self._ask(battle.key, "materials" in self.cfg.policy.spend), offers)
+            verdict = "prepare" if isinstance(step, Summon) else self._judge(step, battle.key)
             if verdict not in ("fight", "prepare"):
-                return verdict
+                if not offers or self.summoned[battle.key] >= MAX_SUMMONS:
+                    return verdict
+                step = offers[0]
             if n == 0:  # not before it is clear that this leads on: afterwards the player cannot revive the party any more
                 self._withdraw()
             if isinstance(step, Summon):
@@ -109,24 +120,32 @@ class StoryRun:
         log.warning("%d steps have not been enough for this battle", MAX_STEPS)
         return "too_hard"
 
-    def _judge(self, step: GrowthStep) -> str:
+    def _ask(self, battle: str, materials: bool) -> GrowthStep:
+        return next_step(self.roster, battle, losses=self.losses[battle], materials=materials)
+
+    def _judge(self, step: GrowthStep, battle: str) -> str:
         """"fight", "prepare", or the outcome if it is no use to go on."""
         if step.action == "FIGHT":
             log.info("Trying again: expected chance to win %.0f%%", 100 * step.win)
             return "fight"
-        for_all = FOR_RAISING if step.action.startswith("FARM_") else ()
-        missing = [w for w in (*step.spends, *for_all) if w not in self.cfg.policy.spend]
-        if step.helps and not step.by_hand and not missing:
+        missing = self._not_allowed(step)
+        if step.helps and not missing:
             log.info("Before the next try: %s", _named(step))
             return "prepare"
         if step.win >= RETRY_WIN:
             log.info("Trying again without raising anybody: expected chance to win %.0f%%", 100 * step.win)
             return "fight"
-        if step.helps and missing and not step.by_hand:
+        if not step.helps and "materials" not in self.cfg.policy.spend:  # it was not asked about them
+            step = self._ask(battle, True)
+            missing = self._not_allowed(step)
+        if step.helps and missing:
             log.warning("%s would help, but policy.spend does not allow: %s", _named(step), ", ".join(missing))
             return "not_allowed"
         log.info("Nothing that can be done now helps much with this battle: expected chance to win %.0f%%", 100 * step.win)
         return "too_hard"
+
+    def _not_allowed(self, step: GrowthStep) -> list[str]:
+        return [w for w in dict.fromkeys((*step.spends, *FARMS_FOR.get(step.action, ()))) if w not in self.cfg.policy.spend]
 
     def _stays(self, battle: StoryBattle | None) -> str | None:
         """Why it does not go on from here."""
@@ -188,6 +207,8 @@ class StoryRun:
 
     def _raise(self, step: GrowthStep, battle: str) -> str | None:
         self._to_menus()
+        if step.skill or step.ascend:
+            return self._raise_with_materials(step, battle)
         device, loc = self.ex.device, self.ex.loc
         before = self._levels(step.servant)
         try:
@@ -205,16 +226,37 @@ class StoryRun:
             return None
         if sum(after) <= sum(before):
             log.warning("%s was to be raised, but the level is still the same", step.servant)
-            if self._stuck == step.servant:
-                return "raise_failed"
-            # There may be fewer embers than the roster file says, and only this counts them
-            self._stuck = step.servant
-            self._read("servants")
-            return None
-        self._stuck = None
+            # There may be fewer embers than the roster file says
+            return self._failed(step.servant, EMBERS)
         log.info("Raised %s: level %s -> %s", step.servant, max(before), max(after))
-        self.result.raised.append(step.servant)
+        return self._raised(step.servant, battle)
+
+    def _raise_with_materials(self, step: GrowthStep, battle: str) -> str | None:
+        device, options = self.ex.device, {"sleep": self.ex.sleep}
+        try:
+            done = (raise_skill(self.roster, device, step.servant, step.level, step.skill, **options) if step.skill else
+                    ascend(self.roster, device, step.servant, step.level, **options))
+        except NotInList as e:
+            log.warning("%s", e)
+            done = False
+        if done:
+            return self._raised(step.servant, battle)
+        if outcome := self._failed(step.servant, "resources"):
+            return outcome
+        self._read_servants()  # the servant may have changed as well
+        return None
+
+    def _raised(self, servant: str, battle: str) -> None:
+        self._stuck = None
+        self.result.raised.append(servant)
         self.losses[battle] = 0
+
+    def _failed(self, servant: str, read: str) -> str | None:
+        """What the roster file says of the account may be out of date. The second time in a row it is something else."""
+        if self._stuck == servant:
+            return "raise_failed"
+        self._stuck = servant
+        self._read(read)
         return None
 
     def _farm(self, step: GrowthStep) -> str | None:
@@ -248,24 +290,53 @@ class StoryRun:
         if done.outcome != "done":
             return done.outcome
         self.result.farmed += 1
-        self._read("servants" if where["kind"] == "embers" else "resources")  # embers are cards of the list of servants
+        self._read(EMBERS if where["kind"] == "embers" else "resources")
         return None
 
     def _summon(self, step: Summon, battle: str) -> None:
-        """Ten times. Who comes can be in the party of the next try."""
+        """Who comes can be raised, or be in the party of the next try."""
         for what in step.spends:
             check_spending(self.cfg.policy, what)
-        if step.action != "SUMMON_FP":
-            raise ScreenLost(f"There is no way to do {step.action} yet")
-        log.info("Before the next try: %s", step.action)
+        self.summoned[battle] += 1
         self._to_menus()
         device, loc, sleep = self.ex.device, self.ex.loc, self.ex.sleep
         open_fp_summon(device, loc, sleep=sleep)
-        roll_fp_summon(device, loc, sleep=sleep)
+        done = self._summon_with_quartz(battle) if step.action == "SUMMON_SQ" else self._summon_with_points()
         leave_summon(device, loc, sleep=sleep)
-        self.result.summons += 1
-        self._read_servants()
-        self.losses[battle] = 0
+        if done:
+            self._read_servants(EMBERS)
+            self.losses[battle] = 0
+
+    def _summon_with_points(self) -> bool:
+        device, loc, sleep = self.ex.device, self.ex.loc, self.ex.sleep
+        tens = min(fp_tens(device, loc, sleep=sleep), TENS)
+        if tens < TENS:
+            self._out_of.add("SUMMON_FP")
+        log.info("Before the next try: %d times ten summons with Friend Points", tens)
+        if tens:
+            roll_fp_summon(device, loc, multis=tens, sleep=sleep)
+        self.result.summons += tens
+        return tens > 0
+
+    def _summon_with_quartz(self, battle: str) -> bool:
+        """Eleven, where somebody is picked up who would help with this battle."""
+        device, loc, sleep = self.ex.device, self.ex.loc, self.ex.sleep
+        left = quartz(device, loc, sleep=sleep)
+        rated = {}
+        if left is not None and left >= QUARTZ.cost:
+            rated = rate_pickups(self.roster, battle, [p for p in read_pickups(device, loc, sleep=sleep) if p])
+        if not rated:
+            log.info("No summon with Saint Quartz: there are %s, and %s", left, "nobody who is picked up would help"
+                     if left and left >= QUARTZ.cost else f"{QUARTZ.cost} are needed")
+            self._out_of.add("SUMMON_SQ")
+            return False
+        pickup = max(rated, key=rated.get)
+        log.info("Before the next try: eleven summons with Saint Quartz, where %s are picked up", ", ".join(map(str, pickup)))
+        left = roll_quartz_summon(device, loc, pickup, sleep=sleep)
+        self.result.quartz_summons += 1
+        if left < QUARTZ.cost:
+            self._out_of.add("SUMMON_SQ")
+        return True
 
     def _read_servants(self, *more: str) -> None:
         self._read(UPDATE if is_scanned(load_roster(self.roster)) else "servants", *more)
@@ -282,4 +353,5 @@ class StoryRun:
 
 
 def _named(step: GrowthStep) -> str:
-    return " ".join(str(part) for part in (step.action, step.servant, step.level and f"Lv.{step.level}") if part)
+    what = step.skill and f"skill {step.skill}" or step.ascend and "ascension"
+    return " ".join(str(part) for part in (step.action, step.servant, step.level and f"Lv.{step.level}", what) if part)

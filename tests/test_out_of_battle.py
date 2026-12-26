@@ -17,8 +17,8 @@ from harness.formation import (
 )
 from harness.geometry import Geometry, Point
 from harness.locations import ENHANCE_CARD_Y, FORMATION_CARD_Y, MENU_ICON_X, Locations
-from harness.menus import SECTIONS, enhance_servant_auto_embers, go_to_menu, leave_summon, open_fp_summon, roll_fp_summon
-from harness.vision import ASSETS, Frame, fp_summon_screen, load_template
+from harness.menus import SECTIONS, enhance_servant_auto_embers, go_to_menu
+from harness.vision import load_template
 
 SIZES = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (2400, 1080),
          (2160, 1080), (2640, 1080), (2560, 1600)]  # the last three have borders around the game
@@ -27,7 +27,7 @@ SINGLE = [
     "menu_button", "back_button", "party_left_arrow", "party_right_arrow", "master_equip_button", "party_confirm_button",
     "party_clear_button", "smart_sort_button", "enhance_target_slot", "enhance_material_select",
     "enhance_skip", *EMBERS, "summon_prev_banner", "summon_next_banner", "summon_fp_10_roll", "summon_confirm_ok",
-    "summon_continue", "summon_skip",
+    "summon_cancel", "summon_quartz_11_roll", "summon_pickup_page", "summon_pickup_close", "summon_skip",
 ]
 
 
@@ -216,192 +216,7 @@ def test_invalid_counts_are_refused(n):
     dev = Recorder()
     with pytest.raises(ValueError, match="rounds"):
         enhance_servant_auto_embers(dev, locations(), rounds=n, delay_s=0)
-    with pytest.raises(ValueError, match="multis"):
-        roll_fp_summon(dev, locations(), multis=n, delay_s=0)
     assert not dev.calls
-
-
-# -- Friend Point summon -----------------------------------------------------------------------
-GREEN, WHITE = (60, 220, 190), (235, 235, 235)  # BGR
-
-
-class SummonGame:
-    """Summon screens that react to taps. Only what the harness looks at is drawn."""
-
-    def __init__(self, size=(1920, 1080), screen="fp", full_after=None, animation=15, linger=0):
-        self.size, self.loc = size, locations(size)
-        self.screen, self.full_after, self.animation = screen, full_after, animation
-        self.fp_rolls, self.quartz_rolls, self.calls = 0, 0, []
-        self.frames_left = 0
-        self.linger, self.old = linger, None  # taps for which the old screen is still shown after OK
-
-    def screenshot(self):
-        geo, loc = self.loc.geo, self.loc
-        img = np.full((1440, round(geo.right), 3), (70, 40, 20), np.uint8)
-
-        def box(r, colour):
-            img[round(r.y):round(r.y + r.h), round(r.x):round(r.x + r.w)] = colour
-
-        lingers = self.screen == "animation" and self.animation - self.frames_left < self.linger
-        screen = self.old if lingers else self.screen
-        if screen in ("fp", "result"):
-            box(loc.summon_fp_counter, GREEN)
-        if screen == "fp":
-            icon = cv2.imread(str(ASSETS / "En" / "friend_summon.png"))
-            icon = cv2.resize(icon, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-            r = loc.summon_fp_icon
-            x, y = round(r.x + 105), round(r.y + 19)
-            img[y:y + icon.shape[0], x:x + icon.shape[1]] = icon
-        if screen in ("fp_dialog", "quartz_dialog"):
-            for r in loc.summon_ok_face:
-                box(r, WHITE)
-        game = cv2.resize(img, (geo.area_w, geo.area_h), interpolation=cv2.INTER_AREA)
-        out = np.zeros((self.size[1], self.size[0], 3), np.uint8)
-        out[geo.offset_y:geo.offset_y + geo.area_h, geo.offset_x:geo.offset_x + geo.area_w] = game
-        return out
-
-    def tap(self, x, y):
-        self.calls.append(("tap", x, y))
-        hit = {name for name in ("summon_fp_10_roll", "summon_continue", "summon_confirm_ok")
-               if self.loc.geo.to_screen(getattr(self.loc, name)) == (x, y)}
-        full = self.full_after is not None and self.fp_rolls >= self.full_after
-        if self.screen in ("fp", "quartz") and "summon_fp_10_roll" in hit or self.screen == "result" and "summon_continue" in hit:
-            self.old = self.screen
-            self.screen = "inventory_full" if full else "quartz_dialog" if self.screen == "quartz" else "fp_dialog"
-        elif self.screen == "fp_dialog" and "summon_confirm_ok" in hit:
-            self.fp_rolls += 1
-            self.screen, self.frames_left = "animation", self.animation
-        elif self.screen == "quartz_dialog" and "summon_confirm_ok" in hit:
-            self.quartz_rolls += 1
-        elif self.screen == "animation":
-            self.frames_left -= 1
-            if self.frames_left <= 0:
-                self.screen = "result"
-
-
-class BannerGame(SummonGame):
-    """The way to the Friend Point banner, the last one of `banners`, and back to the Terminal."""
-
-    def __init__(self, banners=5, **kw):
-        super().__init__(screen="terminal", **kw)
-        self.banners, self.at, self.bar = banners, 0, False
-
-    def screenshot(self):
-        image = super().screenshot()
-        if self.screen in ("terminal", "quartz", "fp") and not self.bar:
-            geo, r = self.loc.geo, self.loc.menu
-            mark = cv2.cvtColor(load_template("menu", "Kr"), cv2.COLOR_GRAY2BGR)
-            mark = cv2.resize(mark, None, fx=2 * geo.scale, fy=2 * geo.scale, interpolation=cv2.INTER_AREA)
-            x, y = geo.to_screen(r.center)
-            x, y = x - mark.shape[1] // 2, y - mark.shape[0] // 2
-            image[y:y + mark.shape[0], x:x + mark.shape[1]] = mark
-        return image
-
-    def tap(self, x, y):
-        at = lambda p: self.loc.geo.to_screen(p) == (x, y)  # noqa: E731
-        if self.bar:
-            self.bar = False
-            self.calls.append(("tap", x, y))
-            self.screen = "quartz" if at(self.loc.menu_icon("summon")) else "terminal" if at(self.loc.menu_icon("terminal")) else "lost"
-        elif self.screen in ("terminal", "quartz", "fp") and at(self.loc.menu_button):
-            self.bar = True
-        elif self.screen in ("quartz", "fp") and at(self.loc.summon_prev_banner):
-            self.at = (self.at - 1) % self.banners
-            self.screen = "fp" if self.at == self.banners - 1 else "quartz"
-        elif self.screen == "result" and at(self.loc.summon_to_banner):
-            self.screen = "fp"
-        else:
-            super().tap(x, y)
-
-
-def test_the_friend_point_banner_is_found_and_left_again():
-    game, wait = BannerGame(), {"delay_s": 0, "sleep": lambda s: None}
-    steps = open_fp_summon(game, game.loc, **wait)
-    assert labels(steps) == ["menu_button", "summon", "summon_prev_banner"] and game.screen == "fp"
-    roll_fp_summon(game, game.loc, **wait)
-    assert labels(leave_summon(game, game.loc, **wait)) == ["summon_to_banner", "menu_button", "terminal"]
-    assert (game.screen, game.fp_rolls, game.quartz_rolls) == ("terminal", 1, 0)
-    dev = Recorder()
-    assert labels(open_fp_summon(dev, locations(), dry_run=True)) == ["menu_button", "summon", "summon_prev_banner"] and not dev.calls
-
-
-def test_a_friend_point_banner_that_is_not_there():
-    game = BannerGame()
-    game.banners = 10 ** 6
-    game.at = 500
-    with pytest.raises(ScreenLost, match="not found"):
-        open_fp_summon(game, game.loc, delay_s=0, sleep=lambda s: None)
-    assert game.quartz_rolls == 0
-    game.screen = "animation"
-    with pytest.raises(ScreenLost, match="not left"):
-        leave_summon(game, game.loc, delay_s=0, sleep=lambda s: None)
-
-
-def test_summon_dry_run_lists_the_taps():
-    dev = Recorder()
-    steps = roll_fp_summon(dev, locations(), multis=3, dry_run=True)
-    first, more = ["summon_fp_10_roll", "summon_confirm_ok", "summon_skip"], ["summon_continue", "summon_confirm_ok", "summon_skip"]
-    assert labels(steps) == first + more + more and not dev.calls
-
-
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("screen,seen", [("fp", "banner"), ("result", "result"), ("fp_dialog", "dialog"), ("quartz", None),
-                                         ("inventory_full", None), ("animation", None)])
-def test_summon_screens_are_told_apart(size, screen, seen):
-    game = SummonGame(size, screen)
-    assert fp_summon_screen(Frame(game.screenshot(), "Kr"), game.loc) == seen
-
-
-@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2400, 1080), (2640, 1080)])
-def test_summon_with_friend_points(size):
-    game = SummonGame(size)
-    steps = roll_fp_summon(game, game.loc, multis=3, delay_s=0)
-    assert (game.fp_rolls, game.quartz_rolls, game.screen) == (3, 0, "result")
-    assert game.calls == expected_calls(game.loc, steps)
-    once = [label for label in labels(steps) if label != "summon_skip"]
-    assert once == ["summon_fp_10_roll", "summon_confirm_ok"] + ["summon_continue", "summon_confirm_ok"] * 2
-
-
-@pytest.mark.parametrize("screen", ["quartz", "quartz_dialog", "result", "inventory_full", "animation"])
-def test_summon_never_taps_unless_the_friend_point_banner_is_shown(screen):
-    game = SummonGame(screen=screen)
-    with pytest.raises(ScreenLost, match="not the Friend Point banner"):
-        roll_fp_summon(game, game.loc, delay_s=0)
-    assert not game.calls and game.quartz_rolls == 0
-
-
-def test_lit_friend_point_counter_alone_is_not_enough():
-    """A quartz banner that kept the counter lit would still lack the icon in the price."""
-    game = SummonGame(screen="result")
-    assert fp_summon_screen(Frame(game.screenshot(), "Kr"), game.loc) != "banner"
-
-
-def test_summon_stops_when_the_inventory_is_full():
-    game = SummonGame(full_after=2)
-    with pytest.raises(ScreenLost, match="full inventory"):
-        roll_fp_summon(game, game.loc, multis=5, delay_s=0)
-    assert game.fp_rolls == 2
-    assert game.calls[-1] == ("tap", *game.loc.geo.to_screen(game.loc.summon_continue))  # OK was not tapped
-
-
-def test_old_result_that_is_still_visible_is_not_taken_for_the_new_one():
-    game = SummonGame(animation=20, linger=6)
-    roll_fp_summon(game, game.loc, multis=3, delay_s=0)
-    assert game.fp_rolls == 3 and game.screen == "result"
-
-
-def test_summon_stops_if_the_result_never_appears():
-    game = SummonGame(animation=10_000)
-    with pytest.raises(ScreenLost, match="did not appear"):
-        roll_fp_summon(game, game.loc, delay_s=0)
-    assert game.fp_rolls == 1
-
-
-def test_quartz_summons_are_not_offered():
-    with pytest.raises(ValueError, match="Saint Quartz"):
-        roll_fp_summon(None, locations(), fp_only=False, dry_run=True)
-    names = [n for n in dir(Locations) if "quartz" in n.lower() or "sq" in n.lower()]
-    assert not names and not any("quartz" in label for label in points(locations()))
 
 
 # -- formation ---------------------------------------------------------------------------------

@@ -58,11 +58,26 @@ class Drawing(private val background: IntArray) {
         return (upper * (1 - (top - y0)) + lower * (top - y0)).roundToInt()
     }
 
+    /** @param last the middle of its last digit. @param scale what turns it into the size of the counts of items */
+    fun number(value: Int, last: Point, scale: Double) = "$value".reversed().forEachIndexed { place, char ->
+        val digit = DIGITS.getValue(char)
+        val x = last.x - (20.25 * place + 11 * (place / 3)) / scale
+
+        paste(
+            digit,
+            (x - digit.width / scale / 2).roundToInt(),
+            (last.y - digit.height / scale / 2).roundToInt(),
+            1 / scale,
+            isStencil = true,
+        )
+    }
+
     fun toPicture() = MenuPicture(Pixels(WIDTH, HEIGHT, data))
 
     companion object {
         const val WIDTH = 1920
         const val HEIGHT = 1080
+        private val DIGITS by lazy { ('0'..'9').associateWith { BattleSamples.asset("Kr/item_digits/$it.png") } }
     }
 }
 

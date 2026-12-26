@@ -51,6 +51,15 @@ interface IPreferences {
     /** Whether embers and QP may be used for that */
     val storyRaises: Boolean
 
+    /** The same for the materials of ascensions and skills */
+    val storyMaterials: Boolean
+
+    /** Whether it may summon with Friend Points if nobody can be raised */
+    val storySummons: Boolean
+
+    /** The same with Saint Quartz, which is used for nothing else */
+    val storyQuartzSummons: Boolean
+
     val waitBeforeTurn: Duration
     val waitBeforeCards: Duration
     val waitAfterOrderChange: Duration

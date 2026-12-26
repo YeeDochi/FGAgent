@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from .account_scan import (
-    NEWEST, Cards, ScanError, collect, collect_top, is_other_account, is_scanned, merge_ces, merge_changes, merge_into_roster,
+    NEWEST, Cards, ScanError, collect, collect_top, count_materials, is_other_account, is_scanned, merge_ces, merge_changes, merge_into_roster,
     newer_than, numbers_of,
 )
 from .battle_ocr import read_count
@@ -37,6 +37,7 @@ log = logging.getLogger("harness")
 
 PARTS = ("servants", "ces", "resources")  # methods of AccountWalk
 UPDATE = "changes"  # one more: only the servants that are new or have grown. In two minutes instead of nine
+EMBERS = "embers"  # and the cards that raise servants, without the servants
 WIDTH = 1920
 MIN_LOOK = 0.85  # what is there scores 0.95 or more, other titles up to 0.42
 LOOKS, LOOK_S = 16, 0.5
@@ -458,6 +459,16 @@ class AccountWalk(MenuWalk):
         self._to_menu("title_enhance", ENHANCE)
         return out
 
+    def embers(self) -> Cards:
+        """Only the list by level, for `count_materials`. The quests for embers and most summons change nothing else."""
+        self._to_spirit_origins()
+        self._open_tab(SERVANT_TAB)
+        self._sort("sort_level")
+        self.say("강화 재료")
+        cards = self._scan("by_level")
+        self._check_account(cards)
+        return cards
+
     def ces(self) -> Cards:
         """All craft essences, for `merge_ces`. In whatever order the list is."""
         matcher = ce_matcher()
@@ -483,18 +494,24 @@ class AccountWalk(MenuWalk):
         return {"qp": qp, "items": items}
 
     def _read_qp(self) -> int:
-        """Two equal looks, because the screen may still be fading in."""
+        if (qp := self._read_number(QP_AT)) is None:
+            raise ScanError("QP cannot be read")
+        return qp
+
+    def _read_number(self, at: tuple[int, int], expected: int | None = None) -> int | None:
+        """One of the enhancement screens. Two equal looks, because the screen may still be fading in. With `expected`, it
+        waits for that one, and says at the end what is there instead."""
         before = None
         for _ in range(LOOKS):
             gray = cv2.cvtColor(self._shot(), cv2.COLOR_BGR2GRAY)
-            look = cv2.getRectSubPix(gray, (560, 60), QP_AT)
+            look = cv2.getRectSubPix(gray, (560, 60), at)
             look = cv2.resize(look, None, fx=QP_SCALE, fy=QP_SCALE, interpolation=cv2.INTER_CUBIC)
             qp = read_count(look, look.shape[1] / 2, look.shape[0] / 2)
-            if qp is not None and qp == before:
+            if qp is not None and qp == before and expected in (None, qp):
                 return qp
             before = qp
             self._sleep(LOOK_S)
-        raise ScanError("QP cannot be read")
+        return before if expected is not None else None
 
 
 def scan_into_roster(path: Path, device: Device, parts: Sequence[str] = PARTS, **options: Any
@@ -503,7 +520,7 @@ def scan_into_roster(path: Path, device: Device, parts: Sequence[str] = PARTS, *
 
     Raises ScanError or ScreenLost. The part that was being read is then not saved. `options` are those of AccountWalk.
     """
-    if unknown := set(parts) - {*PARTS, UPDATE}:
+    if unknown := set(parts) - {*PARTS, UPDATE, EMBERS}:
         raise ValueError(f"Unknown part of the account: {', '.join(sorted(unknown))}")
     saved = load_roster(path)  # a damaged file should not be noticed after ten minutes
     if UPDATE in parts and not is_scanned(saved):
@@ -515,6 +532,7 @@ def scan_into_roster(path: Path, device: Device, parts: Sequence[str] = PARTS, *
         old, roster = load_roster(path), load_roster(path)
         roster = (merge_into_roster(roster, **read) if part == "servants" else
                   merge_changes(roster, **read) if part == UPDATE else
+                  roster | {"_materials": count_materials(read)} if part == EMBERS else
                   merge_ces(roster, read) if part == "ces" else merge_resources(roster, **read))
         save_roster(path, roster)
         yield part, old, roster

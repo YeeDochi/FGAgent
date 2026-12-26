@@ -34,7 +34,16 @@ def test_the_answer_is_that_of_the_model(few):
         assert (row["servant"] is not None) == (row["name"] in ("LEVEL_UP", "SKILL_UP"))
 
 
-def test_locked_skills_get_into_the_file_of_the_harness():
-    [servant] = pg._roster({"servants": [{"number": 1, "level": 5, "maxLevel": 40, "np": 1, "skills": [2, 1, 1], "locked": [3]}],
-                            "ces": [], "embers": 0, "qp": 1, "limit": None})["servants"]
-    assert servant["_locked_skills"] == [3] and servant["_max_level"] == 40
+def test_locked_skills_and_items_get_into_the_file_of_the_harness():
+    roster = pg._roster({"servants": [{"number": 1, "level": 5, "maxLevel": 40, "np": 1, "skills": [2, 1, 1], "locked": [3]}],
+                         "items": {"proof": 7}, "ces": [], "embers": 0, "qp": 1, "limit": None})
+    [servant] = roster["servants"]
+    assert servant["_locked_skills"] == [3] and servant["_max_level"] == 40 and roster["_items"] == [{"key": "proof", "count": 7}]
+
+
+@needs_faces
+def test_there_are_samples_with_materials(few):
+    for row in few:
+        assert len(row["bestSkills"]) == len(row["candidates"]) and len(row["rated"]) == len(row["pickups"])
+        assert (row["skill"] is not None) == (row["name"] == "SKILL_UP") and (row["materials"] or not row["classes"])
+    assert any(any(row["bestSkills"]) for row in few) and any(row["classes"] for row in few)

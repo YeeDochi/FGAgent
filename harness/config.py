@@ -22,7 +22,7 @@ LOG_LEVELS = ("quiet", "normal", "verbose")
 APPLES = ("none", "bronze", "silver", "gold", "cobalt")
 STOPS = ("bond10", "new_ce", "first_reward")  # what the player may want to look at before going on
 # What the player can allow. Everything else that costs something is in policy.NEVER
-SPENDABLE = ("ap", "friend_points", "embers", "qp", "saint_quartz_summons")
+SPENDABLE = ("ap", "friend_points", "embers", "qp", "materials", "saint_quartz_summons")
 
 
 class ConfigError(ValueError):

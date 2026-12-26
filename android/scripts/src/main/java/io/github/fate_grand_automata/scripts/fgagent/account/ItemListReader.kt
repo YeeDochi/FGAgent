@@ -213,21 +213,24 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
             .firstNotNullOfOrNull { count(picture, it, WIDE_QP_Y, QP_SCALE) }
     }
 
+    /** What the skill or the ascension on the screen takes, above that. Only known on a screen of 16:9 */
+    fun neededQp(picture: MenuPicture) = count(picture, QP_X, NEEDED_QP_Y, QP_SCALE)
+
     /**
      * The number like "1,316" in the font of item counts.
      *
      * @param x middle of the last digit
      * @param size how much smaller than on the cards it is
      */
-    private fun count(picture: MenuPicture, x: Int, y: Int, size: Double = 1.0): Int? {
+    internal fun count(picture: MenuPicture, x: Number, y: Number, size: Double = 1.0): Int? {
         val step = picture.scale / size
         var text = ""
         for (place in 0 until MAX_DIGITS) {
-            val middle = x - (COUNT_PITCH * place + COUNT_COMMA * (place / 3)) / size
+            val middle = x.toDouble() - (COUNT_PITCH * place + COUNT_COMMA * (place / 3)) / size
             val scores = SHIFTS.map { shift ->
                 val look = CubicSample(
                     (middle + 0.5) * picture.scale - 0.5 + (shift - (LOOK_WIDTH - 1) / 2.0) * step,
-                    (y + 0.5) * picture.scale - 0.5 - (LOOK_HEIGHT - 1) / 2.0 * step,
+                    (y.toDouble() + 0.5) * picture.scale - 0.5 - (LOOK_HEIGHT - 1) / 2.0 * step,
                     step,
                     LOOK_WIDTH,
                     LOOK_HEIGHT,
@@ -288,6 +291,7 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
         // Last digit of the QP, and how much smaller it is
         const val QP_X = 1296
         const val QP_Y = 1038
+        const val NEEDED_QP_Y = 972
         const val QP_SCALE = 1.23
 
         // The same on a screen of 2340x1080

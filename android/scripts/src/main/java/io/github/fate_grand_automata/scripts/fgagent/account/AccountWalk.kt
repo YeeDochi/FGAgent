@@ -312,6 +312,19 @@ open class AccountWalk(
         return saved.with(ServantLists(byLevel, byNp, bySkill, byAppend, newest))
     }
 
+    /** Only the list by level, for the embers. The quests for them and most summons change nothing else. */
+    fun embers(): Account {
+        toOrigins()
+        openTab(SERVANT_TAB)
+        val cards = originsSorted(BY_LEVEL, SortedByLevel) {
+            say("강화 재료")
+            collect(pages(ListLayout.Origins), ListLayout.Origins)
+        }
+        check(cards)
+
+        return saved.withMaterials(cards)
+    }
+
     /** The whole Spirit Origin List in one order, highest first, so that the materials are at its end */
     private fun <T> originsSorted(key: Point, sorted: MenuMark, read: () -> T) =
         sorted(TitleOrigins, key, HighestOriginFirst) {
@@ -350,17 +363,7 @@ open class AccountWalk(
     }
 
     /** Two equal looks, because the screen may still be fading in */
-    private fun qp(): Int {
-        var before: Int? = null
-        repeat(LOOKS) {
-            val qp = readers.items.qp(shot())
-            if (qp != null && qp == before) return qp
-            before = qp
-            screen.wait(LOOK_WAIT)
-        }
-
-        throw ScanException("QP cannot be read")
-    }
+    protected fun qp() = steady { readers.items.qp(it) } ?: throw ScanException("QP cannot be read")
 
     private companion object {
         val MY_ROOM = Point(1713, 895)

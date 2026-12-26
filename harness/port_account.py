@@ -4,12 +4,14 @@
     python -m harness.port_account samples OUT PICTURE...
     python -m harness.port_account party OUT PICTURE...
     python -m harness.port_account comeback OUT PICTURE...
+    python -m harness.port_account summons OUT PICTURE...
 
 `assets` writes
     account/catalog.json    names, classes and rarities of servants, craft essences, embers and items
+    account/costs.json      what each ascension and each level of a skill takes
     account/pictures/       small portraits, one for each servant and craft essence, for the page of the account
     faces/ces.bin, faces/materials.bin      portraits to recognise them, as `port_menus faces` packs those of the servants
-    Kr/account, Kr/list_badges, Kr/item_digits, Kr/items, Kr/daily     templates of the menus and lists
+    Kr/account, Kr/list_badges, Kr/item_digits, Kr/card_digits, Kr/items, Kr/daily     templates of the menus and lists
 With new servants or craft essences, download them with `harness.face_cache` and run this again.
 
 `samples` makes the pictures as small as FGA's screenshots and writes what this harness reads from them: `lists.tsv` for the
@@ -20,6 +22,8 @@ screens, which are black outside of these. The port has to read the same.
 
 `comeback` does it for what the app opens after a lost battle: `daily.tsv` for the daily quests, and `levels.tsv` for the
 screen that raises the level of a servant and its list.
+
+`summons` does it for the screens of a summon and for those of a skill or an ascension: `summons.tsv` and `raises.tsv`.
 """
 from __future__ import annotations
 
@@ -28,30 +32,33 @@ import json
 import shutil
 import struct
 import sys
+from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from . import raising, summons
 from . import spirit_list as sl
 from .account_scan import ScanError
-from .account_walk import LETTERS, PLACES, _sample, find
+from .account_walk import LETTERS, PLACES, QP_AT, _sample, find
 from .daily_quests import read_quests
 from .face_cache import Face, load_faces
 from .item_list import item_names, read_items
+from .materials import _costs
 from .party_setup import CARD_X, CES, SELECT_Y, SERVANTS, _shows, read_total_cost
 from .port_menus import MAGIC
 from .port_samples import small
 from .screens import LEVEL_LIST, NO_SERVANT
-from .vision import ASSETS, Frame, locations_for, party_dot
+from .vision import ASSETS, Frame, fp_summon_screen, locations_for, party_dot
 
 CE_SIZE = 27, 20  # of the 2,200 craft essences. No two are as much alike as the faces of servants are
 SERVANT_PICTURE, CE_PICTURE = 128, 96
 QUALITY = 70
 WORKERS = 6
-FOLDERS = {"account": "*", "list_badges": "*", "list_digits": "*", "item_digits": "*", "items": "*",
-           "daily": "level_*"}  # and which pictures: the app does not visit the training grounds
+CURRENCIES = summons.FRIEND_POINTS, summons.QUARTZ
+FOLDERS = "account", "list_badges", "list_digits", "item_digits", "card_digits", "items", "daily"
 # Screens longer than 16:9: what belongs to the left or right side keeps away this much more from it
 INSET = 128
 SIDES = {"sort_dialog": "middle", "notice_close": "middle", "cancel_party": "middle", "party_cancel": "left"}
@@ -94,11 +101,23 @@ def catalog(servants: dict[int, tuple[Face, Path]], ces: dict[int, tuple[Face, P
     ]) + "}\n"
 
 
+def costs(numbers: Iterable[int]) -> str:
+    """One line for each servant: its ascensions, then the levels of a skill. A cost is QP, then the place of an item in "items" and
+    how many of it, and so on. The first item stands for all that have no picture."""
+    items: dict[str, int] = {"": 0}
+    rows = []
+    for number in numbers:
+        steps = [[[cost.qp, *(v for key, n in cost.items for v in (items.setdefault(key, len(items)), n))] for cost in kind] for kind in _costs(number)]
+        rows.append(f'"{number}":{json.dumps(steps, separators=(",", ":"))}')
+    return f'{{"items":{json.dumps(list(items), separators=(",", ":"))},\n"servants":{{\n' + ",\n".join(rows) + "\n}}\n"
+
+
 def write_assets(out: Path) -> dict[str, float]:
     """Returns the size of what was written, in MB."""
     servants, ces, materials = _first_faces("servants"), _first_faces("ces"), load_faces(kind="materials")
     files = {
         "account/catalog.json": catalog(servants, ces, materials).encode(),
+        "account/costs.json": costs(servants).encode(),
         # The number is the place in the catalog: craft essences of collaborations have too large ones, and materials none
         "faces/ces.bin": pack([(n, path) for n, (_, path) in enumerate(ces.values(), start=1)], CE_SIZE),
         "faces/materials.bin": pack([(n, path) for n, (_, path) in enumerate(materials, start=1)], sl.COMPARE)}
@@ -107,9 +126,9 @@ def write_assets(out: Path) -> dict[str, float]:
             picture = cv2.resize(_read(path), (side, side), interpolation=cv2.INTER_AREA)
             files[f"account/pictures/{Path(face.file).stem}.webp"] = cv2.imencode(
                 ".webp", picture, [cv2.IMWRITE_WEBP_QUALITY, QUALITY])[1].tobytes()
-    for folder, names in FOLDERS.items():
+    for folder in FOLDERS:
         shutil.rmtree(out / "Kr" / folder, ignore_errors=True)
-        files |= {f"Kr/{folder}/{p.name}": p.read_bytes() for p in (ASSETS / folder).glob(f"{names}.png")}
+        files |= {f"Kr/{folder}/{p.name}": p.read_bytes() for p in (ASSETS / folder).glob("*.png")}
     shutil.rmtree(out / "account" / "pictures", ignore_errors=True)
     size: dict[str, float] = {}
     for name, data in files.items():
@@ -240,7 +259,7 @@ def _sample_of(path: Path) -> tuple[str, str, bytes]:
 
 def _comeback_text(picture: np.ndarray, is_daily: bool) -> str:
     if is_daily:
-        return " | ".join(f"{q.kind} {q.level} {q.y}" for q in read_quests(picture))
+        return " | ".join(f"{q.kind} {q.level} {q.y} {q.class_name or '-'}" for q in read_quests(picture))
     is_empty = _shows(picture, "no_servant", NO_SERVANT)
     return f"{'empty' if is_empty else '-'}\t{tiles_text(sl.read_page(picture, None, layout=LEVEL_LIST), [], False)}"
 
@@ -259,9 +278,46 @@ def _comeback_sample_of(path: Path) -> tuple[str, str, bytes]:
     return "daily" if is_daily else "levels", text, cv2.imencode(".png", picture)[1].tobytes()
 
 
+class _Seen(raising.RaiseWalk):
+    """What it would see of one screen"""
+
+    def __init__(self, picture: np.ndarray) -> None:
+        self.picture = picture
+
+    def _shot(self) -> np.ndarray:
+        return self.picture
+
+    def _sleep(self, seconds: float) -> None:
+        """It does not change."""
+
+    def text(self) -> str:
+        needed, qp = map(self._read_number, (raising.NEEDED_QP_AT, QP_AT))
+        return "\t".join(str(v or "-") for v in (needed, qp, self._chosen_skill(), self._dialog(raising.OK_BUTTONS, raising.OK_AREA) and "ok"))
+
+
+def _summon_text(picture: np.ndarray) -> str:
+    """The Friend Points and the quartz, their prices, whether each is a banner, a result or a dialog, and who is picked up"""
+    frame = Frame(picture, "Kr")
+    screens = fp_summon_screen(frame, locations_for(frame)), summons.quartz_screen(picture)
+    is_page = summons._page_is_open(picture)
+    values = (*(summons.read_counter(picture, c) if any(screens) and "dialog" not in screens else None for c in CURRENCIES),
+              *(summons.read_price(picture, c) if "banner" in screens else None for c in CURRENCIES), *screens,
+              ",".join(map(str, summons.read_pickup(picture) or ("?",))) if is_page else None)
+    return "\t".join("-" if v is None else str(v) for v in values)
+
+
+def _summon_sample_of(path: Path) -> tuple[str, str, bytes]:
+    whole = _read(path)
+    picture, is_raise = small(whole), find(whole, "title_skill") is not None or find(whole, "title_ascension") is not None
+    text, again = ((_Seen(p).text() if is_raise else _summon_text(p)) for p in (whole, _big(picture)))
+    if text != again:
+        raise ValueError(f"{path} reads differently when it is small:\n{text}\n{again}")
+    return "raises" if is_raise else "summons", text, cv2.imencode(".png", picture)[1].tobytes()
+
+
 KINDS = {  # command -> the files that it writes, and what makes a sample of a picture
     "samples": (("lists", "items", "menus"), _sample_of), "party": (("parties", "party_lists"), _party_sample_of),
-    "comeback": (("daily", "levels"), _comeback_sample_of)}
+    "comeback": (("daily", "levels"), _comeback_sample_of), "summons": (("summons", "raises"), _summon_sample_of)}
 
 
 def write_samples(out: Path, pictures: list[Path], command: str = "samples") -> dict[str, int]:
@@ -293,6 +349,9 @@ def main(argv: list[str] | None = None) -> int:
     comeback = commands.add_parser("comeback", help="the same for the daily quests and the screen that raises a level")
     comeback.add_argument("out", type=Path)
     comeback.add_argument("pictures", type=Path, nargs="+")
+    summon = commands.add_parser("summons", help="the same for summons, and for skills and ascensions")
+    summon.add_argument("out", type=Path)
+    summon.add_argument("pictures", type=Path, nargs="+")
     args = parser.parse_args(argv)
     if args.command == "assets":
         for folder, size in write_assets(args.out).items():

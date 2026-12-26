@@ -2,7 +2,9 @@ package io.github.fate_grand_automata.scripts.fgagent.account
 
 import io.github.fate_grand_automata.scripts.hud.CubicSample
 import io.github.fate_grand_automata.scripts.hud.GrayImage
+import io.github.fate_grand_automata.scripts.hud.findFast
 import io.github.fate_grand_automata.scripts.hud.round
+import io.github.fate_grand_automata.scripts.hud.toHsv
 import io.github.lib_automata.Pixels
 
 /** Where something goes on a screen that is longer than 16:9 */
@@ -94,6 +96,14 @@ class MenuPicture(val screen: Pixels) {
         return rows.sumOf { y -> columns.sumOf { x -> white(x, y) } } / (columns.count() * rows.count()).toDouble()
     }
 
+    /** Hue, saturation and brightness of each pixel, as OpenCV has them */
+    internal fun hsv(xs: IntRange, ys: IntRange): List<Triple<Int, Int, Int>> {
+        val columns = scaled(xs, screen.width)
+
+        return scaled(ys, screen.height)
+            .flatMap { y -> columns.map { x -> toHsv(screen[x, y, 0], screen[x, y, 1], screen[x, y, 2]) } }
+    }
+
     private fun white(x: Int, y: Int) = minOf(screen[x, y, 0], screen[x, y, 1], screen[x, y, 2])
 
     private fun scaled(range: IntRange, size: Int): IntRange {
@@ -129,5 +139,27 @@ class MenuPicture(val screen: Pixels) {
         const val BRIGHT = 170
         const val BRIGHT_SHARE = 0.6
         const val MIN_HANDLE = 15
+    }
+}
+
+/**
+ * A picture of FGA, which was cut from a screen that is 720 pixels high.
+ *
+ * @param least how similar it has to look
+ */
+internal class FgaPicture(picture: Pixels, private val least: Double) {
+    private val sample = GrayImage.of(picture).let {
+        it.resizeCubic((it.width * SCALE).round(), (it.height * SCALE).round())
+    }
+
+    /** Whether it is in this part around the middle of the screen */
+    fun isIn(picture: MenuPicture, xs: IntRange, ys: IntRange): Boolean {
+        val area = picture.crop(xs.first + picture.stage.shift(Side.Middle), ys.first, xs.count(), ys.count())
+
+        return (sample.findFast(area)?.score ?: 0.0) >= least
+    }
+
+    private companion object {
+        const val SCALE = 1.5
     }
 }

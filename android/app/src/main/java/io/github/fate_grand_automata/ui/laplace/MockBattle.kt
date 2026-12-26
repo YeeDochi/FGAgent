@@ -194,7 +194,7 @@ class MockBattle @Inject constructor(
 
             plan to
                 files.openGrowthNet().use {
-                    GrowthPlanner(files.deckBook, net, it).advise(account, quest, limit = limit)
+                    GrowthPlanner(files.deckBook, files.growthCosts, net, it).advise(account, quest, limit = limit)
                 }
         }
 

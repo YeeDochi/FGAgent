@@ -18,10 +18,11 @@
     <string name="ai_story_inventory_full">There is no space for new cards. Make some space in the game, then start again.</string>
     <string name="ai_story_no_quest">The game marks no quest as the next one. Open the Terminal and start again. If there is nothing there either, this is the end of the story for now.</string>
     <string name="ai_story_too_hard">Defeated, and nothing that can be done now makes this battle easy enough.</string>
-    <string name="ai_story_raising_not_allowed">Defeated. If you allow the AI to use embers and QP in the settings, it raises servants and tries again.</string>
-    <string name="ai_story_raising_failed">Stopped, because a servant was enhanced but its level is still the same.</string>
-    <string name="ai_story_no_daily_quest">Stopped, because there is no daily quest for embers or QP.</string>
-    <string name="ai_story_comebacks">Lost battles of the story: %1$d, levels raised: %2$d times, daily quests: %3$d</string>
+    <string name="ai_story_raising_not_allowed">Defeated. If you allow the AI to use embers, QP and materials in the settings, it raises servants and tries again.</string>
+    <string name="ai_story_raising_failed">Stopped, because a servant was enhanced but nothing has changed.</string>
+    <string name="ai_story_no_daily_quest">Stopped, because there is no daily quest for embers, QP or materials.</string>
+    <string name="ai_story_comebacks">Lost battles of the story: %1$d, servants raised: %2$d times, daily quests: %3$d</string>
+    <string name="ai_story_summons">Summons: %1$d times ten with Friend Points, %2$d times eleven with Saint Quartz</string>
     <string name="ai_battle_not_ready">The battle could not start. %1$s</string>
     <string name="ai_battle_screen_lost">Stopped, because the game shows something unexpected. %1$s</string>
     <string name="ai_battle_story">Main story: %1$s</string>

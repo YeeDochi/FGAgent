@@ -21,6 +21,7 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
     TitleSkills(1300, listOf(224..298, 313..376, 427..501, 509..587)),
     TitleAppends(1300, listOf(14..75, 89..159, 166..240, 269..343, 353..416, 452..527, 528..602)),
     TitleLevels(1430, listOf(23..86, 106..166, 183..256, 291..365, 370..448)),
+    TitleAscension(1530, listOf(25..83, 113..173, 203..267, 295..355)),
     TitleMyRoom(1610, listOf(9..86, 109..170, 191..274), y = 8),
     TitleTerminal(1650, listOf(7..67, 99..160, 191..252), y = 8),
     TitleItems(1270, listOf(8..83, 92..154, 198..273, 281..341, 361..423, 464..539, 544..619)),
@@ -57,6 +58,7 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
     EntryAppends,
     EntryItems,
     EntryLevels,
+    EntryAscension,
     EntryGate,
     EntryDaily,
     ;
@@ -74,6 +76,7 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
             TitleSkills -> "title_skill"
             TitleAppends -> "title_append"
             TitleLevels -> "title_level"
+            TitleAscension -> "title_ascension"
             TitleMyRoom -> "title_my_room"
             TitleTerminal -> "title_terminal"
             TitleItems -> "title_items"
@@ -98,6 +101,7 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
             EntryAppends -> "entry_append"
             EntryItems -> "entry_items"
             EntryLevels -> "entry_level"
+            EntryAscension -> "entry_ascension"
             EntryGate -> "entry_gate"
             EntryDaily -> "entry_daily"
         }

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import cv2
 
-from .account_walk import PARTS as ACCOUNT_PARTS, UPDATE
+from .account_walk import EMBERS, PARTS as ACCOUNT_PARTS, UPDATE
 from .battle_ocr import read_battle_hud
 from .client import BridgeClient, BridgeError
 from .choices import resolve_choices
@@ -191,9 +191,9 @@ OUTCOMES = {
     "out_of_ap": "AP가 부족합니다. 사과는 farm.refill_apple과 farm.max_refills를 둘 다 설정해야 사용합니다.",
     "defeated": "전투에서 패배했습니다. 성정석과 영주는 쓰지 않으므로 화면에서 직접 선택하세요.",
     "too_hard": "전투에서 졌고, 지금 할 수 있는 강화로는 이기기 어려워 멈췄습니다. 철수까지 마쳤습니다.",
-    "not_allowed": "전투에서 졌고, 서번트를 키우면 나아지지만 종화와 QP를 쓰도록 허락되어 있지 않아 멈췄습니다(policy.spend).",
-    "raise_failed": "서번트를 강화했는데 레벨이 그대로라 멈췄습니다. 게임의 강화 화면을 확인하세요.",
-    "no_daily_quest": "종화나 QP를 모을 요일 퀘스트를 찾지 못해 멈췄습니다.",
+    "not_allowed": "전투에서 졌고, 서번트를 키우면 나아지지만 종화, QP나 재료를 쓰도록 허락되어 있지 않아 멈췄습니다(policy.spend).",
+    "raise_failed": "서번트를 강화하려 했는데 그대로라 멈췄습니다. 게임의 강화 화면을 확인하세요.",
+    "no_daily_quest": "종화, QP나 재료를 모을 요일 퀘스트를 찾지 못해 멈췄습니다.",
     "max_turns": "max_turns에 도달했습니다. 전투가 아직 끝나지 않았습니다.",
     "max_steps": "story.max_steps에 도달했습니다. 다시 실행하면 이어서 진행합니다.",
     "inventory_full": "소지품이 가득 찼습니다. 정리한 뒤 다시 실행하세요.",
@@ -228,6 +228,8 @@ def _navigate(cfg: Config, args, mode: str) -> NavResult | None:
           f"fallback turns: {result.fallback_turns})")
     if result.defeats:
         print(f"진 전투 {result.defeats}번, 키운 서번트: {', '.join(result.raised) or '없음'}, 요일 퀘스트 {result.farmed}번")
+    if result.summons or result.quartz_summons:
+        print(f"소환: 프렌드 포인트 10회씩 {result.summons}번, 성정석 11회씩 {result.quartz_summons}번")
     print(OUTCOMES.get(result.outcome, ""))
     return result
 
@@ -461,6 +463,7 @@ def _scan_account(cfg: Config, args, path: Path) -> bool:
         for part, text in ((UPDATE, "바뀐 서번트만: 새로 생긴 서번트와 레벨이나 보구가 1보다 높은 서번트 (약 2분)"),
                            ("servants", "서번트: 영기일람(레벨·보구), 스킬 강화, 어펜드 스킬 강화 (약 9분)"),
                            ("ces", "개념예장: 영기일람 (약 4분)"),
+                           (EMBERS, "강화 재료만: 영기일람의 종화와 포우 (약 1분)"),
                            ("resources", "자원: 스킬 강화 화면의 QP, 마이룸의 소지 아이템 목록 (약 2분)")):
             if part in parts:
                 print(f"  - {text}")
@@ -476,6 +479,9 @@ def _scan_account(cfg: Config, args, path: Path) -> bool:
                       f"사과 {' '.join(f'{k} {n}' for k, n in apples.items())}", flush=True)
                 if unknown := sum(not i["key"] for i in roster["_items"]):
                     print(f"[!] 이름을 모르는 아이템 {unknown}종")
+                continue
+            if part == EMBERS:
+                print(f"[저장] {path}: 종화 {sum(roster['_materials']['embers'].values())}장", flush=True)
                 continue
             if part == "ces":
                 own = roster["_ces"]
@@ -634,7 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("roster", help="Manage the list of your servants and craft essences")
     p.add_argument("--file", metavar="JSON", help="Default: roster_path of the config, or roster.json next to it")
     p.add_argument("--init", action="store_true", help="Start from the party of the config; keeps what the file has")
-    p.add_argument("--scan", nargs="?", const="all", choices=("all", *ACCOUNT_PARTS, UPDATE),
+    p.add_argument("--scan", nargs="?", const="all", choices=("all", *ACCOUNT_PARTS, UPDATE, EMBERS),
                    help="Read the servants, craft essences and items from the lists of the game (with --execute)")
     p.add_argument("--save-frames", metavar="DIR", help="With --scan: keep the pages that were read, to find mistakes")
     p.add_argument("--execute", action="store_true", help="With --scan: actually tap and scroll on the device")

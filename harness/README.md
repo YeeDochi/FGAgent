@@ -214,7 +214,8 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 ```python
 from harness.device import open_device
 from harness.formation import apply_formation_preset, open_party_slot, plan_from_orchestrator
-from harness.menus import enhance_servant_auto_embers, go_to_menu, roll_fp_summon
+from harness.menus import enhance_servant_auto_embers, go_to_menu
+from harness.summons import roll_fp_summon
 from harness.vision import Frame, locations_for
 
 device = open_device()
@@ -227,7 +228,8 @@ open_party_slot(device, loc, 1, ce=True)             # 두 번째 칸의 예장 
 apply_formation_preset(device, loc, plan_from_orchestrator(result, party_index=2))
 ```
 
-- `roll_fp_summon`은 **성정석을 쓰지 않습니다.** 소환과 확인 버튼을 누르기 전마다 화면을 찍어 확인하고, 친구 포인트 소환이 아니거나 소지품이 가득 차면 `ScreenLost`로 멈춥니다.
+- `roll_fp_summon`은 **성정석을 쓰지 않습니다.** 한 번에 10회, 2,000 포인트(하루 한 번은 무료)입니다. 배너, 확인 창, 소환 뒤의 남은 수에서 값을 세 번 확인하고,
+  하나라도 다르거나 소지품이 가득 차면 `ScreenLost`로 멈춥니다. 결과 화면의 "계속해서" 버튼은 100회(20,000 포인트)일 수 있어 쓰지 않습니다.
 - `apply_formation_preset`은 파티와 마술예장만 바꿉니다. 서번트와 예장은 놓지 않고 이름만 로그에 남깁니다. 놓으려면 아래의 `party`를 쓰세요.
 - `clear_party=True`는 `파티 편집` 창을 여는 데까지만 합니다. 해제는 직접 하세요.
 
@@ -288,6 +290,8 @@ toolbox.call("open_screen", {"screen": "servant_level", "servant": "헤라클레
 
 - `story.max_defeats`(기본 5): 한 전투에서 다시 도전하는 횟수. 0이면 전처럼 진 화면에서 멈춥니다.
 - 종화와 QP는 `policy.spend`에 있어야 쓰고, 둘 중 하나라도 없으면 요일 퀘스트도 돌지 않습니다. 앱에서는 설정 > "AI가 종화와 QP 쓰기"입니다.
+- 영기재림, 스킬 강화, 수련장은 `materials`와 `qp`가 있어야 합니다. 앱에서는 설정 > "AI가 강화 재료 쓰기"입니다. 전승결정이 드는 스킬 10레벨은 올리지 않습니다.
+- 강화하기 전에 게임이 보여 주는 QP가 재료 표의 값과 같은지 보고, 다르면 아무것도 쓰지 않습니다. 끝나면 QP가 꼭 그만큼 줄었는지 확인합니다.
 - 키울 수 없어도 예상 승률이 50% 이상이면 그대로 다시 도전합니다.
 - 한 번 진 전투에서는 파티를 그대로 두지 않고 언제나 가장 좋은 파티로 갑니다.
 - 계정 파일의 레벨이 게임과 다르면 서번트를 다시 읽고 다시 묻습니다.
@@ -298,14 +302,18 @@ toolbox.call("open_screen", {"screen": "servant_level", "servant": "헤라클레
 | 멈춘 이유 | 뜻 |
 |---|---|
 | `defeated` | 위의 경우이거나 횟수를 다 씀 |
-| `not_allowed` | 키우면 나아지지만 종화나 QP를 허락하지 않음 |
+| `not_allowed` | 키우면 나아지지만 종화, QP, 재료를 허락하지 않음 |
 | `too_hard` | 지금 할 수 있는 강화로는 나아지지 않음 |
-| `raise_failed` | 강화했는데 레벨이 그대로임 |
+| `raise_failed` | 강화했는데 그대로임 |
 | `no_daily_quest` | 모을 요일 퀘스트가 없음 |
 
-**소환**도 이 자리에서 고를 수 있습니다. `StoryRun(choose=...)`는 모델의 답과 허락된 소환 목록을 받아 다음 할 일을 돌려줍니다. 지금은 친구 포인트 소환
-(`SUMMON_FP`: `open_summon` → `roll_fp_summon`)만 있고, 트리스메기스투스에는 소환 행동이 없어 저절로 고르지는 않습니다. `pickup`은 픽업 서번트의 도감 번호이고,
-아직 읽지 못해 언제나 `null`(모름)입니다.
+**소환**은 키울 방법이 더 없을 때만 합니다. 트리스메기스투스는 소환을 모르기 때문입니다. 한 전투에 세 번까지입니다.
+
+- 프렌드 포인트(`friend_points`): 한 번에 10회씩 최대 다섯 번. PC에서는 `policy.spend`의 기본값에 들어 있어 **켜져 있고**, 앱에서는 설정에서 켜야 합니다.
+- 성정석(`saint_quartz_summons`, 기본 꺼짐): 배너마다 "소지상황" 화면에서 픽업 서번트의 도감 번호를 읽고, 시바가 이 전투의 승률을 1%p 넘게 올린다고 본 서번트가
+  픽업 중일 때만 그 배너에서 11회 소환합니다. 30개보다 적거나 도움이 될 픽업이 없으면 쓰지 않습니다.
+- 소환한 뒤에는 새 서번트와 종화 수를 읽고 다시 묻습니다.
+- 다른 규칙으로 고르려면 `StoryRun(choose=...)`를 씁니다. 모델의 답과 허락된 소환 목록을 받아 다음 할 일을 돌려줍니다.
 
 ### 싸울지, 키울지, 모을지 묻기: `next_growth_step`
 
@@ -315,14 +323,15 @@ toolbox.call("open_screen", {"screen": "servant_level", "servant": "헤라클레
 | 답 | 이어서 부를 도구 (`calls`) |
 |---|---|
 | `FIGHT` | `advance_story` |
-| `LEVEL_UP` | `open_screen(servant_level)` → `enhance_servant_embers(rounds=1)`. 레벨이 상한이면 영기재림 화면만 열고 버튼은 직접 누름 |
-| `SKILL_UP` | `open_screen(servant_skill)`까지만. 버튼은 직접 누름 |
+| `LEVEL_UP` | `open_screen(servant_level)` → `enhance_servant_embers(rounds=1)`. 레벨이 상한이면 `ascend_servant` |
+| `SKILL_UP` | `raise_skill`. 지금 재료로 올릴 수 있는 스킬 가운데 가장 도움이 되는 것 |
 | `FARM_EMBER`, `FARM_QP`, `FARM_MAT` | `open_daily_quest` → `run_farm(runs=1)`. 닫힌 수련장이면 다음으로 필요한 클래스를 엶 |
 
 - `run=true`를 주면 그 도구들을 실제로 부릅니다. 종화와 QP는 `policy.spend`에 있어야 쓰고, 키워도 예상 승률이 1%p 넘게 오르지 않으면 쓰지 않습니다.
-- 영기재림과 스킬에 드는 재료는 우리 자료에 없습니다. 재료가 다 있는 것을 화면에서 본 서번트를 `ascendable`, `skillable`로 알려 줄 때만 추천합니다.
+- 영기재림과 스킬에 드는 재료는 `data/servant_rankup_mats.json`에서 읽어 계정의 아이템 수와 비교합니다(`harness/materials.py`). 다 있을 때만 추천하고, 모자란 것이
+  수련장에서 나오면 그 클래스를 `FARM_MAT`으로 알려 줍니다. 아이템을 한 번도 읽지 않은 계정에는 추천하지 않습니다.
 - `losses`는 **누군가를 키운 뒤** 진 횟수입니다. 3 이상이면 모델이 싸우라고 답하지 않으므로, 키우고 나면 0으로 되돌려야 합니다.
-- `roster.json`은 저절로 바뀌지 않습니다. 키운 뒤에는 `scan_account`를 다시 부르세요.
+- `raise_skill`과 `ascend_servant`는 `roster.json`도 고칩니다. 종화로 키우거나 파밍한 뒤에는 `scan_account`를 다시 부르세요. 종화 수만 세려면 `parts=["embers"]`입니다.
 - 모의전 화면에도 같은 답이 "트리스메기스투스가 고른 다음 할 일"로 나옵니다. 휴대폰 앱은 `fgagent/growth`가 같은 계산을 합니다.
 
 ## 컨트롤러 앱: `app`
@@ -385,7 +394,7 @@ FGA처럼 **게임 위에 뜨는 버튼**에서 시작하고 멈춥니다. 계�
 
 - 전투에서 진 화면에서는 `철수하기`만 누를 수 있습니다.
 - AP 회복 목록에서는 허용한 사과, 그 사과의 확인 버튼, 스크롤, 닫기만 누를 수 있습니다. 성정석 줄은 언제나 막힙니다.
-- `policy.spend`의 `saint_quartz_summons`는 성정석을 **소환에만** 쓰게 허락하는 옵션이고 기본은 꺼짐입니다. 성정석 소환을 하는 도구가 아직 없어서 켜도 바뀌는 것은 없습니다.
+- `policy.spend`의 `saint_quartz_summons`는 성정석을 **소환에만** 쓰게 허락하는 옵션이고 기본은 꺼짐입니다. 켜면 `roll_quartz_summon`과 스토리 모드가 11회 소환(30개)을 할 수 있습니다.
 - 다른 화면은 막지 않으므로, 누르는 쪽도 화면을 확인해야 합니다.
 
 **직접 정하는 것**
@@ -396,7 +405,7 @@ FGA처럼 **게임 위에 뜨는 버튼**에서 시작하고 멈춥니다. 계�
 
 | 설정 | 뜻 |
 |---|---|
-| `policy.spend` | 써도 되는 것: `ap`, `friend_points`, `embers`(종화), `qp`. 기본값은 앞의 두 개라서 종화 강화는 `embers`와 `qp`를 더해야 실행됨 |
+| `policy.spend` | 써도 되는 것: `ap`, `friend_points`, `embers`(종화), `qp`, `materials`(영기재림과 스킬 재료), `saint_quartz_summons`. 기본값은 앞의 두 개라서 종화 강화는 `embers`와 `qp`를 더해야 실행됨 |
 | `policy.apples` | 먹어도 되는 사과. `farm.max_refills`가 0이면 여기에 있어도 쓰지 않음 |
 | `policy.keep_apples` | 종류별로 남겨 둘 사과 수. 먹기 직전에 AP 회복 목록에서 남은 수를 읽어, 그 수까지만 쓰고 멈춤(`apples_kept`). 숫자를 확실히 읽지 못하면 먹지 않음. 한국 서버 화면만 읽을 수 있음 |
 | `policy.stop_on` | 이 일이 생기면 그 전투의 보상까지 받고 멈춤: `bond10`(인연 10 달성), `new_ce`(처음 얻은 예장), `first_reward`(첫 클리어 보상) |

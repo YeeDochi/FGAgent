@@ -77,6 +77,9 @@ class PrefsCore @Inject constructor(maker: PrefMaker, @param:ApplicationContext 
     /** After a lost battle of the story: how often to try it again, and whether embers and QP may be used to raise somebody */
     val storyMaxDefeats = maker.int("story_max_defeats", 5)
     val storyRaises = maker.bool("story_raises", false)
+    val storyMaterials = maker.bool("story_materials", false)
+    val storySummons = maker.bool("story_summons", false)
+    val storyQuartzSummons = maker.bool("story_quartz_summons", false)
 
     val clickWaitTime = maker.int("click_wait_time", 300)
     val clickDuration = maker.int("click_duration", 50)

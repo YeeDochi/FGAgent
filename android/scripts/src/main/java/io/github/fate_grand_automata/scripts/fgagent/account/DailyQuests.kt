@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.scripts.fgagent.account
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.hud.GrayImage
 import io.github.fate_grand_automata.scripts.hud.MatchTemplate
+import io.github.fate_grand_automata.scripts.hud.findFast
 import io.github.fate_grand_automata.scripts.hud.toHsv
 import io.github.lib_automata.Pixels
 import kotlin.time.Duration.Companion.milliseconds
@@ -13,8 +14,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * @param level the recommended one. `null` if it isn't certain
  * @param y the upper end of its banner
+ * @param className of a training ground, in small letters. `null` if it isn't certain
  */
-data class DailyQuest(val kind: Kind, val level: Int?, val y: Int) {
+data class DailyQuest(val kind: Kind, val level: Int?, val y: Int, val className: String? = null) {
     /** @param hues the colour of its banner */
     enum class Kind(internal val hues: IntRange) {
         Embers(0..6),
@@ -26,23 +28,30 @@ data class DailyQuest(val kind: Kind, val level: Int?, val y: Int) {
 
     companion object {
         val LEVELS = listOf(5, 10, 25, 40, 60, 80)
+        val CLASSES = listOf("saber", "archer", "lancer", "rider", "caster", "assassin", "berserker")
     }
 }
 
 /**
- * Reads the list of daily quests. The banner tells the kind by its colour and the difficulty by the recommended level, so the
- * titles, which change with every campaign, don't matter.
+ * Reads the list of daily quests. The banner tells the kind by its colour, the class by its icon and the difficulty by the
+ * recommended level, so the titles, which change with every campaign, don't matter.
  *
- * This is a port of `read_quests` in `harness/daily_quests.py` in FGAgent, without the classes of the training grounds.
+ * This is a port of `read_quests` in `harness/daily_quests.py` in FGAgent.
  *
- * @param pictures of the levels, "level_5" and so on
+ * @param pictures of the levels, "level_5" and so on, and of the classes, "class_saber" and so on
  */
 class DailyQuestReader(pictures: Map<String, Pixels>) {
     private val levels = DailyQuest.LEVELS.map { it to MatchTemplate(GrayImage.of(pictures.getValue("level_$it"))) }
+    private val icons = DailyQuest.CLASSES.map { it to GrayImage.of(pictures.getValue("class_$it")) }
 
     /** The quests whose level is in view, from the top */
     fun read(picture: MenuPicture): List<DailyQuest> = DailyQuest.Kind.entries
-        .flatMap { kind -> banners(picture, kind).map { DailyQuest(kind, level(picture, it), it) } }
+        .flatMap { kind ->
+            banners(picture, kind).map { top ->
+                val className = if (kind == DailyQuest.Kind.Training) className(picture, top) else null
+                DailyQuest(kind, level(picture, top), top, className)
+            }
+        }
         .sortedBy { it.y }
 
     /** Upper ends of the banners. In part of the title line the background has the plain colour. */
@@ -83,6 +92,15 @@ class DailyQuestReader(pictures: Map<String, Pixels>) {
         return first.first.takeIf { first.second >= MIN_LEVEL && first.second - second.second >= MIN_LEVEL_LEAD }
     }
 
+    private fun className(picture: MenuPicture, top: Int): String? {
+        val x = ICON_X.first + picture.stage.shift(Side.Right)
+        val area = picture.crop(x, top + ICON_Y.first, ICON_X.last - ICON_X.first, ICON_Y.last - ICON_Y.first)
+        val (first, second) = icons.map { (name, sample) -> name to (sample.findFast(area)?.score ?: 0.0) }
+            .sortedByDescending { it.second }
+
+        return first.first.takeIf { first.second >= MIN_ICON && first.second - second.second >= MIN_ICON_LEAD }
+    }
+
     private companion object {
         val TITLE = 1480..1679
         const val MIN_PLAIN = 0.35
@@ -101,6 +119,12 @@ class DailyQuestReader(pictures: Map<String, Pixels>) {
         // Right ones score 0.95 or more, and 0.12 more than the next
         const val MIN_LEVEL = 0.88
         const val MIN_LEVEL_LEAD = 0.06
+
+        // 0.99 and 0.58
+        val ICON_X = 975..1125
+        val ICON_Y = 50..190
+        const val MIN_ICON = 0.80
+        const val MIN_ICON_LEAD = 0.20
     }
 }
 
@@ -120,11 +144,12 @@ class DailyWalk(
     /**
      * Opens the hardest quest of this kind up to [level].
      *
+     * @param className of a training ground, or `null` for any
      * @return `null` if there is none today
      */
-    fun open(kind: DailyQuest.Kind, level: Int): DailyQuest? {
+    fun open(kind: DailyQuest.Kind, level: Int, className: String? = null): DailyQuest? {
         toDaily()
-        val quest = find(kind, level) ?: return null
+        val quest = find(kind, level, className) ?: return null
         tap(Point(BANNER_X, quest.y + 50, Side.Right))
         repeat(OPEN_LOOKS) {
             if (isOpen()) return quest
@@ -154,7 +179,7 @@ class DailyWalk(
      * Scrolls until the quest is in view. In each group they are listed from the easiest to the hardest. Those for QP are the
      * last group, and on some days there are fifty others before them, so the search for them begins at the end.
      */
-    private fun find(kind: DailyQuest.Kind, level: Int): DailyQuest? {
+    private fun find(kind: DailyQuest.Kind, level: Int, className: String?): DailyQuest? {
         waitFor(MenuMark.TitleDaily)
         val isUp = kind == DailyQuest.Kind.Qp
         if (isUp) {
@@ -173,16 +198,16 @@ class DailyWalk(
                 screen.wait(LOOK_WAIT)
                 return@repeat
             }
-            val found = quests.filter { it.kind == kind }
+            val found = quests.filter { it.kind == kind && (className == null || it.className == className) }
             if (found.any { it.level == null }) throw ScreenLostException("The level of a quest cannot be read")
             found.firstOrNull { it.level == level }?.let { return it }
             easier += found.mapNotNull { it.level }.filter { it < level }
             isSeen = isSeen || found.isNotEmpty()
             // A group stands together, so there are no more of it once something else follows
             val next = if (isUp) quests.firstOrNull() else quests.lastOrNull()
-            val isPast = isSeen && next != null && next.kind != kind
+            val isPast = isSeen && next != null && next !in found
             // It may have been scrolled out of view
-            if (quests == before || isPast) return easier.maxOrNull()?.let { find(kind, it) }
+            if (quests == before || isPast) return easier.maxOrNull()?.let { find(kind, it, className) }
             before = quests
             val x = screen.stage.x(Point(BANNER_X, 0, Side.Right))
             if (isUp) screen.swipe(x, SWIPE_TO, SWIPE_FROM) else screen.swipe(x, SWIPE_FROM, SWIPE_TO)

@@ -125,8 +125,8 @@ def _counts(key: str, label: str, options: dict[str, str], summary: str = "", hi
 APPLE_NAMES = {"none": "사용 안 함", "bronze": "동 사과", "silver": "은 사과", "gold": "금 사과", "cobalt": "청 사과"}
 CLASS_NAMES = {"all": "전체", "saber": "세이버", "archer": "아처", "lancer": "랜서", "rider": "라이더", "caster": "캐스터",
                "assassin": "어새신", "berserker": "버서커", "extra": "엑스트라", "mix": "믹스"}
-SPEND_NAMES = {"ap": "AP", "embers": "종화", "qp": "QP", "friend_points": "프렌드 포인트 (소환)",
-               "saint_quartz_summons": "성정석 (소환에만. 아직 쓰는 기능 없음)"}
+SPEND_NAMES = {"ap": "AP", "embers": "종화", "qp": "QP", "materials": "재료 (영기재림, 스킬 강화)", "friend_points": "프렌드 포인트 (소환)",
+               "saint_quartz_summons": "성정석 (소환에만. 11회에 30개)"}
 # The settings that people change here, with the words of FGA where it has them. The others stay in the file. `place` says
 # where: "overlay" is over the game when a run starts (overlay.py), "app" and "advanced" are the settings screen.
 SETTINGS: list[dict[str, Any]] = [
@@ -219,8 +219,8 @@ ENDINGS = {
     "first_reward": "첫 클리어 보상을 받아 멈췄습니다", "out_of_ap": "AP가 부족해 멈췄습니다", "max_turns": "전투가 너무 길어져 멈췄습니다",
     "max_steps": "한 번에 진행할 만큼 진행했습니다. 다시 시작하면 이어서 합니다",
     "too_hard": "전투에서 졌고, 지금 할 수 있는 강화로는 이기기 어려워 멈췄습니다",
-    "not_allowed": "전투에서 졌습니다. 설정에서 종화와 QP를 쓰도록 허락하면 서번트를 키워 다시 도전합니다",
-    "raise_failed": "서번트를 강화했는데 레벨이 그대로라 멈췄습니다", "no_daily_quest": "종화나 QP를 모을 요일 퀘스트를 찾지 못해 멈췄습니다",
+    "not_allowed": "전투에서 졌습니다. 설정에서 종화, QP와 재료를 쓰도록 허락하면 서번트를 키워 다시 도전합니다",
+    "raise_failed": "서번트를 강화하려 했는데 그대로라 멈췄습니다", "no_daily_quest": "종화, QP나 재료를 모을 요일 퀘스트를 찾지 못해 멈췄습니다",
     "support": "서포트를 직접 고른 뒤 다시 시작하세요", "friend_request": "친구 신청 화면에서 멈췄습니다. 직접 고르세요",
     "apples_kept": "사과가 남겨 두기로 한 수만큼 남았거나, 남은 수를 읽지 못해 멈췄습니다",
 }

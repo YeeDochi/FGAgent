@@ -66,9 +66,9 @@ class LostWorld(FakeWorld):
 def step(action="FIGHT", servant=None, win=0.4, **more):
     farm = {"FARM_EMBER": "embers", "FARM_QP": "qp", "FARM_MAT": "training"}.get(action)
     calls = (("open_daily_quest", {"kind": farm, "level": more.pop("at", 40), "or_easier": True}),) if farm else ()
-    spends = ("ap",) if servant is None else ("embers", "qp")
+    spends = ("ap",) if servant is None else ("materials", "qp") if more.get("skill") or more.get("ascend") else ("embers", "qp")
     return GrowthStep(**{"action": action, "action_id": 0, "servant": servant, "level": servant and 20, "ascend": False, "win": win,
-                         "strength": 0.4, "gain": 0.2 if servant else 0.0, "calls": calls, "by_hand": False, "helps": True,
+                         "strength": 0.4, "gain": 0.2 if servant else 0.0, "calls": calls, "helps": True,
                          "spends": spends, "classes": (), **more})
 
 
@@ -80,7 +80,7 @@ class Game:
         self.log, self.levels, self.grows, self.daily = self.world.log, {"mash": 20}, grows, daily or {}
         self.roster = tmp_path / "roster.json"
         self.write()
-        over = {"policy": {"spend": ["ap", "embers", "qp"]}, "bridge": {"enabled": False}, **over}
+        over = {"policy": {"spend": ["ap", "embers", "qp", "materials"]}, "bridge": {"enabled": False}, **over}
         cfg, clock = make_config(**over), Clock()
         monkeypatch.setattr(navigator, "way_back", lambda frame: navigator.CLOSE_LIST)
         monkeypatch.setattr(navigator, "read_quest", lambda frame, at: NextQuest(BATTLE.name, tuple(battles), 1) if battles else None)
@@ -92,13 +92,30 @@ class Game:
         monkeypatch.setattr(sr, "DailyWalk", lambda device, sleep: SimpleNamespace(open=self.open_daily))
         monkeypatch.setattr(sr, "enhance_servant_auto_embers", self.enhance)
         monkeypatch.setattr(sr, "scan_into_roster", self.scan)
+        monkeypatch.setattr(sr, "raise_skill", lambda path, device, *what, sleep: self.pay("skill", *what))
+        monkeypatch.setattr(sr, "ascend", lambda path, device, *what, sleep: self.pay("ascend", *what))
+        for name in ("open_fp_summon", "roll_fp_summon", "leave_summon"):
+            monkeypatch.setattr(sr, name, lambda device, loc, sleep, name=name, **more: self.log.append((name, *more.values()) if more else name))
+        monkeypatch.setattr(sr, "fp_tens", lambda device, loc, sleep: self.points // 2000)
+        monkeypatch.setattr(sr, "quartz", lambda device, loc, sleep: self.quartz)
+        monkeypatch.setattr(sr, "read_pickups", lambda device, loc, sleep: [(316, 335), (), (415,)])
+        monkeypatch.setattr(sr, "rate_pickups", lambda roster, battle, pickups: {p: self.rated[p] for p in pickups if p in self.rated})
+        monkeypatch.setattr(sr, "roll_quartz_summon", self.eleven)
+        self.points, self.quartz, self.rated = 0, 0, {(316, 335): 0.02, (415,): 0.05}
         self.run_of = sr.StoryRun(cfg, Executor(GuardedDevice(self.world, cfg, clock), cfg, clock.sleep, clock), roster=self.roster)
+
+    def eleven(self, device, loc, pickup, sleep):
+        self.log.append(("quartz", pickup))
+        self.quartz -= 30
+        return self.quartz
 
     def write(self):
         self.roster.write_text(json.dumps({"servants": [{"name": n, "level": level, "_cards": []} for n, level in self.levels.items()]}),
                                encoding="utf-8")
 
-    def next_step(self, roster, key, losses):
+    def next_step(self, roster, key, losses, materials):
+        if not materials and self.steps and self.steps[0].helps and {"materials"} & {*self.steps[0].spends, *sr.FARMS_FOR.get(self.steps[0].action, ())}:
+            return replace(self.steps[0], helps=False, spends=("embers", "qp"))  # and this one waits to be asked for
         self.asked.append((key, losses))
         return self.steps.pop(0) if self.steps else step()
 
@@ -121,6 +138,10 @@ class Game:
     def enhance(self, device, loc, sleep):
         self.log.append("enhance")
         self.levels["mash"] += 15 if self.grows else 0
+
+    def pay(self, *what):
+        self.log.append(what)
+        return self.grows
 
     def scan(self, path, device, parts, sleep):
         self.log.append(("read", *parts))
@@ -179,7 +200,7 @@ def test_it_goes_on_if_the_roster_file_was_out_of_date(monkeypatch, tmp_path):
 def test_it_farms_what_is_missing(monkeypatch, tmp_path):
     game = Game(monkeypatch, tmp_path, [step("FARM_EMBER"), step("LEVEL_UP", "mash"), step()], LostWorld(ap=2))
     assert game.run() == "out_of_ap"
-    assert happened(game) == ["battle", "withdrew", "back", ("embers", None, 40, True), "battle", ("read", "servants"),
+    assert happened(game) == ["battle", "withdrew", "back", ("embers", None, 40, True), "battle", ("read", "embers"),
                               ("servant_level", "mash", 20), "enhance", ("read", "changes", "resources"), ("terminal",), "battle"]
     assert (game.result.farmed, game.result.runs) == (1, 1)  # runs are those of the story
 
@@ -212,9 +233,9 @@ def test_nothing_is_taken_that_is_not_allowed(monkeypatch, tmp_path, asked, capl
     assert again.run() == "out_of_ap" and happened(again) == ["battle", "withdrew", "battle"]
 
 
-@pytest.mark.parametrize("useless", [step("LEVEL_UP", "mash", helps=False), step("LEVEL_UP", "mash", by_hand=True), step("FARM_EMBER", helps=False)])
+@pytest.mark.parametrize("useless", [step("LEVEL_UP", "mash", helps=False), step("SKILL_UP", "mash", skill=1, helps=False), step("FARM_EMBER", helps=False)])
 def test_what_does_not_help_is_not_done(monkeypatch, tmp_path, useless):
-    for spend in (["ap", "embers", "qp"], ["ap"]):  # to allow more would not help either
+    for spend in (["ap", "embers", "qp", "materials"], ["ap", "materials"]):  # to allow more would not help either
         game = Game(monkeypatch, tmp_path, [useless], policy={"spend": spend})
         assert game.run() == "too_hard" and happened(game) == ["battle"] and game.world.mode == "withdraw"
     again = Game(monkeypatch, tmp_path, [replace(useless, win=0.5)], LostWorld(ap=2))
@@ -224,7 +245,7 @@ def test_what_does_not_help_is_not_done(monkeypatch, tmp_path, useless):
 def test_a_raise_that_did_nothing(monkeypatch, tmp_path):
     game = Game(monkeypatch, tmp_path, [step("LEVEL_UP", "mash")] * 5, grows=False)
     assert game.run() == "raise_failed" and game.log.count("enhance") == 2 and not game.result.raised
-    assert ("read", "servants") in game.log  # to count the embers before trying it again
+    assert ("read", "embers") in game.log  # to count the embers before trying it again
 
 
 def test_a_raise_that_did_nothing_for_want_of_embers(monkeypatch, tmp_path):
@@ -264,6 +285,46 @@ def test_another_model_can_choose(monkeypatch, tmp_path):
     assert game.run() == "out_of_ap" and "enhance" not in game.log
 
 
+SUMMONED = ["open_fp_summon", ("roll_fp_summon", 5), "leave_summon", ("read", "changes", "embers")]
+USELESS = step("LEVEL_UP", "mash", helps=False)
+
+
+def test_it_summons_if_nothing_else_helps(monkeypatch, tmp_path):
+    allowed = {"spend": ["ap", "friend_points", "embers", "qp", "materials"]}
+    game = Game(monkeypatch, tmp_path, [USELESS, step("LEVEL_UP", "mash"), step()], LostWorld(ap=2), policy=allowed)
+    game.points = 44_210
+    assert game.run() == "out_of_ap" and game.result.raised == ["mash"]
+    assert happened(game)[:7] == ["battle", "withdrew", "back", *SUMMONED]
+    # Not forever
+    game = Game(monkeypatch, tmp_path, [USELESS] * 9, policy=allowed)
+    game.points = 10 ** 6
+    assert game.run() == "too_hard" and game.log.count(("roll_fp_summon", 5)) == sr.MAX_SUMMONS
+    # As long as there are points
+    game = Game(monkeypatch, tmp_path, [USELESS] * 9, policy=allowed)
+    game.points = 4_100
+    assert game.run() == "too_hard" and game.result.summons == 2 and game.log.count(("roll_fp_summon", 2)) == 1
+    game = Game(monkeypatch, tmp_path, [USELESS] * 9, policy=allowed)
+    assert game.run() == "too_hard" and not game.result.summons and not any(e[0] == "roll_fp_summon" for e in game.log)
+
+
+@pytest.mark.parametrize("asked,done", [(step("SKILL_UP", "mash", skill=2), ("skill", "mash", 20, 2)),
+                                        (step("LEVEL_UP", "mash", ascend=True), ("ascend", "mash", 20))])
+def test_materials_are_used(monkeypatch, tmp_path, asked, done):
+    game = Game(monkeypatch, tmp_path, [asked, step()], LostWorld(ap=2))
+    assert game.run() == "out_of_ap" and game.result.raised == ["mash"]
+    assert happened(game) == ["battle", "withdrew", "back", done, ("terminal",), "battle"] and game.asked == [(KEY, 1), (KEY, 0)]
+    # The roster file may be out of date, but not twice
+    game = Game(monkeypatch, tmp_path, [asked] * 5, grows=False)
+    assert game.run() == "raise_failed" and [e for e in game.log if e in (done, ("read", "resources"), ("read", "changes"))] == [
+        done, ("read", "resources"), ("read", "changes"), done]
+
+
+@pytest.mark.parametrize("asked", [step("SKILL_UP", "mash", skill=2), step("LEVEL_UP", "mash", ascend=True), step("FARM_MAT", classes=("saber",))])
+def test_materials_are_only_used_if_allowed(monkeypatch, tmp_path, asked, caplog):
+    game = Game(monkeypatch, tmp_path, [asked], policy={"spend": ["ap", "embers", "qp"]})
+    assert game.run() == "not_allowed" and happened(game) == ["battle"] and "allow: materials" in caplog.text
+
+
 def test_a_summon_can_be_chosen(monkeypatch, tmp_path):
     offered = []
 
@@ -271,19 +332,44 @@ def test_a_summon_can_be_chosen(monkeypatch, tmp_path):
         offered.append([s.action for s in summons])
         return summons[0] if len(offered) == 1 else told
 
-    game = Game(monkeypatch, tmp_path, [step("LEVEL_UP", "mash"), step()], LostWorld(ap=2), policy={"spend": ["ap", "friend_points"]})
-    for name in ("open_fp_summon", "roll_fp_summon", "leave_summon"):
-        monkeypatch.setattr(sr, name, lambda device, loc, sleep, name=name: game.log.append(name))
+    game = Game(monkeypatch, tmp_path, [step("LEVEL_UP", "mash"), step()], LostWorld(ap=2), policy={"spend": ["ap", "friend_points", "materials"]})
+    game.points = 44_210
     game.run_of.choose = choose
     assert game.run() == "out_of_ap" and offered == [["SUMMON_FP"]] * 2
-    assert happened(game) == ["battle", "withdrew", "back", "open_fp_summon", "roll_fp_summon", "leave_summon", ("read", "changes"),
-                              ("terminal",), "battle"]
-    assert game.asked == [(KEY, 1), (KEY, 0)] and game.result.summons == 1
+    assert happened(game) == ["battle", "withdrew", "back", *SUMMONED, ("terminal",), "battle"]
+    assert game.asked == [(KEY, 1), (KEY, 0)] and game.result.summons == 5
     # It is not among the offers if it is not allowed, and is not done either
     game = Game(monkeypatch, tmp_path, policy={"spend": ["ap"]})
     game.run_of.choose = lambda told, summons: SUMMONS[0] if not summons else None
     with pytest.raises(ValueError, match="friend_points"):
         game.run()
+
+
+def test_quartz_only_if_it_is_switched_on(monkeypatch, tmp_path, caplog):
+    on = {"spend": ["ap", "embers", "qp", "saint_quartz_summons"]}
+    caplog.set_level("INFO", "harness")
+    game = Game(monkeypatch, tmp_path, [USELESS] * 9)
+    game.quartz = 300
+    assert game.run() == "too_hard" and "open_fp_summon" not in game.log and game.quartz == 300
+    # Where it helps most, and the account is read afterwards
+    game = Game(monkeypatch, tmp_path, [USELESS, step()], LostWorld(ap=2), policy=on)
+    game.quartz = 45
+    assert game.run() == "out_of_ap" and game.result.quartz_summons == 1 and not game.result.summons
+    assert happened(game)[3:7] == ["open_fp_summon", ("quartz", (415,)), "leave_summon", ("read", "changes", "embers")]
+    # As long as there is enough, and up to three times for a battle
+    for quartz, times in ((45, 1), (29, 0), (None, 0), (75, 2), (900, sr.MAX_SUMMONS)):
+        game = Game(monkeypatch, tmp_path, [USELESS] * 9, policy=on)
+        game.quartz = quartz
+        assert game.run() == "too_hard" and game.result.quartz_summons == times == sum(e[0] == "quartz" for e in game.log)
+    # Nobody who is picked up would help
+    game = Game(monkeypatch, tmp_path, [USELESS] * 9, policy=on)
+    game.quartz, game.rated = 900, {}
+    assert game.run() == "too_hard" and game.quartz == 900 and game.log.count("open_fp_summon") == 1
+    assert "nobody who is picked up would help" in caplog.text
+    # Friend Points come first
+    game = Game(monkeypatch, tmp_path, [USELESS] * 9, policy={"spend": [*on["spend"], "friend_points"]})
+    game.points, game.quartz = 4_000, 900
+    assert game.run() == "too_hard" and (game.result.summons, game.result.quartz_summons) == (2, 2)
 
 
 # -- the way out -----------------------------------------------------------------------------------

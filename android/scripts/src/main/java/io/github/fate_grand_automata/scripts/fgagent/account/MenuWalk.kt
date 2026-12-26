@@ -52,6 +52,19 @@ abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: M
         throw ScreenLostException("The window with an X on the screen does not close")
     }
 
+    /** What two looks in a row have in common. The screen may still be fading in. `null` if there is no such thing */
+    protected fun <T : Any> steady(read: (MenuPicture) -> T?): T? {
+        var before: T? = null
+        repeat(LOOKS) {
+            val now = read(shot())
+            if (now != null && now == before) return now
+            before = now
+            screen.wait(LOOK_WAIT)
+        }
+
+        return null
+    }
+
     protected fun MenuPicture.shows(mark: MenuMark) = menus.find(this, mark) != null
 
     protected fun appears(marks: List<MenuMark>, looks: Int = LOOKS): MenuMark? {

@@ -18,10 +18,11 @@
     <string name="ai_story_inventory_full">보관함이 가득 찼습니다. 게임에서 자리를 만든 뒤 다시 시작하세요.</string>
     <string name="ai_story_no_quest">게임에 다음 스토리 표시(NEXT)가 없습니다. 터미널 화면을 띄우고 다시 시작해 보세요. 거기에도 없으면 지금 나온 스토리는 끝난 것입니다.</string>
     <string name="ai_story_too_hard">전투에서 졌고, 지금 할 수 있는 강화로는 이기기 어려워 멈췄습니다.</string>
-    <string name="ai_story_raising_not_allowed">전투에서 졌습니다. 설정에서 AI가 종화와 QP를 쓰도록 켜면 서번트를 키워 다시 도전합니다.</string>
-    <string name="ai_story_raising_failed">서번트를 강화했는데 레벨이 그대로라 멈췄습니다.</string>
-    <string name="ai_story_no_daily_quest">종화나 QP를 모을 요일 퀘스트를 찾지 못해 멈췄습니다.</string>
-    <string name="ai_story_comebacks">진 스토리 전투 %1$d번, 서번트 레벨 올리기 %2$d번, 요일 퀘스트 %3$d번</string>
+    <string name="ai_story_raising_not_allowed">전투에서 졌습니다. 설정에서 AI가 종화와 QP, 강화 재료를 쓰도록 켜면 서번트를 키워 다시 도전합니다.</string>
+    <string name="ai_story_raising_failed">서번트를 강화했는데 그대로라 멈췄습니다.</string>
+    <string name="ai_story_no_daily_quest">종화, QP, 재료를 모을 요일 퀘스트를 찾지 못해 멈췄습니다.</string>
+    <string name="ai_story_comebacks">진 스토리 전투 %1$d번, 서번트 강화 %2$d번, 요일 퀘스트 %3$d번</string>
+    <string name="ai_story_summons">소환: 프렌드 포인트 10회씩 %1$d번, 성정석 11회씩 %2$d번</string>
     <string name="ai_battle_not_ready">전투를 시작하지 못했습니다. %1$s</string>
     <string name="ai_battle_screen_lost">예상하지 못한 화면이 나와 멈췄습니다. %1$s</string>
     <string name="ai_battle_story">메인 스토리: %1$s</string>

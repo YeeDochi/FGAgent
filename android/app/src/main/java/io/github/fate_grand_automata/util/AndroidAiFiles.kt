@@ -15,6 +15,7 @@ import io.github.fate_grand_automata.scripts.fgagent.decks.DeckBook
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckNet
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckStories
+import io.github.fate_grand_automata.scripts.fgagent.growth.GrowthCosts
 import io.github.fate_grand_automata.scripts.fgagent.growth.GrowthNet
 import timber.log.Timber
 import java.io.File
@@ -74,6 +75,8 @@ class AndroidAiFiles @Inject constructor(@param:ApplicationContext private val c
     override val deckBook by lazy { DeckBook.parse(asset("decks/decks.json").decodeToString()) }
 
     override val deckStories by lazy { DeckStories.parse(asset("decks/story.json").decodeToString()) }
+
+    override val growthCosts by lazy { GrowthCosts.parse(asset("account/costs.json").decodeToString()) }
 
     override fun openDeckNet() = DeckNet(userModel(AiModel.Parties)?.readBytes() ?: asset(DECK_MODEL))
 

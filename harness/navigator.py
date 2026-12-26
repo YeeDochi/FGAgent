@@ -92,7 +92,8 @@ class NavResult:
     # Only of a story that goes on after lost battles, see story_run.py
     defeats: int = 0
     farmed: int = 0  # daily quests
-    summons: int = 0  # of ten
+    summons: int = 0  # of ten, with Friend Points
+    quartz_summons: int = 0  # of eleven, for 30 Saint Quartz each
     raised: list[str] = field(default_factory=list)  # servants, by their names in the roster
 
 
