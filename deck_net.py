@@ -4,7 +4,10 @@ deck_builder.py plays every deck it considers. Here a small network looks at hun
 are played, by the same battle model and with the same score (deck_builder.battle_score).
 
     python deck_net.py train --samples 150 --epochs 25 --save models/deck_net.pt
+    python deck_net.py train --dataset data/deck_dataset_cal_s42.npz --extra-dataset data/deck_dataset_3000_s42.npz \\
+        --calibrate 0.15 --epochs 12 --save models/deck_net_v3_cal.pt --onnx models/deck_net_v3_cal.onnx
     python deck_net.py recommend --quest camelot_gawain --model models/deck_net.pt --pool-size 18
+    python deck_net.py compare models/deck_net.onnx models/deck_net_v3_cal.onnx --workers 6
 
 The network never sees who a servant is, only what the servant does (`DeckEncoder`), so it can rate servants it was not
 trained on. It learns what *our* battle model wins with, and has to be trained again when that model changes much.
@@ -17,9 +20,11 @@ import math
 import re
 import sys
 import time
-from collections.abc import Collection, Sequence
+import zlib
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +46,7 @@ from simulator import formulas as F
 from simulator.models import append2_np, append5_uses
 from simulator.quests import load_quest_rules
 from simulator.servant_pool import _PRESETS, FIELD_TRAITS, parse_servant
+from simulator import story_db
 from simulator.story_quests import sample_story_quest
 
 ROOT = Path(__file__).parent
@@ -217,6 +223,7 @@ class DeckEncoder:
         )
 
     def _servant_row(self, s: Servant) -> tuple:
+        s = db.rated(s)  # a locked skill does nothing yet; this changes nothing for a servant who went through it before
         np_ = s.noble_phantasm
         works = sum((self._add_up(skill.effects, s, skill.cooldown) for skill in s.skills), self._add_up(s.passives, s))
         with_np = self._add_up((*np_.pre_effects, *np_.effects), s, _LONG) * _NP_EFFECT_WORTH
@@ -405,6 +412,14 @@ class DeckSynergyNet(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return torch.sigmoid(self.logits(x))
 
+    def rescale_logits(self, factor: torch.Tensor, shift: torch.Tensor) -> None:
+        """Make both logits `factor` * logit + `shift`. This goes into the last layer, so the network keeps its shape. With
+        a factor above 0 the order of the decks stays the same."""
+        last = self.layers[-1]
+        with torch.no_grad():
+            last.weight.mul_(factor[:, None])
+            last.bias.mul_(factor).add_(shift)
+
     @property
     def num_parameters(self) -> int:
         return sum(p.numel() for p in self.parameters())
@@ -431,6 +446,44 @@ def load_deck_net(path: str | Path) -> DeckSynergyNet:
     net = DeckSynergyNet()
     net.load_state_dict(saved["state_dict"])
     return net.eval()
+
+
+def fit_calibration(net: DeckSynergyNet, x: torch.Tensor, y: torch.Tensor, weight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(factor, shift) of rescale_logits, for each output, that fit decks the network was not trained on best."""
+    net.eval()
+    with torch.no_grad():
+        logits = net.logits(x).double()
+    y, weight = y.double(), (weight / weight.sum()).double()[:, None]
+    log_factor, shift = (torch.zeros(2, dtype=torch.double, requires_grad=True) for _ in range(2))
+    opt = torch.optim.LBFGS([log_factor, shift], max_iter=200, line_search_fn="strong_wolfe")
+
+    def closure() -> torch.Tensor:
+        opt.zero_grad()
+        loss = (weight * nnf.binary_cross_entropy_with_logits(logits * log_factor.exp() + shift, y, reduction="none")).sum()
+        loss = loss + 1e-3 * (log_factor.square().sum() + shift.square().sum())  # keeps a tiny or one-sided set harmless
+        loss.backward()
+        return loss
+
+    opt.step(closure)
+    return log_factor.detach().exp().float(), shift.detach().float()
+
+
+def load_rater(path: str | Path) -> Callable[[np.ndarray], np.ndarray]:
+    """Features -> (decks, 2) of win chance and strength, by a checkpoint or an exported model."""
+    if Path(path).suffix != ".onnx":
+        net = load_deck_net(path)
+        return lambda x: np.stack([net.predict(x)[0], net.predict(x)[1] / MAX_SCORE], axis=1)
+    session = _onnx_session(path)
+    return lambda x: session.run(None, {session.get_inputs()[0].name: x})[0]
+
+
+def _onnx_session(path: str | Path) -> Any:
+    """With one thread: the models are small, and several processes play at the same time."""
+    from onnxruntime import InferenceSession, SessionOptions
+
+    options = SessionOptions()
+    options.intra_op_num_threads = options.inter_op_num_threads = 1
+    return InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
 
 
 def export_deck_net_onnx(net: DeckSynergyNet, path: str | Path, opset: int = 17) -> None:
@@ -522,28 +575,70 @@ def _pool_records(pool_mode: str) -> tuple[dict[str, Any], ...]:
     return tuple([d for d in records if d["className"] in F.CLASS_ATK_MOD and d["noblePhantasms"]][part])
 
 
-def sample_box(n: int, pool_mode: str, rng: np.random.Generator) -> list[db.RosterEntry]:
-    """`n` different servants (fewer if the pool is small), about half of them fully raised and the rest half-way."""
+def sample_box(n: int, pool_mode: str, rng: np.random.Generator, *, early: bool = False) -> list[db.RosterEntry]:
+    """`n` different servants (fewer if the pool is small): full, mid, or early-account (Lv.1-50) growth."""
     records = list({d["collectionNo"]: d for d in _pool_records(pool_mode) if d["collectionNo"] > 0}.values())
     box = []
     for i in rng.choice(len(records), size=min(n, len(records)), replace=False):
-        if rng.random() < 0.5:
+        r = rng.random()
+        if early:
+            # New / early-story account: mostly Lv.1-55 with occasional Lv.70-90 carry
+            lv_scale = float(rng.uniform(0.75, 1.0)) if r < 0.2 else float(rng.uniform(0.15, 0.6))
+            growth = dict(
+                np_level=int(rng.choice([1, 2, 3, 5], p=[0.6, 0.2, 0.1, 0.1])),
+                skill_levels=[int(lv) for lv in rng.integers(1, 7, size=3)],
+                fou_atk=int(rng.integers(0, 31)) * 10,
+                fou_hp=int(rng.integers(0, 31)) * 10,
+                level_scale=lv_scale,
+            )
+        elif r < 0.45:
             growth = dict(np_level=int(rng.choice([1, 2, 3, 5], p=[0.5, 0.2, 0.1, 0.2])), fou_atk=1000, fou_hp=1000,
                           append2_level=int(rng.choice([0, 10])), append5_level=int(rng.integers(0, 11)))
-        else:
+        elif r < 0.8:
             growth = dict(np_level=int(rng.integers(1, 6)), skill_levels=[int(lv) for lv in rng.integers(1, 11, size=3)],
                           fou_atk=int(rng.integers(0, 101)) * 10, fou_hp=int(rng.integers(0, 101)) * 10,
-                          level_scale=float(rng.uniform(0.6, 1.0)))
+                          level_scale=float(rng.uniform(0.55, 1.0)))
+        else:
+            growth = dict(np_level=int(rng.integers(1, 4)), skill_levels=[int(lv) for lv in rng.integers(1, 7, size=3)],
+                          fou_atk=int(rng.integers(0, 41)) * 10, fou_hp=int(rng.integers(0, 41)) * 10,
+                          level_scale=float(rng.uniform(0.15, 0.6)))
         box.append(db.RosterEntry(parse_servant(records[i], **growth), str(records[i]["collectionNo"])))
     return box
 
 
-def sample_quest(rng: np.random.Generator) -> tuple[str, list[list[Enemy]], dict[str, Any]]:
-    """(kind, waves, rules for evaluate_deck) of a random "farming", "boss" or "story" quest.
+@lru_cache(maxsize=1)
+def _main_story_battles() -> tuple[dict[str, Any], ...]:
+    try:
+        return tuple(story_db.list_battles())
+    except Exception:
+        return ()
 
-    Most are hard: the battle model wins easy ones with any deck, which teaches nothing about decks."""
-    kind = str(rng.choice(["farming", "boss", "story"], p=[0.25, 0.4, 0.35]))
+
+def is_held_out(battle: dict[str, Any]) -> bool:
+    """Every fifth quest of the main story is kept away from the calibrated models, to test them on."""
+    return zlib.crc32(str(battle["quest_id"]).encode()) % 5 == 0
+
+
+def sample_quest(
+    rng: np.random.Generator, *, early: bool = False, main_story: Sequence[dict[str, Any]] | None = None,
+) -> tuple[str, list[list[Enemy]], dict[str, Any]]:
+    """(kind, waves, rules for evaluate_deck) of a random "farming", "boss", "story", or "main_story" quest.
+
+    Most are hard: the battle model wins easy ones with any deck, which teaches nothing about decks. `main_story`: the
+    battles to choose from, default all."""
+    main_story = _main_story_battles() if main_story is None else main_story
+    if early and main_story:
+        early_pool = [b for b in main_story if b["war_id"] <= 106] or list(main_story)
+        b = early_pool[int(rng.integers(len(early_pool)))]
+        waves = story_db.load_quest(b["key"])
+        rules = {"field_traits": story_db.load_quest_field(b["key"])}
+        return "story", waves, rules
+
+    kind = str(rng.choice(["farming", "boss", "story"], p=[0.25, 0.35, 0.40]))
     if kind == "story":
+        if main_story and rng.random() < 0.5:
+            b = main_story[int(rng.integers(len(main_story)))]
+            return kind, story_db.load_quest(b["key"]), {"field_traits": story_db.load_quest_field(b["key"])}
         spec = sample_story_quest(rng)
         return kind, spec.build_waves(), {"field_traits": spec.field_traits, "disable_order_change": spec.disable_order_change}
 
@@ -582,41 +677,222 @@ def default_policy() -> str:
     return str(found[max(found)]) if found else resolve_default_model(None)
 
 
+# Share of each rarity in a box, and the parts of the main story by war id
+_RARITY_SHARE = {0: 0.02, 1: 0.12, 2: 0.14, 3: 0.37, 4: 0.25, 5: 0.10}
+STORY_PARTS = {"part1": range(100, 109), "part1.5": range(200, 300), "part2": range(300, 400)}
+_SERVANT_COST = {0: 4, 1: 3, 2: 4, 3: 7, 4: 12, 5: 16}
+_CE_COST = 9  # between a 3-star (5) and a 5-star one (12)
+
+
+def _records_of(pool_mode: str, min_rarity: int = 0) -> list[dict[str, Any]]:
+    return list({d["collectionNo"]: d for d in _pool_records(pool_mode)
+                 if d["collectionNo"] > 0 and d["rarity"] >= min_rarity}.values())
+
+
+def _raised(record: dict[str, Any], level: int, **growth: Any) -> Servant:
+    from orchestrator import level_to_scale  # it also reads the levels of real accounts
+
+    return parse_servant(record, level_scale=level_to_scale(level, record["rarity"]), **growth)
+
+
+def sample_account(level: float, pool_mode: str, rng: np.random.Generator) -> tuple[list[db.RosterEntry], list[str], db.CostLimit]:
+    """(servants, CEs, party cost) of a player whose main servants are at about this level.
+
+    Mostly low rarities, a few servants raised and the rest left behind, and the second and third skill locked before the
+    first and third ascension, as harness/account_scan.py finds them.
+    """
+    from orchestrator import NATURAL_LEVEL
+
+    records = _records_of(pool_mode)
+    rarity = np.array([d["rarity"] for d in records])
+    share = np.array([_RARITY_SHARE[r] / (rarity == r).sum() for r in rarity])
+    size = min(int(rng.integers(8, 15 + int(level / 6))), len(records))
+    box, main = [], int(rng.integers(5, 9))
+    for n, i in enumerate(rng.choice(len(records), size=size, replace=False, p=share / share.sum())):
+        r, natural = records[i], NATURAL_LEVEL[records[i]["rarity"]]
+        lv = int(np.clip(rng.normal(level, 0.15 * level) if n < main else level * rng.uniform(0.05, 0.8), 1, natural))
+        trained = 9 * lv / natural * rng.uniform(0.3, 1.1)
+        skills = [int(np.clip(round(rng.normal(trained, 1.0)), 1, 10)) for _ in range(3)]
+        ascended = 4 - int(np.clip((natural - lv) // 10, 0, 4))  # the least it takes for this level
+        if ascended < 4 and lv == natural - 10 * (4 - ascended):
+            ascended += int(rng.random() < 0.5)
+        locked = [n for n, needs in ((2, 1), (3, 3)) if ascended < needs]
+        np_level = int(rng.choice([1, 2, 3, 5], p=[0.8, 0.12, 0.05, 0.03] if r["rarity"] > 3 else [0.35, 0.25, 0.15, 0.25]))
+        fou = min(int(level * rng.uniform(0, 12)) // 10 * 10, 1000)
+        servant = _raised(r, lv, np_level=np_level, skill_levels=[1 if n in locked else s for n, s in enumerate(skills, start=1)],
+                          fou_atk=fou, fou_hp=fou, append2_level=int(level > 75 and n < main and rng.random() < 0.3) * 10)
+        box.append(db.RosterEntry(db._without_skills(servant, locked) if locked else servant, str(r["collectionNo"])))
+    ces = [str(ce) for ce in rng.choice(list(CRAFT_ESSENCES), size=int(rng.integers(0, 4 + int(level / 7))))]
+    costs = {str(d["collectionNo"]): _SERVANT_COST[d["rarity"]] for d in records}
+    return box, ces, db.CostLimit(int(50 + 0.7 * level), lambda key, ce: costs[key] + _CE_COST * (ce is not None), support=True)
+
+
+def sample_friends(pool_mode: str, rng: np.random.Generator, n: int = 7) -> list[tuple[Servant, str | None]]:
+    """`n` friends of Lv.80 to 120. As in harness/story_party.py, usually only their level is known: NP1, skills by level, no CE."""
+    records = _records_of(pool_mode, min_rarity=4) or _records_of(pool_mode)
+    friends = []
+    for i in rng.choice(len(records), size=min(n, len(records)), replace=False):
+        level, known = int(rng.choice([80, 90, 100, 110, 120], p=[0.15, 0.25, 0.2, 0.1, 0.3])), rng.random() < 0.2
+        growth = dict(np_level=int(rng.integers(1, 6)), append2_level=10, fou_atk=1000, fou_hp=1000) if known else {}
+        friends.append((_raised(records[i], level, skill_levels=[min((level + 5) // 10, 10)] * 3, **growth),
+                        str(rng.choice(list(CRAFT_ESSENCES))) if known else None))
+    return friends
+
+
+@dataclass
+class _Scene:
+    """Decks that one player could take to one quest."""
+    kind: str
+    waves: list[list[Enemy]]
+    rules: dict[str, Any]
+    decks: list[Proposal]
+    others: list[Proposal]  # less sensible ones, to learn from
+
+
+def _carry_scene(rng: np.random.Generator, pool_mode: str, part: str, held_out: bool, others: int) -> _Scene:
+    """A story battle, an account that may be anything from far too weak to strong enough for it, and its friends. "decks" are
+    all those that harness/story_party.py would compare."""
+    battles = [b for b in _main_story_battles() if b["war_id"] in STORY_PARTS[part] and is_held_out(b) == held_out
+               and not b["has_party_restriction"]]
+    if not battles:
+        raise ValueError("no main story battles; download them with scripts/build_story_db.py")
+    b = battles[int(rng.integers(len(battles)))]
+    waves = story_db.load_quest(b["key"])
+    level = float(np.clip((b["recommend_lv"] or 90) * rng.uniform(0.4, 1.1), 5, 90))
+    account, ces, limit = sample_account(level, pool_mode, rng)
+    friends = sample_friends(pool_mode, rng)
+    scores = [db._dps_score(r.servant, waves) for r in account], [db._support_score(r.servant) for r in account]
+    genomes = (db.friend_genomes(account, ces, *scores, limit) or db.friend_genomes(account, ces, *scores))
+    slot = FRONT_SIZE - 1
+    decks = []
+    for servant, ce in friends:
+        for genome in genomes:
+            own = db._to_candidate(genome, account)
+            for column, new in ((own.party, servant), (own.ce_keys, ce), (own.keys, f"friend:{servant.name}")):
+                column.insert(slot, new)
+            decks.append(Proposal(own, slot))
+    rules = {"field_traits": story_db.load_quest_field(b["key"])}
+    return _Scene(f"carry_{part}", waves, rules, decks, propose_decks(account, ces, waves, others, rng, friends) if others else [])
+
+
+def _box_scene(rng: np.random.Generator, pool_mode: str, early_prob: float, n: int, train_only: bool) -> _Scene:
+    """Any quest, with a random box that has nothing to do with it."""
+    early = bool(early_prob > 0.0 and rng.random() < early_prob)
+    main_story = [b for b in _main_story_battles() if not is_held_out(b)] if train_only else None
+    kind, waves, rules = sample_quest(rng, early=early, main_story=main_story)
+    box = sample_box(int(rng.integers(6, 15) if early else rng.integers(12, 25)), pool_mode, rng, early=early)
+    ce_pool = [str(ce) for ce in rng.choice(list(CRAFT_ESSENCES), size=int(rng.integers(2, 8) if early else rng.integers(6, 19)))]
+    friends = [db._support_member(spec, "friend") for spec in FRIEND_SUPPORTS]
+    guests = [(s, str(rng.choice(list(CRAFT_ESSENCES)))) for s, _ in friends] if rng.random() < 0.5 else []
+    return _Scene(kind, waves, rules, propose_decks(box, ce_pool, waves, n, rng, guests), [])
+
+
+def _some(items: Sequence[Any], n: int, rng: np.random.Generator) -> list[Any]:
+    return [items[i] for i in rng.choice(len(items), size=min(n, len(items)), replace=False)]
+
+
+@lru_cache(maxsize=2)
+def _battle_model(path: str) -> PolicyRunner:
+    runner = PolicyRunner(path)
+    if runner.backend == "onnx":
+        runner.sess = _onnx_session(path)
+    return runner
+
+
+_rater = lru_cache(maxsize=8)(load_rater)
+
+
+@dataclass
+class _Group:
+    """Decks to play in one quest, with the same battles for each."""
+    scene: _Scene
+    features: np.ndarray
+    chosen: list[Proposal]
+    battle_seed: int
+
+
+def _draw_group(rng: np.random.Generator, size: int, *, pool_mode: str, decks_per_quest: int, early_prob: float, carry_prob: float,
+                picks_of: tuple[str, ...]) -> _Group:
+    if carry_prob and rng.random() < carry_prob:
+        scene = _carry_scene(rng, pool_mode, str(rng.choice(list(STORY_PARTS), p=[0.42, 0.1, 0.48])), False, 5 * decks_per_quest)
+        encoder = DeckEncoder(scene.waves, scene.rules["field_traits"])
+        features = encoder.encode([p.pair for p in scene.decks])
+        # What a model likes best is what it will be asked about, and where it is wrong most often
+        picks = {int(_rater(path)(features)[:, 1].argmax()) for path in picks_of}
+        chosen = [scene.decks[i] for i in sorted(picks)][:size]
+        chosen += _some(scene.decks, (size - len(chosen) + 1) // 2, rng)
+        chosen += _some(scene.others, size - len(chosen), rng)
+    else:
+        scene = _box_scene(rng, pool_mode, early_prob, 5 * decks_per_quest, train_only=carry_prob > 0)
+        encoder, chosen = DeckEncoder(scene.waves, scene.rules["field_traits"]), _some(scene.decks, size, rng)
+    battle_seed = int(rng.integers(2**31))
+    scene.decks, scene.others = [], []  # not needed any more, and slow to send to another process
+    return _Group(scene, encoder.encode([p.pair for p in chosen]), chosen, battle_seed)
+
+
+def _play_group(job: _Group | tuple[int, int], *, seed: int, policy_path: str, n_eval: int, draw: dict[str, Any],
+                ) -> tuple[str, np.ndarray, list[db.DeckEval]]:
+    """(kind of quest, features, results) of a group, or of the one that a number stands for: (number, decks)."""
+    group = job if isinstance(job, _Group) else _draw_group(np.random.default_rng([seed, job[0]]), job[1], **draw)
+    runner, scene = _battle_model(policy_path), group.scene
+    return scene.kind, group.features, [
+        db.evaluate_deck(p.deck, scene.waves, runner, n_eval, group.battle_seed, **scene.rules) for p in group.chosen]
+
+
+def _run(work: Callable[[Any], Any], jobs: Sequence[Any], workers: int, verbose: bool) -> list[Any]:
+    """Results of all jobs in order, which do not depend on the number of processes."""
+    out, started = [], time.perf_counter()
+
+    def gather(results: Any) -> list[Any]:
+        for result in results:
+            out.append(result)
+            if verbose and (len(out) % 50 == 0 or len(out) == len(jobs)):
+                print(f"[전투] 퀘스트 {len(out)}/{len(jobs)}개, {time.perf_counter() - started:.0f}초", flush=True)
+        return out
+
+    if min(workers, len(jobs)) <= 1:
+        return gather(map(work, jobs))
+    with get_context("spawn").Pool(min(workers, len(jobs)), initializer=torch.set_num_threads, initargs=(1,)) as pool:
+        return gather(pool.imap(work, jobs))
+
+
 def collect_deck_dataset(
     n_samples: int, pool_mode: str = "atlas_na_train", policy_path: str | Path | None = None, seed: int = 0, *,
-    out_path: str | Path | None = None, n_eval: int = 2, decks_per_quest: int = 6, verbose: bool = False,
+    out_path: str | Path | None = None, n_eval: int = 2, decks_per_quest: int = 6, early_prob: float = 0.0,
+    carry_prob: float = 0.0, picks_of: Sequence[str | Path] = (), workers: int = 1, verbose: bool = False,
 ) -> Path:
     """Play `n_samples` decks and save what they were and how they did. Returns the path of the .npz file.
 
     Every `decks_per_quest` decks share a quest, a random box of 12 to 24 servants with some CEs, and the seeds of their
     `n_eval` battles, because a deck only has to beat the others that one player could take to one quest. "group" tells
     which decks belong together. "avg_turns" is NaN for decks that never won.
+
+    `carry_prob` is the share of quests that are main story battles (parts 1, 1.5 and 2), fought by an account of about that
+    stage with a friend of Lv.80 to 120. Those include the favourite deck of each model in `picks_of`. The battles of
+    `is_held_out` do not appear in such a dataset at all.
     """
     if min(n_samples, n_eval, decks_per_quest) < 1:
         raise ValueError("n_samples, n_eval and decks_per_quest must be at least 1")
-    policy_path = policy_path or default_policy()
-    runner = PolicyRunner(policy_path)
-    rng = np.random.default_rng(seed)
-    friends = [db._support_member(spec, "friend") for spec in FRIEND_SUPPORTS]
-    features, results, groups, kinds = [], [], [], []
-    group, started = 0, time.perf_counter()
-    while len(results) < n_samples:
-        kind, waves, rules = sample_quest(rng)
-        box = sample_box(int(rng.integers(12, 25)), pool_mode, rng)
-        ce_pool = [str(ce) for ce in rng.choice(list(CRAFT_ESSENCES), size=int(rng.integers(6, 19)))]
-        guests = [(s, str(rng.choice(list(CRAFT_ESSENCES)))) for s, _ in friends] if rng.random() < 0.5 else []
-        pool = propose_decks(box, ce_pool, waves, 5 * decks_per_quest, rng, guests)
-        size = min(decks_per_quest, n_samples - len(results), len(pool))
-        chosen = [pool[i] for i in rng.choice(len(pool), size=size, replace=False)]
-        features.append(DeckEncoder(waves, rules["field_traits"]).encode([p.pair for p in chosen]))
-        battle_seed = int(rng.integers(2**31))
-        for p in chosen:
-            results.append(db.evaluate_deck(p.deck, waves, runner, n_eval, battle_seed, **rules))
-        groups += [group] * size
-        kinds += [kind] * size
-        group += 1
-        if verbose and (group % 25 == 0 or len(results) >= n_samples):
-            print(f"[데이터] {len(results)}/{n_samples}덱, 퀘스트 {group}개, {time.perf_counter() - started:.0f}초", flush=True)
+    policy_path = str(policy_path or default_policy())
+    draw = dict(pool_mode=pool_mode, decks_per_quest=decks_per_quest, early_prob=early_prob, carry_prob=carry_prob,
+                picks_of=tuple(map(str, picks_of)))
+    work = partial(_play_group, seed=seed, policy_path=policy_path, n_eval=n_eval, draw=draw)
+    features, results, groups, kinds, group = [], [], [], [], 0
+    while (left := n_samples - len(results)) > 0:  # again if a tiny box had too few decks
+        jobs: list[Any] = []
+        if carry_prob:  # rating every party with every friend takes a while, so the processes do that too
+            jobs = [(group + i, min(decks_per_quest, left - done)) for i, done in enumerate(range(0, left, decks_per_quest))]
+        else:  # one after the other, so that a seed gives the same decks as it always did
+            rng = np.random.default_rng(seed)
+            while left > 0:
+                jobs.append(_draw_group(rng, min(decks_per_quest, left), **draw))
+                left -= len(jobs[-1].chosen)
+        for number, (kind, x, played) in enumerate(_run(work, jobs, workers, verbose), start=group):
+            features.append(x)
+            results += played
+            groups += [number] * len(played)
+            kinds += [kind] * len(played)
+        group += len(jobs)
 
     out = Path(out_path or ROOT / "data" / f"deck_dataset_{n_samples}_s{seed}.npz")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -629,6 +905,60 @@ def collect_deck_dataset(
         feature_names=np.array(FEATURE_NAMES), n_eval=n_eval, policy=Path(policy_path).name, pool_mode=pool_mode,
     )
     return out if out.suffix == ".npz" else out.with_name(out.name + ".npz")  # savez adds it
+
+
+# --- Comparison of models ---------------------------------------------------------------------------------------
+
+def _play_account(job: tuple[str, int], *, seed: int, pool_mode: str, policy_path: str, n_eval: int, decks: int,
+                  nets: tuple[str, ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(ratings: nets x decks x 2, results: decks x 2, the favourite of each net) of one account in one held-out battle."""
+    part, number = job
+    rng = np.random.default_rng([seed, list(STORY_PARTS).index(part), number])
+    scene = _carry_scene(rng, pool_mode, part, True, 0)
+    features = DeckEncoder(scene.waves, scene.rules["field_traits"]).encode([p.pair for p in scene.decks])
+    ratings = np.stack([_rater(path)(features) for path in nets])
+    picks = ratings[..., 1].argmax(1)
+    chosen = np.concatenate([picks, rng.choice(len(scene.decks), size=min(decks, len(scene.decks)), replace=False)])
+    battle_seed, runner, played = int(rng.integers(2**31)), _battle_model(policy_path), {}
+    for i in map(int, chosen):
+        if i not in played:
+            ev = db.evaluate_deck(scene.decks[i].deck, scene.waves, runner, n_eval, battle_seed, **scene.rules)
+            played[i] = ev.win_rate, ev.score / MAX_SCORE
+    return ratings[:, chosen], np.array([played[int(i)] for i in chosen]), picks
+
+
+def compare_nets(
+    nets: Sequence[str | Path], accounts: int = 80, pool_mode: str = "atlas_na_all", policy_path: str | Path | None = None,
+    seed: int = 0, *, decks: int = 5, n_eval: int = 6, workers: int = 1, verbose: bool = True,
+) -> dict[str, dict[str, dict[str, float]]]:
+    """{part: {net: numbers}} for story battles that no calibrated model has seen, with the same accounts, friends and battles
+    for every net. "picked_..." is about the one deck of all possible ones that the net rates highest, the rest about decks
+    drawn at random. `picked_actual_se` is the standard error over accounts."""
+    paths, parts = tuple(map(str, nets)), ("part1", "part2")
+    work = partial(_play_account, seed=seed, pool_mode=pool_mode, policy_path=str(policy_path or default_policy()), n_eval=n_eval,
+                   decks=decks, nets=paths)
+    jobs = [(part, i) for part in parts for i in range(accounts)]
+    played = list(zip(jobs, _run(work, jobs, workers, verbose), strict=True))
+    report: dict[str, dict[str, dict[str, float]]] = {}
+    for part in (*parts, "overall"):
+        chosen = [result for (p, _), result in played if part in (p, "overall")]
+        k = len(paths)
+        actual = np.concatenate([a[k:] for _, a, _ in chosen])
+        group = np.concatenate([[i] * (len(a) - k) for i, (_, a, _) in enumerate(chosen)])
+        report[part] = {}
+        for n, path in enumerate(paths):
+            guess = np.concatenate([r[n, k:] for r, _, _ in chosen])
+            best, real = np.array([r[n, n] for r, _, _ in chosen]), np.array([a[n] for _, a, _ in chosen])
+            report[part][path] = {
+                "decks": len(actual), "mse_win": float(np.mean((guess[:, 0] - actual[:, 0]) ** 2)),
+                "ece_win": calibration_error(guess[:, 0], actual[:, 0]),
+                "mean_predicted": float(guess[:, 0].mean()), "mean_actual": float(actual[:, 0].mean()),
+                "spearman": spearman(guess[:, 1], actual[:, 1]), "pairwise_accuracy": pairwise_accuracy(guess[:, 1], actual[:, 1], group),
+                "picks": len(best), "picked_predicted": float(best[:, 0].mean()), "picked_actual": float(real[:, 0].mean()),
+                "picked_actual_se": float(real[:, 0].std() / math.sqrt(len(real))),
+                "picked_mse": float(np.mean((best[:, 0] - real[:, 0]) ** 2)), "picked_ece": calibration_error(best[:, 0], real[:, 0]),
+            }
+    return report
 
 
 # --- Training ---------------------------------------------------------------------------------------------------
@@ -654,6 +984,13 @@ def pairwise_accuracy(predicted: np.ndarray, actual: np.ndarray, group: np.ndarr
     return float(np.mean((right > 0) + 0.5 * (right == 0), where=pairs)) if pairs.any() else math.nan
 
 
+def calibration_error(predicted: np.ndarray, actual: np.ndarray, bins: int = 10) -> float:
+    """Expected calibration error: how far the average prediction is from what happened, over decks rated about the same."""
+    place = np.minimum((np.asarray(predicted) * bins).astype(int), bins - 1)
+    gaps = np.bincount(place, np.asarray(predicted, dtype=float) - actual, bins)
+    return float(np.abs(gaps).sum() / len(place))
+
+
 def _shuffle_slots(x: torch.Tensor, rng: torch.Generator) -> torch.Tensor:
     """The same decks with another order within the front line and within the reserve, which hardly matters in battle:
     more to learn from, and nothing to learn about single slots."""
@@ -666,32 +1003,56 @@ def _shuffle_slots(x: torch.Tensor, rng: torch.Generator) -> torch.Tensor:
     return x
 
 
+@lru_cache(maxsize=1)
+def _held_out_quests() -> frozenset[bytes]:
+    """Quest features of the battles of is_held_out, which tell them apart in a dataset."""
+    battles = [b["key"] for b in _main_story_battles() if is_held_out(b)]
+    encoders = (DeckEncoder(story_db.load_quest(key), story_db.load_quest_field(key)) for key in battles)
+    return frozenset(np.array([*e.quest.values()], dtype=np.float32).round(4).tobytes() for e in encoders)
+
+
 def train_deck_net(
-    dataset_path: str | Path, save_path: str | Path = DEFAULT_NET, epochs: int = 30, lr: float = 1e-3, *,
-    val_fraction: float = 0.2, batch_size: int = 32, weight_decay: float = 0.1, rank_weight: float = 1.0, seed: int = 0,
+    dataset_path: str | Path | Sequence[str | Path], save_path: str | Path = DEFAULT_NET, epochs: int = 30, lr: float = 1e-3, *,
+    val_fraction: float = 0.2, calib_fraction: float = 0.0, batch_size: int = 32, weight_decay: float = 0.1, rank_weight: float = 1.0, seed: int = 0,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    """Train on a file of collect_deck_dataset, save the checkpoint and return the report that is stored in it.
+    """Train on files of collect_deck_dataset, save the checkpoint and return the report that is stored in it.
 
     Whole quests are held back for validation: decks of one quest are so alike that a split by deck would flatter the
     result. The numbers come from the last epoch, so no epoch was picked by them.
+
+    With `calib_fraction`, that share of the quests is used for neither, but to calibrate the trained network. The deck it
+    rates highest in each of these quests counts as much as all the others there together: it is the one that gets played,
+    and the one whose rating is most likely too high. Decks for the battles of `is_held_out` are then left out altogether.
     """
     if epochs < 1:
         raise ValueError("epochs must be at least 1")
-    with np.load(dataset_path) as data:
-        if tuple(data["feature_names"].tolist()) != FEATURE_NAMES:
-            raise ValueError(f"{dataset_path} was collected with other deck features; collect it again")
-        x, win, score, group = (data[k] for k in ("features", "win_rate", "score", "group"))
-        n_eval, policy = int(data["n_eval"]), str(data["policy"])
+    parts, next_group = [], 0
+    for path in [dataset_path] if isinstance(dataset_path, (str, Path)) else dataset_path:
+        with np.load(path) as data:
+            if tuple(data["feature_names"].tolist()) != FEATURE_NAMES:
+                raise ValueError(f"{path} was collected with other deck features; collect it again")
+            columns = [data[k] for k in ("features", "win_rate", "score")] + [data["group"] + next_group]
+            if calib_fraction:  # datasets without carry battles can contain those that the calibrated models are tested on
+                known = np.array([row.tobytes() in _held_out_quests() for row in columns[0][:, :QUEST_DIM].round(4)])
+                columns = [column[~known] for column in columns]
+            parts.append(columns)
+            next_group = int(parts[-1][3].max()) + 1
+            n_eval, policy = int(data["n_eval"]), str(data["policy"])
+    x, win, score, group = (np.concatenate(column) for column in zip(*parts))
     rng = np.random.default_rng(seed)
     quests = np.unique(group)
     if len(quests) < 2:
         raise ValueError("training needs decks from at least two quests")
-    held_back = rng.permutation(quests)[:min(max(round(len(quests) * val_fraction), 1), len(quests) - 1)]
-    is_val = np.isin(group, held_back)
+    order = rng.permutation(quests)
+    held_back = order[:min(max(round(len(quests) * val_fraction), 1), len(quests) - 1)]
+    calib_quests = order[len(held_back):][:max(round(len(quests) * calib_fraction), 1)] if calib_fraction else order[:0]
+    if len(held_back) + len(calib_quests) >= len(quests):
+        raise ValueError("too few quests to train, validate and calibrate on different ones")
+    is_val, is_calib = np.isin(group, held_back), np.isin(group, calib_quests)
     x, y = torch.from_numpy(x), torch.from_numpy(np.stack([win, score / MAX_SCORE], axis=1)).float()
     groups = torch.from_numpy(group)
-    train_rows = np.flatnonzero(~is_val)
+    train_rows = np.flatnonzero(~is_val & ~is_calib)
 
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
@@ -715,7 +1076,7 @@ def train_deck_net(
             return loss
 
         opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=weight_decay)
-        train_quests, history = np.setdiff1d(quests, held_back), []
+        train_quests, history = np.setdiff1d(quests, [*held_back, *calib_quests]), []
         for epoch in range(epochs):
             net.train()
             # Batches of whole quests, or there would be few pairs to compare
@@ -734,6 +1095,20 @@ def train_deck_net(
                     val_loss = loss_of(np.flatnonzero(is_val), shuffle=False).item()
                 print(f"  epoch {epoch + 1:>3}/{epochs} | 학습 loss {history[-1]:.4f} | 검증 loss {val_loss:.4f}")
 
+    calibration = None
+    if calib_fraction:
+        raw = net.predict(x[is_val].numpy())[0]
+        rows = np.flatnonzero(is_calib)
+        rated, weight = net.predict(x[rows].numpy())[1], np.ones(len(rows), dtype=np.float32)
+        for g in calib_quests:
+            own = np.flatnonzero(group[rows] == g)
+            weight[own[rated[own].argmax()]] = max(len(own) - 1, 1)
+        factor, shift = fit_calibration(net, x[rows], y[rows], torch.from_numpy(weight))
+        net.rescale_logits(factor, shift)
+        calibration = {"decks": len(rows), "factor": factor.tolist(), "shift": shift.tolist(),
+                       "val_mse_win_before": float(np.mean((raw - win[is_val]) ** 2)),
+                       "val_ece_win_before": calibration_error(raw, win[is_val])}
+
     val_win, val_score = net.predict(x[is_val].numpy())
     report = {
         "parameters": net.num_parameters, "input_dim": INPUT_DIM, "epochs": epochs,
@@ -743,6 +1118,7 @@ def train_deck_net(
         "val_mse_strength": float(np.mean(((val_score - score[is_val]) / MAX_SCORE) ** 2)),
         "val_spearman": spearman(val_score, score[is_val]),
         "val_pairwise_accuracy": pairwise_accuracy(val_score, score[is_val], group[is_val]),
+        "val_ece_win": calibration_error(val_win, win[is_val]), "calibration": calibration,
         "policy": policy, "n_eval": n_eval,
     }
     save_deck_net(net, save_path, report)
@@ -830,6 +1206,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     train.add_argument("--dataset", default=None, metavar="NPZ", help="Train on this file of an earlier run instead of playing")
     train.add_argument("--dataset-out", default=None, metavar="NPZ", help="Where to keep the played decks (default: data/deck_dataset_<samples>_s<seed>.npz)")
     train.add_argument("--n-eval", type=int, default=2, help="Battles per deck")
+    train.add_argument("--early-prob", type=float, default=0.0, help="Share of quests using early Lv.1-55 accounts and Part 1 story battles")
+    train.add_argument("--carry-prob", type=float, default=0.0, help="Share of story battles by an account of that stage with a friend of Lv.80-120")
+    train.add_argument("--picks-of", nargs="*", default=(), metavar="MODEL", help="Models whose favourite deck of each such battle is played too")
+    train.add_argument("--calibrate", type=float, default=0.0, metavar="SHARE", help="Share of the quests kept to calibrate the network on")
+    train.add_argument("--extra-dataset", nargs="*", default=[], metavar="NPZ", help="Earlier runs to train on as well")
     train.add_argument("--pool", default="atlas_na_train", choices=("preset", *_POOLS), help="Servants to draw boxes from")
     train.add_argument("--epochs", type=int, default=25)
     train.add_argument("--lr", type=float, default=1e-3)
@@ -845,7 +1226,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     rec.add_argument("--samples", type=int, default=200, help="Decks to rate")
     rec.add_argument("--top-k", type=int, default=5, help="Best rated decks to play")
     rec.add_argument("--n-eval", type=int, default=2, help="Battles per deck played")
-    for command in (train, rec):
+
+    comp = commands.add_parser("compare", help="Predicted and played win rates of models in story battles kept out of training")
+    comp.add_argument("models", nargs="+", help="Checkpoints or ONNX files")
+    comp.add_argument("--accounts", type=int, default=80, help="Accounts, each with one battle, for each part of the story")
+    comp.add_argument("--decks", type=int, default=5, help="Decks per account that every model rates, besides its own favourite")
+    comp.add_argument("--n-eval", type=int, default=6, help="Battles per deck")
+    comp.add_argument("--pool", default="atlas_na_all", choices=("preset", *_POOLS), help="Servants to draw accounts from")
+    comp.add_argument("--out", default=None, metavar="JSON", help="Also write the numbers to this file")
+    for command in (train, comp):
+        command.add_argument("--workers", type=int, default=1, help="Processes that play battles")
+    for command in (train, rec, comp):
         command.add_argument("--policy", default=None, help="Battle model (default: the newest models/fgo_sim_ppo_v*_best.onnx)")
         command.add_argument("--seed", type=int, default=0)
     return parser.parse_args(argv)
@@ -855,9 +1246,10 @@ def _train(args: argparse.Namespace) -> None:
     dataset = args.dataset
     if dataset is None:
         dataset = collect_deck_dataset(args.samples, args.pool, args.policy, args.seed, out_path=args.dataset_out,
-                                       n_eval=args.n_eval, verbose=True)
+                                       n_eval=args.n_eval, early_prob=args.early_prob, carry_prob=args.carry_prob,
+                                       picks_of=args.picks_of, workers=args.workers, verbose=True)
         print(f"[저장] {dataset}")
-    train_deck_net(dataset, args.save, args.epochs, args.lr, seed=args.seed)
+    train_deck_net([dataset, *args.extra_dataset], args.save, args.epochs, args.lr, calib_fraction=args.calibrate, seed=args.seed)
     if args.onnx:
         export_deck_net_onnx(load_deck_net(args.save), args.onnx)
         print(f"[저장] {args.onnx}")
@@ -884,12 +1276,25 @@ def _recommend(args: argparse.Namespace) -> None:
         policy_path=args.policy, seed=args.seed, supports=supports, **rules))
 
 
+def _compare(args: argparse.Namespace) -> None:
+    report = compare_nets(args.models, args.accounts, args.pool, args.policy, args.seed, decks=args.decks, n_eval=args.n_eval,
+                          workers=args.workers)
+    for part, models in report.items():
+        print(f"[{part}]")
+        for path, m in models.items():
+            print(f"  {path}: MSE {m['mse_win']:.4f}, ECE {m['ece_win']:.3f}, Spearman {m['spearman']:.3f}, 쌍별 {m['pairwise_accuracy']:.1%} | "
+                  f"고른 파티 예측 {m['picked_predicted']:.1%} -> 실제 {m['picked_actual']:.1%} (±{m['picked_actual_se']:.1%}), "
+                  f"ECE {m['picked_ece']:.3f}, MSE {m['picked_mse']:.4f}")
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")  # names such as "Mélusine" on a Korean console
     try:
-        (_train if args.command == "train" else _recommend)(args)
+        {"train": _train, "recommend": _recommend, "compare": _compare}[args.command](args)
     except (OSError, ValueError, KeyError) as exc:
         sys.exit(f"[오류] {exc}")
 

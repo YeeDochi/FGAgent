@@ -14,14 +14,16 @@ import copy
 import json
 import math
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import fields, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from env.fgo_sim_env import FGOSimEnv
+from env.fgo_sim_env import OBS_DIM, FGOSimEnv
 from servant_lookup import find_servant
 from simulator import (
     CardChoice,
@@ -56,6 +58,7 @@ class PolicyRunner:
             self.backend = "onnx"
             self.sess = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
             self.ppo = None
+            self.obs_dim = int(self.sess.get_inputs()[0].shape[1])
         else:
             from sb3_contrib import MaskablePPO
 
@@ -66,6 +69,14 @@ class PolicyRunner:
                 device="cpu",
                 custom_objects={"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.2},
             )
+            self.obs_dim = int(self.ppo.observation_space.shape[0])
+        self.rich_obs = self.obs_dim > OBS_DIM  # what its env has to be made with
+
+    def best_actions(self, obs: np.ndarray, masks: np.ndarray) -> np.ndarray:
+        """The favourite action of every row of a batch."""
+        if self.backend == "onnx":
+            return self.sess.run(["masked_logits"], {"obs": obs.astype(np.float32), "action_mask": masks.astype(np.float32)})[0].argmax(1)
+        return self.ppo.predict(obs, action_masks=masks, deterministic=True)[0]
 
     def action_probs(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
         """Return masked softmax probability distribution over all 56 actions."""
@@ -96,8 +107,8 @@ class PolicyRunner:
         return probs
 
 
-def _find_servant(spec: str | int, np_level: int = 1) -> Servant:
-    return find_servant(spec, np_level=np_level)
+def _find_servant(spec: str | int, np_level: int = 1, **growth: Any) -> Servant:
+    return find_servant(spec, np_level=np_level, **growth)
 
 
 def describe_action(env: FGOSimEnv, action: int) -> str:
@@ -234,14 +245,52 @@ def print_plan(plan: list[dict[str, Any]]) -> None:
 def _party_member(p: dict[str, Any]) -> Servant:
     """Servant of a party / reserve entry.
 
-    "append2" and "append5" are append skill levels (0 or absent = locked), "ce" is a CRAFT_ESSENCES key.
+    "skill_levels" are 10/10/10 if absent. "append2" and "append5" are append skill levels (0 or absent = locked), "ce" is
+    a CRAFT_ESSENCES key.
     """
-    s = _find_servant(p.get("servant_id") or p.get("collection_no") or p["name"], np_level=int(p.get("np_level", 1)))
+    growth = {"skill_levels": p["skill_levels"]} if p.get("skill_levels") else {}
+    s = _find_servant(p.get("servant_id") or p.get("collection_no") or p["name"], np_level=int(p.get("np_level", 1)), **growth)
     s = replace(s, append2_level=int(p.get("append2") or 0), append5_level=int(p.get("append5") or 0))
     return equip_ce(s, p["ce"]) if p.get("ce") else s
 
 
+def _set_stats(s: Servant, p: dict[str, Any]) -> None:
+    """Bring `s` to the "max_hp" and "atk" of a party / reserve entry, both with the craft essence.
+
+    The battle only shows HP. ATK grows with the level just like HP does, so it follows if it is absent.
+    """
+    if not p.get("max_hp"):
+        return
+    ce_hp, ce_atk = (s.ce.hp, s.ce.atk) if s.ce else (0, 0)
+    growth = max(int(p["max_hp"]) - ce_hp, 1) / (s.max_hp - ce_hp)
+    s.atk = int(p.get("atk") or round((s.atk - ce_atk) * growth) + ce_atk)
+    s.max_hp = s.hp = int(p["max_hp"])
+
+
+@lru_cache(maxsize=4)
+def _quest_enemies(quest: str) -> tuple[Enemy, ...]:
+    return tuple(e for wave in load_quest(quest) for e in wave)
+
+
+def quest_enemy(source: str) -> Enemy:
+    """The enemy behind "<quest>#<n>": the n-th one, from 0, of all enemies in the order of load_quest."""
+    known = re.fullmatch(r"(\w+(?:/\d+)?)#(\d+)", str(source))  # a key, not the path of some file
+    try:
+        return _quest_enemies(known[1])[int(known[2])]
+    except (TypeError, ValueError, LookupError, OSError) as exc:
+        raise ValueError(f"no enemy {source!r}") from exc
+
+
 def _enemy(e: dict[str, Any]) -> Enemy:
+    """Enemy of an "enemies" / "remaining_waves" entry. With "source", see quest_enemy, it also has what no screen shows:
+    ATK, traits, skills, and what its NP and its breaks do."""
+    if e.get("source"):
+        known, bars = quest_enemy(e["source"]), tuple(int(x) for x in e.get("break_bars", ()))
+        return replace(
+            known, name=e["name"], max_hp=int(e["max_hp"] if e.get("max_hp") is not None else e["hp"]),
+            charge_max=int(e.get("charge_max", known.charge_max)), break_bars=bars,
+            break_effects=known.break_effects[max(len(known.break_bars) - len(bars), 0):],
+        )
     return Enemy(
         name=e["name"],
         class_name=e["class_name"],
@@ -348,13 +397,20 @@ def _add_buffs(unit: Combatant, entry: dict[str, Any]) -> None:
                    if not (isinstance(b, dict) and b.get("passive"))]
 
 
-def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
+def build_env_from_state_dict(data: dict[str, Any], rich_obs: bool = False) -> FGOSimEnv:
     """Construct an FGOSimEnv positioned at the exact battle state described in `data`.
 
     "buffs" of a party, reserve or enemies entry lists what skills and NPs have put on that unit so far, see parse_buff.
 
     "remaining_waves" lists the enemies of the waves after the current one, in the format of "enemies". Waves that
     "total_waves" counts but nobody described get a weak placeholder enemy, so a lookahead underestimates them.
+
+    "field_traits" is what the battlefield is, by Atlas trait name.
+
+    "quest", a key of STORY_QUESTS, brings what no screen shows: skills, traits, NP and break effects of all enemies, the
+    field, and whether Order Change is allowed. "enemies" then only says what state those of the current wave are in.
+
+    `rich_obs` is the PolicyRunner's, for the model that is going to play it.
     """
     party_specs = data["party"]
     reserve_specs = data.get("reserve", [])
@@ -363,7 +419,9 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     wave_idx = max(0, int(data.get("wave", 1)) - 1)
     known = [[_enemy(e) for e in wave] for wave in (data["enemies"], *(data.get("remaining_waves") or ()))]
     total_waves = max(wave_idx + len(known), int(data.get("total_waves") or 0))
-    waves = [
+    quest = data.get("quest")
+    rules = load_quest_rules(quest) if quest else {"field_traits": None, "disable_order_change": False}
+    waves = load_quest(quest) if quest else [
         known[w - wave_idx]
         if 0 <= w - wave_idx < len(known)
         else [Enemy(name="더미", class_name="saber", max_hp=10000, atk=1000)]
@@ -376,6 +434,9 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
         custom_party=all_servants,
         custom_waves=waves,
         mystic_code_key=mc_key,
+        custom_field_traits=data.get("field_traits") or rules["field_traits"],
+        disable_order_change=rules["disable_order_change"],
+        rich_obs=rich_obs,
     )
     env.reset(seed=int(data.get("seed", 0)))
     eng = env.eng
@@ -383,12 +444,18 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     eng.turn = int(data.get("turn", 1))
     eng.stars = int(data.get("stars", 0))
     eng.target_idx = int(data.get("target_idx", 0))
+    if quest:
+        for en, e in zip(eng.enemies, data["enemies"]):  # "break_bars" are the ones left
+            en.bars_broken = max(len(en.break_bars) - len(e.get("break_bars", en.break_bars)), 0)
+            if en.bars_broken:
+                en.max_hp = en.break_bars[en.bars_broken - 1]
     env.wave_initial_hp = max(1.0, sum(e.max_hp + sum(e.break_bars) for e in eng.enemies))  # reset() saw wave 1
 
     for s in eng.party:
         _age_ce_buffs(s, eng.turn - 1)
     for i, p in enumerate(party_specs):
         s = eng.party[i]
+        _set_stats(s, p)
         _add_buffs(s, p)
         if "hp" in p:
             s.hp = int(p["hp"])
@@ -400,6 +467,7 @@ def build_env_from_state_dict(data: dict[str, Any]) -> FGOSimEnv:
     for i, r in enumerate(reserve_specs):
         if i < len(eng.reserve):
             s = eng.reserve[i]
+            _set_stats(s, r)
             _add_buffs(s, r)
             if "hp" in r:
                 s.hp = int(r["hp"])
@@ -555,15 +623,16 @@ def main() -> None:
 
     if args.state:
         data = json.loads(Path(args.state).read_text(encoding="utf-8"))
-        env = build_env_from_state_dict(data)
+        env = build_env_from_state_dict(data, runner.rich_obs)
     elif args.quest:
         waves, rules = load_quest(args.quest), load_quest_rules(args.quest)
         party = [load_preset(k) for k in ("cu_chulainn", "zhuge_liang", "altria_caster", "artoria", "heracles", "mash")]
         env = FGOSimEnv(enable_logging=True, custom_party=party, custom_waves=waves,
-                        custom_field_traits=rules["field_traits"], disable_order_change=rules["disable_order_change"])
+                        custom_field_traits=rules["field_traits"], disable_order_change=rules["disable_order_change"],
+                        rich_obs=runner.rich_obs)
         env.reset(seed=2010)
     else:
-        env = build_env_from_state_dict(SAMPLE_STATE)
+        env = build_env_from_state_dict(SAMPLE_STATE, runner.rich_obs)
 
     if args.interactive:
         run_interactive(env, runner, top_k=args.top_k)

@@ -13,9 +13,12 @@ import numpy as np
 import pytest
 
 from harness import mcp_server, menus, tools
+from harness.account_scan import ScanError
 from harness.client import BridgeClient
+from harness.daily_quests import Quest
 from harness.config import BridgeConfig, load_config
 from harness.formation import open_party_slot, select_mystic_code, switch_party_preset
+from harness.party_setup import Member
 from harness.geometry import Geometry, Point
 from harness.locations import Locations
 from harness.mcp_server import McpServer
@@ -23,16 +26,20 @@ from harness.menus import enhance_servant_auto_embers, go_to_menu
 from harness.tools import PACKAGES, TOOL_SCHEMAS, FGOToolbox, tool_definitions
 from test_harness import (
     ENEMY, PARTY, REAL_PARTY, Clock, FakeGame, FakeWorld, MiniGame, PartyWorld, Recommender, draw_enemy, make_config,
-    recommended,
+    recommended, needs_faces,
 )
-from test_out_of_battle import Recorder, Screen, SummonGame, expected_calls
+from test_out_of_battle import Enhancing, Recorder, Screen, expected_calls
+from test_summons import PICKUPS, SummonGame
 
 ROOT = Path(__file__).parents[1]
-OFF = {"bridge": {"enabled": False}}
+OFF = {"bridge": {"enabled": False}, "policy": {"spend": ["ap", "friend_points", "embers", "qp"]}}
 
 # Every tool that was asked for: required arguments, and all others with a valid value
 TOOLS = {
     "get_screen_state": ({}, {}), "read_battle_state": ({}, {}), "read_party_screen": ({}, {}), "get_roster": ({}, {}),
+    "get_resources": ({}, {}), "scan_account": ({}, {"parts": ["resources"]}),
+    "open_daily_quest": ({"kind": "embers"}, {"level": 60}),
+    "open_screen": ({"screen": "servant_level"}, {"servant": "헤라클레스", "level": 15}),
     "use_servant_skill": ({"servant_idx": 0, "skill_idx": 2}, {"ally_target_idx": 1}),
     "use_master_skill": ({"skill_idx": 0}, {"ally_target_idx": None}),
     "order_change": ({"front_idx": 0, "back_idx": 2}, {}),
@@ -41,9 +48,16 @@ TOOLS = {
     "go_to_menu": ({"section": "formation"}, {"sub": "party_setup"}),
     "switch_party_preset": ({"party_index": 9}, {}),
     "open_party_slot": ({"slot_idx": 5}, {"ce": True}),
+    "get_party_limit": ({}, {}),
+    "set_party": ({"members": [{"name": "Gilgamesh"}]}, {"party_index": 3, "overwrite": True}),
     "select_mystic_code": ({"current_idx": 0, "target_idx": 2}, {}),
     "enhance_servant_embers": ({}, {"rounds": 2}),
+    "raise_skill": ({"servant": "Heracles", "skill": 1}, {"level": 15}),
+    "ascend_servant": ({"servant": "Heracles"}, {"level": 40}),
+    "open_summon": ({}, {}),
     "roll_fp_summon": ({}, {"multis": 2}),
+    "read_pickups": ({}, {"quest_key": "camelot_gawain"}),
+    "roll_quartz_summon": ({"pickup": [316, 335]}, {}),
     "run_farm": ({}, {"runs": 2, "refill_apple": "gold"}),
     "advance_story": ({}, {"max_steps": 5}),
     "tap": ({"x_norm": 0.5, "y_norm": 0.5}, {}),
@@ -51,10 +65,14 @@ TOOLS = {
     "press_back": ({}, {}),
     "restart_game_app": ({}, {"package": "com.aniplex.fategrandorder"}),
     "recommend_support": ({"my_servants": ["arcueid"]}, {"candidates": [{"name": "koyan", "np_level": 2}], "use_lookahead": False}),
-    "check_quest_readiness": ({"quest_key": "camelot_gawain"}, {"roster_path": "r.json", "friends": ["waver"], "n_eval": 1}),
+    "check_quest_readiness": ({"quest_key": "camelot_gawain"}, {"roster_path": "r.json", "friends": ["waver"], "n_eval": 1,
+                                                                    "max_cost": 113, "must_borrow": True}),
+    "next_growth_step": ({"quest_key": "camelot_gawain"}, {"losses": 1, "ap": 40, "run": True}),
 }
-PERCEPTION = {"get_screen_state", "read_battle_state", "read_party_screen", "get_roster"}
-ACTIONS = [name for name in TOOLS if name not in PERCEPTION | {"recommend_support", "check_quest_readiness"}]
+PERCEPTION = {"get_screen_state", "read_battle_state", "read_party_screen", "get_roster", "get_resources", "scan_account", "open_daily_quest",
+              "open_screen", "read_pickups"}
+ACTIONS = [name for name in TOOLS if name not in PERCEPTION | {"recommend_support", "check_quest_readiness", "next_growth_step",
+                                                              "raise_skill", "ascend_servant"}]  # these read the roster file
 
 
 class Taps:
@@ -125,7 +143,7 @@ def error(result: dict) -> str:
 # -- schemas -----------------------------------------------------------------------------------
 def test_every_tool_that_was_asked_for_exists():
     assert [t["name"] for t in TOOL_SCHEMAS] and {t["name"] for t in TOOL_SCHEMAS} == set(TOOLS)
-    assert len(TOOL_SCHEMAS) == len(TOOLS) == 23
+    assert len(TOOL_SCHEMAS) == len(TOOLS) == 35
 
 
 def check_schema(schema, where):
@@ -384,6 +402,78 @@ def test_get_roster(tmp_path):
     assert "not valid JSON" in error(t.get_roster())
 
 
+def test_get_resources(tmp_path):
+    file = tmp_path / "r.json"
+    t = box(roster_path=str(file))
+    file.write_text(json.dumps({"servants": [], "ces": []}), encoding="utf-8")
+    assert "scan_account" in error(t.get_resources())
+    items = [{"key": "bone", "name": "흉골", "count": 33}]
+    file.write_text(json.dumps({"servants": [], "ces": [], "_items": items, "_resources": {"qp": 5, "apples": {"gold": 1}},
+                                "_materials": {"embers": {"5*/ALL": 3}}}), encoding="utf-8")
+    seen = data(t.get_resources())
+    assert (seen["qp"], seen["apples"], seen["items"], seen["embers"]) == (5, {"gold": 1}, items, {"5*/ALL": 3})
+    assert "_items" not in data(t.get_roster())
+
+
+def test_open_daily_quest(monkeypatch):
+    asked = []
+
+    class Walk:
+        def __init__(self, device, sleep):
+            pass
+
+        def open(self, *args):
+            asked.append(args)
+            return Quest("training", "rider", 80, 200)
+
+    monkeypatch.setattr(tools, "DailyWalk", Walk)
+    t = box(FakeWorld(mode="support"))
+    assert data(t.open_daily_quest("training", "rider")) == {
+        "dry_run": False, "kind": "training", "class_name": "rider", "level": 80, "screen": "support"}
+    assert asked == [("training", "rider", None, False)]
+    for wrong in (("training",), ("embers", "rider"), ("quartz",), ("embers", None, 61)):
+        assert error(t.open_daily_quest(*wrong))
+    assert "Korean" in error(box(FakeWorld(), server="Jp").open_daily_quest("embers"))
+    assert data(box(dry_run=True).open_daily_quest("embers"))["dry_run"] and len(asked) == 1
+
+
+@needs_faces
+def test_open_screen(monkeypatch):
+    asked = []
+
+    class Walk(tools.ScreenWalk):
+        def open(self, *args):
+            asked.append(args)
+            return {"screen": args[0], "servant": "헤라클레스", "level": 15}
+
+    monkeypatch.setattr(tools, "ScreenWalk", Walk)
+    t = box(FakeWorld(mode="menu"))
+    assert data(t.open_screen("servant_level", "헤라클레스")) == {
+        "dry_run": False, "screen": "servant_level", "servant": "헤라클레스", "level": 15}
+    assert asked == [("servant_level", "헤라클레스", None)]
+    for wrong in (("battle",), ("items", "헤라클레스"), ("servant_level", "길가메시"), ("servant_level", None, 5)):
+        assert error(t.open_screen(*wrong))
+    assert "Nothing was tapped" in error(box(FakeWorld(mode="support")).open_screen("terminal"))
+    assert "Korean" in error(box(FakeWorld(), server="Jp").open_screen("terminal"))
+    assert data(box(dry_run=True).open_screen("servant_skill", "koyan"))["dry_run"] and len(asked) == 1
+
+
+def test_scan_account(tmp_path, monkeypatch):
+    file, asked = tmp_path / "r.json", []
+
+    def scan(path, device, parts, **options):
+        asked.append((path, type(device).__name__, tuple(parts)))
+        yield "resources", {}, {"_resources": {"qp": 5, "apples": {}}, "_items": [{}] * 3}
+        raise ScanError("one card is missing")
+
+    monkeypatch.setattr(tools, "scan_into_roster", scan)
+    assert data(box(dry_run=True, roster_path=str(file)).scan_account())["parts"] == ["servants", "ces", "resources"] and not asked
+    t = box(FakeWorld(mode="menu"), roster_path=str(file))
+    assert "missing" in error(t.scan_account(parts=["resources", "ces"]))
+    assert asked == [(file, "GuardedDevice", ("ces", "resources"))]
+    assert not t.scan_account(parts=["quartz"])["ok"] and len(asked) == 1
+
+
 # -- battle ------------------------------------------------------------------------------------
 def test_servant_skills():
     game = FakeGame()
@@ -518,22 +608,17 @@ def test_menu_and_formation_taps(size):
         ("select_mystic_code", {"current_idx": 1, "target_idx": 1}, []),
         ("enhance_servant_embers", {"rounds": 2}, enhance_servant_auto_embers(None, loc, rounds=2, **dry)),
     ]:
-        dev = Recorder()
-        dev.screenshot = Screen(size).screenshot
+        dev = Enhancing(size=size) if name == "enhance_servant_embers" else Recorder()
+        if name != "enhance_servant_embers":
+            dev.screenshot = Screen(size).screenshot
         done = data(box(dev).call(name, arguments))
         assert dev.calls == expected_calls(loc, steps), name
         assert done["dry_run"] is False and sum(s.get("times", 1) for s in done["steps"]) == len(steps)
 
 
-def test_estimated_places_are_marked():
-    result = box(Phone()).go_to_menu("formation", "party_setup")
-    assert [s.get("estimated", False) for s in data(result)["steps"]] == [False, False, True]
-    assert "never checked" in result["warnings"][0] and "warnings" not in box(Phone()).go_to_menu("shop")
-
-
 @pytest.mark.parametrize("name,mode", [
     ("go_to_menu", "party"), ("go_to_menu", "battle"), ("switch_party_preset", "menu"), ("open_party_slot", "support"),
-    ("select_mystic_code", "battle"), ("enhance_servant_embers", "party"), ("enhance_servant_embers", "menu"),
+    ("get_party_limit", "support"), ("get_party_limit", "battle"), ("set_party", "support"), ("set_party", "battle"), ("select_mystic_code", "battle"), ("enhance_servant_embers", "party"), ("enhance_servant_embers", "menu"),
     ("enhance_servant_embers", "stamina"), ("roll_fp_summon", "menu"),
 ])
 def test_wrong_screen_is_not_tapped(name, mode):
@@ -543,13 +628,55 @@ def test_wrong_screen_is_not_tapped(name, mode):
     assert not dev.calls
 
 
+def test_set_party(monkeypatch):
+    calls = []
+
+    class Walk:
+        def __init__(self, device, **kwargs):
+            pass
+
+        def set_party(self, members, party, overwrite):
+            calls.append((members, party, overwrite))
+            return {"support_slot": 1, "cost": 44, "limit": 61, "slots": {0: members[0], 2: members[1]}}
+
+        def limit(self):
+            return 61
+
+    monkeypatch.setattr(tools, "PartyWalk", Walk)
+    t = box(Taps(FakeWorld(mode="party")))
+    gil, mash = {"name": "Gilgamesh", "level": 50, "ce": "kaleidoscope"}, {"name": "mash"}
+    assert data(t.set_party([gil, mash])) == {"dry_run": False, "party_index": 14, "support_slot": 1, "cost": 44, "max_cost": 61,
+                                              "slots": {"0": gil, "2": mash}}
+    assert data(t.set_party([gil, mash], 3))["party_index"] == 3
+    assert data(t.set_party([gil, mash], 3, True))["party_index"] == 3
+    # Only the party for it is replaced without asking
+    assert calls == [([Member(12, 50, 34, False), Member(1)], *rest) for rest in ((14, True), (3, False), (3, True))]
+    assert data(t.get_party_limit()) == {"dry_run": False, "max_cost": 61}
+    for wrong in ([gil], 15), ([],), ([mash] * 6,), ([{"level": 3}],), ([{"name": "nobody"}],), ([{"name": "mash", "ce": "x"}],):
+        assert error(t.set_party(*wrong))
+    assert "Korean" in error(box(FakeWorld(), server="Jp").set_party([mash]))
+    assert data(box(dry_run=True).set_party([mash]))["dry_run"] and len(calls) == 3
+
+
 def test_summon_spends_friend_points_only():
     game = SummonGame()
     done = data(box(game).roll_fp_summon(2))
-    assert (game.fp_rolls, game.quartz_rolls) == (2, 0) and len(done["steps"]) < 10 < len(game.calls)  # skips are summed up
-    for screen in ("quartz", "quartz_dialog", "inventory_full"):
+    assert game.rolls == [("fp", 2000)] * 2 and game.quartz == 93 and len(done["steps"]) < 10 < len(game.calls)  # skips are summed up
+    for screen in ("quartz", "dialog", "inventory_full"):
         game = SummonGame(screen=screen)
-        assert "Friend Point banner" in error(box(game).roll_fp_summon()) and not game.calls and not game.quartz_rolls
+        assert "Friend Point banner" in error(box(game).roll_fp_summon()) and not game.calls and not game.rolls
+
+
+def test_quartz_summons(monkeypatch):
+    monkeypatch.setattr(tools, "rate_pickups", lambda roster, quest, pickups: {PICKUPS[1]: 0.05})
+    allowed = {"policy": {"spend": ["ap", "saint_quartz_summons"]}}
+    game = SummonGame(banners=(*PICKUPS, ()))
+    assert data(box(game).read_pickups()) == {"dry_run": False, "saint_quartz": 93, "cost": 30, "banners": [{"pickup": list(p)} for p in (*PICKUPS, ())]}
+    assert [b["gain"] for b in data(box(game).read_pickups("camelot_gawain"))["banners"]] == [None, 0.05, None, None]
+    assert "saint_quartz_summons" in error(box(game).roll_quartz_summon(list(PICKUPS[1]))) and not game.rolls  # off by default
+    assert data(box(game, dry_run=True, **allowed).roll_quartz_summon([1])) == {"dry_run": True, "cost": 30}
+    assert data(box(game, **allowed).roll_quartz_summon(list(PICKUPS[1]))) == {"dry_run": False, "saint_quartz": 63}
+    assert game.rolls == [(PICKUPS[1], 30)] and game.points == 44_210
 
 
 # -- autopilot ---------------------------------------------------------------------------------
@@ -560,7 +687,10 @@ def test_run_farm():
     assert (result["outcome"], result["runs"], result["dry_run"]) == ("done", 2, False) and world.log.count("battle") == 2
     assert t.cfg.farm.runs == 1  # the config stays as it is
     assert data(box(FakeWorld(lose=True)).run_farm())["outcome"] == "defeated"
-    assert "No known screen for 5s" in error(box(Phone(), screen_timeout_s=5).run_farm())
+    assert "still loading after 5s" in error(box(Phone(), screen_timeout_s=5).run_farm())  # a black screen
+    strange = Phone()
+    strange.screenshot = lambda: np.full((1080, 1920, 3), 90, np.uint8)
+    assert "No known screen for 5s" in error(box(strange, screen_timeout_s=5).run_farm())
 
 
 def test_farm_eats_apples_only_within_the_limit_of_the_config():
@@ -636,6 +766,7 @@ def test_support_without_a_bridge():
     assert "no recommendation" in error(result) and "did not recommend a support" in result["warnings"][0]
 
 
+@needs_faces
 def test_check_quest_readiness(monkeypatch, tmp_path):
     import orchestrator
 
@@ -647,8 +778,11 @@ def test_check_quest_readiness(monkeypatch, tmp_path):
         file.write_text('{"servants": []}', encoding="utf-8")
     t = box(roster_path=str(own))
     assert data(t.check_quest_readiness("camelot_gawain"))["decision"] == "FIGHT"
-    data(t.check_quest_readiness("lb3_qsh", str(other), ["waver"], 2))
-    assert asked == [((own, "camelot_gawain"), {"n_eval": 5, "friends": ()}), ((other, "lb3_qsh"), {"n_eval": 2, "friends": ["waver"]})]
+    data(t.check_quest_readiness("lb3_qsh", str(other), ["waver"], 2, 61, True))
+    cost_limit = asked[1][1].pop("cost_limit")
+    assert asked == [((own, "camelot_gawain"), {"n_eval": 5, "friends": (), "must_borrow": False, "cost_limit": None}),
+                     ((other, "lb3_qsh"), {"n_eval": 2, "friends": ["waver"], "must_borrow": True})]
+    assert cost_limit.limit == 61 and cost_limit.cost("Gilgamesh", "kaleidoscope") == 28
     assert "There is no roster" in error(t.check_quest_readiness("lb3_qsh", str(tmp_path / "no.json"))) and len(asked) == 2
 
 

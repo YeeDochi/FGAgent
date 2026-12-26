@@ -7,6 +7,10 @@
 - 모델 담당: [`docs/MODEL_DEV_GUIDE.md`](docs/MODEL_DEV_GUIDE.md)
 - 하네스 담당: [`harness/README.md`](harness/README.md)
 
+**목표: 새 계정에서 메인 스토리를 0부터 혼자 밀기.** 전투뿐 아니라 파티 짜기, 서포트, 누구를 키울지까지 AI가 정합니다. 파티는 고정하지 않고,
+전투 모델은 시뮬레이터 없이도 화면에서 읽은 값만으로 돌아가야 합니다. 정해진 스토리 전투는 전부 DB로 저장해 둘 계획입니다.
+사용자가 정한 요구사항은 [`docs/GOAL_AND_REQUIREMENTS.md`](docs/GOAL_AND_REQUIREMENTS.md), 작업 목록은 [`harness/ROADMAP.md`](harness/ROADMAP.md)의 6번에 있습니다. 모델 쪽에는 마신주와 비스트 클래스 지원이 먼저 필요합니다.
+
 ## 1. 역할 분담
 
 | 담당 | 고치는 곳 |
@@ -21,7 +25,7 @@
 
 1. **v8, v9 `.zip`과 새 파일을 커밋해야 합니다.** 저장소에는 `.onnx`만 있어서, 클론한 사람은 v8이나 v9에서 이어서 학습할 수 없습니다.
    - 아직 git에 없는 파일: `models/fgo_sim_ppo_v8_best.zip`, `models/fgo_sim_ppo_v9_best.zip`, v6·v7 체크포인트, `models/fgo_sim_bc_v7.zip`, `data/bc_demos_v7.npz`, `deck_net.py`, `tests/test_deck_net.py`, `harness/tools.py`, `harness/mcp_server.py`, `docs/MODEL_DEV_GUIDE.md`
-2. **기본 모델이 최신이 아닙니다.** `advisor.resolve_default_model`의 목록이 v5에서 끝납니다. `--model` 없이 켠 브리지와 `launch_fgagent.bat`은 v5를 씁니다. `deck_builder.py`와 `scout_redeck.py`는 v2, `orchestrator.py`는 v7입니다. 고치기 전까지는 `--model`을 지정하거나 대시보드에서 바꾸세요.
+2. **기본 모델이 최신이 아닙니다.** `advisor.resolve_default_model`의 목록이 v5에서 끝납니다. `--model` 없이 켠 브리지는 v5를 씁니다. `launch_fgagent.bat`과 하네스 앱이 켜는 브리지(`bridge.model`)는 v9를 지정합니다. `deck_builder.py`와 `scout_redeck.py`는 v2, `orchestrator.py`는 v7입니다. 고치기 전까지는 `--model`을 지정하거나 대시보드에서 바꾸세요.
 3. **도구 호출 층은 막 들어왔습니다.** `harness/tools.py`와 `harness/mcp_server.py`는 아직 커밋되지 않았고, 이 문서를 쓰는 시점에 전용 테스트가 없습니다.
 
 ## 3. 현재 상태
@@ -72,10 +76,10 @@
 | 주회와 스토리 진행. 스토리의 `[추천]` 탭이 있는 11칸 서포트 화면 지원 | `navigator.py` |
 | 전투 밖 메뉴 이동, 파티와 마술예장 전환 | `menus.py`, `formation.py` |
 | 모르는 화면을 `unknown_screens/`에 저장 | `navigator.py` |
-| LLM이 쓸 도구 23개와 MCP 서버. 기본은 탭하지 않는 연습 모드 | `tools.py`, `mcp_server.py` |
+| LLM이 쓸 도구 29개와 MCP 서버. 기본은 탭하지 않는 연습 모드 | `tools.py`, `mcp_server.py` |
 | 로그 단계 `quiet`, `normal`, `verbose`와 `--json-log` | `logging_fmt.py` |
 
-인식 속도와 95/95는 커밋에 기록된 값이며 이번에 다시 재지 않았습니다. `menus.py`와 `formation.py`는 화면을 확인하지 않고 정해진 위치를 누릅니다. 일부 좌표는 실제 화면이 없어 추정했으며 실행하면 `[!]`로 표시됩니다.
+인식 속도와 95/95는 커밋에 기록된 값이며 이번에 다시 재지 않았습니다. `menus.py`와 `formation.py`는 화면을 확인하지 않고 정해진 위치를 누릅니다. 좌표는 한국 서버 1920x1080 화면에서 확인했습니다.
 
 ### 모니터링
 

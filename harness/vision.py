@@ -55,9 +55,14 @@ class Frame:
         return cv2.resize(img, size, interpolation=interp)
 
     @cached_property
+    def colour(self) -> np.ndarray:
+        """`gray` in colour (BGR)."""
+        return self._to_image_space(self._area)
+
+    @cached_property
     def hsv(self) -> np.ndarray:
-        """Colour version of `gray` (H 0-179), for gauges whose state is a colour."""
-        return cv2.cvtColor(self._to_image_space(self._area), cv2.COLOR_BGR2HSV)
+        """`gray` in colour (H 0-179), for gauges whose state is a colour."""
+        return cv2.cvtColor(self.colour, cv2.COLOR_BGR2HSV)
 
     @staticmethod
     def _crop(img: np.ndarray, r: Region, scale: float) -> np.ndarray:
@@ -72,6 +77,9 @@ class Frame:
 
     def crop(self, r: Region) -> np.ndarray:
         return self._crop(self.gray, r, SCRIPT_TO_IMAGE).copy()
+
+    def crop_colour(self, r: Region) -> np.ndarray:
+        return self._crop(self.colour, r, SCRIPT_TO_IMAGE)
 
     def crop_hsv(self, r: Region) -> np.ndarray:
         return self._crop(self.hsv, r, SCRIPT_TO_IMAGE)
@@ -110,6 +118,44 @@ def locations_for(frame: Frame) -> Locations:
     if menu is not None:
         loc.master_x = menu.x
     return loc
+
+
+# -- skills ------------------------------------------------------------------------------------
+# On 190 icons of Korean 1920x1080 battles the score was at least 0.64, on 26 empty places at most 0.31, and elsewhere on the
+# battle screen at most 0.48.
+MIN_SKILL_FRAME = 0.55
+FRAME_WIDTH = 6  # px of the samples
+# The inside of an icon is half as bright on cooldown. Its brightest parts were at most 124 then, and at least 168 when ready.
+MIN_READY_BRIGHT = 145
+
+
+@lru_cache(maxsize=None)
+def _skill_frames() -> tuple[list[np.ndarray], np.ndarray]:
+    """The frame of a skill icon as usual and while it lights up, and which pixels belong to it."""
+    samples = [cv2.imdecode(np.frombuffer((ASSETS / "skills" / f"{name}.png").read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
+               .astype(np.float32) for name in ("frame", "frame_lit")]
+    mask = np.ones_like(samples[0])
+    mask[FRAME_WIDTH:-FRAME_WIDTH, FRAME_WIDTH:-FRAME_WIDTH] = 0
+    return samples, mask
+
+
+def skill_look(frame: Frame, loc: Locations, servant: int, skill: int) -> str | None:
+    """'ready' or 'cooldown'. None if there is no icon: the game shows none for a skill that is not unlocked, and a tap there
+    opens the servant's status instead."""
+    area = frame.crop(loc.skill_frame(servant, skill)).astype(np.float32)
+    samples, mask = _skill_frames()
+    if area.shape[0] < mask.shape[0] or area.shape[1] < mask.shape[1]:
+        return None
+    scores = [np.nan_to_num(cv2.matchTemplate(area, sample, cv2.TM_CCOEFF_NORMED, mask=mask), posinf=0, neginf=0)
+              for sample in samples]
+    best = max(scores, key=np.max)
+    if best.max() < MIN_SKILL_FRAME:
+        return None
+    y, x = np.unravel_index(best.argmax(), best.shape)
+    h, w = mask.shape
+    # Without the lower third, where the number of turns is written
+    inside = area[y + FRAME_WIDTH + 1 : y + h * 3 // 5, x + FRAME_WIDTH + 1 : x + w - FRAME_WIDTH - 1]
+    return "ready" if np.quantile(inside, 0.98) >= MIN_READY_BRIGHT else "cooldown"
 
 
 # -- dialogs -----------------------------------------------------------------------------------
@@ -330,6 +376,13 @@ def mini_card_owner(frame: Frame, loc: Locations, idx: int, faces: Mapping[int, 
     return best if top >= similarity and top - second >= lead else None
 
 
+# FGA's Korean sample is 5% larger than the button on a 1920x1080 screen of December 2026, where it scores 0.62
+START_QUEST = {"Kr": ("start_quest", "start_quest_small")}
+
+
+ONLY_KOREAN = {"notice", "news", "help", "touch"}  # there are no samples of the others
+
+
 # -- screens outside battle --------------------------------------------------------------------
 def screen_name(frame: Frame, loc: Locations) -> str | None:
     """Which known screen this is, or None. Popups come before the screens that stay visible behind them."""
@@ -350,11 +403,22 @@ def screen_name(frame: Frame, loc: Locations) -> str | None:
         ("rank_up", "rank_up", loc.rank_up, MIN_SIMILARITY),
         ("support", "support_screen", loc.support_screen, 0.85),  # other screens reach 0.80
         ("interlude", "close", loc.interlude_close, MIN_SIMILARITY),
+        ("notice", "notice_close", loc.notice_close, MIN_SIMILARITY),
+        ("news", "news_close", loc.news_close, 0.85),  # other screens reach 0.66
+        ("help", "help_close", loc.help_close, 0.85),
+        ("touch", "touch_screen", loc.touch_screen, 0.70),  # what is there reaches 0.87, other screens 0.50
         ("menu", "menu", loc.menu, MIN_SIMILARITY),
-        ("party", "start_quest", loc.start_quest_search, MIN_SIMILARITY),
+        ("party", START_QUEST.get(frame.server, "start_quest"), loc.start_quest_search, MIN_SIMILARITY),
         ("story", "storyskip", loc.story_skip_search, 0.70),
     )
-    return next((name for name, template, region, least in screens if frame.has(template, region, least)), None)
+    return next((name for name, template, region, least in screens
+                 if (name not in ONLY_KOREAN or frame.server == "Kr") and frame.has(template, region, least)), None)
+
+
+def is_loading(frame: Frame, loc: Locations) -> bool:
+    """Whether to wait for what comes next: the "TIPS" screen, which scores 1.00 and others up to 0.26, or an almost
+    black one like "BATTLE 1/3" before a battle. 97% of that one is black, of 730 others at most 71%."""
+    return frame.has("loading_tips", loc.loading_tips) or float((frame.gray < 24).mean()) > 0.9
 
 
 def _tab_score(frame: Frame, name: str, r: Region, recommended: bool) -> float:

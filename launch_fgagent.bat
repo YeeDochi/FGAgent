@@ -7,7 +7,7 @@ echo   FGAgent Mission Control Launcher
 echo ========================================
 
 :: 1. Bridge Server (8765)
-powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList 'bridge_server.py --host 127.0.0.1 --port 8765 --record-dir traces_live' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"
+powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList 'bridge_server.py --host 127.0.0.1 --port 8765 --model models/fgo_sim_ppo_v9_best.onnx --record-dir traces_live' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"
 
 :: 2. Live Overlay Viewer (8767)
 powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8767 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList 'live_viewer.py --dir debug_run2 --port 8767' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"

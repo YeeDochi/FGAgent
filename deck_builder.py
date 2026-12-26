@@ -1,7 +1,8 @@
 """Stage 2 automatic deck builder: finds the best 6-servant formation and Craft Essences for a quest.
 
 Every candidate deck is played by the battle model in the simulator, so the ranking says how well *our* policy
-clears the quest with it, not how good the deck is on paper. Party cost and support servants are not modelled.
+clears the quest with it, not how good the deck is on paper. Party cost only counts with a CostLimit, and support servants
+are not modelled.
 
     python deck_builder.py --dump-roster-template my_roster.json      # then list your own servants and CEs in it
     python deck_builder.py --roster my_roster.json --quest data/quest_shinjuku_moriarty.json
@@ -17,7 +18,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
@@ -34,7 +35,7 @@ from simulator import (
 from simulator import formulas as F
 from simulator.models import CARD_BUFF
 from simulator.quests import load_quest_rules
-from simulator.servant_pool import _PRESETS, parse_servant
+from simulator.servant_pool import _PRESETS, STORY_FORMS, parse_servant
 
 DATA_PATH = Path(__file__).with_name("data") / "atlas_servants_na.json"
 V2_MODEL = "models/fgo_sim_ppo_v2_best.onnx"
@@ -81,6 +82,25 @@ class DeckCandidate:
         return [equip_ce(s, ce) if ce else s for s, ce in zip(self.party, self.ce_keys, strict=True)]
 
 
+@dataclass(frozen=True)
+class CostLimit:
+    """The highest party cost of an account."""
+    limit: int
+    cost: Callable[[str, str | None], int]  # of a roster key with a craft essence
+    support: bool = False  # a friend's servant, who costs nothing, will take the place of one in the front line
+    without_last: bool = False  # or the place of the last one in the reserve
+
+    def fits(self, keys: Sequence[str], ces: Sequence[str | None], friend_slot: int | None = None) -> bool:
+        costs = [self.cost(key, ce) for key, ce in zip(keys, ces, strict=True)]
+        if friend_slot is not None:
+            costs.pop(friend_slot)
+        elif self.support:  # any of them, so count on the cheapest
+            costs.remove(min(costs[:FRONT_SIZE]))
+        elif self.without_last:
+            costs = costs[: DECK_SIZE - 1]
+        return sum(costs) <= self.limit
+
+
 @dataclass
 class DeckEval:
     candidate: DeckCandidate
@@ -125,6 +145,9 @@ def _records() -> list[dict[str, Any]]:
 def _source(spec: str | int) -> tuple[Callable[..., Servant], int]:
     """(function building the servant from growth arguments, collection number) of what find_servant returns."""
     plain = find_servant(spec)
+    for key, record in STORY_FORMS.items():
+        if parse_servant(record) == plain:
+            return partial(load_preset, key), record["collectionNo"]
     for key, preset in SERVANT_POOL.items():
         if preset == plain:
             return partial(load_preset, key), _PRESETS[key]["collectionNo"]
@@ -135,12 +158,32 @@ def _source(spec: str | int) -> tuple[Callable[..., Servant], int]:
     raise ValueError(f"no growth data for servant {spec!r}")
 
 
+LOCKED = "_locked_skills"  # written by harness/account_scan.py: numbers (1 to 3) of the skills the servant does not have yet
+NEVER_STARS = 10_000  # more critical stars than there can be
+
+
+def _without_skills(servant: Servant, locked: Any) -> Servant:
+    """The servant with these skills never usable. They keep their place, so that skill 3 stays skill 3."""
+    if not isinstance(locked, list) or not all(type(n) is int for n in locked):
+        raise ValueError(f"{LOCKED} must be a list of skill numbers")
+    return replace(servant, skills=tuple(replace(sk, min_stars=NEVER_STARS) if n in locked else sk
+                                         for n, sk in enumerate(servant.skills, start=1)))
+
+
+def rated(servant: Servant) -> Servant:
+    """The servant as scores and the party model should see it: what a locked skill would do does not count. In a battle it
+    keeps its effects, because that is how the battle models learned to see locked skills."""
+    if all(sk.min_stars < NEVER_STARS for sk in servant.skills):
+        return servant
+    return replace(servant, skills=tuple(replace(sk, effects=()) if sk.min_stars >= NEVER_STARS else sk for sk in servant.skills))
+
+
 def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry], list[str]]:
     """(servants, CE inventory) of a roster JSON file or its content; ROSTER_TEMPLATE shows the format.
 
     "name" is anything find_servant takes. Growth left out means NP1, skills 10/10/10, natural max level, no Fous, append
     skills locked (level 0).
-    List a servant or CE once per copy. Keys starting with "_" are comments; other unknown keys are errors, so that a
+    List a servant or CE once per copy. Keys starting with "_" are comments, except LOCKED; other unknown keys are errors, so that a
     typo does not silently leave a servant at the defaults. Raises ValueError.
     """
     def checked(data: Any, known: set[str], where: str) -> dict[str, Any]:
@@ -179,6 +222,8 @@ def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry],
             if not number:
                 raise ValueError("this form cannot be owned")
             servant = build(**growth)
+            if item.get(LOCKED):
+                servant = _without_skills(servant, item[LOCKED])
         except ValueError as exc:
             raise ValueError(f"{where}: {exc}") from exc
         # "waver" and "37" are copies of one servant, and a deck may only hold one of them
@@ -247,7 +292,8 @@ def evaluate_deck(
     if episodes < 1:
         raise ValueError("episodes must be at least 1")
     env = FGOSimEnv(custom_party=candidate.equipped(), custom_waves=waves, mystic_code_key=MYSTIC_CODE,
-                    custom_field_traits=field_traits, disable_order_change=disable_order_change)
+                    custom_field_traits=field_traits, disable_order_change=disable_order_change,
+                    rich_obs=runner.rich_obs)
     total_hp = _total_hp(waves)
     scores, turns, survivors, progress = [], [], [], []
     for i in range(episodes):
@@ -296,12 +342,12 @@ def _support_worth(effects: Sequence[Effect]) -> float:
 
 def _support_score(s: Servant) -> float:
     np_ = s.noble_phantasm
-    return sum(_support_worth(sk.effects) for sk in s.skills) + 0.5 * _support_worth(np_.pre_effects + np_.effects)
+    return sum(_support_worth(sk.effects) for sk in rated(s).skills) + 0.5 * _support_worth(np_.pre_effects + np_.effects)
 
 
 def _own_total(s: Servant, effect_type: E) -> float:
     """What the servant's skills can put on itself."""
-    return sum(e.value * min(e.probability, 1.0) for sk in s.skills for e in sk.effects
+    return sum(e.value * min(e.probability, 1.0) for sk in rated(s).skills for e in sk.effects
                if e.effect_type is effect_type and e.target in (T.SELF, T.ONE_ALLY, T.ALL_ALLIES))
 
 
@@ -357,8 +403,9 @@ def _assign_ces(members: Sequence[int], dps: Sequence[int], roster: Sequence[Ros
     return tuple(given.get(i) for i in members)
 
 
-def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_scores: Sequence[float],
-                  support_scores: Sequence[float]) -> list[Genome]:
+def _seed_members(roster: Sequence[RosterEntry], dps_scores: Sequence[float], support_scores: Sequence[float],
+                  ) -> list[tuple[list[int], list[int]]]:
+    """(party in formation order, its damage dealers) of a few plans that usually work. Everybody only once."""
     def ranked(scores: Sequence[float]) -> list[int]:
         order, keys = [], set()
         for i in sorted(range(len(roster)), key=lambda i: -scores[i]):
@@ -371,9 +418,9 @@ def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_sco
     aoe = [i for i in dps if roster[i].servant.noble_phantasm.is_aoe]
     single = [i for i in dps if not roster[i].servant.noble_phantasm.is_aoe]
     # Wanted servants, most important first, and how many of the front line are damage dealers
-    plans = [([dps[0]], support), (dps[:2], support), (dps[:3], support), ([dps[1]], support),
+    plans = [(dps[:1], support), (dps[:2], support), (dps[:3], support), (dps[1:2], support),
              ([*aoe[:1], *single[:1]], support), (dps[:3], dps)]
-    genomes = []
+    parties = []
     for carries, helpers in plans:
         members, keys = [], set()
 
@@ -389,11 +436,59 @@ def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_sco
         add(helpers, FRONT_SIZE)
         add(dps, DECK_SIZE - 1)  # the reserve replaces fallen damage dealers ...
         add(helpers, DECK_SIZE)  # ... and holds one more helper for Order Change
-        fighters = [*carries, *(i for i in members[FRONT_SIZE:DECK_SIZE - 1] if i not in carries)]
-        for burst in (False, True):
-            genomes.append((tuple(members), _assign_ces(members, fighters, roster, ce_pool, burst)))
+        parties.append((members, [*carries, *(i for i in members[FRONT_SIZE:DECK_SIZE - 1] if i not in carries)]))
+    return parties
+
+
+def _seed_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_scores: Sequence[float],
+                  support_scores: Sequence[float]) -> list[Genome]:
+    return _equipped_genomes(_seed_members(roster, dps_scores, support_scores), roster, ce_pool)
+
+
+def _equipped_genomes(parties: Sequence[tuple[list[int], list[int]]], roster: Sequence[RosterEntry], ce_pool: Sequence[str]) -> list[Genome]:
+    genomes = [(tuple(members), _assign_ces(members, fighters, roster, ce_pool, burst))
+               for members, fighters in parties for burst in (False, True)]
     # All plans with NP-charging CEs come before their burst versions, so that a small budget sees every plan
     return list(dict.fromkeys(genomes[0::2] + genomes[1::2]))
+
+
+def friend_genomes(roster: Sequence[RosterEntry], ce_pool: Sequence[str], dps_scores: Sequence[float], support_scores: Sequence[float],
+                   limit: CostLimit | None = None) -> list[Genome]:
+    """Good parties for a battle with a friend's servant in the front line. They have only the own ones here: two for the front
+    line, then the reserve."""
+    # Everybody of the front line gives way to the friend once, and goes to the end if a small account leaves room there
+    parties = [([m for i, m in enumerate(members) if i != slot] + [members[slot]] * (len(members) < DECK_SIZE), fighters)
+               for members, fighters in _seed_members(roster, dps_scores, support_scores) for slot in range(min(FRONT_SIZE, len(members)))]
+    genomes = _equipped_genomes(parties, roster, ce_pool)
+    if limit:
+        genomes = list(dict.fromkeys(g for genome in genomes if (g := _affordable(genome, roster, limit, FRONT_SIZE - 1))))
+    return genomes
+
+
+def _affordable(genome: Genome, roster: Sequence[RosterEntry], limit: CostLimit, front_size: int = FRONT_SIZE) -> Genome | None:
+    """The deck with as few changes as it takes to fit the cost: from the last slot on, first cheap servants and no craft
+    essences in the reserve, then the same in the front line. None if even that costs too much."""
+    members, ces = list(genome[0]), list(genome[1])
+
+    def fits() -> bool:
+        return limit.fits([roster[i].key for i in members], ces)
+
+    def cheapest(slot: int) -> int:
+        used = {roster[m].key for i, m in enumerate(members) if i != slot}
+        return min((i for i, r in enumerate(roster) if r.key not in used), key=lambda i: limit.cost(roster[i].key, None))
+
+    everywhere = range(len(members))
+    reserve, front = everywhere[:front_size - 1:-1], everywhere[:front_size][::-1]
+    for slots in (reserve, front):
+        for slot in slots:
+            if fits():
+                return tuple(members), tuple(ces)
+            ces[slot] = None
+        for slot in slots:
+            if fits():
+                return tuple(members), tuple(ces)
+            members[slot] = cheapest(slot)
+    return (tuple(members), tuple(ces)) if fits() else None
 
 
 # --- Stage 2: local mutation ------------------------------------------------------------------------------------
@@ -449,13 +544,15 @@ def random_deck(roster: Sequence[RosterEntry], ce_pool: Sequence[str], rng: np.r
 
 def search_best_deck(
     roster: Sequence[RosterEntry], ce_pool: Sequence[str], waves: list[list[Enemy]], runner: PolicyRunner,
-    budget: int = 40, eval_episodes: int = 3, seed: int = 0, final_episodes: int = 6, **rules: Any,
+    budget: int = 40, eval_episodes: int = 3, seed: int = 0, final_episodes: int = 6,
+    cost_limit: CostLimit | None = None, **rules: Any,
 ) -> list[DeckEval]:
     """The best decks found (at most three), best first.
 
     `ce_pool` is the inventory: every entry is one copy. `budget` counts the decks tried, each over `eval_episodes`
     battles that are the same for all of them. The three best then play `final_episodes` new battles, and the
     returned numbers come from those alone. `rules` of the quest, from quests.load_quest_rules, go to evaluate_deck.
+    With a `cost_limit`, only decks that fit it are tried.
     """
     _check_inputs(roster, ce_pool)
     if budget < 1:
@@ -474,16 +571,21 @@ def search_best_deck(
     def ranking() -> list[Genome]:
         return sorted(found, key=lambda g: -found[g].score)
 
-    for genome in _seed_genomes(roster, ce_pool, dps_scores, support_scores)[:max(budget // 2, 1)]:
+    seeds = _seed_genomes(roster, ce_pool, dps_scores, support_scores)
+    if cost_limit:
+        seeds = list(dict.fromkeys(g for genome in seeds if (g := _affordable(genome, roster, cost_limit))))
+        if not seeds:
+            raise ValueError(f"no deck of this roster fits the cost of {cost_limit.limit}")
+    for genome in seeds[:max(budget // 2, 1)]:
         try_deck(genome)
 
     while len(found) < budget:
         ranked = ranking()
-        for _ in range(100):
+        for _ in range(1000 if cost_limit else 100):  # most changes may cost too much
             child = ranked[min(int(rng.geometric(0.35)) - 1, len(ranked) - 1)]
             for _ in range(1 + (rng.random() < 0.35)):
                 child = _mutate(child, roster, ce_pool, weights, rng)
-            if child not in found:
+            if child not in found and (not cost_limit or cost_limit.fits([roster[i].key for i in child[0]], child[1])):
                 try_deck(child)
                 break
         else:
@@ -557,7 +659,7 @@ def _support_reason(servant: Servant, result: DeckEval) -> str:
     text += (f", {result.avg_turns:.1f} turns on average" if result.win_rate
              else f", {result.avg_progress:.0%} of the enemy HP removed")
     worth = Counter()
-    for effect in (e for skill in servant.skills for e in skill.effects):
+    for effect in (e for skill in rated(servant).skills for e in skill.effects):
         if effect.target in (T.ONE_ALLY, T.ALL_ALLIES, T.OTHER_ALLIES, T.NOT_ONE_ALLY):
             worth[effect.effect_type] += _support_worth([effect])
     gives = [kind.value for kind, value in worth.most_common(3) if value > 0]
@@ -648,12 +750,13 @@ def to_harness_config(result: DeckEval, waves: Sequence[Sequence[Enemy]], base: 
     deck = result.candidate
     if len(deck.keys) != len(deck.party):
         raise ValueError("this deck has no roster keys to export")
-    config = {k: v for k, v in (base or {}).items() if k != "choice_skills"}
+    config = {k: v for k, v in (base or {}).items() if k not in ("choice_skills", "quest")}  # not this one's enemies
     if choices := {k: v for k, v in (base or {}).get("choice_skills", {}).items() if k in deck.keys}:
         config["choice_skills"] = choices  # the harness rejects entries for servants outside the party
     return config | {
         "party": list(deck.keys),
         "np_levels": [s.np_level for s in deck.party],
+        "skill_levels": [list(s.skill_levels) for s in deck.party],
         "mystic_code": MYSTIC_CODE,
         "waves": [[{"name": e.name, "class_name": e.class_name, "max_hp": e.max_hp, "charge_max": e.charge_max,
                     "break_bars": list(e.break_bars), "np_aoe": e.np_aoe} for e in wave] for wave in waves],

@@ -1,0 +1,22 @@
+*.iml
+.gradle
+.kotlin
+build
+
+/local.properties
+/.idea/
+.DS_Store
+/captures
+.externalNativeBuild
+.cxx
+
+# Test pictures cut from screenshots of the game, and what is read from them: they show an account. They stay on the PC
+# where they were made, and the tests that need them are skipped everywhere else.
+/scripts/src/test/resources/account/
+/scripts/src/test/resources/menus/
+/scripts/src/test/resources/battle-hud/
+
+# Portraits of the servants and craft essences: art of the game. README.md says how to make them.
+/app/src/main/assets/faces/
+/app/src/main/assets/account/pictures/
+/app/src/main/assets/Kr/ces/

@@ -1,0 +1,139 @@
+package io.github.fate_grand_automata.scripts.fgagent
+
+import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
+import io.github.fate_grand_automata.scripts.hud.BattleHud
+import io.github.fate_grand_automata.scripts.hud.EnemyGauge
+import io.github.fate_grand_automata.scripts.hud.GrayImage
+import io.github.fate_grand_automata.scripts.models.CommandCard
+import kotlin.random.Random
+
+/** A battle that only consists of what [TurnPlayer] can see and do. Everything it is asked to do goes to [done]. */
+class FakeBattle(size: Int = 6) : BattleGame {
+    val done = mutableListOf<String>()
+
+    /** Members by slot */
+    val front = MutableList<Int?>(3) { it }
+    val reserve = (3 until size).toMutableList()
+
+    var hand = hand("A1 B1 Q2 B3 A3")
+
+    /** What the small cards look like. `null` if they can't be read */
+    var small: SeenHand? = hand
+    var allyNp = listOf<Int?>(0, 0, 0)
+    var readyNps = emptySet<CommandCard.NP>()
+    val enemyHp = mutableListOf<Int?>(30_000, 40_000, 50_000)
+    var target = 2
+    var stars: Int? = 12
+    var wave: BattleHud.Wave? = BattleHud.Wave(1, 3)
+
+    /** Member to skill */
+    val onCooldown = mutableSetOf<Pair<Int, Int>>()
+    val refused = mutableSetOf<Pair<Int, Int>>()
+
+    /** Taps on skills do nothing, but the game doesn't complain either */
+    var losesTaps = false
+    var areMasterSkillsRefused = false
+
+    private var areCardsOpen = false
+
+    override fun look(): BattleView {
+        check(!areCardsOpen) { "The cards are open" }
+
+        val enemies = enemyHp.mapIndexed { i, hp ->
+            EnemyGauge(hp != null, targeted = i == target && hp != null, breaks = 0, charge = 0, maxCharge = 3)
+        }
+        val skills = front.map { member ->
+            List(3) { skill ->
+                val look = when {
+                    member == null -> null
+                    (member to skill) in onCooldown -> SkillIcon.Look.Cooldown
+                    else -> SkillIcon.Look.Ready
+                }
+                SkillIcon(look, icon(member ?: 9, skill, isDark = look == SkillIcon.Look.Cooldown))
+            }
+        }
+
+        return BattleView(BattleHud(List(3) { 10_000 }, allyNp, enemyHp.toList(), enemies, stars, wave), skills)
+    }
+
+    override fun members() = front.toList()
+
+    override fun isSameWave() = true
+
+    override fun smallHand() = small
+
+    override fun openCards(): SeenHand {
+        check(!areCardsOpen)
+        areCardsOpen = true
+        done += "open"
+
+        return hand
+    }
+
+    override fun readyNps() = readyNps.also { check(areCardsOpen) }
+
+    override fun closeCards() {
+        check(areCardsOpen)
+        areCardsOpen = false
+        done += "close"
+    }
+
+    override fun attack(cards: List<CommandCard>) {
+        check(areCardsOpen)
+        areCardsOpen = false
+        done +=
+            "attack " +
+            cards.joinToString(" ") {
+                if (it is CommandCard.NP) "NP${CommandCard.NP.list.indexOf(it) + 1}" else "$it"
+            }
+    }
+
+    override fun useSkill(slot: Int, skill: Int, target: Int?, choice: SkillChoice?): Boolean {
+        val member = checkNotNull(front[slot])
+        done +=
+            "skill ${slot + 1}.${skill + 1}" + (target?.let { " on ${it + 1}" } ?: "") +
+            (choice?.let { " option ${it.option}" } ?: "")
+        if ((member to skill) in refused) return false
+        if (!losesTaps) onCooldown += member to skill
+
+        return true
+    }
+
+    override fun useMasterSkill(skill: Int, target: Int?): Boolean {
+        done += "master ${skill + 1}" + (target?.let { " on ${it + 1}" } ?: "")
+
+        return !areMasterSkillsRefused
+    }
+
+    override fun changeOrder(slot: Int, back: Int): Boolean {
+        done += "order ${slot + 1} ${back + 1}"
+        if (areMasterSkillsRefused) return false
+        front[slot] = reserve[back].also { reserve[back] = front[slot]!! }
+
+        return true
+    }
+
+    override fun pickTarget(slot: Int) {
+        done += "target ${slot + 1}"
+        target = slot
+    }
+
+    companion object {
+        /** "A1" = Arts card of the first slot, "Q?" = Quick card of somebody, "??" = stunned */
+        fun hand(text: String) = SeenHand(
+            text.split(' ').map { card ->
+                SeenHand.Card(
+                    CardTypeEnum.entries.firstOrNull { it.name.startsWith(card[0]) } ?: CardTypeEnum.Unknown,
+                    slot = card[1].digitToIntOrNull()?.minus(1),
+                    isStunned = card[0] == '?',
+                )
+            },
+        )
+
+        private fun icon(member: Int, skill: Int, isDark: Boolean): GrayImage {
+            val random = Random(member * 3 + skill)
+
+            return GrayImage(15, 15, FloatArray(15 * 15) { random.nextInt(80, 250) * (if (isDark) 0.4f else 1f) })
+        }
+    }
+}

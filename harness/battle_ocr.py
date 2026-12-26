@@ -41,15 +41,17 @@ SLACK, SLACK_Y = 2, 3  # how far off a character may be
 ENEMY_FONT, STAR_FONT, WAVE_FONT = 1.1, 0.8, 1.2
 
 # On the calibration screenshots, at 720p to 4K, digits score at least 0.74 and lead the next best by 0.04. Places
-# without one reach 0.45, or 0.55 for half a digit; digits that are partly covered by an effect reach 0.7 for a half.
+# without one reach 0.45. For half a digit the art behind a number reaches 0.61 (the armor of Gilgamesh, turn after turn), and
+# of 1574 leading digits with one half covered all score at least 0.74.
 # Commas score at least 0.9.
 PRESENT = 0.7
 ABSENT = 0.55
-HALF_ABSENT = 0.6
+HALF_ABSENT = 0.67
 MARGIN = 0.03  # lead over the second best digit
+ALLY_HP_DIGITS = 5  # no servant has more
 
 DIGITS = "0123456789"
-FILES = {",": "comma", "%": "percent", "/": "slash", "(": "open", ")": "close"}
+FILES = {",": "comma", "%": "percent", "/": "slash", "(": "open", ")": "close", "-": "dash"}
 
 
 @dataclass(frozen=True)
@@ -67,8 +69,8 @@ class BattleHud:
 class _Glyphs:
     """Templates of one width, prepared for masked, normalised cross-correlation. Black pixels are "do not care"."""
 
-    def __init__(self, chars: str, rows: slice) -> None:
-        images = [cv2.imdecode(np.frombuffer((ASSETS / "battle_digits" / f"{FILES.get(c, c)}.png").read_bytes(),
+    def __init__(self, chars: str, rows: slice, font: str) -> None:
+        images = [cv2.imdecode(np.frombuffer((ASSETS / font / f"{FILES.get(c, c)}.png").read_bytes(),
                                              np.uint8), cv2.IMREAD_GRAYSCALE) for c in chars]
         t = np.array([img[rows].ravel() for img in images], np.float32)
         mask = (t > 0).astype(np.float32)
@@ -99,8 +101,8 @@ PARTS = {"whole": slice(None), "upper": slice(0, CELL_H // 2 + 1), "lower": slic
 
 
 @lru_cache(maxsize=None)
-def _glyphs(chars: str, part: str = "whole") -> _Glyphs:
-    return _Glyphs(chars, PARTS[part])
+def _glyphs(chars: str, part: str = "whole", font: str = "battle_digits") -> _Glyphs:
+    return _Glyphs(chars, PARTS[part], font)
 
 
 def _digit(strip: np.ndarray, x: float) -> tuple[str | None, float]:
@@ -112,6 +114,53 @@ def _digit(strip: np.ndarray, x: float) -> tuple[str | None, float]:
     if scores[first] < PRESENT or scores[first] - scores[second] < MARGIN:
         return None, x
     return DIGITS[first], float(xs[first])
+
+
+def char_scores(chars: str, strip: np.ndarray, x: float, y: float, font: str) -> np.ndarray:
+    """For other screens: how well each character fits near `x`, `y`, up to 1. `font` is a folder of templates in
+    `assets`, and `strip` is grey, float32 and as big as they are."""
+    return _glyphs(chars, font=font).scores(strip, x, y)[0]
+
+
+COUNT_PITCH, COUNT_COMMA = 20.25, 11.0
+COUNT_PRESENT, COUNT_LEAD, COUNT_ABSENT = 0.80, 0.08, 0.60  # right ones scored 0.90 or more, and where there is none up to 0.5
+COUNT_SHIFTS = 0.0, 0.5  # a narrow digit between two pixels scored only 0.79 in the app, and 0.89 half a pixel further
+APPLES_LEFT_AT = 1022, -64  # last digit of "165개 보유" in the AP list, from the middle of the apple, in script units
+
+
+def read_count(gray: np.ndarray, x: float, y: float) -> int | None:
+    """For menus: the number like "1,316" in the font of item counts, on a screen 1080 high, whose last digit has its middle at `x`, `y`. 
+    None if it is not certain."""
+    text = ""
+    for place in range(10):
+        middle = x - COUNT_PITCH * place - COUNT_COMMA * (place // 3)
+        scores = np.zeros(10)
+        for shift in COUNT_SHIFTS:
+            look = cv2.getRectSubPix(gray, (31, 45), (middle + shift, y)).astype(np.float32)
+            scores = np.maximum(scores, char_scores("0123456789", look, 15, 22, "item_digits"))
+            second, first = np.argsort(scores)[-2:]
+            certain = scores[first] >= COUNT_PRESENT and scores[first] - scores[second] >= COUNT_LEAD
+            if certain or scores[first] < COUNT_ABSENT:
+                break
+        if scores[first] < COUNT_ABSENT:
+            break
+        if not certain:
+            return None
+        text = str(first) + text
+    return int(text) if text and (text[0] != "0" or text == "0") else None
+
+
+def read_apples_left(frame: Frame, loc: Locations, kind: str) -> int | None:
+    """How many of these apples there are, from the AP list scrolled so that `loc.apple(kind)` shows them.
+
+    None if it is not certain, which is always so on servers that write it in another way than the Korean one."""
+    p, (dx, dy) = loc.apple(kind), APPLES_LEFT_AT
+    look = frame.crop_full(Region(p.x + dx - 400, p.y + dy - 50, 460, 100))
+    if not look.size:
+        return None
+    size = 0.75 / frame.geo.scale  # to a screen 1080 high
+    look = cv2.resize(look, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_CUBIC)
+    return read_count(look, 300, 37.5)
 
 
 def _hidden_digit(strip: np.ndarray, x: float) -> bool:
@@ -145,18 +194,20 @@ def _strip(img: Frame | np.ndarray, loc: Locations, region: Region, font: float 
     return crop.astype(np.float32)
 
 
-def _number(strip: np.ndarray, x: float, commas: bool) -> int | None:
+def _number(strip: np.ndarray, x: float, commas: bool, most: int = 99) -> int | None:
     """The number whose last digit is at `x`, read from right to left.
 
     Effects can cover a part of it, and then "12,565" must not become a believable "5". So a number only ends where not
     even half a digit is visible further left, and it goes on after three digits if, and only if, there is a comma.
+    Stripes in the art behind it can look like half a digit. They don't matter once there are as many digits as can be
+    (`most`).
     """
     left = _glyphs(DIGITS).width // 2
     text = ""
     ended = False
     while x >= left:
         digit, x = _digit(strip, x)
-        if digit is None or (digit and ended) or (not digit and _hidden_digit(strip, x)):
+        if digit is None or (digit and ended) or (not digit and len(text) < most and _hidden_digit(strip, x)):
             return None
         if digit:
             text = digit + text
@@ -178,7 +229,7 @@ def _number(strip: np.ndarray, x: float, commas: bool) -> int | None:
 # `img` is a Frame or a whole BGR screenshot; `loc` belongs to a screen of that size.
 def read_ally_hp(img: Frame | np.ndarray, loc: Locations) -> list[int | None]:
     strips = (_strip(img, loc, loc.ally_hp(slot)) for slot in range(SLOTS))
-    return [_number(s, s.shape[1] - RIGHT, commas=True) for s in strips]
+    return [_number(s, s.shape[1] - RIGHT, commas=True, most=ALLY_HP_DIGITS) for s in strips]
 
 
 def read_ally_np(img: Frame | np.ndarray, loc: Locations) -> list[int | None]:

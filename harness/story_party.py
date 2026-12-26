@@ -1,0 +1,197 @@
+"""Sheba's part before a story battle: which friend to borrow, and which own servants go with them.
+
+`quest_row` says which battle comes. The party model (`models/deck_net.onnx`) then rates the good parties that
+`deck_builder` makes of the account, each with every friend who was seen in the support list. No battle is simulated, so this
+takes a moment. The FGAgent app does the same in `decks/StoryPlanner.kt`, and both have to choose the same.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+from .party_cards import PartyMember
+from .party_setup import Member, cost_limit, member, staying
+from .roster_scanner import load_roster, remember
+from .spirit_list import default_matcher
+from .story_battles import StoryBattle
+from .support_pick import Support
+
+NET = Path(__file__).resolve().parent.parent / "models" / "deck_net.onnx"
+FRIEND_PLACE = 2  # in the front line. The model rates every place in it the same
+# How much less likely to win the party of the last battle may be if it stays. In 139 simulated battles in a row, always
+# taking the best one changed the party before 40% of the battles in part 1 and 64% in part 2. This makes it 4% and 21%, and as
+# many battles are won (78% and 29%): the model does not see such small differences well.
+KEEP_WITHIN = 0.1
+
+
+@dataclass(frozen=True)
+class Friend:
+    """A servant in the support list."""
+    servant: int  # collection number
+    level: int
+
+    @property
+    def skills(self) -> list[int]:
+        """A guess, since only the level is read: skills are usually raised along with it."""
+        return [min(max((self.level + 5) // 10, 1), 10)] * 3
+
+
+def servant_name(number: int) -> str:
+    """As in the Korean game."""
+    return next((f.name for f in default_matcher().faces if f.collection_no == number), f"No.{number}")
+
+
+def last_party(roster: str | Path) -> tuple[Member, ...]:
+    """The own servants of the last story battle, two for the front line first. Empty if there was none with this roster."""
+    return tuple(Member(servant, None, ce, mlb) for servant, ce, mlb in load_roster(roster).get("_story_party", ()))
+
+
+def remember_party(roster: str | Path, members: Sequence[Member]) -> None:
+    remember(roster, "_story_party", [[m.servant, m.ce, m.ce_mlb] for m in members])
+
+
+def friend_of(support: Support) -> Friend | None:
+    """None if it is not certain who that is."""
+    return Friend(support.face.collection_no, support.level) if support.face else None
+
+
+@dataclass(frozen=True)
+class StoryParty:
+    battle: str
+    friend: Friend
+    members: tuple[Member, ...]  # the own servants, two for the front line first
+    win: float  # what the model expects, 0..1
+    strength: float
+    friends: tuple[tuple[Friend, float], ...] = ()  # the strength with each, the best first
+    before: float | None = None  # the chance to win with the party of the last battle, if there is one
+    after: float | None = None  # and with the best one, which may be another
+    kept: bool = False  # whether it is still that party
+
+    def reasons(self, name: Callable[[int], str]) -> tuple[str, str]:
+        """Why this friend, and why this party, for the player. `name` of a servant by its collection number."""
+        others = ", ".join(f"{name(f.servant)} {100 * strength:.1f}점" for f, strength in self.friends[1:3])
+        friend = (f"프렌드: {name(self.friend.servant)} Lv.{self.friend.level}. 예상 승률 {100 * self.win:.0f}%, "
+                  f"점수 {100 * self.strength:.1f}점(승률, 턴 수, 생존)")
+        if others:
+            friend += f"으로 {len(self.friends)}명 중 가장 높음. 다음 후보: {others}"
+        if self.before is None:
+            return friend, "파티: 이 전투에 맞춰 새로 짬"
+        chances = f"예상 승률이 지금 파티로는 {100 * self.before:.0f}%, 새로 짜면 {100 * self.after:.0f}%"
+        return friend, f"파티: {'그대로 둠' if self.kept else '바꿈'}. {chances}"
+
+    def is_in(self, party: Sequence[PartyMember], support: int | None, known: Sequence[Member] = ()) -> bool:
+        """Whether these own servants are in this party already, with the same craft essences, and nobody else. See `staying`."""
+        own = [m for m in party if m.slot != support]
+        return support is not None and len(staying(self.members, own, support, known)) == len(own) == len(self.members)
+
+
+@lru_cache(maxsize=1)
+def _net():
+    from onnxruntime import InferenceSession, SessionOptions
+
+    options = SessionOptions()
+    options.intra_op_num_threads = 1
+    return InferenceSession(str(NET), options, providers=["CPUExecutionProvider"])
+
+
+def rate(features: np.ndarray) -> np.ndarray:
+    """(chance to win, strength) of each party."""
+    return _net().run(None, {_net().get_inputs()[0].name: features})[0]
+
+
+@lru_cache(maxsize=None)
+def _is_known(servant: int) -> bool:
+    """New ones are missing in the simulator at first."""
+    from deck_builder import _source
+
+    try:
+        return bool(_source(str(servant)))
+    except ValueError:
+        return False
+
+
+def hardest(battles: Sequence[StoryBattle]) -> StoryBattle:
+    """The one to be ready for if it is not certain which battle comes."""
+    def hp(battle: StoryBattle) -> int:
+        return sum(e.max_hp + sum(e.break_bars) for wave in battle.waves for e in (*wave.front.values(), *wave.reserve))
+
+    return max(battles, key=hp)
+
+
+def _same(members: Sequence[Member], account: Sequence, ce_pool: Sequence[str]) -> tuple[tuple[int, ...], tuple[str | None, ...]] | None:
+    """These servants with their craft essences, as `friend_genomes` writes a party. None if the account does not have them all."""
+    places, left, who, wears = {member(o.entry.key).servant: i for i, o in enumerate(account)}, list(ce_pool), [], []
+    for m in members:
+        ce = next((key for key in left if (it := member(1, ce=key)).ce == m.ce and it.ce_mlb == m.ce_mlb), None) if m.ce else None
+        if m.servant not in places or m.ce and ce is None:
+            return None
+        if ce:
+            left.remove(ce)
+        who.append(places[m.servant])
+        wears.append(ce)
+    return tuple(who), tuple(wears)
+
+
+def plan(roster: str | Path, battle: str, friends: Sequence[Friend], limit: int | None = None,
+         current: Sequence[Member] = ()) -> StoryParty:
+    """The best friend for this story battle, and the best own servants with that one.
+
+    `limit`: how much the own ones may cost. Default: what the roster file remembers of the game. `current`: the own servants
+    of the last battle. They stay if they are about as likely to win, because it takes the game more than a minute to change
+    them. Raises ValueError if there is no such party, or if the simulator does not know the battle.
+    """
+    import deck_builder as db
+    import deck_net
+    import orchestrator as orc
+    from simulator import story_db
+
+    if not (friends := [f for f in friends if _is_known(f.servant)]):
+        raise ValueError("There is nobody to borrow whom the simulator knows")
+    account, ce_pool = orc.load_account(roster)
+    limit = limit or load_roster(roster).get("_party_limit")
+    try:
+        waves, field = story_db.load_battle_waves(*map(int, battle.split("/")))
+    except (KeyError, OSError) as exc:
+        raise ValueError(f"The simulator does not know the battle {battle}: {exc}") from exc
+
+    guests = orc.load_account({"servants": [
+        {"name": str(f.servant), "level": f.level, "np_level": 1, "skill_levels": f.skills} for f in friends]})[0]
+    entries = [o.entry for o in account]
+    genomes = db.friend_genomes(entries, ce_pool, [db._dps_score(o.servant, waves) for o in account],
+                                [db._support_score(o.servant) for o in account], cost_limit(limit) if limit else None)
+    genomes = [g for g in genomes if len(g[0]) >= FRIEND_PLACE]
+    same = _same(current, account, ce_pool) if len(current) >= FRIEND_PLACE else None
+    if same and limit and not cost_limit(limit).fits([account[i].entry.key for i in same[0]], same[1]):
+        same = None
+    if same:
+        genomes = [same, *(g for g in genomes if g != same)]
+    if not genomes:
+        raise ValueError("The account has too few servants for a party" + (f" that costs at most {limit}" if limit else ""))
+    parties = [(friend, genome) for friend in range(len(friends)) for genome in genomes]
+
+    def with_friend(own: Sequence, friend: object) -> list:
+        return [*own[:FRIEND_PLACE], friend, *own[FRIEND_PLACE:]]
+
+    features = deck_net.DeckEncoder(waves, field).encode([
+        (with_friend([db.rated(account[i].servant) for i in who], guests[friend].servant), with_friend(ces, None)) for friend, (who, ces) in parties])
+    ratings = rate(features)
+    def best_of(options: Iterable[int]) -> int:
+        return max(options, key=lambda i: (ratings[i][1], ratings[i][0]))
+
+    best, before, after, kept = best_of(range(len(parties))), None, None, False
+    if same:
+        old = best_of(range(0, len(parties), len(genomes)))  # with each friend, it is the first one
+        before, after = float(ratings[old][0]), float(ratings[best][0])
+        if kept := before >= after - KEEP_WITHIN:
+            best = old
+    friend, (who, ces) = parties[best]
+    members = tuple(member(account[i].entry.key, account[i].level, ce) for i, ce in zip(who, ces))
+    # Of each friend with this party, or the best one for that friend
+    each = [f * len(genomes) if kept else best_of(range(f * len(genomes), (f + 1) * len(genomes))) for f in range(len(friends))]
+    order = sorted(each, key=lambda i: (ratings[i][1], ratings[i][0]), reverse=True)
+    return StoryParty(battle, friends[friend], members, float(ratings[best][0]), float(ratings[best][1]),
+                      tuple((friends[parties[i][0]], float(ratings[i][1])) for i in order), before, after, kept)

@@ -1,0 +1,55 @@
+package io.github.fate_grand_automata.scripts.modules
+
+import io.github.fate_grand_automata.scripts.IFgoAutomataApi
+import io.github.fate_grand_automata.scripts.enums.GameServer
+import io.github.fate_grand_automata.scripts.hud.BattleHud
+import io.github.fate_grand_automata.scripts.hud.BattleHudLayout
+import io.github.fate_grand_automata.scripts.hud.EnemyGaugeReader
+import io.github.fate_grand_automata.scripts.hud.NumberReader
+import io.github.fate_grand_automata.scripts.models.FieldSlot
+import io.github.fate_grand_automata.scripts.models.skill1
+import io.github.lib_automata.Pixels
+import io.github.lib_automata.dagger.ScriptScope
+import javax.inject.Inject
+
+/**
+ * Reads HP, NP, gauges, stars and the wave from the battle screen while it waits for the player.
+ */
+@ScriptScope
+class BattleHudReader @Inject constructor(api: IFgoAutomataApi) : IFgoAutomataApi by api {
+    private val numbers = NumberReader { char -> images.loadBattleGlyph(char).use { it.pixels() } }
+    private val gauges = EnemyGaugeReader()
+
+    private val layout by lazy {
+        BattleHudLayout(
+            isWide = locations.isWide,
+            firstSkills = FieldSlot.list.map { locations.battle.locate(it.skill1()) },
+            attack = locations.battle.attackClick,
+            stageCountX = locations.battle.master.stageCountRegion.x,
+        )
+    }
+
+    /** Other servers use other fonts for the numbers. */
+    val isSupported get() = prefs.gameServer is GameServer.Kr
+
+    /** The game area in color. Takes a new screenshot, so don't call this inside [useSameSnapIn]. */
+    fun screenshot(): Pixels = useColor { locations.scriptArea.getPattern("HUD") }.use { it.pixels() }
+
+    /** @param screen a [screenshot] of the battle screen */
+    fun read(screen: Pixels = screenshot()): BattleHud = read(screen, layout, numbers, gauges)
+
+    companion object {
+        fun read(screen: Pixels, layout: BattleHudLayout, numbers: NumberReader, gauges: EnemyGaugeReader): BattleHud {
+            val slots = 0..2
+
+            return BattleHud(
+                allyHp = slots.map { numbers.readHp(screen, layout.allyHp(it)) },
+                allyNp = slots.map { numbers.readNp(screen, layout.allyNp(it)) },
+                enemyHp = slots.map { numbers.readEnemyHp(screen, layout.enemyHp(it)) },
+                enemies = slots.map { gauges.read(screen, layout, it) },
+                stars = numbers.readStars(screen, layout.stars),
+                wave = numbers.readWave(screen, layout.wave),
+            )
+        }
+    }
+}

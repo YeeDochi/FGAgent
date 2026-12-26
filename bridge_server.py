@@ -23,12 +23,14 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from advisor import PolicyRunner, _party_member, build_env_from_state_dict, parse_buff, resolve_default_model
+from advisor import PolicyRunner, _party_member, build_env_from_state_dict, parse_buff, quest_enemy, resolve_default_model
 from deck_builder import SUPPORT_SLOT, recommend_support
 from env.fgo_sim_env import FGOSimEnv
 from lookahead import MAX_HORIZON, plan_turn_with_lookahead
+from rollout_search import plan_turn_to_the_end
 from servant_lookup import SERVANT_INDEX
 from simulator import CRAFT_ESSENCES, TargetType as T
+from simulator.quests import STORY_QUESTS, load_quest
 
 SCHEMA_VERSION = "1.0"
 DEFAULT_ENEMY_HP = 100_000
@@ -58,9 +60,35 @@ def _normalize_buffs(section: str, idx: int, unit: dict[str, Any], warnings: lis
             unit["buffs"].append(b)
 
 
+def _normalize_growth(where: str, p: dict[str, Any], warnings: list[str]) -> None:
+    """Drop stats and skill levels that cannot be right; the servant then counts as fully raised."""
+    levels = p.get("skill_levels")
+    if levels is not None and not (isinstance(levels, list) and len(levels) == 3
+                                   and all(type(lv) is int and 1 <= lv <= 10 for lv in levels)):
+        del p["skill_levels"]
+        warnings.append(f"{where}.skill_levels {levels!r} ignored")
+    for key in ("max_hp", "atk"):
+        if p.get(key) is not None and not (type(p[key]) in (int, float) and 0 < p[key] <= 1e6):
+            warnings.append(f"{where}.{key} {p[key]!r} ignored")
+            del p[key]
+
+
+def _normalize_source(where: str, e: dict[str, Any], warnings: list[str]) -> None:
+    """An enemy of a quest that is not the one on the screen would be worse than none."""
+    if not e.get("source"):
+        return
+    try:
+        if quest_enemy(e["source"]).class_name == e["class_name"]:
+            return
+        warnings.append(f"{where}.source {e['source']!r} has another class; ignored")
+    except ValueError as exc:
+        warnings.append(f"{where}.source ignored: {exc}")
+    del e["source"]
+
+
 def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Normalize FGA-friendly / noisy OCR fields into a valid advisor state dict."""
-    from simulator.formulas import CLASS_ATK_MOD
+    from simulator.formulas import VALID_CLASSES
 
     warnings: list[str] = []
     data = copy.deepcopy(payload)
@@ -94,13 +122,14 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
             if ce and (not isinstance(ce, str) or ce not in CRAFT_ESSENCES):
                 p["ce"] = None
                 warnings.append(f"{section}[{idx}].ce {ce!r} unknown; playing without a craft essence")
+            _normalize_growth(f"{section}[{idx}]", p, warnings)
             _normalize_buffs(section, idx, p, warnings)
 
     # Normalize enemies (unknown class -> shielder neutral)
     living_enemies = []
     for idx, e in enumerate(data["enemies"]):
         cls = str(e.get("class_name") or "").strip()
-        if cls not in CLASS_ATK_MOD:
+        if cls not in VALID_CLASSES:
             e["class_name"] = "shielder"
             warnings.append(f"enemies[{idx}].class_name '{cls}' unsupported; fallback to 'shielder'")
         if e.get("name") is None:
@@ -116,6 +145,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
                 e["hp"] = 1
             living_enemies.append(idx)
         _normalize_buffs("enemies", idx, e, warnings)
+        _normalize_source(f"enemies[{idx}]", e, warnings)
 
     # Upcoming waves arrive at full HP, so only max_hp matters (hp is accepted in its place)
     upcoming = data.get("remaining_waves") or []
@@ -127,7 +157,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
         for idx, e in enumerate(wave):
             where = f"remaining_waves[{w}][{idx}]"
             cls = str(e.get("class_name") or "").strip()
-            if cls not in CLASS_ATK_MOD:
+            if cls not in VALID_CLASSES:
                 e["class_name"] = "shielder"
                 warnings.append(f"{where}.class_name '{cls}' unsupported; fallback to 'shielder'")
             e["name"] = str(e.get("name") or f"Enemy{idx}")
@@ -135,6 +165,23 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
             e["max_hp"] = max(int(hp or DEFAULT_ENEMY_HP), 1)
             if not hp:
                 warnings.append(f"{where}.max_hp omitted; assuming {e['max_hp']}")
+            _normalize_source(where, e, warnings)
+
+    field = data.get("field_traits")
+    if field is not None and not (isinstance(field, list) and all(isinstance(t, str) for t in field)):
+        del data["field_traits"]
+        warnings.append(f"field_traits {field!r} ignored")
+
+    # A quest that does not fit what is on the screen would be worse than none
+    if quest := data.pop("quest", None):
+        waves = load_quest(quest) if isinstance(quest, str) and quest in STORY_QUESTS else []
+        wave = int(data.get("wave", 1)) - 1
+        if not waves:
+            warnings.append(f"quest {quest!r} unknown; ignored")
+        elif not (0 <= wave < len(waves) and [e.class_name for e in waves[wave]] == [e["class_name"] for e in data["enemies"]]):
+            warnings.append(f"quest {quest!r} has other enemies in wave {wave + 1}; ignored")
+        else:
+            data["quest"] = quest
 
     # Ensure target_idx points to a living enemy
     tgt = int(data.get("target_idx", 0))
@@ -235,8 +282,13 @@ def decide(
     lookahead: bool = False,
     lookahead_candidates: int = DEFAULT_LOOKAHEAD_CANDIDATES,
     lookahead_horizon: int = DEFAULT_LOOKAHEAD_HORIZON,
+    to_the_end: bool = False,
 ) -> dict[str, Any]:
-    """Answer a decide request. `lookahead` is the default for requests without a "lookahead" field of their own."""
+    """Answer a decide request. `lookahead` is the default for requests without a "lookahead" field of their own.
+
+    `to_the_end` is how to look ahead: battles are played until they are over (rollout_search.py, stronger but takes
+    seconds) instead of `lookahead_horizon` turns.
+    """
     t0 = time.perf_counter()
     mode = payload.get("mode", "turn_plan")
     if mode not in ("turn_plan", "next_action"):
@@ -248,7 +300,7 @@ def decide(
             raise ValueError("lookahead must be true or false")
 
     norm_data, warnings = _normalize_request(payload)
-    env = build_env_from_state_dict(norm_data)
+    env = build_env_from_state_dict(norm_data, runner.rich_obs)
 
     # Apply alive=False flags if provided by FGA
     for i, p in enumerate(norm_data.get("party", [])):
@@ -261,14 +313,12 @@ def decide(
     # Actions the planner chose for this turn; without lookahead the policy picks them one by one
     plan: list[int] = []
     if lookahead:
-        plan = plan_turn_with_lookahead(
-            env,
-            runner,
-            num_candidates=lookahead_candidates,
-            horizon_turns=lookahead_horizon,
-            seed=abs(int(norm_data.get("seed", 0))),
-            cards_only=cards_only,
-        )
+        seed = abs(int(norm_data.get("seed", 0)))
+        if to_the_end:
+            plan = plan_turn_to_the_end(env, runner, seed=seed, cards_only=cards_only)
+        else:
+            plan = plan_turn_with_lookahead(env, runner, num_candidates=lookahead_candidates,
+                                            horizon_turns=lookahead_horizon, seed=seed, cards_only=cards_only)
 
     actions: list[dict[str, Any]] = []
     card_chain: list[dict[str, Any]] = []
@@ -373,6 +423,7 @@ class BridgeContext:
         lookahead: bool = False,
         lookahead_candidates: int = DEFAULT_LOOKAHEAD_CANDIDATES,
         lookahead_horizon: int = DEFAULT_LOOKAHEAD_HORIZON,
+        to_the_end: bool = False,
     ) -> None:
         self._lock = threading.RLock()
         self.runner = runner
@@ -383,6 +434,7 @@ class BridgeContext:
         self.lookahead = lookahead
         self.lookahead_candidates = lookahead_candidates
         self.lookahead_horizon = lookahead_horizon
+        self.to_the_end = to_the_end
 
     def decide(self, payload: dict[str, Any]) -> dict[str, Any]:
         return decide(
@@ -391,6 +443,7 @@ class BridgeContext:
             lookahead=self.lookahead,
             lookahead_candidates=self.lookahead_candidates,
             lookahead_horizon=self.lookahead_horizon,
+            to_the_end=self.to_the_end,
         )
 
     def get_runner(self) -> PolicyRunner:
@@ -471,7 +524,7 @@ def make_handler(
                         "schema_version": SCHEMA_VERSION,
                         "backend": runner.backend,
                         "model": str(runner.model_path),
-                        "obs_dim": 338,
+                        "obs_dim": runner.obs_dim,
                         "num_actions": 56,
                         "servants_indexed": SERVANT_INDEX.count,
                         "recording": ctx.record_dir is not None,
@@ -563,6 +616,8 @@ def parse_args() -> argparse.Namespace:
                         help="Different turns to score per decision")
     parser.add_argument("--lookahead-horizon", type=int, default=DEFAULT_LOOKAHEAD_HORIZON,
                         choices=range(1, MAX_HORIZON + 1), help="Turns each of them is played out")
+    parser.add_argument("--to-the-end", action="store_true",
+                        help="Lookahead plays battles to their end: stronger, but takes seconds per turn")
     args = parser.parse_args()
     if args.lookahead_candidates < 1:
         parser.error("--lookahead-candidates must be at least 1")
@@ -579,12 +634,14 @@ def main() -> None:
         lookahead=args.lookahead,
         lookahead_candidates=args.lookahead_candidates,
         lookahead_horizon=args.lookahead_horizon,
+        to_the_end=args.to_the_end,
     )
+    planner = "to the end" if args.to_the_end else f"{args.lookahead_candidates}x{args.lookahead_horizon}"
     server = ThreadingHTTPServer((args.host, args.port), make_handler(ctx))
     print(
         f"[Bridge] Listening on http://{args.host}:{args.port} | backend={ctx.runner.backend} | "
         f"model={model_path} | record_dir={args.record_dir or 'off'} | auth={'on' if args.api_key else 'off'} | "
-        f"lookahead={f'{args.lookahead_candidates}x{args.lookahead_horizon}' if args.lookahead else 'off'}"
+        f"lookahead={planner if args.lookahead else f'off unless requested ({planner})'}"
     )
     try:
         server.serve_forever()

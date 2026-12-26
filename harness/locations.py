@@ -12,20 +12,14 @@ STORY_TAB_SCALE = 0.9  # size of their icons compared to the usual ten
 MINI_CARDS = ((-289, -110, -64.8), (-213, -215, -41.1), (-113, -267, -18.2), (7, -275, 7.6), (127, -241, 28.3))
 MINI_CARD_SCALE = 0.5  # compared to the card screen
 
-# Menus outside battle. x of the icons relative to the middle, for the bar as the Terminal shows it, measured on a
-# Japanese screenshot. The Terminal has no icon for itself there, so the last place is a guess.
-MENU_ICON_X = {"formation": -929, "enhance": -566, "summon": -205, "shop": 159, "friend": 522, "my_room": 886,
-               "terminal": -1110}
-# y of the entries of the Formation and Enhance lists. No screenshot of either was available: the rows are those of the
-# list in My Room, the order is that of the official guide. A fifth row would start below the screen, so CE enhancement
-# most likely needs scrolling first.
-FORMATION_CARD_Y = {"party_setup": 341, "support_setup": 640, "master_equip": 939, "spirit_origin_list": 1238}
-ENHANCE_CARD_Y = {"servant_level": 341, "servant_ascension": 640, "servant_skill": 939, "np_upgrade": 1238,
-                  "ce_enhance": 1390}
+# Menus outside battle, measured on Korean 1920x1080 screenshots. x of the icons relative to the middle; the bar is the
+# same on every screen.
+MENU_ICON_X = {"terminal": -1005, "formation": -669, "enhance": -336, "summon": 8, "shop": 336, "friend": 667,
+               "my_room": 1003}
+# y of the first four entries of the Formation and Enhance lists; the others need scrolling
+FORMATION_CARD_Y = {"party_setup": 345, "support_setup": 645, "spirit_origin_list": 945, "second_archive": 1245}
+ENHANCE_CARD_Y = {"servant_level": 345, "servant_skill": 645, "ce_enhance": 945, "servant_ascension": 1245}
 PARTY_COUNT = 15  # dots on the party screen
-# Tap points that no screenshot confirms. `menus` warns before it taps one of them.
-ESTIMATED = frozenset({"terminal", *FORMATION_CARD_Y, *ENHANCE_CARD_Y, "mystic_code_next", "mystic_code_prev",
-                       "mystic_code_equip"})
 
 
 class Locations:
@@ -73,6 +67,11 @@ class Locations:
         p = self.skill(servant, skill)
         return Region(p.x + 22, p.y + 28, 30, 30)
 
+    def skill_frame(self, servant: int, skill: int) -> Region:
+        """The whole icon with its frame, and a little more on each side."""
+        p = self.skill(servant, skill)
+        return Region(p.x - 73, p.y - 72, 146, 146)
+
     def servant_present(self, slot: int) -> Region:
         p = self.skill(slot, 2)
         return Region(p.x + 35, p.y + 67, 120, 120)
@@ -118,16 +117,19 @@ class Locations:
         return self._enemy_region(slot, 342 + 33.2 * pip, 148, 12, 16)
 
     # Numbers for `battle_ocr`, which expects exactly these sizes. Not in FGA; measured on Korean 1920x1080 screenshots.
-    # Each is placed next to something FGA locates on wide screens too, but only `enemy_hp` was checked on one.
+    # Each is placed next to something FGA locates on wide screens too. What differs there comes from FGA's only wide
+    # Korean picture (1544x720, `docs/reference-images/Kr/battle`).
+    def _status(self, slot: int, x: float, y: float, w: float, h: float) -> Region:
+        p = self.skill(slot, 0)
+        return Region(p.x + x - (8 if self.wide else 0), p.y + y - (2.5 if self.wide else 0), w, h)
+
     def ally_hp(self, slot: int) -> Region:
         """Six digits, right-aligned."""
-        p = self.skill(slot, 0)
-        return Region(p.x + 263.6, p.y + 82.7, 180, 52)
+        return self._status(slot, 263.6, 82.7, 180, 52)
 
     def ally_np(self, slot: int) -> Region:
         """Three digits and the "%", right-aligned."""
-        p = self.skill(slot, 0)
-        return Region(p.x + 308.3, p.y + 154.7, 126, 44)
+        return self._status(slot, 308.3, 154.7, 126, 44)
 
     def enemy_hp(self, slot: int) -> Region:
         """Eight digits, right-aligned over the end of the HP bar."""
@@ -137,13 +139,13 @@ class Locations:
     def star_total(self) -> Region:
         """The number in brackets above "TOTAL", centred."""
         p = self.attack
-        return Region(p.x - 169.7, p.y + (147.1 if self.wide else 157.1), 74.7, 35.2)
+        return Region(p.x - (139.7 if self.wide else 169.7), p.y + (107.1 if self.wide else 157.1), 74.7, 35.2)
 
     @property
     def wave_counter(self) -> Region:
         """The "1/3" next to "BATTLE", centred on the slash."""
         r = self.stage_count
-        return Region(r.x + 8.1, 22.5, 102.4, 52.8)
+        return Region(r.x + (1.1 if self.wide else 8.1), 22.5, 102.4, 52.8)
 
     def skill_target(self, slot: int, alive: list[bool]) -> Point:
         """Target portrait position; the dialog re-centres when fewer than three servants are up."""
@@ -272,6 +274,16 @@ class Locations:
     def withdraw(self) -> Region:
         return self._rc(-880, 540, 1800, 333)
 
+    @property
+    def withdraw_yes(self) -> Point:
+        """In the dialog that asks whether to withdraw; from FGA, like the next one."""
+        return self._pc(485, 720)
+
+    @property
+    def withdraw_close(self) -> Point:
+        """In the message that comes after it."""
+        return self._pc(-10, 1140)
+
     # -- quest list, AP, party -----------------------------------------------------------------
     @property
     def menu(self) -> Region:
@@ -281,6 +293,10 @@ class Locations:
     @property
     def top_quest(self) -> Point:
         return self._pr(-460 if self.wide else -270, 440)
+
+    def terminal_list(self, y: float) -> Point:
+        """In the list of banners on the Terminal."""
+        return Point(self.top_quest.x, y)
 
     @property
     def inventory_full(self) -> Region:
@@ -319,9 +335,14 @@ class Locations:
     def start_quest_search(self) -> Region:
         return self._rr(-900, 1140, 900, 300)
 
-    # The servant cards are not in FGA; measured on a Korean 1920x1080 screenshot.
+    # The servant cards are not in FGA; measured on Korean screenshots of 1920x1080 and 2340x1080.
     def _party_card(self, slot: int, x: float, y: float, w: float, h: float) -> Region:
-        return self._rc((-1200, -800, -400, 29, 430, 829)[slot] + x, y, w, h)
+        return self._rc((-1200, -800, -400, 29, 430, 829)[slot] + x, y - (49 if self.wide else 0), w, h)
+
+    @property
+    def party_mystic_code(self) -> Region:
+        """Portrait at the bottom left of the party screen."""
+        return Region(211, 1228, 140, 140) if self.wide else Region(40, 1288, 140, 140)
 
     def party_status_icon(self, slot: int) -> Region:
         """Icon of the blinking bar above the craft essence: yellow = skills and NP, cyan = append skills."""
@@ -386,6 +407,17 @@ class Locations:
     def support_setup_button(self) -> Region:
         return Region(self._support_x + 2006, 0, 370, 1440)
 
+    # One support, by the height of its "Confirm Support Setup" button; measured on a Korean support list
+    def support_row(self, button_y: float) -> Region:
+        return Region(self._support_x, button_y - 33, 2030, 354)
+
+    def support_ce(self, button_y: float) -> Region:
+        """The strip with the craft essence under the portrait, without the star at its right end."""
+        return Region(self._support_x + 26, button_y + 232, 240, 78)
+
+    def support_ce_star(self, button_y: float) -> Region:
+        return Region(self._support_x + 250, button_y + 254, 80, 68)
+
     @property
     def support_guest(self) -> Region:
         return Region(self._support_x + 2140, 332, 120, 1091)
@@ -393,6 +425,11 @@ class Locations:
     @property
     def support_not_found(self) -> Region:
         return self._rc(-180, 810, 360, 166)
+
+    @property
+    def support_list_top(self) -> Point:
+        """The upper end of the scroll bar."""
+        return Point(self.geo.right - (218 if self.wide else 80), 360)
 
     @property
     def support_swipe(self) -> tuple[Point, Point]:
@@ -468,6 +505,31 @@ class Locations:
     def interlude_close(self) -> Region:
         return self._rc(-515, 1080, 230, 90)
 
+    @property
+    def notice_close(self) -> Region:
+        """The only button of a notice over the Terminal, e.g. for a login bonus. Measured on the Korean server."""
+        return self._rc(-270, 1050, 540, 190)
+
+    @property
+    def news_close(self) -> Region:
+        """The black X of the news, which open by themselves once a day. Measured on the Korean server."""
+        return self._rr(-520, 0, 500, 200)
+
+    @property
+    def help_close(self) -> Region:
+        """The X of an explanation, which most screens show the first time they are opened."""
+        return self._rr(-400, 20, 390, 95)
+
+    @property
+    def touch_screen(self) -> Region:
+        """Where the game asks for a tap anywhere: on its title, and when a servant got something new in the story."""
+        return self._rc(-200, 1270, 640, 150)
+
+    # -- loading -------------------------------------------------------------------------------
+    @property
+    def loading_tips(self) -> Region:
+        return self._rc(-200, 300, 416, 172)
+
     # -- story ---------------------------------------------------------------------------------
     @property
     def story_skip_search(self) -> Region:
@@ -504,7 +566,7 @@ class Locations:
 
     def menu_icon(self, name: str) -> Point:
         """An icon of the bar that MENU opens. Not checked on a wide screen."""
-        return self._pc(MENU_ICON_X[name], 1299)
+        return self._pc(MENU_ICON_X[name], 1187)
 
     def _menu_row(self, y: float) -> Point:
         return self._pr(-851 if self.wide else -661, y)
@@ -515,7 +577,7 @@ class Locations:
     def enhance_card(self, name: str) -> Point:
         return self._menu_row(ENHANCE_CARD_Y[name])
 
-    # Party Setup, and the party screen before a quest, which has the same layout. Not checked on a wide screen.
+    # Party Setup, and the party screen before a quest, which has the same layout.
     def party_slot(self, slot: int) -> Point:
         """Portrait of a servant."""
         return self._party_card(slot, 4, 490, 372, 240).center
@@ -558,16 +620,11 @@ class Locations:
         """OK of Party Setup. Before a quest the same place holds Start Quest, which spends AP!"""
         return self.start_quest
 
-    # Master Equipment; measured on an English screenshot of an account with a single Mystic Code
+    # Master Equipment; tried on a Korean account with three Mystic Codes
     def mystic_code_swipe(self, forward: bool) -> tuple[Point, Point]:
-        """Swipe over the description, to the next or the previous Mystic Code."""
+        """Swipe over the description, to the next or the previous Mystic Code. That equips it at once."""
         right, left = self._pc(800, 600), self._pc(170, 600)
         return (right, left) if forward else (left, right)
-
-    @property
-    def mystic_code_equip(self) -> Point:
-        """Icon at the bottom; tapping it equips the Mystic Code."""
-        return self._pc(484, 1304)
 
     # Servant enhancement; the buttons are from FGA and agree with the screenshots
     @property
@@ -603,8 +660,8 @@ class Locations:
         """Speeds up the level-up animation; nothing reacts here on the enhancement screen."""
         return self._pc(0, 1400)
 
-    # Friend Point summon. Quartz banners have their buttons at almost the same height, so check
-    # `vision.fp_summon_screen` before tapping anything here.
+    # Summons. Banners of every currency have their buttons at almost the same height, so check `vision.fp_summon_screen` or
+    # `summons.quartz_screen` before tapping anything here.
     @property
     def summon_prev_banner(self) -> Point:
         return self._pc(-655, 1305)
@@ -624,9 +681,23 @@ class Locations:
         return self._pc(390, 1150)
 
     @property
-    def summon_continue(self) -> Point:
-        """Summon again, on the result screen; from FGA."""
-        return self._pc(320, 1325)
+    def summon_cancel(self) -> Point:
+        return self._pc(-390, 1150)
+
+    # "Summon again" on the result is left out: see `summons`. The one to the right of it sells what came.
+    @property
+    def summon_quartz_11_roll(self) -> Point:
+        """Eleven for 30 Saint Quartz. To the left of it are one for paid quartz and one for a ticket."""
+        return self._pc(477, 1104)
+
+    @property
+    def summon_pickup_page(self) -> Point:
+        """Which of the servants who are picked up the account has. The wide-screen place is a guess from `back_button`."""
+        return Point(200 + self._header_x, 1391)
+
+    @property
+    def summon_pickup_close(self) -> Point:
+        return self._pc(0, 1143)
 
     @property
     def summon_skip(self) -> Point:

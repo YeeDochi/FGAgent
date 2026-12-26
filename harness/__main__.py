@@ -5,29 +5,34 @@ import argparse
 import json
 import logging
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import cv2
 
+from .account_walk import EMBERS, PARTS as ACCOUNT_PARTS, UPDATE
 from .battle_ocr import read_battle_hud
 from .client import BridgeClient, BridgeError
 from .choices import resolve_choices
-from .config import LOG_LEVELS, OCR_FIELDS, Config, ConfigError, load_config
+from .config import LOG_LEVELS, OCR_FIELDS, STOPS, Config, ConfigError, load_config
 from .device import Device, DeviceError, ImageDevice, find_adb, list_devices, open_device
 from .executor import Executor, ScreenLost
 from .formation import PARTIES, FormationAction, apply_formation_preset
 from .geometry import NORM, Geometry, Point, Region, norm_to_screen
-from .locations import ESTIMATED, Locations
+from .locations import PARTY_COUNT, Locations
 from .logging_fmt import emit, emit_plan, emit_turn, output
 from .loop import BattleLoop
 from .menus import SECTIONS, MenuStep, go_to_menu
 from .navigator import NavResult, Navigator
+from .party_setup import Member, PartyWalk, cost_limit, own_members, planned_members
+from .policy import guarded
 from .recorder import FrameRecorder
 from .roster_scanner import (
-    bootstrap_from_config, format_roster, load_roster, parse_servant_spec, save_roster, upsert_servant,
+    bootstrap_from_config, format_roster, load_roster, parse_servant_spec, remember_party_limit, save_roster, upsert_servant,
 )
 from .state import BattleState, skill_cooldowns
+from .story_run import StoryRun
 from .vision import (
     Box, DigitReader, Frame, draw_boxes, locations_for, party_dot, read_enemy_gauge, screen_name,
 )
@@ -36,7 +41,7 @@ from .vision import (
 def _device(cfg: Config, args, still: bool = True) -> Device:
     if still and getattr(args, "screenshot", None):
         return ImageDevice(args.screenshot)
-    return open_device(cfg.adb_serial, cfg.adb_path, getattr(args, "auto_connect", False))
+    return guarded(open_device(cfg.adb_serial, cfg.adb_path, getattr(args, "auto_connect", False)), cfg)
 
 
 def _recorder(args) -> FrameRecorder | None:
@@ -180,8 +185,15 @@ def cmd_run(cfg: Config, args) -> int:
 # -- outside battle ----------------------------------------------------------------------------
 OUTCOMES = {
     "done": "정한 횟수를 모두 마쳤습니다.",
+    "bond10": "인연 10에 도달한 서번트가 있어 멈췄습니다(policy.stop_on).",
+    "new_ce": "처음 얻은 개념예장이 있어 멈췄습니다(policy.stop_on).",
+    "first_reward": "퀘스트 첫 클리어 보상을 받아 멈췄습니다(policy.stop_on).",
     "out_of_ap": "AP가 부족합니다. 사과는 farm.refill_apple과 farm.max_refills를 둘 다 설정해야 사용합니다.",
     "defeated": "전투에서 패배했습니다. 성정석과 영주는 쓰지 않으므로 화면에서 직접 선택하세요.",
+    "too_hard": "전투에서 졌고, 지금 할 수 있는 강화로는 이기기 어려워 멈췄습니다. 철수까지 마쳤습니다.",
+    "not_allowed": "전투에서 졌고, 서번트를 키우면 나아지지만 종화, QP나 재료를 쓰도록 허락되어 있지 않아 멈췄습니다(policy.spend).",
+    "raise_failed": "서번트를 강화하려 했는데 그대로라 멈췄습니다. 게임의 강화 화면을 확인하세요.",
+    "no_daily_quest": "종화, QP나 재료를 모을 요일 퀘스트를 찾지 못해 멈췄습니다.",
     "max_turns": "max_turns에 도달했습니다. 전투가 아직 끝나지 않았습니다.",
     "max_steps": "story.max_steps에 도달했습니다. 다시 실행하면 이어서 진행합니다.",
     "inventory_full": "소지품이 가득 찼습니다. 정리한 뒤 다시 실행하세요.",
@@ -189,8 +201,9 @@ OUTCOMES = {
     "support_not_found": "조건에 맞는 서포트를 찾지 못했습니다.",
     "friend_request": "친구 신청 화면입니다. 직접 선택하세요(farm.decline_friend_request가 꺼져 있음).",
     "refill_failed": "AP 회복 화면이 예상과 달라 아무것도 쓰지 않고 멈췄습니다. 사과가 남아 있는지 확인하세요.",
+    "apples_kept": "남겨 두기로 한 수(policy.keep_apples)까지 사과를 썼거나, 남은 수를 읽지 못해 멈췄습니다.",
     "quest_list": "연속 출격 없이 퀘스트 목록으로 돌아왔습니다. 목록에서 시작하면 맨 위 퀘스트를 반복합니다.",
-    "no_story_quest": "맨 위 퀘스트가 스토리가 아닌 반복 퀘스트입니다. 다음 스토리 퀘스트를 직접 열어 주세요.",
+    "no_story_quest": "NEXT 표시가 있는 스토리 퀘스트를 찾지 못했습니다. 다음 스토리 퀘스트를 직접 열어 주세요.",
 }
 
 
@@ -209,9 +222,14 @@ def _navigate(cfg: Config, args, mode: str) -> NavResult | None:
         print("Dry run: nothing was tapped. Add --execute to start.")
         return None
     executor = Executor(_device(cfg, args, still=False), cfg)
-    result = Navigator(cfg, executor, mode, save_frames=args.save_frames).run()
+    options = {"save_frames": args.save_frames, "roster": _party_roster(cfg, args)}
+    result = (StoryRun(cfg, executor, **options) if mode == "story" else Navigator(cfg, executor, mode, **options)).run()
     print(f"Stopped: {result.outcome} (battles: {result.runs}, apples: {result.refills}, "
           f"fallback turns: {result.fallback_turns})")
+    if result.defeats:
+        print(f"진 전투 {result.defeats}번, 키운 서번트: {', '.join(result.raised) or '없음'}, 요일 퀘스트 {result.farmed}번")
+    if result.summons or result.quartz_summons:
+        print(f"소환: 프렌드 포인트 10회씩 {result.summons}번, 성정석 11회씩 {result.quartz_summons}번")
     print(OUTCOMES.get(result.outcome, ""))
     return result
 
@@ -221,15 +239,15 @@ def cmd_farm(cfg: Config, args) -> int:
         cfg.farm = replace(cfg.farm, runs=args.runs)
     result = _navigate(cfg, args, "farm")
     # Without a limit, running out of AP is the normal way to end.
-    return 0 if result is None or result.outcome == "done" or (
-        cfg.farm.runs == 0 and result.outcome == "out_of_ap") else 1
+    return 0 if result is None or result.outcome in ("done", *STOPS) or (
+        cfg.farm.runs == 0 and result.outcome in ("out_of_ap", "apples_kept")) else 1
 
 
 def cmd_story(cfg: Config, args) -> int:
     if args.no_skip:
         cfg.story = replace(cfg.story, skip_cutscenes=False)
     result = _navigate(cfg, args, "story")
-    return 0 if result is None or result.outcome in ("max_steps", "out_of_ap") else 1
+    return 0 if result is None or result.outcome in ("max_steps", "out_of_ap", "apples_kept", *STOPS) else 1
 
 
 # -- menus -------------------------------------------------------------------------------------
@@ -245,8 +263,7 @@ def _menu_device(cfg: Config, args) -> tuple[Device | None, Locations]:
 def _show_steps(steps: list[MenuStep], loc: Locations, args) -> int:
     for i, step in enumerate(steps, start=1):
         end = "" if step.end is None else " -> ({}, {})".format(*loc.geo.to_screen(step.end))
-        print("{}. {} ({}, {}){} {}{}".format(i, step.action, *loc.geo.to_screen(step.point), end, step.label,
-                                              " [!] 실제 화면으로 확인하지 않은 위치" if step.label in ESTIMATED else ""))
+        print("{}. {} ({}, {}){} {}".format(i, step.action, *loc.geo.to_screen(step.point), end, step.label))
     if not steps:
         print("Nothing to do.")
     elif not args.execute:
@@ -266,6 +283,47 @@ def cmd_formation(cfg: Config, args) -> int:
     steps = apply_formation_preset(device, loc, FormationAction(args.party_index, args.mc_to),
                                    current_mystic_code=args.mc_from or 0, confirm=args.confirm, dry_run=not args.execute)
     return _show_steps(steps, loc, args)
+
+
+def cmd_party(cfg: Config, args) -> int:
+    """Let the simulator choose the best party for a quest, and put it into a saved party."""
+    import orchestrator
+
+    walk = PartyWalk(_device(cfg, args), say=lambda text: print(f"[편성] {text}", flush=True)) if args.execute else None
+    if args.members:
+        return _place_party(cfg, args, walk, own_members(json.loads(args.members)))
+    if not (args.quest and args.friend):
+        raise ValueError("Give a --quest with a --friend, or the --members of a party")
+    limit = args.max_cost or (walk.limit() if walk else None)
+    if limit is None:
+        raise ValueError("Without --execute the cost limit is not read from the game, so give it with --max-cost")
+    plan = orchestrator.plan_quest_attempt(_party_roster(cfg, args), args.quest,
+                                           friends=[args.friend], cost_limit=cost_limit(limit), must_borrow=True)
+    print(f"예상 승률 {plan.get('win_rate', plan.get('current_win_rate')):.0%} (코스트 한도 {limit})")
+    for m in plan["best_party"]:
+        what = "서포트" if m["friend"] else f"Lv.{m['level']}"
+        print(f"  {'앞' if m['position'] == 'front' else '뒤'} {m['name']} ({what}){' + ' + m['ce'] if m['ce'] else ''}")
+    return _place_party(cfg, args, walk, planned_members(plan["best_party"]))
+
+
+def _party_roster(cfg: Config, args) -> Path:
+    return Path(getattr(args, "roster", None) or cfg.roster_path or Path(args.config).parent / "roster.json")
+
+
+def _place_party(cfg: Config, args, walk: PartyWalk | None, members: list[Member]) -> int:
+    """The party for recommendations of the config is there to be replaced. All others only are with --overwrite."""
+    usual = cfg.recommended_party - 1
+    party = usual if args.party_index is None else args.party_index
+    if walk is None:
+        print("Dry run: nothing was tapped. Add --execute to put it into the party.")
+        return 0
+    try:
+        done = walk.set_party(members, party, overwrite=args.overwrite or party == usual)
+    finally:
+        if walk.seen_limit:  # the next recommendation keeps to it
+            remember_party_limit(_party_roster(cfg, args), walk.seen_limit)
+    print(f"[저장] 파티 {party + 1}, 코스트 {done['cost']}/{done['limit']}")
+    return 0
 
 
 # -- freeform control --------------------------------------------------------------------------
@@ -392,10 +450,59 @@ def cmd_teach(cfg: Config, args) -> int:
 WIN_THRESHOLD = 0.8  # expected win rate from which `roster --check-quest` says FIGHT
 
 
+def _scan_account(cfg: Config, args, path: Path) -> bool:
+    """Whether the roster was updated from the game's lists."""
+    from .account_scan import ScanError, changes, is_scanned
+    from .account_walk import scan_into_roster
+
+    parts = ACCOUNT_PARTS if args.scan == "all" else (args.scan,)
+    if UPDATE in parts and not is_scanned(load_roster(path)):
+        raise ValueError("서번트를 한 번은 전부 읽어야 바뀐 것만 읽을 수 있습니다: roster --scan servants --execute")
+    if not args.execute:
+        print("[드라이런] 목록을 차례로 열어 끝까지 스크롤하며 읽습니다. 강화·매각은 누르지 않습니다.")
+        for part, text in ((UPDATE, "바뀐 서번트만: 새로 생긴 서번트와 레벨이나 보구가 1보다 높은 서번트 (약 2분)"),
+                           ("servants", "서번트: 영기일람(레벨·보구), 스킬 강화, 어펜드 스킬 강화 (약 9분)"),
+                           ("ces", "개념예장: 영기일람 (약 4분)"),
+                           (EMBERS, "강화 재료만: 영기일람의 종화와 포우 (약 1분)"),
+                           ("resources", "자원: 스킬 강화 화면의 QP, 마이룸의 소지 아이템 목록 (약 2분)")):
+            if part in parts:
+                print(f"  - {text}")
+        print("터미널, 편성, 강화, 마이룸 중 하나를 띄우고 --execute를 붙이면 실행합니다.")
+        return False
+    try:
+        for part, old, roster in scan_into_roster(path, _device(cfg, args), parts, save_frames=args.save_frames,
+                                                  sleep=cfg.delays.stretch(time.sleep),
+                                                  say=lambda text: print(f"[스캔] {text}", flush=True)):
+            if part == "resources":
+                apples = roster["_resources"]["apples"]
+                print(f"[저장] {path}: QP {roster['_resources']['qp']:,}, 아이템 {len(roster['_items'])}종, "
+                      f"사과 {' '.join(f'{k} {n}' for k, n in apples.items())}", flush=True)
+                if unknown := sum(not i["key"] for i in roster["_items"]):
+                    print(f"[!] 이름을 모르는 아이템 {unknown}종")
+                continue
+            if part == EMBERS:
+                print(f"[저장] {path}: 종화 {sum(roster['_materials']['embers'].values())}장", flush=True)
+                continue
+            if part == "ces":
+                own = roster["_ces"]
+                print(f"[저장] {path}: 개념예장 {len(own)}종 {sum(c['copies'] for c in own)}장, "
+                      f"풀돌 {sum(c['limit_breaks'] == 4 for c in own)}종, 모의전에서 쓸 수 있는 것 {len(roster['ces'])}장", flush=True)
+                continue
+            lines = changes(old, roster)
+            print(f"[저장] {path}: 서번트 {len(roster['servants'])}기, 바뀐 서번트 {len(lines)}기")
+            print("\n".join(lines[:40] + [f"  ... {len(lines) - 40} more"] * (len(lines) > 40)), flush=True)
+            for key, text in (("_unsupported_servants", "시뮬레이터가 모르는 서번트"), ("_not_in_last_scan", "목록에 없던 서번트")):
+                if roster[key]:
+                    print(f"[!] {text}: {', '.join(e if isinstance(e, str) else e['_name_kr'] for e in roster[key])}")
+    except ScanError as exc:
+        raise ValueError(f"The part that was being read was not saved: {exc}") from exc
+    return True
+
+
 def cmd_roster(cfg: Config | None, args) -> int:
     """Edit and show the roster. `cfg` is None if --file makes it unnecessary."""
-    if not (args.init or args.add or args.show or args.check_quest):
-        raise ValueError("roster needs --init, --add, --show or --check-quest")
+    if not (args.init or args.add or args.show or args.check_quest or args.scan):
+        raise ValueError("roster needs --init, --scan, --add, --show or --check-quest")
     added = [parse_servant_spec(text) for text in args.add]  # a typo in the last one must not leave half of them saved
     path = Path(args.file or cfg.roster_path or Path(args.config).parent / "roster.json")
     if args.init:
@@ -403,6 +510,8 @@ def cmd_roster(cfg: Config | None, args) -> int:
         print(f"[저장] {path}: 서번트 {len(roster['servants'])}기, 예장 {len(roster['ces'])}장")
         print("[!] 설정에는 레벨과 스킬 레벨이 없고 누가 서포트인지도 알 수 없습니다. --show로 확인한 뒤 레벨은 --add로 채우고, "
               "빌린 서번트는 파일에서 지우세요.")
+    if args.scan and not _scan_account(cfg, args, path):
+        return 0
     if added:
         roster = load_roster(path)
         for spec in added:
@@ -428,7 +537,7 @@ def _log_flags(parser: argparse.ArgumentParser, **default) -> None:
                         **default)
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="harness", description=__doc__)
     parser.add_argument("--config", default="harness_config.json")
     _log_flags(parser)
@@ -462,6 +571,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--runs", type=int, help="Number of battles, 0 = no limit (default: farm.runs)")
         else:
             p.add_argument("--no-skip", action="store_true", help="Tap through the dialogue instead of skipping it")
+            p.add_argument("--roster", help="Account that the parties are made of (default: the one of the config, or "
+                           "roster.json next to it)")
         p.set_defaults(func=func)
     p = sub.add_parser("menu", help="Open a menu from the Terminal")
     p.add_argument("section", help=", ".join(SECTIONS))
@@ -475,12 +586,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--confirm", action="store_true",
                    help="Also press OK. Before a quest that button is Start Quest, which spends AP!")
     p.set_defaults(func=cmd_formation)
-    for name in ("menu", "formation"):
+    p = sub.add_parser("party", help="Let the AI choose a party for a quest, and put it into a saved party. Start on the party "
+                       "screen before a battle, with the support chosen, or in the menus. Does not start the quest")
+    p.add_argument("--quest", help="Story battle such as 1000011/1 or camelot_gawain, or an Atlas quest JSON")
+    p.add_argument("--friend", help="The servant that was borrowed. Needed with --quest")
+    p.add_argument("--members", metavar="JSON", help="Instead of --quest: a party that was recommended already, as a list like "
+                   "best_party of harness.mock_battle")
+    p.add_argument("--party-index", type=int, help=f"0 to {PARTY_COUNT - 1}, 0 = party 1 (default: recommended_party of the config)")
+    p.add_argument("--roster", help="Roster file (default: the one of the config)")
+    p.add_argument("--max-cost", type=int, help="Highest party cost of the account (default: read from the game)")
+    p.add_argument("--overwrite", action="store_true", help="Replace the servants of a party that is not empty. Not needed for recommended_party")
+    p.set_defaults(func=cmd_party)
+    for name in ("menu", "formation", "party"):
         p = sub.choices[name]
         mode = p.add_mutually_exclusive_group()
         mode.add_argument("--execute", action="store_true", help="Actually tap the device")
         mode.add_argument("--dry-run", action="store_true", help="Only show the taps (default)")
-        p.add_argument("--screenshot", help="Show the taps for the size of this image")
+        if name != "party":
+            p.add_argument("--screenshot", help="Show the taps for the size of this image")
         p.add_argument("--auto-connect", **auto)
     for name, func, text, points in (("tap", cmd_tap, "Tap a point", ("x", "y")),
                                      ("swipe", cmd_swipe, "Swipe between two points", ("x1", "y1", "x2", "y2")),
@@ -517,6 +640,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("roster", help="Manage the list of your servants and craft essences")
     p.add_argument("--file", metavar="JSON", help="Default: roster_path of the config, or roster.json next to it")
     p.add_argument("--init", action="store_true", help="Start from the party of the config; keeps what the file has")
+    p.add_argument("--scan", nargs="?", const="all", choices=("all", *ACCOUNT_PARTS, UPDATE, EMBERS),
+                   help="Read the servants, craft essences and items from the lists of the game (with --execute)")
+    p.add_argument("--save-frames", metavar="DIR", help="With --scan: keep the pages that were read, to find mistakes")
+    p.add_argument("--execute", action="store_true", help="With --scan: actually tap and scroll on the device")
+    p.add_argument("--auto-connect", **auto)
     p.add_argument("--add", action="append", default=[], metavar="SPEC",
                    help="Add or update a servant, e.g. euryale:lv70:np5:s10/10/10:a2=0:a5=1. Can be repeated")
     p.add_argument("--show", action="store_true", help="Print the roster")
@@ -526,14 +654,17 @@ def main(argv: list[str] | None = None) -> int:
 
     for p in sub.choices.values():  # also accepted after the command, without undoing what stands before it
         _log_flags(p, default=argparse.SUPPRESS)
+    return parser
 
-    args = parser.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")  # consoles without Korean must not crash the harness
     with output(args.log_level or "normal", args.json_log) as handler:
         try:
-            standalone = args.cmd == "roster" and args.file and not args.init
+            standalone = args.cmd == "roster" and args.file and not (args.init or args.scan)
             cfg = None if standalone else load_config(args.config)
             handler.log_level = args.log_level or (cfg.log_level if cfg else "normal")
             return args.func(cfg, args)

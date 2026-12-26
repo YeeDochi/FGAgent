@@ -73,9 +73,9 @@ def open_party_slot(device: Device | None, loc: Locations, slot_idx: int, *, ce:
 
 def select_mystic_code(device: Device | None, loc: Locations, current_idx: int, target_idx: int, *,
                        dry_run: bool = False, delay_s: float = 0.6) -> list[MenuStep]:
-    """Open Master Equipment, swipe from the equipped Mystic Code to another one, equip it and go back.
+    """Open Master Equipment, swipe from the equipped Mystic Code to another one and go back.
 
-    The game has no arrows there, it says "Swipe to change Mystic Code". Does nothing if both numbers are the same.
+    The one that is shown when the screen closes is equipped; there is no button for it. Does nothing if both numbers are the same.
     """
     _check_index("current_idx", current_idx)
     _check_index("target_idx", target_idx)
@@ -84,8 +84,7 @@ def select_mystic_code(device: Device | None, loc: Locations, current_idx: int, 
     forward = target_idx > current_idx
     start, end = loc.mystic_code_swipe(forward)
     swipe = MenuStep("swipe", start, "mystic_code_next" if forward else "mystic_code_prev", end)
-    steps = [tap(loc, "master_equip_button"), *[swipe] * abs(target_idx - current_idx), tap(loc, "mystic_code_equip"),
-             tap(loc, "back_button")]
+    steps = [tap(loc, "master_equip_button"), *[swipe] * abs(target_idx - current_idx), tap(loc, "back_button")]
     return run_steps(device, loc, steps, dry_run=dry_run, delay_s=delay_s)
 
 

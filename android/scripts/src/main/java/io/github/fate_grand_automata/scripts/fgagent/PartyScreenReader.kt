@@ -1,0 +1,336 @@
+package io.github.fate_grand_automata.scripts.fgagent
+
+import io.github.fate_grand_automata.scripts.hud.GrayImage
+import io.github.fate_grand_automata.scripts.hud.HsvCrop
+import io.github.fate_grand_automata.scripts.hud.HudArea
+import io.github.fate_grand_automata.scripts.hud.MatchTemplate
+import io.github.fate_grand_automata.scripts.hud.connectedParts
+import io.github.fate_grand_automata.scripts.hud.median
+import io.github.fate_grand_automata.scripts.hud.resizeArea
+import io.github.fate_grand_automata.scripts.hud.round
+import io.github.fate_grand_automata.scripts.hud.toHsv
+import io.github.lib_automata.Pixels
+import kotlin.math.abs
+import kotlin.math.max
+
+/** Levels of a servant, as the party screen shows them. `null` = can't be told */
+data class ServantLevels(
+    /** 1 for a skill that is still locked */
+    val skills: List<Int>? = null,
+    val np: Int? = null,
+) {
+    val isComplete get() = skills != null && np != null
+
+    /** What this one doesn't know comes from [other]. */
+    fun orElse(other: ServantLevels?) = ServantLevels(skills ?: other?.skills, np ?: other?.np)
+
+    companion object {
+        // Skills are unlocked in this order
+        private val LOCKED = Regex("(10|[1-9])/(10|[1-9]|-)/- ([1-5])")
+        private val NUMBER = Regex("[0-9]{1,2}")
+
+        /** "7/10/1 2" are the levels of the skills and the NP. "4/-/- 2" has locked skills. */
+        fun parse(bar: String): ServantLevels {
+            val text = bar.replace(Regex("[^0-9/\\-$UNREADABLE]+"), " ").replace(Regex("\\s*/\\s*"), "/").trim()
+            LOCKED.matchEntire(text)?.destructured?.let { (first, second, np) ->
+                return ServantLevels(listOf(first.toInt(), second.toIntOrNull() ?: 1, 1), np.toInt())
+            }
+
+            val levels = text.replace('-', ' ').trim()
+            var fields = levels.split('/')
+            if (fields.size != 3) {
+                // A slash was lost, but the numbers may still be apart
+                fields = levels.replace('/', ' ').split(' ').filter { it.isNotEmpty() }
+                if (fields.size != 4) return ServantLevels()
+                fields = fields.take(2) + "${fields[2]} ${fields[3]}"
+            }
+
+            val last = fields[2]
+            var third = last.substringBeforeLast(' ', "")
+            var np = last.substringAfterLast(' ')
+            if (third.isEmpty()) {
+                // No gap before the level of the NP: "10/10/105"
+                val isBoth = last.isNotEmpty() && last.all { it.isDigit() } && last.toInt() > MAX_SKILL
+                third = if (isBoth) last.dropLast(1) else last
+                np = if (isBoth) last.takeLast(1) else ""
+            }
+            val skills = (fields.take(2) + third).map { level(it.replace(" ", ""), MAX_SKILL) }
+
+            return ServantLevels(skills.filterNotNull().takeIf { it.size == skills.size }, level(np, MAX_NP))
+        }
+
+        private fun level(text: String, most: Int) =
+            text.takeIf { NUMBER.matches(it) }?.toInt()?.takeIf { it in 1..most }
+
+        private const val MAX_SKILL = 10
+        private const val MAX_NP = 5
+    }
+}
+
+/** Stands for something in a status bar that is not a known character */
+internal const val UNREADABLE = '\uFFFD'
+
+/**
+ * What the party screen shows before a quest. A "place" is one of the six cards, 0-based from the left.
+ *
+ * @param places those with a servant. Everywhere else, a party has no gaps.
+ * @param support the place of the support, `null` if it can't be told
+ * @param levels by place. The bar with the levels changes about every two seconds, so there may be none.
+ */
+class PartyScreen(val places: List<Int>, val support: Int?, val levels: Map<Int, ServantLevels>) {
+    /** The position of the support in a party without gaps */
+    val supportMember get() = places.indexOf(support).takeIf { it >= 0 }
+
+    /** By the position in a party without gaps */
+    val memberLevels get() = places.withIndex().mapNotNull { (i, place) -> levels[place]?.let { i to it } }.toMap()
+}
+
+/**
+ * Reads the party screen.
+ *
+ * This is a port of `harness/party_reader.py` in FGAgent, without the append skills. Both have to read the same from the
+ * same picture.
+ *
+ * @param digits pictures of digits, by names that start with the digit
+ */
+class PartyScreenReader(digits: Map<String, Pixels>) {
+    private val digits = digits.map { (name, picture) -> name.first() to MatchTemplate(GrayImage.of(picture)) }
+
+    /**
+     * @param screen the game area at 720p, in color
+     * @param centerX the middle of the screen in script coordinates
+     */
+    fun read(screen: Pixels, centerX: Int): PartyScreen {
+        val cards = cards(screen, centerX)
+        val places = cards.indices.filterNot { isEmpty(screen, cards[it]) }
+
+        return PartyScreen(
+            places,
+            supportPlace(screen, centerX),
+            places.mapNotNull { place ->
+                cards[place].takeIf { showsLevels(HsvCrop(screen, it.part(ICON))) }
+                    ?.let { place to ServantLevels.parse(text(screen, it.part(STATUS))) }
+            }.toMap(),
+        )
+    }
+
+    /** The place of the support, `null` if it can't be told */
+    fun supportPlace(screen: Pixels, centerX: Int): Int? {
+        val cards = cards(screen, centerX)
+
+        return cards.indices.filter { hasSupportRibbon(screen, cards[it]) }.singleOrNull()
+    }
+
+    /** A gray card that says "SELECT" has no color at all. */
+    private fun isEmpty(screen: Pixels, card: Card) = listOf(RIBBON, STATUS).all {
+        val crop = HsvCrop(screen, card.part(it))
+
+        crop.s.average() < 8 && crop.v.average() > 60 && crop.v.average() < 235
+    }
+
+    /** It is red and white. */
+    private fun hasSupportRibbon(screen: Pixels, card: Card): Boolean {
+        val crop = HsvCrop(screen, card.part(RIBBON))
+        val white = crop.h.indices.count { crop.s[it] < 40 && crop.v[it] > 215 }
+        val red = crop.h.indices.count { (crop.h[it] < 8 || crop.h[it] > 170) && crop.s[it] > 110 }
+
+        return white > 0.45 * crop.h.size && red > 0.06 * crop.h.size
+    }
+
+    /** The bar has a yellow icon while it shows the levels of the skills, and a blue one for the append skills. */
+    private fun showsLevels(icon: HsvCrop): Boolean {
+        fun isIn(hues: IntRange) =
+            BooleanArray(icon.h.size) { icon.h[it] in hues && icon.s[it] > 90 && icon.v[it] > 120 }
+
+        val masks = listOf(isIn(18..36), isIn(82..125))
+        // The picture around the icon can have either color, but it goes on past the edge
+        val counts = listOf(
+            masks.map { mask -> innerParts(mask, icon.width, icon.height).sumOf { it.size } },
+            masks.map { mask -> mask.count { it } },
+        )
+        val (yellow, blue) = counts.firstOrNull { it.max() >= 0.04 * icon.h.size } ?: return false
+
+        return yellow > blue
+    }
+
+    /** Parts that don't touch the edge */
+    private fun innerParts(mask: BooleanArray, width: Int, height: Int) = connectedParts(mask, width)
+        .filter { part ->
+            part.none {
+                it % width == 0 || it % width == width - 1 || it < width ||
+                    it >= width * (height - 1)
+            }
+        }
+
+    private class Character(val left: Int, val right: Int, val value: Char)
+
+    private fun text(screen: Pixels, area: HudArea): String {
+        val text = StringBuilder()
+        var end = 0
+        for (character in characters(screen, area)) {
+            val gap = character.left - end
+            when {
+                // The icon of the NP
+                text.isNotEmpty() && gap in 42..64 -> text.append(' ')
+
+                // Characters are at most 12 apart, so one is missing here
+                gap > 15 -> text.append(UNREADABLE)
+            }
+            text.append(character.value)
+            end = character.right
+        }
+
+        return text.toString()
+    }
+
+    /** White or yellow characters have a black outline, which keeps each apart from the art behind it. */
+    private fun characters(screen: Pixels, area: HudArea): List<Character> {
+        val bar = Bar(screen, area)
+        val ink = BooleanArray(bar.pixels.size) {
+            val (h, s, v) = bar.pixels[it]
+
+            (s < 60 && v > 170) || (h in 20..34 && s > 90 && v > 200)
+        }
+
+        return connectedParts(ink, bar.width).mapNotNull { part ->
+            val glyph = Glyph(part, bar.width)
+            val middle = glyph.top + glyph.height / 2.0
+            val fits = when {
+                glyph.height >= DIGIT_HEIGHT -> glyph.height <= 26 && glyph.width in 6..20 && glyph.top in 8..15
+
+                glyph.height >= SLASH_HEIGHT ->
+                    glyph.width in 7..14 &&
+                        glyph.top in 10..17 &&
+                        part.size < 0.42 * glyph.width * glyph.height
+
+                else -> glyph.height in 2..6 && glyph.width in 5..15 && middle in 17.0..28.0
+            }
+            if (!fits || bar.outline(glyph) > MAX_OUTLINE) return@mapNotNull null
+
+            val value = when {
+                glyph.height >= DIGIT_HEIGHT -> digit(glyph) ?: UNREADABLE
+                glyph.height >= SLASH_HEIGHT -> '/'
+                else -> '-'
+            }
+            Character(glyph.left, glyph.left + glyph.width, value)
+        }.sortedBy { it.left }
+    }
+
+    /** Hue, saturation and value of a status bar, always at the same size */
+    private class Bar(screen: Pixels, area: HudArea) {
+        val pixels: List<Triple<Int, Int, Int>>
+        val width: Int
+
+        init {
+            val left = (area.x * SCRIPT_TO_IMAGE).round()
+            val top = (area.y * SCRIPT_TO_IMAGE).round()
+            val oldWidth = (area.width * SCRIPT_TO_IMAGE).round()
+            val oldHeight = (area.height * SCRIPT_TO_IMAGE).round()
+            width = (oldWidth * HEIGHT / oldHeight.toDouble()).round()
+
+            val (blue, green, red) = (0..2).map { channel ->
+                GrayImage(
+                    oldWidth,
+                    oldHeight,
+                    FloatArray(oldWidth * oldHeight) {
+                        val x = (left + it % oldWidth).coerceIn(0, screen.width - 1)
+                        val y = (top + it / oldWidth).coerceIn(0, screen.height - 1)
+                        screen[x, y, channel].toFloat()
+                    },
+                ).resizeCubic(width, HEIGHT).values
+            }
+            pixels = List(width * HEIGHT) { toHsv(blue[it].toInt(), green[it].toInt(), red[it].toInt()) }
+        }
+
+        /** How bright it is two pixels away from [glyph] */
+        fun outline(glyph: Glyph): Double {
+            val around = mutableListOf<Int>()
+            for (y in max(glyph.top - 2, 0)..minOf(glyph.top + glyph.height + 1, HEIGHT - 1)) {
+                for (x in max(glyph.left - 2, 0)..minOf(glyph.left + glyph.width + 1, width - 1)) {
+                    if (glyph.distance(x, y) == 2) around += pixels[y * width + x].third
+                }
+            }
+
+            return if (around.isEmpty()) 255.0 else around.median()
+        }
+    }
+
+    private class Glyph(part: List<Int>, barWidth: Int) {
+        val left = part.minOf { it % barWidth }
+        val top = part.minOf { it / barWidth }
+        val width = part.maxOf { it % barWidth } - left + 1
+        val height = part.maxOf { it / barWidth } - top + 1
+        private val ink = BooleanArray(width * height).also { ink ->
+            part.forEach { ink[(it / barWidth - top) * width + it % barWidth - left] = true }
+        }
+
+        fun isInk(x: Int, y: Int) =
+            x in left until left + width && y in top until top + height && ink[(y - top) * width + x - left]
+
+        /** To the nearest pixel of this glyph, 3 if it is further than 2 */
+        fun distance(x: Int, y: Int): Int {
+            var nearest = 3
+            for (dy in -2..2) {
+                for (dx in -2..2) {
+                    if (isInk(x + dx, y + dy)) nearest = minOf(nearest, max(abs(dx), abs(dy)))
+                }
+            }
+
+            return nearest
+        }
+    }
+
+    private fun digit(glyph: Glyph): Char? {
+        // Keep the shape, so that "1" is not stretched into a solid block
+        val side = max(glyph.width, (glyph.height * SAMPLE_WIDTH / SAMPLE_HEIGHT.toDouble()).round())
+        val before = (side - glyph.width) / 2
+        val picture = GrayImage(
+            side,
+            glyph.height,
+            FloatArray(side * glyph.height) {
+                if (glyph.isInk(glyph.left - before + it % side, glyph.top + it / side)) 255f else 0f
+            },
+        ).resizeArea(SAMPLE_WIDTH, SAMPLE_HEIGHT)
+        val (digit, score) = digits.map { (digit, sample) ->
+            digit to sample.scoreAt(picture, 0, 0)
+        }.maxBy { it.second }
+
+        return digit.takeIf { score >= MIN_SCORE }
+    }
+
+    /** Where a card stands, in script coordinates. @param up how much higher than on a 16:9 screen */
+    internal class Card(val left: Int, private val up: Int) {
+        /** @param area from the left end of the card, and from the top of a 16:9 screen */
+        fun part(area: HudArea) = area.copy(x = left + area.x, y = area.y - up)
+    }
+
+    internal companion object {
+        private const val SCRIPT_TO_IMAGE = 0.5
+
+        /** Left ends of the cards from the middle of the screen */
+        private val CARDS = listOf(-1200, -800, -400, 29, 430, 829)
+        private const val LONG_SCREEN_UP = 49
+
+        // Parts of a card
+        private val RIBBON = HudArea(147.0, 367.0, 220.0, 49.0)
+        private val ICON = HudArea(4.0, 814.0, 50.0, 54.0)
+        private val STATUS = HudArea(55.0, 814.0, 312.0, 54.0)
+
+        /** The same as `isWide` of the game area */
+        fun isLong(screen: Pixels) = screen.width > 2 * screen.height
+
+        fun cards(screen: Pixels, centerX: Int) = CARDS.map {
+            Card(centerX + it, if (isLong(screen)) LONG_SCREEN_UP else 0)
+        }
+
+        /** Of a status bar on a 1080p screenshot. The sizes of the characters are for that. */
+        private const val HEIGHT = 40
+        private const val DIGIT_HEIGHT = 21
+        private const val SLASH_HEIGHT = 15
+        private const val MAX_OUTLINE = 90
+
+        private const val SAMPLE_WIDTH = 16
+        private const val SAMPLE_HEIGHT = 24
+        private const val MIN_SCORE = 0.75
+    }
+}

@@ -1,0 +1,480 @@
+package io.github.fate_grand_automata.scripts.fgagent
+
+import io.github.fate_grand_automata.scripts.ai.AiBattleState
+import io.github.fate_grand_automata.scripts.ai.AllyState
+import io.github.fate_grand_automata.scripts.ai.EnemyState
+import io.github.fate_grand_automata.scripts.hud.BattleHud
+import io.github.fate_grand_automata.scripts.hud.EnemyGauge
+import io.github.fate_grand_automata.scripts.hud.GrayImage
+import io.github.fate_grand_automata.scripts.hud.MatchTemplate
+import io.github.fate_grand_automata.scripts.hud.mean
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** Everything that was read from one screenshot of the battle screen. */
+class BattleView(
+    val hud: BattleHud,
+    /** By slot and skill */
+    val skills: List<List<SkillIcon>>,
+)
+
+/**
+ * One battle: what the screen shows, plus what has to be remembered because it isn't shown.
+ *
+ * Whatever can't be read keeps its last value or gets a guess, because the model has no "unknown". This is a port of
+ * `BattleState` in `harness/state.py` in FGAgent, and both have to assume the same. The buffs of skills are not in here:
+ * [io.github.fate_grand_automata.scripts.ai.SimpleBuffTracker] adds them.
+ *
+ * All positions are 0-based. A "member" is a position in [BattlePlan.members].
+ *
+ * @param story its enemies are used instead of those of the [plan] if this is one of its battles
+ */
+class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder? = null) {
+    private val allies = plan.members.map { Ally(it) }
+
+    /** The member in each screen slot */
+    private val front = MutableList(SLOTS) { slot -> slot.takeIf { it in allies.indices } }
+    private val reserve = (SLOTS until allies.size).toMutableList()
+
+    private var masterCooldowns = List(SKILLS) { 0 }
+    private var areMasterSkillsOff = plan.mysticCode == null
+
+    /** 1-based once the first turn has started */
+    var turn = 0
+        private set
+
+    /** 1-based once the first turn has started */
+    var wave = 0
+        private set
+    private var waves = plan.setup.waves.size
+    private var stars = 0
+    private var foes = Foes(emptyList())
+
+    /** What the story database knows about this wave */
+    var found: StoryFinder.Found? = null
+        private set
+
+    fun memberAt(slot: Int) = front[slot]?.let { plan.members[it] }
+
+    val standing get() = front.map { it != null }
+
+    /**
+     * Call this at the start of each turn, before [follow] and [see].
+     *
+     * @param counter "1/3" next to "BATTLE"
+     * @param isSameWave whether the counter still looks the same. Only counts if it can't be read.
+     */
+    fun beginTurn(counter: BattleHud.Wave?, isSameWave: Boolean) {
+        if (turn > 0) {
+            for (member in front.filterNotNull()) allies[member].hasPlayed = true
+        }
+        turn++
+        foes.turn++
+
+        val now = counter?.current ?: if (wave > 0 && isSameWave) wave else wave + 1
+        waves = counter?.total ?: max(waves, now)
+        if (now != wave) {
+            wave = now
+            found = null
+            foes = Foes(plan.setup.waves.getOrNull(now.coerceAtMost(plan.setup.waves.size) - 1).orEmpty())
+        }
+
+        if (turn > 1) {
+            if (!areMasterSkillsOff) masterCooldowns = masterCooldowns.map { max(it - 1, 0) }
+            for (member in front.filterNotNull()) allies[member].onTurnPassed()
+        }
+    }
+
+    /**
+     * Who stands where now.
+     *
+     * @param members by slot, `null` if nobody is there
+     */
+    fun follow(members: List<Int?>) {
+        for ((slot, member) in members.withIndex()) {
+            if (member == front[slot]) continue
+
+            front[slot] = member?.takeIf { it in allies.indices }
+            // An empty slot means that nobody is left in the reserve
+            if (member == null) reserve.clear() else reserve -= member
+        }
+    }
+
+    fun see(view: BattleView) {
+        for ((slot, member) in front.withIndex()) {
+            if (member == null) continue
+            allies[member].see(view.hud.allyHp[slot], view.hud.allyNp[slot], view.skills[slot])
+        }
+        // Without a number there is no reason to believe that there are any
+        stars = view.hud.stars ?: 0
+        // After the first turn, enemies are hurt and look like those of no battle
+        if (foes.turn == 0 && found == null) recognize(view.hud)
+        foes.see(view.hud)
+    }
+
+    private fun recognize(hud: BattleHud) {
+        val found = story?.look(wave, max(waves, wave), hud) ?: return
+        this.found = found
+        foes = Foes(found.wave.front.values.toList(), found.wave.front.keys.toList(), found.wave.reserve)
+    }
+
+    /** Positions in [AiBattleState.enemies] where somebody else stands since the last call */
+    fun newEnemies(): Set<Int> = foes.entered.toSet().also { foes.entered.clear() }
+
+    /** @param isRefused the game didn't let us, so it is not offered again in this battle */
+    fun skillUsed(slot: Int, skill: Int, isRefused: Boolean) {
+        val member = front[slot] ?: return
+        allies[member].skillUsed(skill, isRefused)
+    }
+
+    fun masterSkillUsed(skill: Int) {
+        val cooldown =
+            plan.mysticCode?.skills?.getOrNull(skill)?.cooldown(MASTER_SKILL_LEVEL) ?: UNKNOWN_MASTER_COOLDOWN
+        masterCooldowns = masterCooldowns.mapIndexed { i, it -> if (i == skill) cooldown else it }
+    }
+
+    /** For the rest of the battle. Some quests come with their own Mystic Code. */
+    fun turnOffMasterSkills() {
+        areMasterSkillsOff = true
+        masterCooldowns = List(SKILLS) { NEVER_READY }
+    }
+
+    /** @param back position in [AiBattleState.reserve] */
+    fun orderChanged(slot: Int, back: Int) {
+        val leaving = front[slot] ?: return
+        front[slot] = reserve[back]
+        reserve[back] = leaving
+    }
+
+    fun targetPicked(enemy: Int) {
+        foes.target = enemy
+    }
+
+    /** Where the enemy with this position in [AiBattleState.enemies] is on the screen */
+    fun slotOfEnemy(enemy: Int) = foes.list[enemy].slot
+
+    fun state(hand: SeenHand): AiBattleState {
+        val later = laterWaves()
+
+        return AiBattleState(
+            front = front.map { member -> member?.let { allies[it].state() } },
+            reserve = reserve.map { allies[it].state() },
+            enemies = foes.states(),
+            target = foes.target,
+            hand = hand.forModel(stars),
+            turn = turn,
+            wave = wave,
+            waves = wave + later.size,
+            mysticCode = plan.mysticCode,
+            masterCooldowns = masterCooldowns,
+            field = found?.field?.ifEmpty { null } ?: plan.setup.field,
+            orderChangeAllowed = plan.setup.orderChange,
+            remainingWavesHp = later.map { enemies -> enemies.sumOf { it.totalHp } },
+            nextWaveEnemyCount = later.firstOrNull()?.size ?: 0,
+        )
+    }
+
+    /**
+     * In the training, a wave never had more than 3 enemies: those of the reserve came as a wave of their own. So they
+     * count as one here too, or the model would believe that the battle is almost over.
+     */
+    private fun laterWaves(): List<List<BattleSetup.Enemy>> {
+        val left = max(waves, wave) - wave
+        val found = found
+        val known = if (found != null) {
+            (listOf(foes.waiting) + found.later.map { it.front.values + it.reserve })
+                .flatMap { it.chunked(SLOTS) }
+                .take(max(left, TRAINED_WAVES - wave))
+        } else {
+            plan.setup.waves.drop(wave).take(left)
+        }
+
+        return known + List(max(left - known.size, 0)) { listOf(UNKNOWN_LATER_ENEMY) }
+    }
+
+    private inner class Ally(private val member: BattlePlan.Member) {
+        private var hp: Int? = null
+        private var maxHp: Int? = null
+        private var np: Int? = null
+        private val cooldowns = MutableList(SKILLS) { 0 }
+
+        /** What each icon looks like when the skill is ready */
+        private val icons = arrayOfNulls<GrayImage>(SKILLS)
+        private val refused = mutableSetOf<Int>()
+
+        /** This turn. If a tap gets lost, the icon still looks ready, and the model would pick the skill forever. */
+        private val used = mutableSetOf<Int>()
+
+        /** Was in front when a turn ended */
+        var hasPlayed = false
+
+        fun onTurnPassed() {
+            cooldowns.replaceAll { max(it - 1, 0) }
+            used.clear()
+        }
+
+        fun see(hp: Int?, np: Int?, skills: List<SkillIcon>) {
+            if (hp != null) {
+                this.hp = hp
+                // Everybody starts with full HP. If we came later, the tables are a better guess.
+                if (wave == 1 || maxHp != null || hasPlayed) maxHp = max(maxHp ?: 0, hp)
+            }
+            // An old value is worse than none
+            this.np = np
+            skills.forEachIndexed(::see)
+        }
+
+        private fun see(skill: Int, icon: SkillIcon) {
+            // Servants enter with every skill they have ready, so the first look at a ready one is the one to compare to
+            if (icons[skill] == null && icon.look == SkillIcon.Look.Ready) icons[skill] = icon.picture
+            val ready = icons[skill]
+            if (ready == null) {
+                // Used before we came into this battle, or not unlocked
+                cooldowns[skill] = if (icon.look == null) NEVER_READY else 1
+                return
+            }
+
+            val isReady = skill !in refused && skill !in used &&
+                icon.picture.width == ready.width && icon.picture.height == ready.height &&
+                MatchTemplate(ready).scoreAt(icon.picture, 0, 0) >= SAME_ICON &&
+                icon.picture.mean() >= SAME_BRIGHTNESS * max(ready.mean(), 1.0)
+            cooldowns[skill] = if (isReady) 0 else max(cooldowns[skill], 1)
+        }
+
+        fun skillUsed(skill: Int, isRefused: Boolean) {
+            cooldowns[skill] = member.cooldown(skill)
+            used += skill
+            if (isRefused) refused += skill
+        }
+
+        fun state(): AllyState {
+            val servant = member.servant
+            val craftEssence = member.craftEssence
+            val fullHp = maxHp ?: (servant.hp + (craftEssence?.hp ?: 0))
+            // HP and ATK grow alike with the level, and only HP is on the screen
+            val growth = (fullHp - (craftEssence?.hp ?: 0)) / servant.hp.toDouble()
+
+            return AllyState(
+                servant = servant,
+                hp = hp ?: fullHp,
+                np = (np ?: if (hasPlayed) 0 else craftEssence?.np ?: 0).toDouble(),
+                cooldowns = cooldowns.toList(),
+                buffs = member.startingBuffs,
+                craftEssence = craftEssence,
+                npLevel = member.npLevel,
+                skillLevels = member.skillLevels,
+                maxHp = fullHp,
+                atk = (servant.atk * growth).roundToInt() + (craftEssence?.atk ?: 0),
+            )
+        }
+    }
+
+    private class Foe(
+        /** `null` if the setup doesn't list this enemy */
+        val listed: BattleSetup.Enemy?,
+        var slot: Int,
+        /** Only for those that aren't listed */
+        guess: BattleSetup.Enemy,
+        private var guessedHp: Int?,
+        /** Turns after the start of the wave, for those of the reserve */
+        enteredAt: Int = 0,
+    ) {
+        var hp: Int? = null
+        var isAlive = true
+        var wasSeen = false
+        private var breaks: Int? = null
+        private var charge = 0
+        private var chargeReadAt = enteredAt
+        private var maxCharge: Int? = null
+        val spec = listed ?: guess
+
+        fun see(gauge: EnemyGauge, turn: Int) {
+            if (gauge.breaks != null && gauge.breaks != breaks) {
+                breaks = gauge.breaks
+                hp = null // Belongs to the previous bar
+            }
+            // Fewer arrows than listed means that part of the gauge is hidden
+            val charge = gauge.charge
+            val most = gauge.maxCharge
+            if (charge != null && most != null && (listed == null || most >= listed.maxCharge)) {
+                this.charge = charge
+                chargeReadAt = turn
+                maxCharge = most
+            }
+        }
+
+        fun seeHp(hp: Int) {
+            // The first look at the HP is the best guess of the maximum
+            if (listed == null && !wasSeen && hp > 0) guessedHp = hp
+            this.hp = hp
+            wasSeen = true
+            isAlive = hp > 0
+        }
+
+        /** HP of the current bar and of those after it. The setup lists every bar of the enemy. */
+        private fun bars(): Pair<Int, List<Int>> {
+            val first = guessedHp ?: spec.maxHp
+            val all = listOf(first) + spec.breakBars
+            val left = breaks ?: spec.breakBars.size
+            // If the screen shows more than are listed, the others are a guess
+            val shown = all.takeLast(left + 1) + List(max(left + 1 - all.size, 0)) { first }
+
+            return shown.first() to shown.drop(1)
+        }
+
+        fun state(turn: Int): EnemyState {
+            val (bar, breakBars) = bars()
+            val hp = this.hp ?: bar
+            val most = maxCharge ?: spec.maxCharge
+
+            return EnemyState(
+                className = spec.className.ifBlank { UNKNOWN_CLASS },
+                hp = if (isAlive) hp else 0,
+                maxHp = max(bar, hp),
+                // Gauges fill by one per enemy turn and empty after the NP
+                charge = if (most > 0) (charge + turn - chargeReadAt) % (most + 1) else 0,
+                maxCharge = most,
+                buffs = spec.buffs,
+                attribute = spec.attribute,
+                atk = spec.atk,
+                breakBars = breakBars,
+                npAoe = spec.isNpAoe,
+                npMult = spec.npMult,
+                maxActions = spec.maxActions,
+                critRate = spec.critRate,
+                skillCount = spec.skillCount,
+            )
+        }
+    }
+
+    /**
+     * The enemies of one wave: those that the setup lists, then those that only the screen shows.
+     *
+     * @param slots where the listed ones stand, `null` if that has to be found out
+     * @param reserve will enter once others have fallen
+     */
+    private class Foes(
+        listed: List<BattleSetup.Enemy>,
+        slots: List<Int>? = null,
+        reserve: List<BattleSetup.Enemy> = emptyList(),
+    ) {
+        val list = listed.mapIndexed { i, enemy -> Foe(enemy, slots?.get(i) ?: i, enemy, null) }.toMutableList()
+        private val reserve = reserve.toMutableList()
+
+        /** Positions in [list] where somebody from the reserve has taken the place of another one */
+        val entered = mutableSetOf<Int>()
+        var target = 0
+
+        /** Turns since the wave has started */
+        var turn = 0
+        private var areSlotsKnown = slots != null
+        private var isFull = false
+
+        /** Those who are still to come. An empty place after the first turn means that nobody is left to take it. */
+        val waiting get() = if (turn == 0 || isFull) reserve.toList() else emptyList()
+
+        fun see(hud: BattleHud) {
+            val present = (0 until SLOTS).filter { hud.enemies[it].present || hud.enemyHp[it] != null }
+            isFull = present.size == SLOTS
+            matchSlots(present, hud.enemyHp)
+            letReserveIn(hud.enemyHp)
+
+            for (foe in list) foe.see(hud.enemies[foe.slot], turn)
+            list.withIndex().filter { (_, foe) -> hud.enemies[foe.slot].targeted }.singleOrNull()?.let {
+                target =
+                    it.index
+            }
+
+            // If not a single number was read, all of it failed, and the last known values are better
+            if (list.any { hud.enemyHp[it.slot] != null }) {
+                for (foe in list) {
+                    val hp = hud.enemyHp[foe.slot]
+                    when {
+                        hp != null -> foe.seeHp(hp)
+
+                        // Only the number is hidden
+                        hud.enemies[foe.slot].present -> {}
+
+                        // The slot is empty while others can be read
+                        else -> foe.isAlive = false
+                    }
+                }
+            }
+            if (list.getOrNull(target)?.isAlive != true) target = max(list.indexOfFirst { it.isAlive }, 0)
+        }
+
+        /** Finds out which enemy is drawn in which slot, so that every living one on the screen has an entry. */
+        private fun matchSlots(present: List<Int>, hp: List<Int?>) {
+            if (present.isNotEmpty() && !areSlotsKnown) {
+                // A lone enemy is not always drawn in the first slot, so the setup is matched from left to right
+                areSlotsKnown = true
+                val slots = if (present.size >= list.size) {
+                    present.take(list.size)
+                } else if (list.map { it.slot }.containsAll(present)) {
+                    null
+                } else {
+                    (present + (SLOTS - 1 downTo 0).filter { it !in present }.take(list.size - present.size)).sorted()
+                }
+                slots?.forEachIndexed { i, slot -> list[i].slot = slot }
+            }
+
+            for (slot in present) {
+                if (list.any { it.slot == slot } || hp[slot] == 0) continue
+
+                list += fromReserve(hp[slot])?.let { Foe(it, slot, it, null, enteredAt = turn) }
+                    ?: Foe(null, slot, guess(), hp[slot])
+            }
+        }
+
+        /** All that can be said about an enemy that isn't listed: it may be like the first one of the wave. */
+        private fun guess(): BattleSetup.Enemy {
+            val first = list.firstOrNull()?.spec ?: return BattleSetup.Enemy(maxHp = UNKNOWN_HP)
+
+            return BattleSetup.Enemy(className = first.className, maxHp = first.maxHp).run {
+                if (first.maxCharge > 0) copy(maxCharge = first.maxCharge) else this
+            }
+        }
+
+        /** Who enters with these HP */
+        private fun fromReserve(hp: Int?) = reserve.firstOrNull { it.maxHp == hp }?.also { reserve -= it }
+
+        /**
+         * Enemies of the reserve take the places of those who fell in the last turn. Only their HP give that away.
+         */
+        private fun letReserveIn(hp: List<Int?>) {
+            for ((i, foe) in list.withIndex()) {
+                val now = hp[foe.slot]
+                if (now == null || now == foe.hp || !foe.wasSeen) continue
+                val enemy = fromReserve(now) ?: continue
+
+                list[i] = Foe(enemy, foe.slot, enemy, null, enteredAt = turn)
+                entered += i
+            }
+        }
+
+        fun states() = list.map { it.state(turn) }
+    }
+
+    companion object {
+        /** The cooldown of skills that must not be used, and of those that aren't unlocked. The training used it too. */
+        const val NEVER_READY = 99
+
+        private const val SLOTS = 3
+        private const val SKILLS = 3
+        private const val MASTER_SKILL_LEVEL = 10
+        private const val UNKNOWN_MASTER_COOLDOWN = 13
+        private const val UNKNOWN_HP = 100_000
+
+        /** The most that the model has met in the training */
+        private const val TRAINED_WAVES = 3
+
+        /** Stands for a wave that nobody knows, as it does in `advisor.py` in FGAgent */
+        private val UNKNOWN_LATER_ENEMY = BattleSetup.Enemy(maxHp = 10_000)
+
+        /** Isn't in the tables, so it counts as neutral */
+        private const val UNKNOWN_CLASS = "unknown"
+
+        private const val SAME_ICON = 0.80
+        private const val SAME_BRIGHTNESS = 0.78
+    }
+}

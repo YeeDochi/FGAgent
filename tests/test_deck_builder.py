@@ -10,7 +10,7 @@ import deck_builder as db
 from advisor import PolicyRunner
 from harness.config import parse_config
 from servant_lookup import find_servant
-from simulator import CRAFT_ESSENCES, Enemy
+from simulator import CRAFT_ESSENCES, BattleEngine, Enemy
 
 MODEL = next((m for m in (db.V2_MODEL, "models/fgo_sim_ppo_best.onnx") if (db.DATA_PATH.parents[1] / m).exists()), None)
 CES = ["kaleidoscope_mlb", "golden_sumo", "black_grail_mlb", "prisma_cosmos_mlb"]
@@ -89,9 +89,50 @@ def test_load_roster_applies_growth_and_nicknames(tmp_path):
     assert oberon == full["316"]  # nothing given: NP1, 10/10/10, max level, no Fous
 
 
+def test_skills_that_are_not_unlocked_cannot_be_used():
+    def usable(**extra):
+        [entry], _ = db.load_roster({"servants": [{"name": "Gilgamesh", "skill_levels": [1, 1, 1], **extra}]})
+        engine = BattleEngine()
+        engine.reset([entry.servant], [[Enemy(name="e", class_name="saber", max_hp=10_000, atk=1_000)]], seed=0)
+        return [k for i, k in engine.get_valid_skills() if i == 0], entry.servant
+
+    everything, plain = usable()
+    first, locked = usable(_locked_skills=[2, 3])
+    assert (everything, first) == ([0, 1, 2], [0])
+    assert locked.skills[0] == plain.skills[0] and len(locked.skills) == 3 and locked.atk == plain.atk
+    assert usable(_locked_skills=[])[1] == plain
+    with pytest.raises(ValueError, match="_locked_skills"):
+        usable(_locked_skills="3")
+
+
+def test_what_is_locked_does_not_count_for_choosing_a_party():
+    def servant(**extra):
+        [entry], _ = db.load_roster({"servants": [{"name": "Zhuge Liang", **extra}]})
+        return entry.servant
+
+    plain, locked = servant(), servant(_locked_skills=[2, 3])
+    assert db.rated(plain) is plain
+    assert [bool(sk.effects) for sk in db.rated(locked).skills] == [True, False, False]
+    assert all(sk.effects for sk in locked.skills)  # the battle model learned to see them
+    assert db._support_score(locked) == db._support_score(db.rated(locked)) < db._support_score(plain)
+    assert db._own_total(locked, db.E.DEF_UP) == 0 < db._own_total(plain, db.E.DEF_UP)
+
+
 def test_load_roster_knows_two_names_of_one_servant():
     roster, ce_pool = db.load_roster({"servants": [{"name": n} for n in ("waver", "37", "zhuge_liang", "arcueid", "Archetype: Earth")]})
     assert [r.key for r in roster] == ["waver"] * 3 + ["arcueid"] * 2 and ce_pool == []
+
+
+@pytest.mark.parametrize("name", ["mash_base", "part1_mash"])
+def test_load_roster_knows_mash_as_she_is_in_part_1(name):
+    [early], _ = db.load_roster({"servants": [{"name": name, "skill_levels": [4, 2, 1], "level_scale": 0.3}]})
+    [final], _ = db.load_roster({"servants": [{"name": "mash"}]})
+    full = find_servant("mash_base")
+    assert early.key == name and early.servant.name == full.name != final.servant.name
+    assert early.servant.skill_levels == (4, 2, 1) and early.servant.max_hp < full.max_hp < final.servant.max_hp
+    # Two forms of one servant, so a deck may hold only one of them
+    both, _ = db.load_roster({"servants": [{"name": name}, {"name": "mash"}]})
+    assert len({entry.key for entry in both}) == 1
 
 
 @pytest.mark.parametrize("change, message", [
@@ -224,6 +265,7 @@ def test_export_is_a_valid_harness_config(roster):
     config = parse_config(data)
     assert [find_servant(k).name for k in config.party] == [s.name for s in deck.party]
     assert config.np_levels == [s.np_level for s in deck.party]
+    assert config.skill_levels == [list(s.skill_levels) for s in deck.party]
     assert config.adb_serial == "device" and config.choice_skills == {}
     assert [[e.max_hp for e in w] for w in config.waves] == [[40_000] * 3, [200_000]]
     assert [m["craft_essence"] for m in data["_deck_builder"]["party"]] == deck.ce_keys

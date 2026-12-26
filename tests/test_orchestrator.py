@@ -6,6 +6,7 @@ import deck_builder as db
 import orchestrator as orc
 from servant_lookup import find_servant
 from simulator import Enemy
+from simulator import story_db
 from simulator.quests import load_quest, load_quest_rules
 
 QUEST = "camelot_gawain"  # a Saber, so Archers have the advantage
@@ -50,6 +51,14 @@ def test_account_takes_levels_and_short_names(tmp_path):
     assert (grown.servant.append2_level, grown.servant.append5_level) == (10, 3)
     assert 0.17 < fresh.servant.atk / full.atk < 0.2
     assert (waver.level, arash.level) == (80, 60)  # estimated
+
+
+def test_raising_a_servant_unlocks_the_skills():
+    [owned], _ = orc.load_account({"servants": [{"name": "Gilgamesh", "level": 50, "skill_levels": [1, 1, 1],
+                                                 "_locked_skills": [2, 3]}]})
+    assert [sk.min_stars for sk in owned.servant.skills] == [0, db.NEVER_STARS, db.NEVER_STARS]  # also after the level is set
+    raised = orc._upgrade(owned, Enemy(name="e", class_name="saber", max_hp=10_000, atk=1_000)).after
+    assert [sk.min_stars for sk in raised.servant.skills] == [0, 0, 0]
 
 
 def test_native_deck_builder_rosters_give_the_same_servants():
@@ -157,6 +166,24 @@ def test_weak_roster_farms(weak_plan):
 
 
 @needs_model
+@pytest.mark.parametrize("must_borrow", [True, False])
+def test_a_party_within_the_cost(must_borrow):
+    """Everybody costs 10. A friend is free, so with one there is room for five of the own."""
+    limit = db.CostLimit(50, lambda key, ce: 10)
+    plan = orc.plan_quest_attempt(STRONG, QUEST, friends=["Arash"], budget=6, n_eval=1, max_candidates=2, cost_limit=limit,
+                                  must_borrow=must_borrow)
+    party = plan["best_party"]
+    assert [m["name"] for m in party if m["friend"]] == ["Arash"] and any(m["friend"] for m in party[:3])
+    with pytest.raises(ValueError, match="cost of 50"):
+        orc.plan_quest_attempt(STRONG, QUEST, cost_limit=limit)
+
+
+def test_borrowing_needs_a_friend():
+    with pytest.raises(ValueError, match="must_borrow"):
+        orc.plan_quest_attempt(STRONG, QUEST, must_borrow=True)
+
+
+@needs_model
 def test_plan_is_reproducible(weak_plan):
     assert orc.plan_quest_attempt(WEAK, QUEST) == weak_plan
 
@@ -194,8 +221,17 @@ def test_every_battle_follows_the_quest_rules(monkeypatch):
     assert orc.READINESS_SEED_OFFSET not in [seed for seed, lookahead, _ in calls if not lookahead]
 
 
+@needs_model
+@pytest.mark.skipif(not story_db.list_wars(), reason="no story battles")
+def test_battle_of_the_story_database():
+    key = story_db.find_by_korean_name("그랜드 오더", war_id=100)[0]["key"]
+    result = orc.plan_quest_attempt(STRONG, key, n_eval=1, budget=1, max_candidates=1)
+    assert result["quest"] == key == "1000011/1" and result["decision"] in ("FIGHT", "FARM_AND_LEVEL")
+
+
 @pytest.mark.parametrize("args, message", [
-    ({"quest_key": "camelot"}, "unknown quest"), ({"win_threshold": 0}, "win_threshold"), ({"win_threshold": 80}, "win_threshold"),
+    ({"quest_key": "camelot"}, "unknown quest"), ({"quest_key": "1/1"}, "unknown quest"),
+    ({"win_threshold": 0}, "win_threshold"), ({"win_threshold": 80}, "win_threshold"),
     ({"n_eval": 0}, "n_eval"), ({"friends": ["nobody"]}, "nobody"), ({"roster_path_or_dict": {"servants": []}}, "at least one"),
 ])
 def test_rejects_bad_input(args, message):

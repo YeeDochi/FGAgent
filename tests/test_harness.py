@@ -19,9 +19,10 @@ import numpy as np
 import pytest
 
 from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
-from bridge_server import decide, make_handler
+from bridge_server import _normalize_request, decide, make_handler
 from harness import battle_ocr, device, logging_fmt
 from harness.__main__ import main
+from harness.battle_ocr import read_apples_left
 from harness.choices import resolve_choices
 from harness.client import (
     BridgeClient, BridgeError, CardChain, CardPick, MasterSkill, OrderChange, ServantSkill, SetTarget, parse_action,
@@ -30,8 +31,9 @@ from harness.client import (
 from harness.config import SUPPORT_TABS, BridgeConfig, ChoiceSkill, ConfigError, load_config, parse_config
 from harness.device import AdbDevice, DeviceError, ImageDevice, find_adb, pick_serial
 from harness.executor import Executor, ScreenLost
+from harness.face_cache import DEFAULT_DIR as FACES
 from harness.fallback import choose_cards
-from harness.geometry import Geometry, Point
+from harness.geometry import Geometry, Point, Region
 from harness.locations import Locations
 from harness.loop import BattleLoop
 from harness.navigator import Navigator
@@ -40,13 +42,15 @@ from harness.party_reader import (
     parse_skill_bar_text, party_support_slot, read_party_from_frames, support_tab,
 )
 from harness.recorder import FrameRecorder
-from harness.state import CARD_TEMPLATES, BattleState, Hand, HandCard
+from harness.state import CARD_TEMPLATES, NEVER_READY, BattleState, Hand, HandCard
+from harness.story_menu import BELOW
 from harness.vision import (
-    ASSETS, DigitReader, Frame, dialog_kind, has_recommended_support_tab, is_apple, load_template, party_dot,
-    read_enemy_gauge, read_mini_hand_colors, screen_name, support_tabs_shown,
+    ASSETS, DigitReader, Frame, dialog_kind, has_recommended_support_tab, is_apple, is_loading, load_template,
+    party_dot, read_enemy_gauge, read_mini_hand_colors, screen_name, skill_look, support_tabs_shown,
 )
 from servant_lookup import find_servant
 from simulator import MYSTIC_CODES, BattleEngine, CardChoice, Enemy
+from samples import sample_picture
 
 PARTY = ["artoria", "zhuge_liang", "cu_chulainn", "altria_caster", "heracles", "mash"]
 ENEMY = {"name": "Moriarty", "class_name": "archer", "max_hp": 218960, "break_bars": [177905]}
@@ -54,9 +58,18 @@ NO_DELAY = {k: 0.0 for k in ("before_turn", "before_cards", "skill_target", "aft
                              "servant_details", "master_menu")}
 
 
+# The pictures belong to the game, so they are not in the repository.
+needs_faces = pytest.mark.skipif(not (FACES / "kr" / "basic_servant.json").is_file(),
+                                 reason="needs the pictures of python -m harness.face_cache")
+
+
 def make_config(**over):
     return parse_config({"party": PARTY, "waves": [[ENEMY]], "delays": {**NO_DELAY, "poll": 0.01},
                          "save_unknown_dir": "", **over})
+
+
+SKILL_FRAME = cv2.imread(str(ASSETS / "skills" / "frame.png"), cv2.IMREAD_GRAYSCALE)
+SKILL_FRAME[6:-6, 6:-6] = 200
 
 
 class FakeGame:
@@ -72,6 +85,7 @@ class FakeGame:
         self.turn, self.mode, self.busy = 1, "battle", 0
         self.field, self.reserve = [0, 1, 2], [3, 4, 5]
         self.used: set[tuple[int, int]] = set()
+        self.locked: set[tuple[int, int]] = set()  # skills without an icon
         self.picked: list = []
         self.plays: list[list] = []
         self.skills: list = []
@@ -122,6 +136,10 @@ class FakeGame:
                 r = loc.servant_change_check(s)
                 self._paste(img, self.portrait[m], r.x, r.y)
                 for k in range(3):
+                    if (m, k) in self.locked:
+                        continue
+                    r = loc.skill_frame(s, k)
+                    self._paste(img, SKILL_FRAME, r.x + 6, r.y + 6)
                     r = loc.skill_icon(s, k)
                     icon = self.icon[m][k]
                     self._paste(img, 255 - icon if (m, k) in self.used else icon, r.x, r.y)
@@ -471,6 +489,55 @@ def test_battle_against_real_bridge_server(http_server):
     assert loop.state.field == game.field and loop.state.queue == game.reserve
 
 
+def test_skill_icons_on_real_screens():
+    """Two rows of a Korean 1920x1080 battle: Mash without her third skill, all others lighting up, and Gilgamesh with only his
+    first, next to one on cooldown."""
+    rows = np.vsplit(sample_picture("skill_icons.png"), 2)
+    looks = [["ready", "ready", None, *["ready"] * 6], ["ready", None, None, "ready", "cooldown", *["ready"] * 4]]
+    for row, expected in zip(rows, looks, strict=True):
+        img = np.zeros((1080, 1920, 3), np.uint8)
+        img[800:930, 20:1420] = row
+        frame = Frame(img, "Kr")
+        loc = Locations(frame.geo, "Kr")
+        assert [skill_look(frame, loc, s, k) for s in range(3) for k in range(3)] == expected
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2400, 1080)])
+def test_skills_that_are_not_unlocked_are_never_offered(size):
+    chain = CardChain((CardPick("card", 4), CardPick("card", 0), CardPick("card", 1)))
+    game = FakeGame(size, turns=2)
+    game.locked = {(0, 1), (0, 2)}
+    client = StubClient([ServantSkill(0, 2, None), chain], [chain])  # taken from a servant with every skill
+    loop = make_loop(game, client)
+    assert loop.run() == "won"
+    assert not game.skills and loop.fallback_turns == 1  # refused before anything was tapped
+    assert all(r["party"][0]["cooldowns"] == [0, NEVER_READY, NEVER_READY] for r in client.requests)
+    assert all(p["cooldowns"] == [0, 0, 0] for r in client.requests for p in r["party"][1:3])
+
+
+def test_a_skill_icon_that_was_hidden_at_first_is_found_later():
+    game = FakeGame()
+    loop = make_loop(game, StubClient())
+    game.locked = {(1, 0)}
+    loop.state.begin_turn(loop.ex.frame(), loop.ex.loc)
+    loop.state.read_battle(loop.ex.frame(), loop.ex.loc)
+    assert loop.state.cooldowns[1] == [NEVER_READY, 0, 0]
+    game.locked = set()
+    loop.state.read_battle(loop.ex.frame(), loop.ex.loc)
+    assert loop.state.cooldowns[1] == [0, 0, 0]
+
+
+def test_skills_on_cooldown_are_known_when_joining_a_battle():
+    row = np.vsplit(sample_picture("skill_icons.png"), 2)[1]
+    img = np.zeros((1080, 1920, 3), np.uint8)
+    img[800:930, 20:1420] = row
+    frame, state = Frame(img, "Kr"), make_state()
+    loc = Locations(frame.geo, "Kr")
+    for _ in range(2):  # and stay so
+        state.read_battle(frame, loc)
+        assert [state.cooldowns[m] for m in range(3)] == [[0, NEVER_READY, NEVER_READY], [0, 1, 0], [0, 0, 0]]
+
+
 def test_order_change_replans_with_new_front_line():
     chain = CardChain((CardPick("card", 4), CardPick("card", 0), CardPick("card", 1)))
     client = StubClient(
@@ -727,7 +794,7 @@ def test_break_bars_and_charge_are_read_from_the_screen(size):
     ],
 )
 def test_gauges_on_real_screenshots(sample, size, expected):
-    crop = cv2.imdecode(np.frombuffer((ASSETS / "samples" / f"{sample}.png").read_bytes(), np.uint8), 1)
+    crop = sample_picture(f"{sample}.png")
     img = np.zeros((size[1], size[0], 3), np.uint8)
     img[: crop.shape[0], : crop.shape[1]] = crop
     frame = Frame(img, "Jp")
@@ -1337,7 +1404,10 @@ class FakeWorld(FakeGame):
         self.repeated = self.bottom = False
         self.log: list = []
         self.lines = 0  # dialogue lines tapped
+        self.shown, self.dots_dead = 8, False  # party on the party screen, from 0
         self.quartz = 0
+        self.left: dict = {}  # apples whose number is written in the AP list
+        self.marked = True  # whether the quest on the menu is the next one of the story
         rng = np.random.default_rng(11)
         self.supports = [cv2.resize(rng.integers(0, 256, (12, 12), np.uint8), (70, 70)) for _ in range(12)]
 
@@ -1381,6 +1451,9 @@ class FakeWorld(FakeGame):
                   "story": ("storyskip", loc.story_skip_search)}
         if mode in simple:
             self._center(img, *simple[mode])
+            if mode == "menu" and self.marked:
+                mark, at = load_template("marks/next", "Kr"), loc.top_quest
+                self._paste(img, mark, at.x - mark.shape[1], at.y - BELOW - mark.shape[0])
         elif mode == "stamina" and not self.bottom:
             self._center(img, "stamina", loc.stamina)
         elif mode in ("support", "refresh"):
@@ -1407,11 +1480,24 @@ class FakeWorld(FakeGame):
             img[520:600, 200:-200] = 220
         full = self._to_device(img)
         if mode == "party":
-            self._disc(full, loc._pc(50, 100), 11, (24, 250, 220))
+            self._disc(full, loc.party_dot(self.shown), 11, (24, 250, 220))
         if mode == "stamina":
             for kind in (("cobalt", "bronze") if self.bottom else ("gold", "silver")):
                 self._disc(full, loc.apple(kind), 75, self.APPLES[kind])
+                if kind in self.left:
+                    self._number(full, loc.apple(kind), self.left[kind])
         return full
+
+    def _number(self, full, apple, n):
+        x, y = self.geo.to_screen(Point(apple.x + 1022, apple.y - 64))
+        size = self.geo.scale / 0.75
+        for i, digit in enumerate(reversed(str(n))):
+            img = cv2.imread(str(ASSETS / "item_digits" / f"{digit}.png"), 0)
+            img = cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
+            h, w = img.shape
+            left, top = round(x - 20.25 * size * i - w / 2), round(y - h / 2)
+            part = full[top : top + h, left : left + w]
+            part[img > 0] = img[img > 0][:, None]
 
     def _disc(self, full, p, radius, hsv):
         bgr = cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0].tolist()
@@ -1438,9 +1524,13 @@ class FakeWorld(FakeGame):
                 self.quartz += 1
         elif mode == "apple_popup" and hit(loc.stamina_ok):
             self.log.append(self.kind)
+            if self.kind in self.left:
+                self.left[self.kind] -= 1
             self.ap += 1
             self._enter_quest()
         elif mode == "support":
+            if hit(loc.support_list_top):
+                self.scroll = 0
             for tab in SUPPORT_TABS:
                 if hit(loc.support_class(tab, self.story_bar)):
                     self.tab, self.scroll = tab, 0
@@ -1459,6 +1549,10 @@ class FakeWorld(FakeGame):
         elif mode == "refresh" and hit(loc.support_refresh_yes):
             self.log.append("refresh")
             self.lists, self.scroll, self.mode = self.lists[1:] or self.lists, 0, "support"
+        elif mode == "party" and (dot := next((i for i in range(15) if hit(loc.party_dot(i))), None)) is not None:
+            assert dot != self.shown, "the game would block Start Quest"
+            self.log.append(f"party {dot + 1}")
+            self.shown = self.shown if self.dots_dead else dot
         elif mode == "party" and hit(loc.start_quest):
             self._story_then("start", "battle")
             if self.mode == "battle":
@@ -1512,6 +1606,108 @@ def navigate(world, mode="farm", on_unknown=None, save_frames=None, client=None,
     return Navigator(cfg, Executor(world, cfg, clock.sleep, clock), mode, client, on_unknown, save_frames)
 
 
+class NoticeWorld(FakeWorld):
+    """Login bonuses in front of the menu."""
+
+    def __init__(self, notices, **kw):
+        super().__init__(mode="menu", **kw)
+        self.notices = notices
+
+    def screenshot(self):
+        img = super().screenshot()
+        if self.mode == "menu" and self.notices:
+            img = self.bg.copy()
+            self._center(img, "menu", self.loc.menu)
+            self._center(img, "notice_close", self.loc.notice_close)
+            img = self._to_device(img)
+        return img
+
+    def tap(self, x, y):
+        if self.mode == "menu" and self.notices:
+            assert self._hit(x, y, self.loc.notice_close.center)
+            self.notices -= 1
+        else:
+            super().tap(x, y)
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
+def test_login_bonuses_are_closed_before_the_quest(size):
+    world = NoticeWorld(2, size=size, server="Kr", after=("results",))
+    assert navigate(world, farm={"runs": 1}).run().outcome == "done"
+    assert not world.notices and world.log.count("battle") == 1
+
+
+class WindowWorld(FakeWorld):
+    """Something in front of the menu that has to be tapped away, as on the first look at the Terminal of a day."""
+
+    def __init__(self, template, x, y, tap=None, **kw):  # where it is on a screen of 1440 lines, from the right or the middle
+        super().__init__(mode="menu", server="Kr", **kw)
+        self.template, self.x, self.y, self.closed = template, (self.geo.right if x < 0 else self.geo.center_x) + x, y, False
+        self.at = Point(self.geo.center_x, tap) if tap else Point(self.x, self.y)
+
+    def screenshot(self):
+        img = super().screenshot()
+        if self.mode != "menu" or self.closed:
+            return img
+        img = self.bg.copy()
+        self._center(img, "menu", self.loc.menu)  # it stays visible behind the window
+        self._center(img, self.template, Region(self.x - 50, self.y - 50, 100, 100))
+        return self._to_device(img)
+
+    def tap(self, x, y):
+        if self.mode == "menu" and not self.closed:
+            assert self._hit(x, y, self.at)
+            self.closed = True
+        else:
+            super().tap(x, y)
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (2340, 1080)])
+@pytest.mark.parametrize("template, x, y, tap", [
+    ("news_close", -259, 96, None), ("help_close", -68, 68, None), ("touch_screen", 107, 1348, 720)])
+def test_what_is_in_front_of_the_quest_is_tapped_away(size, template, x, y, tap):
+    world = WindowWorld(template, x, y, tap, size=size, after=("results",))
+    assert navigate(world, farm={"runs": 1}).run().outcome == "done"
+    assert world.closed and world.log.count("battle") == 1
+
+
+@pytest.mark.parametrize("server, name", [("Kr", "notice"), ("En", None)])
+def test_only_the_korean_notice_is_known(server, name):
+    world = FakeWorld((1280, 720), mode="none", server=server)
+    img = np.full((720, 1280, 3), 60, np.uint8)
+    button = cv2.cvtColor(load_template("notice_close", "Kr"), cv2.COLOR_GRAY2BGR)
+    at = world.loc.notice_close.center
+    x, y = round(at.x / 2 - button.shape[1] / 2), round(at.y / 2 - button.shape[0] / 2)
+    img[y : y + button.shape[0], x : x + button.shape[1]] = button
+    assert screen_name(Frame(img, server), world.loc) == name
+
+
+@pytest.mark.parametrize("template", ["start_quest", "start_quest_small"])
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+def test_the_party_screen_is_known_by_either_size_of_the_button(size, template):
+    world = FakeWorld(size, server="Kr")
+    img = np.full((720, 1280), 60, np.uint8)
+    world._center(img, template, world.loc.start_quest_search)
+    assert screen_name(Frame(world._to_device(img), "Kr"), world.loc) == "party"
+
+
+def test_an_almost_black_screen_is_waited_for():
+    loc = Locations(Geometry(1920, 1080), "Kr")
+    img = np.zeros((1080, 1920, 3), np.uint8)
+    img[450:620, 650:1270] = 170  # "BATTLE 1/3"
+    assert is_loading(Frame(img, "Kr"), loc)
+    img[:300] = 90
+    assert not is_loading(Frame(img, "Kr"), loc)
+
+
+def test_a_list_left_scrolled_down_is_searched_from_its_top(tmp_path):
+    world = FakeWorld((1920, 1080), lists=[tuple(range(8))])
+    world.scroll = 1600
+    path = support_image(world, 0, tmp_path / "s.png")
+    nav = navigate(world, support={"mode": "template", "template_path": path, "max_scrolls": 1, "max_refreshes": 0})
+    assert nav._scan_supports(nav.ex.frame()) and world.log == ["None:0"]
+
+
 def support_image(world, i, path):
     """Crop a support portrait at device resolution, as a player would."""
     size = round(70 * 2 * world.geo.scale)
@@ -1556,6 +1752,25 @@ def test_empty_support_list_is_refreshed_only_so_often():
     world = FakeWorld(lists=[()])
     assert not support_only(world, max_refreshes=2)
     assert world.log == ["refresh"] * 2
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (2400, 1080)])
+@pytest.mark.parametrize("party, taps", [(0, []), (9, []), (1, ["party 1"]), (15, ["party 15"])])
+def test_the_party_of_the_config_is_selected(size, party, taps):
+    world = FakeWorld(size)
+    assert navigate(world, farm={"party": party}).run().outcome == "done"
+    assert world.log[:3 + len(taps) - 1] == ["all:0", *taps, "battle"]
+
+
+def test_a_party_that_cannot_be_selected_ends_the_run():
+    world = FakeWorld()
+    world.dots_dead = True
+    with pytest.raises(ScreenLost, match="Party 3"):
+        navigate(world, farm={"party": 3}).run()
+    assert "battle" not in world.log and set(world.log[1:]) == {"party 3"}
+    story = FakeWorld()  # stories often need another party
+    navigate(story, "story", farm={"party": 3}).run()
+    assert "party 3" not in story.log
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (2400, 1080)])
@@ -1606,13 +1821,39 @@ def test_refill_stops_when_the_apple_is_not_where_expected():
     assert (result.outcome, result.refills, world.mode) == ("refill_failed", 0, "stamina")
 
 
+def korean_ap_list(part, size=(1920, 1080)):
+    img = np.zeros((1080, 1920, 3), np.uint8)
+    img[160:860, 440:1480] = sample_picture(f"ap_list_{part}_kr.jpg")
+    return cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
+def test_apples_left_are_read_from_the_korean_ap_list(size):
+    top, bottom = (Frame(korean_ap_list(part, size), "Kr") for part in ("top", "bottom"))
+    loc = Locations(top.geo, "Kr")
+    assert [read_apples_left(top, loc, k) for k in ("gold", "silver")] == [165, 46]
+    assert [k for k in ("gold", "silver") if is_apple(top, loc, k)] == ["gold", "silver"]
+    assert read_apples_left(bottom, loc, "cobalt") == 0 and not is_apple(bottom, loc, "cobalt")
+    assert read_apples_left(bottom, loc, "gold") is None  # another row is there now
+
+
+@pytest.mark.parametrize("keep, outcome, eaten", [(164, "apples_kept", 1), (165, "apples_kept", 0), (0, "out_of_ap", 3)])
+def test_some_apples_are_kept(keep, outcome, eaten):
+    world = FakeWorld(ap=0, server="Kr")
+    world.left = {"gold": 165}
+    result = navigate(world, farm={"runs": 0, "refill_apple": "gold", "max_refills": 3}, policy={"keep_apples": {"gold": keep}}).run()
+    assert (result.outcome, result.refills, world.quartz) == (outcome, eaten, 0)
+    world = FakeWorld(ap=0, server="Kr")  # their number cannot be read
+    if keep:
+        assert navigate(world, farm={"refill_apple": "gold", "max_refills": 3}, policy={"keep_apples": {"gold": 1}}).run().refills == 0
+
+
 def test_apples_are_told_apart_on_real_screenshots():
     loc = Locations(Geometry(1584, 720))
     r = loc.stamina_list
     seen = {}
     for name in ("top", "bottom"):
-        raw = (ASSETS / "samples" / f"ap_list_{name}_wide.png").read_bytes()
-        crop = cv2.imdecode(np.frombuffer(raw, np.uint8), 1)
+        crop = sample_picture(f"ap_list_{name}_wide.png")
         img = np.zeros((720, 1584, 3), np.uint8)
         x, y = round(r.x / 2), round(r.y / 2)
         img[y : y + crop.shape[0], x : x + crop.shape[1]] = crop
@@ -1719,6 +1960,22 @@ def test_story_closes_the_repeat_dialog_and_notices_free_quests():
     assert "repeat" not in world.log and world.log.count("close") == 2
 
 
+def test_story_looks_for_the_next_quest():
+    world = FakeWorld(mode="menu")
+    world.marked = False
+    world.swipe = lambda *a, **k: world.log.append("swipe")
+    assert navigate(world, "story").run().outcome == "no_story_quest"
+    assert world.log == ["swipe"] * 8  # after some looks, and there is no button that leads back
+    world.log.clear()
+
+    def appear(*a, **k):
+        world.log.append("swipe")
+        world.marked, world.ap = True, 0
+
+    world.swipe = appear
+    assert navigate(world, "story").run().outcome == "out_of_ap" and world.log == ["swipe"]
+
+
 def test_story_limits():
     world = FakeWorld(mode="menu")
     result = navigate(world, "story", story={"max_steps": 3}).run()
@@ -1733,6 +1990,8 @@ def test_unknown_or_stuck_screens_end_the_run_without_guessing(tmp_path, monkeyp
     with pytest.raises(ScreenLost):
         navigate(world, screen_timeout_s=20, save_frames=tmp_path).run()
     assert world.taps == 0 and (tmp_path / "turn_00_lost.png").exists()
+    with pytest.raises(ScreenLost, match="No known screen for 60s"):  # in the story it may be a movie
+        navigate(FakeWorld(mode="novel"), "story", screen_timeout_s=20).run()
 
     world = FakeWorld(mode="menu")
     world._enter_quest = lambda: None  # the tap does nothing
@@ -1801,6 +2060,31 @@ def test_the_unknown_screen_that_stops_the_run_replaces_the_loading_screen(tmp_p
         navigate(world, save_unknown_dir=str(tmp_path), screen_timeout_s=20).run()
     saved, = tmp_path.iterdir()
     assert (cv2.imread(str(saved)) == world.screenshot()).all() and world.taps == 0
+
+
+def test_loading_screens_are_known_and_waited_for(tmp_path):
+    class Loading(FakeWorld):
+        looks, last = 0, 40
+
+        def screenshot(self):
+            self.looks += 1
+            if self.looks > self.last:
+                self.mode = "withdraw"
+                return super().screenshot()
+            img = np.full((720, 1280), 20, np.uint8)
+            self._center(img, "loading_tips", self.loc.loading_tips)
+            return self._to_device(img)
+
+    asked = []
+    world = Loading(mode="novel")
+    result = navigate(world, on_unknown=lambda *a: asked.append(1), save_unknown_dir=str(tmp_path / "a")).run()
+    assert result.outcome == "defeated" and not asked and not (tmp_path / "a").exists()
+
+    world = Loading(mode="novel")
+    world.last = 10**6
+    with pytest.raises(ScreenLost, match="still loading"):
+        navigate(world, save_unknown_dir=str(tmp_path / "a"), screen_timeout_s=20).run()
+    assert not (tmp_path / "a").exists() and world.taps == 0
 
 
 def test_unknown_screens_in_battle_are_saved_only_when_stuck(tmp_path):
@@ -1986,7 +2270,7 @@ REAL_PARTY = [((7, 10, 1), 2), ((10, 1, 6), 1), ((10, 10, 10), 2), ((10, 9, 9), 
 def test_party_levels_on_a_real_screenshot(size):
     img = np.zeros((1080, 1920, 3), np.uint8)
     for name, y in (("ribbon", 272), ("status", 606)):
-        crop = cv2.imread(str(ASSETS / "samples" / f"party_{name}_16x9.png"))
+        crop = sample_picture(f"party_{name}_16x9.png")
         img[y : y + crop.shape[0]] = crop
     geo = Geometry(*size)
     full = np.zeros((size[1], size[0], 3), np.uint8)
@@ -2300,16 +2584,34 @@ def test_backtrack_is_for_farming_and_off_by_default():
         world = PartyWorld(mode="menu", ap=1, after=[])
         nav = party_nav(world, mode, farm={"runs": 1}, **over)
         nav.run()
-        assert world.log[:2] == ["all:0", "battle"] and nav.cfg.np_levels == [1] * 6
+        # In the story the party is never looked at in advance, but its levels are read before the battle
+        assert world.log[:2] == ["all:0", "battle"] and nav.cfg.np_levels == ([1] * 6 if mode == "farm" else [2, 1, 2, 3, 5, 1])
 
 
+@pytest.mark.parametrize("multiplier", [1.0, 0.5, 2.0])  # does not change the rhythm of the bars
 @pytest.mark.parametrize("period", [2.0, 1.1])  # at 1.1 both of the first two looks find the same view
-def test_party_levels_are_read_before_the_quest_starts(period):
+def test_party_levels_are_read_before_the_quest_starts(period, multiplier):
     world = PartyWorld(period=period)
-    nav = party_nav(world, read_party_on_confirm=True, party=PARTY[:5], append5=[7] * 5)
+    nav = party_nav(world, read_party_on_confirm=True, party=PARTY[:5], append5=[7] * 5,
+                    delays={**NO_DELAY, "poll": 0.01, "multiplier": multiplier})
     world.bars[1] = ("10/1/6 1", "")  # unreadable, so the configured values stay
     assert nav.run().outcome == "done" and world.log == ["all:0", "battle", "close"]
     assert (nav.cfg.np_levels[:5], nav.cfg.append2, nav.cfg.append5) == ([2, 1, 2, 3, 5], [0, 0, 0, 2, 0], [1, 7, 0, 3, 0])
+    assert nav.cfg.skill_levels == [[7, 10, 1], [10, 1, 6], [10, 10, 10], [10, 9, 9], [1, 1, 5]]
+
+
+def test_in_the_story_levels_that_cannot_be_read_are_those_of_the_roster(tmp_path):
+    """A new account has level 10 nowhere."""
+    roster = tmp_path / "roster.json"
+    roster.write_text(json.dumps({"version": 1, "servants": [
+        {"name": str(name), "np_level": 4, "skill_levels": [1, 2, 1]} for name in PARTY[:3]]}), encoding="utf-8")
+    for mode, skills in (("story", [[7, 10, 1], [1, 2, 1], [10, 10, 10]]), ("farm", [[7, 10, 1], [10, 10, 10], [10, 10, 10]])):
+        world = PartyWorld(mode="menu", ap=1, after=[])
+        world.bars[1] = world.bars[2] = ("", "")  # the third one is the support
+        nav = party_nav(world, mode, farm={"runs": 1}, read_party_on_confirm=True, party=PARTY)
+        nav.roster = roster
+        nav.run()
+        assert nav.cfg.skill_levels[:3] == skills and nav.cfg.np_levels[:3] == [2, 4 if mode == "story" else 1, 1]
 
 
 def test_backtrack_and_reading_together_get_the_real_supports_levels():
@@ -2334,6 +2636,25 @@ def test_backtrack_and_reading_together_get_the_real_supports_levels():
 def test_party_reading_config_is_validated(bad):
     with pytest.raises(ConfigError):
         make_config(**bad)
+
+
+def test_every_wait_can_be_made_longer_or_shorter():
+    waits = []
+    ex = Executor(None, make_config(delays={"multiplier": 1.5}), waits.append)
+    ex.sleep(2)
+    ex.sleep_exactly(2)
+    assert waits == [3, 2] and make_config().delays.stretch(waits.append) == waits.append
+    ex = Executor(FakeGame(), make_config(delays={"before_cards": 4, "poll": 0.01, "multiplier": 0.5}), waits.append)
+    ex.frame()
+    ex.open_cards()
+    assert waits[-1] == 2
+
+
+@pytest.mark.parametrize("bad", [{"poll": -1}, {"before_turn": "1"}, {"before_cards": True}, {"navigation": 31},
+                                 {"multiplier": 0}, {"multiplier": 2.1}, {"typo": 1}])
+def test_delays_are_validated(bad):
+    with pytest.raises(ConfigError):
+        make_config(delays=bad)
 
 
 def test_reading_the_party_updates_the_roster(tmp_path):
@@ -2490,6 +2811,22 @@ def trace_state():
     state.turn, state.wave, state.stars = 1, 0, 0
     state.enemy_hp, state.np = [13364, 12575, 12948], {0: 0.0, 1: 0.0, 2: 10.0}
     return state
+
+
+@pytest.mark.parametrize("total, read, sent", [
+    (12, {}, [30, 30, 20, 20, 20]), (None, {}, [0] * 5), (99, {}, [100] * 5),
+    (12, {0: 80, 3: 0}, [80, 0, 0, 0, 0]),  # what the cards show counts more
+])
+def test_stars_are_on_the_cards_as_in_training(total, read, sent):
+    """The simulator deals them before the model acts, so it has never seen any in the engine's own counter."""
+    state = trace_state()
+    state.stars = total
+    hand = Hand([HandCard(i, "B", 0, crit_pct=read.get(i)) for i in range(5)], [False] * 3)
+    request = state.request(hand)
+    assert request["stars"] == 0 and [c["crit_pct"] for c in request["hand"]] == sent
+    env = build_env_from_state_dict(_normalize_request(json.loads(json.dumps(request)))[0])
+    assert env.eng.stars == 0 and [c.stars * 10 for c in env.eng.hand] == sent
+    assert state.request()["stars"] == (total or 0)  # without the hand there is no other place for them
 
 
 @pytest.fixture
@@ -2766,7 +3103,7 @@ def test_opencv_and_libpng_are_quiet():
 # -- story quests: eleven support tabs ---------------------------------------------------------
 def real_screen(sample, x, y, size=(1920, 1080)):
     """A crop of a real 1920x1080 screenshot at its place on an otherwise black screen."""
-    crop = cv2.imdecode(np.frombuffer((ASSETS / "samples" / f"{sample}.png").read_bytes(), np.uint8), 1)
+    crop = sample_picture(f"{sample}.png")
     img = np.zeros((1080, 1920, 3), np.uint8)
     img[y : y + crop.shape[0], x : x + crop.shape[1]] = crop
     return img if size == (1920, 1080) else cv2.resize(img, size, interpolation=cv2.INTER_AREA)
@@ -2990,7 +3327,7 @@ def mini_screen(sample, size=(1920, 1080)):
 
 def real_faces():
     """Artoria's slot gets Arcueid's face, the next Waver's, the third Koyanskaya's."""
-    faces = cv2.imread(str(ASSETS / "samples" / "mini_hand_faces.png"), cv2.IMREAD_GRAYSCALE)
+    faces = sample_picture("mini_hand_faces.png", cv2.IMREAD_GRAYSCALE)
     return [faces[30 * i : 30 * i + 30] for i in range(3)]
 
 

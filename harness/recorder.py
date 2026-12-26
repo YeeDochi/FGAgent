@@ -10,7 +10,7 @@ import cv2
 
 from .geometry import Region
 from .locations import Locations
-from .state import BattleState, Hand
+from .state import NEVER_READY, BattleState, Hand
 from .vision import MAX_PIPS, Box, Frame, draw_boxes
 
 log = logging.getLogger("harness")
@@ -45,7 +45,7 @@ def battle_boxes(state: BattleState, loc: Locations) -> list[Box]:
         boxes.append(Box(loc.servant_change_check(slot), f"s{slot} {name}", GREEN if member is not None else GREY))
         if member is not None:
             for k, cd in enumerate(state.cooldowns[member]):
-                label, color = ("ready", GREEN) if cd == 0 else (f"cd{cd}", GREY)
+                label, color = ("ready", GREEN) if cd == 0 else ("locked" if cd == NEVER_READY else f"cd{cd}", GREY)
                 boxes.append(Box(loc.skill_icon(slot, k), label, color))
     for slot, g in enumerate(state.gauges):
         color = YELLOW if g.present else GREY

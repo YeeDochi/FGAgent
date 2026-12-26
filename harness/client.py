@@ -109,6 +109,7 @@ def wave_specs(waves: Sequence[Sequence[EnemyConfig]]) -> list[list[dict]]:
                 "charge_max": e.charge_max,
                 "break_bars": list(e.break_bars),
                 "np_aoe": e.np_aoe,
+                **({"source": e.source} if e.source else {}),
             }
             for e in wave
         ]
