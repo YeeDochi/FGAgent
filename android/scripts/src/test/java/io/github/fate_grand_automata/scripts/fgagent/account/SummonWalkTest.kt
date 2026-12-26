@@ -200,7 +200,7 @@ class SummonWalkTest {
 
         override fun swipe(x: Int, fromY: Int, toY: Int) = error("Nothing scrolls here")
         override fun wait(duration: Duration) = Unit
-        fun walk() = SummonWalk(this, AccountSamples.readers.menus, READER) { hasMenu }
+        fun walk() = SummonWalk(this, MENUS, READER) { hasMenu }
     }
 
     // -- reading ----------------------------------------------------------------------------------
@@ -375,6 +375,12 @@ class SummonWalkTest {
         val MARKS by lazy { AccountSamples.pictures("account") }
         val CARD_DIGITS by lazy { AccountSamples.pictures("card_digits") }
         val FRIEND_POINTS by lazy { BattleSamples.asset("En/friend_summon.png") }
-        val READER by lazy { SummonReader(AccountSamples.readers.items, CARD_DIGITS, FRIEND_POINTS) }
+
+        // Without the portraits, which are not in git, so that these tests run everywhere
+        val MENUS by lazy { MenuFinder(MARKS) }
+        val READER by lazy {
+            val items = ItemListReader(emptyMap(), MARKS.getValue("item_label"), AccountSamples.pictures("item_digits"))
+            SummonReader(items, CARD_DIGITS, FRIEND_POINTS)
+        }
     }
 }
