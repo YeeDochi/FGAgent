@@ -106,7 +106,7 @@ def save_roster(path: str | Path, roster: dict[str, Any], *, updated_at: str | N
 @lru_cache(maxsize=1024)
 def _collection_no(spec: str | int) -> int | None:
     """The number that tells servants apart; names do not (three Medusas). None if the servant is not known."""
-    from servant_lookup import SERVANT_INDEX, find_servant
+    from sheba.servant_lookup import SERVANT_INDEX, find_servant
     from simulator import SERVANT_POOL
     from simulator.servant_pool import _PRESETS
 
@@ -130,7 +130,7 @@ def canonical_name(spec: str | int) -> str:
     Every result means the same servant to `find_servant`. Where the name alone would find somebody else, it is the
     collection number: the Rider Medusa is "23", because "Medusa" is the Saber.
     """
-    from servant_lookup import find_servant
+    from sheba.servant_lookup import find_servant
 
     number = _collection_no(spec)
     if number is None:
@@ -290,7 +290,7 @@ def parse_servant_spec(text: str) -> dict[str, Any]:
 
 def format_roster(roster: dict[str, Any]) -> str:
     """The roster as a table; "-" = not known."""
-    from servant_lookup import find_servant
+    from sheba.servant_lookup import find_servant
 
     rows = [("Servant", "Class", "Lv", "NP", "Skills", "Append 2", "Append 5")]
     for e in roster["servants"]:

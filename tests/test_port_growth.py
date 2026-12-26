@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-import trismegistus as tm
+from trismegistus import trismegistus as tm
 from harness import port_growth as pg
 from harness.growth import decide
 from test_harness import needs_faces

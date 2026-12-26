@@ -15,7 +15,7 @@
 - **먼저 물어봄**: 사과 사용, 종화·QP·소재를 쓰는 강화, 커밋과 푸시
 - **물어보지 않고 함**: 화면 보기, 스크롤, 메뉴 이동, AP 사용
 - **커밋 금지 파일**: `harness_config.json`, `roster.json`, `debug_run*/`, `unknown_screens/`, `harness_cache/`
-- **건드리지 않음**: `simulator/`, `env/`, `train.py`, `lookahead.py`, `deck_net.py`, `models/` (모델 팀 담당)
+- **건드리지 않음**: `simulator/`, `env/`, `laplace/train.py`, `laplace/lookahead.py`, `sheba/deck_net.py`, `models/` (모델 팀 담당)
 - 읽은 값이 확실하지 않으면 저장하지 않음. 모르는 화면이면 멈춤
 
 ## 1. 내 계정 읽기
@@ -67,7 +67,7 @@
 - [ ] 오버레이로 실제 게임에서 한 판 돌려 보기. 지금까지는 가짜 하네스로만 확인
 - [ ] 서포트 설정을 "이벤트용", "인연용"처럼 저장해 두고 오버레이에서 고르기
 - [x] 설정 탭에서 서포트 예장 검색해 고르기
-- [x] 실행할 때 모델 서버(`bridge_server.py`)를 함께 켜기
+- [x] 실행할 때 모델 서버(`server/bridge_server.py`)를 함께 켜기
 - [ ] 실제 휴대폰에서 확인 (`--lan`). 지금까지는 PC 브라우저의 375x812 화면으로만 봄
 - [ ] Windows `.exe` (PyInstaller 설치 필요). **APK가 먼저이므로 미룸**
 - [ ] Android APK (아래 5번)
@@ -100,7 +100,7 @@
 
 | 누가 | FGAgent | FGA 폴더 |
 |---|---|---|
-| Antigravity (모델, 시뮬레이터) | `simulator/`, `env/`, `train.py`, `scripts/build_story_db.py`, `scripts/export_android_tables.py`, `data/story_quests/`, `tests/test_story_db_and_classes.py`, `tests/test_android_parity.py` | `scripts/ai/`: 모델의 입력과 마스크 만들기, 서번트 표, ONNX 실행 |
+| Antigravity (모델, 시뮬레이터) | `simulator/`, `env/`, `laplace/train.py`, `scripts/build_story_db.py`, `scripts/export_android_tables.py`, `data/story_quests/`, `tests/test_story_db_and_classes.py`, `tests/test_android_parity.py` | `scripts/ai/`: 모델의 입력과 마스크 만들기, 서번트 표, ONNX 실행 |
 | Claude (하네스, 앱) | `harness/`와 그 테스트 | `scripts/hud/`, `app/`의 화면, 오버레이, 안전 규칙 |
 
 - [x] 원본 FGA를 고치지 않고 빌드해 에뮬레이터에 설치

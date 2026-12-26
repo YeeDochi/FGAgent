@@ -172,7 +172,7 @@ def _enemy(enemy) -> dict[str, Any]:
 
 def _waves(battle: dict[str, Any]) -> list[dict[str, Any]]:
     """The waves of an Atlas quest phase."""
-    from servant_lookup import find_servant
+    from sheba.servant_lookup import find_servant
     from simulator import BattleEngine
     from simulator.quests import load_quest, load_quest_field
 

@@ -5,9 +5,9 @@ import sys
 import numpy as np
 import pytest
 
-import deck_builder as db
-import quest_eval
-import scout_redeck as sr
+from sheba import deck_builder as db
+from laplace import quest_eval
+from sheba import scout_redeck as sr
 from env.fgo_sim_env import OBS_DIM, FGOSimEnv
 from simulator import formulas as F
 from simulator import quests
@@ -368,7 +368,7 @@ def test_breaking_a_bar_is_still_rewarded(monkeypatch):
 
 
 def test_train_passes_story_boss_prob_on(monkeypatch):
-    import train
+    from laplace import train
 
     monkeypatch.setattr(sys, "argv", ["train.py"])
     assert train.parse_args().story_boss_prob == 0.0

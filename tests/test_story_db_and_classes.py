@@ -190,7 +190,7 @@ def test_newbie_prob_is_a_chance_and_off_by_default():
 
 
 def test_train_passes_newbie_prob_on(monkeypatch):
-    import train
+    from laplace import train
     monkeypatch.setattr(sys, "argv", ["train.py"])
     assert train.parse_args().newbie_prob == 0.0
     monkeypatch.setattr(sys, "argv", ["train.py", "--newbie-prob", "0.3"])

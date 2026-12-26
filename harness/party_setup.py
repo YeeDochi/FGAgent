@@ -30,7 +30,7 @@ from .spirit_list import TILE_H, TILE_W, FaceMatcher, Layout, Tile, ce_matcher, 
 from .vision import Frame, locations_for, party_dot, screen_name
 
 if TYPE_CHECKING:
-    from deck_builder import CostLimit
+    from sheba.deck_builder import CostLimit
 
 T = TypeVar("T")
 SLOTS, FRONT = 6, 3
@@ -87,7 +87,7 @@ def total_cost(members: Sequence[Member]) -> int:
 
 def cost_limit(limit: int, *, without_last: bool = False) -> CostLimit:
     """For the search of a party: `limit` is what `PartyWalk.limit` read. `without_last`: as `own_members` leaves it out."""
-    from deck_builder import CostLimit
+    from sheba.deck_builder import CostLimit
 
     return CostLimit(limit, _cost, without_last=without_last)
 

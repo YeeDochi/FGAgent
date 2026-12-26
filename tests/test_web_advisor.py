@@ -10,18 +10,19 @@ from pathlib import Path
 
 import pytest
 
-import advisor
-from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict
-from bridge_server import DEFAULT_LOOKAHEAD_CANDIDATES, BridgeContext, decide
+from server import advisor
+from server.advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict
+from server.bridge_server import DEFAULT_LOOKAHEAD_CANDIDATES, BridgeContext, decide
 from harness.config import parse_config
-from lookahead import plan_turn_with_lookahead
+from laplace.lookahead import plan_turn_with_lookahead
 from scripts.replay_traces import compare_models_on_traces, print_report
-import web_advisor
+from server import web_advisor
 from simulator.story_quests import list_story_quests
-from web_advisor import create_server, describe_actions, flatten_actions
+from server.web_advisor import create_server, describe_actions, flatten_actions
 
-MODEL = Path("models/fgo_sim_ppo_best.onnx")
-BREAK_MODEL = Path("models/fgo_sim_ppo_break_best.onnx")
+# Not the default model: test_recommend_with_lookahead needs a policy that spends more skills than the planner
+MODEL = Path("models/archive/fgo_sim_ppo_best.onnx")
+BREAK_MODEL = Path("models/archive/fgo_sim_ppo_break_best.onnx")
 
 pytestmark = pytest.mark.skipif(not MODEL.exists(), reason="ONNX model not exported yet")
 

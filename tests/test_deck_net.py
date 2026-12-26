@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 import torch
 
-import deck_builder as db
-import deck_net as dn
+from sheba import deck_builder as db
+from sheba import deck_net as dn
 from env.fgo_sim_env import get_servant_pool
-from servant_lookup import find_servant
+from sheba.servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, Enemy, load_quest
 from simulator.quests import load_quest_rules
 

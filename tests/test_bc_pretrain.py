@@ -10,11 +10,11 @@ import pytest
 import torch
 from sb3_contrib import MaskablePPO
 
-import bc_pretrain as bc
-from advisor import PolicyRunner, resolve_default_model
+from laplace import bc_pretrain as bc
+from server.advisor import PolicyRunner, resolve_default_model
 from env.fgo_sim_env import FGOSimEnv
-from export_onnx import export_model
-from train import new_model
+from laplace.export_onnx import export_model
+from laplace.train import new_model
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -185,14 +185,14 @@ def test_checkpoint_exports_to_onnx(collected, trained, tmp_path):
         np.testing.assert_allclose(onnx.action_probs(obs, mask), ppo.action_probs(obs, mask), atol=1e-5)
 
 
-def run_script(*args):
-    return subprocess.run([sys.executable, *map(str, args)], cwd=ROOT, capture_output=True, text=True,
+def run_module(name, *args):
+    return subprocess.run([sys.executable, "-m", name, *map(str, args)], cwd=ROOT, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=300)
 
 
 def test_bc_command_line(collected, tmp_path):
     dataset = bc.save_demos(tmp_path / "demos", collected[0])
-    run = run_script("bc_pretrain.py", "--load-dataset", dataset, "--epochs", 1, "--device", "cpu",
+    run = run_module("laplace.bc_pretrain", "--load-dataset", dataset, "--epochs", 1, "--device", "cpu",
                      "--vf-coef", 0.02, "--save", tmp_path / "out" / "bc_v1.5")
     assert run.returncode == 0, run.stderr
     assert (tmp_path / "out" / "bc_v1.5.zip").exists()
@@ -202,7 +202,7 @@ def test_bc_command_line(collected, tmp_path):
 
 @pytest.mark.parametrize("n_envs", [1, 2])  # the checkpoint was made with one
 def test_train_resumes_from_checkpoint(trained, tmp_path, n_envs):
-    run = run_script("train.py", "--resume", trained[2], "--timesteps", 256, "--n-envs", n_envs, "--lr", 1e-4,
+    run = run_module("laplace.train", "--resume", trained[2], "--timesteps", 256, "--n-envs", n_envs, "--lr", 1e-4,
                      "--ent-coef", 0.02, "--seed", 7, "--device", "cpu", "--save-dir", tmp_path, "--save-prefix", "resumed",
                      "--log-dir", tmp_path / "logs")
     assert run.returncode == 0, run.stderr
@@ -214,5 +214,5 @@ def test_train_resumes_from_checkpoint(trained, tmp_path, n_envs):
 
 
 def test_train_resume_missing_checkpoint(tmp_path):
-    run = run_script("train.py", "--resume", tmp_path / "nope.zip", "--save-dir", tmp_path)
+    run = run_module("laplace.train", "--resume", tmp_path / "nope.zip", "--save-dir", tmp_path)
     assert run.returncode != 0 and "no such checkpoint" in run.stderr

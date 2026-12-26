@@ -12,7 +12,7 @@ fun interface GrowthPolicy {
 }
 
 /**
- * Trismegistus: runs a growth model that FGAgent exported (`python trismegistus.py`).
+ * Trismegistus: runs a growth model that FGAgent exported (`python -m trismegistus.trismegistus`).
  *
  * @throws ai.onnxruntime.OrtException if [model] isn't an ONNX model
  * @throws IllegalArgumentException if it is one, but not for this

@@ -258,7 +258,7 @@ def choose_best_support_class(party_names: Sequence[str], support_slot: int | No
     `support_slot` (0-based) is left out, because that servant is going to be replaced. `choices` comes from
     `resolve_choices`; without it, NP type changes use their defaults.
     """
-    from servant_lookup import find_servant
+    from sheba.servant_lookup import find_servant
     from simulator import EffectType, TargetType
 
     ranked = []

@@ -225,7 +225,7 @@ def _appends_entry(shown: tuple[int, ...]) -> tuple[dict[str, Any], dict[str, An
 
 def _put(roster: dict[str, Any], face: Any, growth: dict[str, Any], extra: dict[str, Any]) -> None:
     """Update one servant, among those that the simulator does not know if need be."""
-    from servant_lookup import find_servant
+    from sheba.servant_lookup import find_servant
 
     number = face.collection_no
     extra = {"_name_kr": face.name} | extra

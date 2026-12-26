@@ -147,7 +147,7 @@ def ascension_price(roster: dict[str, Any], servant: str | int, level: int | Non
 
 def _natural(servant: str | int) -> int:
     """The highest level without Holy Grails."""
-    import orchestrator as orc
+    from trismegistus import orchestrator as orc
 
     return orc.NATURAL_LEVEL[orc._rarities()[_collection_no(servant)]]
 

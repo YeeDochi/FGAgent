@@ -2,15 +2,16 @@ import json
 
 import pytest
 
-import deck_builder as db
-import orchestrator as orc
-from servant_lookup import find_servant
+from sheba import deck_builder as db
+from trismegistus import orchestrator as orc
+from server.advisor import DEFAULT_MODEL
+from sheba.servant_lookup import find_servant
 from simulator import Enemy
 from simulator import story_db
 from simulator.quests import load_quest, load_quest_rules
 
 QUEST = "camelot_gawain"  # a Saber, so Archers have the advantage
-needs_model = pytest.mark.skipif(not (db.DATA_PATH.parents[1] / orc.V7_MODEL).exists(), reason="no ONNX model")
+needs_model = pytest.mark.skipif(not (db.DATA_PATH.parents[1] / DEFAULT_MODEL).exists(), reason="no ONNX model")
 
 STRONG = {
     "servants": [{"name": n, "append2": 10, "fou_atk": 1000, "fou_hp": 1000}

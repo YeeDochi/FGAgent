@@ -62,8 +62,8 @@ def see(state: BattleState, counter: tuple[int, int], look: Look) -> dict[str, A
 
 
 def observation(request: dict[str, Any]) -> np.ndarray:
-    from advisor import build_env_from_state_dict
-    from bridge_server import _normalize_request
+    from server.advisor import build_env_from_state_dict
+    from server.bridge_server import _normalize_request
 
     return build_env_from_state_dict(_normalize_request(request)[0], rich_obs=True)._get_obs()
 

@@ -109,7 +109,7 @@ def decide(obs: np.ndarray, mask: np.ndarray) -> int:
 
 def _rate(encoder: Any, parties: Sequence[Party]) -> np.ndarray:
     """(chance to win, strength) of each party."""
-    from deck_builder import rated
+    from sheba.deck_builder import rated
 
     features = encoder.encode([([rated(o.servant) for o in who], ces) for who, ces in parties])
     net = _session(PARTY_NET)
@@ -123,7 +123,7 @@ def _best(ratings: np.ndarray) -> int:
 
 def _with(party: Party, who: Any, raised: Any) -> list[Party]:
     """Ways to use a raised servant: where it stands already, and in every place of the front line. Craft essences stay."""
-    import deck_builder as db
+    from sheba import deck_builder as db
 
     members, ces = party
     old = next((i for i, o in enumerate(members) if o is who), None)
@@ -163,9 +163,9 @@ class Standing:
 
 def standing(roster: str | Path, quest_key: str) -> Standing:
     """Raises ValueError if the battle or the account cannot be used."""
-    import deck_builder as db
-    import deck_net
-    import orchestrator as orc
+    from sheba import deck_builder as db
+    from sheba import deck_net
+    from trismegistus import orchestrator as orc
     from simulator.quests import load_quest, load_quest_rules
 
     try:
@@ -199,7 +199,7 @@ def rate_pickups(roster: str | Path, quest_key: str, pickups: Collection[tuple[i
     Only banners with somebody who helps by MIN_GAIN are in it. Those whom the account has already, and those that the simulator does
     not know, count for nothing.
     """
-    import orchestrator as orc
+    from trismegistus import orchestrator as orc
 
     now = standing(roster, quest_key)
     have = {_collection_no(e["name"]) for e in now.data["servants"]}
@@ -224,9 +224,9 @@ def rate_pickups(roster: str | Path, quest_key: str, pickups: Collection[tuple[i
 def outlook(roster: str | Path, quest_key: str, *, losses: int = 0, ap: int | None = None, apples: int = 0,
             materials: bool = True) -> Outlook:
     """The arguments are those of `next_step`."""
-    import deck_builder as db
-    import orchestrator as orc
-    import trismegistus as tm
+    from sheba import deck_builder as db
+    from trismegistus import orchestrator as orc
+    from trismegistus import trismegistus as tm
     from simulator import formulas as F
 
     now = standing(roster, quest_key)
@@ -320,7 +320,7 @@ def next_step(roster: str | Path, quest_key: str, **known: Any) -> GrowthStep:
     `losses`: how often it was lost since somebody was raised. `ap`: None = not known. `apples`: how many may be eaten.
     `materials`: whether ascensions and skills may be paid for. Without that, and without farming for them, it looks for another way.
     """
-    import trismegistus as tm
+    from trismegistus import trismegistus as tm
 
     seen = outlook(roster, quest_key, **known)
     return as_step(seen, decide(*tm.encode_growth_state(seen.state)))
@@ -333,7 +333,7 @@ def farm_level(state: Any) -> int:
 
 
 def as_step(seen: Outlook, action: int) -> GrowthStep:
-    import trismegistus as tm
+    from trismegistus import trismegistus as tm
 
     state = seen.state
     told = tm.decode_action(action, state.candidates)

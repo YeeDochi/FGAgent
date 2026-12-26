@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dashboard import HarnessBusy, HarnessRunner  # noqa: E402  (stands beside this package)
+from server.dashboard import HarnessBusy, HarnessRunner  # noqa: E402  (stands beside this package)
 
 UI = Path(__file__).with_name("ui")
 MAX_BODY = 64 * 1024
@@ -81,7 +81,7 @@ class ModelServer:
         if at.scheme != "http" or at.hostname not in ("127.0.0.1", "localhost"):
             return False  # it belongs on another machine
         self.runner.stop()  # one that hangs
-        self.runner.commands["serve"] = ["bridge_server.py", "--port", str(at.port or 80),
+        self.runner.commands["serve"] = ["-m", "server.bridge_server", "--port", str(at.port or 80),
                                          *(["--model", bridge.model] if bridge.model else []),
                                          *(["--api-key", bridge.api_key] if bridge.api_key else [])]
         self.runner.start("serve")
@@ -328,7 +328,7 @@ class App:
         if not self.roster_path.is_file():
             return {"exists": False, "servants": [], "materials": {}, "ces": [], "resources": {}, "items": [],
                     "updated": None}
-        from servant_lookup import find_servant
+        from sheba.servant_lookup import find_servant
 
         roster, faces = load_roster(self.roster_path), self._faces()
         out = [self._servant(e, _collection_no(e["name"]), find_servant(e["name"]).class_name, faces, True)

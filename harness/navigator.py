@@ -653,7 +653,7 @@ class Navigator:
 
     def _compare_support(self, slot: int, name: object) -> None:
         """Say so if the recommended servant is not the configured support, and prepare the rename if it is wanted."""
-        from servant_lookup import find_servant
+        from sheba.servant_lookup import find_servant
 
         def identity(spec: object) -> tuple[str, str] | None:  # "koyan" and "Koyanskaya of Light" are the same
             try:

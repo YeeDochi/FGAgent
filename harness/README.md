@@ -9,7 +9,7 @@ PC가 서버를 직접 호출하므로 `adb reverse`는 필요 없습니다.
 
 ```powershell
 Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게임 서버를 수정
-.\.venv\Scripts\python.exe bridge_server.py                 # 별도 터미널
+.\.venv\Scripts\python.exe -m server.bridge_server                 # 별도 터미널
 .\.venv\Scripts\python.exe -m harness check                 # 이름, 서버, 기기 확인
 .\.venv\Scripts\python.exe -m harness plan                  # 전투 화면에서 계획만 출력, 탭 안 함
 .\.venv\Scripts\python.exe -m harness run --execute         # 실제로 탭해서 전투 1회 진행
@@ -98,7 +98,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 
 ## 보유 서번트 목록: `roster`
 
-`orchestrator.py`와 `deck_builder.py --roster`가 읽는 `roster.json`을 관리합니다. 개인 정보라 git에는 올라가지 않습니다.
+`trismegistus/orchestrator.py`와 `sheba/deck_builder.py --roster`가 읽는 `roster.json`을 관리합니다. 개인 정보라 git에는 올라가지 않습니다.
 
 ```powershell
 .\.venv\Scripts\python.exe -m harness roster --init                                    # 설정의 party로 시작
@@ -361,12 +361,12 @@ FGA처럼 **게임 위에 뜨는 버튼**에서 시작하고 멈춥니다. 계�
 
 - 화면(`harness/ui/`)은 JSON API(`harness/app.py`의 `App`)만 부릅니다. `App`은 HTTP를 모르므로 다른 껍데기에서도 같은 화면을 쓸 수 있습니다.
 - **시작을 누르면 실제로 터치합니다.** 하네스를 따로 실행한 프로그램으로 돌리며, 한 번에 하나만 돕니다.
-- `bridge.enabled`가 `true`인데 모델 서버가 꺼져 있으면 `bridge_server.py`를 함께 켭니다(약 1초). 이때 쓸 모델은 `bridge.model`이고 기본은 v9입니다. 파일만 바꿔 적으면 다른 모델로 싸웁니다. 켜지 못하면 화면에 알리고 정해진 규칙으로 싸웁니다.
+- `bridge.enabled`가 `true`인데 모델 서버가 꺼져 있으면 `server/bridge_server.py`를 함께 켭니다(약 1초). 이때 쓸 모델은 `bridge.model`이고 기본은 v9입니다. 파일만 바꿔 적으면 다른 모델로 싸웁니다. 켜지 못하면 화면에 알리고 정해진 규칙으로 싸웁니다.
   이때는 스킬을 쓰지 않습니다. 이미 켜져 있는 서버는 그대로 쓰고, 앱을 끌 때도 직접 켠 서버만 끕니다.
 - `--lan`은 암호화되지 않습니다. 믿을 수 있는 네트워크에서만 쓰세요. 휴대폰 브라우저의 화면에는 시작 버튼이 없습니다.
 - 휴대폰 앱(Laplace)도 이 화면을 그대로 씁니다. `harness/ui`를 고친 뒤에는 `python -m harness.port_ui android/app/src/main/assets/laplace`로 복사하고 앱을 다시 빌드하세요.
-- 휴대폰 앱은 PC와 연결하지 않습니다. 계정은 게임에서 직접 읽고, 파티 추천은 앱에 든 `deck_net.onnx`로 계산합니다. 새 서번트가 나오거나 시뮬레이터, `deck_net.py`,
-  `deck_builder.py`가 바뀌면 앱이 쓰는 자료를 다시 만들고 앱을 빌드하세요.
+- 휴대폰 앱은 PC와 연결하지 않습니다. 계정은 게임에서 직접 읽고, 파티 추천은 앱에 든 `deck_net.onnx`로 계산합니다. 새 서번트가 나오거나 시뮬레이터, `sheba/deck_net.py`,
+  `sheba/deck_builder.py`가 바뀌면 앱이 쓰는 자료를 다시 만들고 앱을 빌드하세요.
 
 ```powershell
 .\.venv\Scripts\python.exe -m harness.port_account assets android/app/src/main/assets   # 이름, 얼굴, 아이템 그림

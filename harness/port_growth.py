@@ -67,7 +67,7 @@ def _roster(sample: dict[str, Any]) -> dict[str, Any]:
 
 
 def samples(seed: int = 0) -> list[dict[str, Any]]:
-    import trismegistus as tm
+    from trismegistus import trismegistus as tm
 
     rng, rarity = np.random.default_rng(seed), pd.orc._rarities()
     playable = {face.collection_no for face in default_matcher().faces}  # the others have no cost

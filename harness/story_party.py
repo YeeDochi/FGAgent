@@ -106,7 +106,7 @@ def rate(features: np.ndarray) -> np.ndarray:
 @lru_cache(maxsize=None)
 def _is_known(servant: int) -> bool:
     """New ones are missing in the simulator at first."""
-    from deck_builder import _source
+    from sheba.deck_builder import _source
 
     try:
         return bool(_source(str(servant)))
@@ -144,9 +144,9 @@ def plan(roster: str | Path, battle: str, friends: Sequence[Friend], limit: int 
     of the last battle. They stay if they are about as likely to win, because it takes the game more than a minute to change
     them. Raises ValueError if there is no such party, or if the simulator does not know the battle.
     """
-    import deck_builder as db
-    import deck_net
-    import orchestrator as orc
+    from sheba import deck_builder as db
+    from sheba import deck_net
+    from trismegistus import orchestrator as orc
     from simulator import story_db
 
     if not (friends := [f for f in friends if _is_known(f.servant)]):

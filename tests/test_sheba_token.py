@@ -5,8 +5,8 @@ import numpy as np
 import onnxruntime as ort
 import torch
 
-import deck_net as dn
-import sheba_token as st
+from sheba import deck_net as dn
+from sheba import sheba_token as st
 
 
 def test_sheba_token_encoder_and_onnx_parity(tmp_path):

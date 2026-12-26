@@ -5,7 +5,7 @@ import numpy as np
 import onnxruntime as ort
 import pytest
 
-import trismegistus as tm
+from trismegistus import trismegistus as tm
 
 
 def test_encoding_and_action_mask_invariants():

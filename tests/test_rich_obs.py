@@ -3,12 +3,12 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-import train
-from advisor import PolicyRunner
-from draft_env import DraftEnv
+from laplace import train
+from server.advisor import PolicyRunner
+from sheba.draft_env import DraftEnv
 from env.fgo_sim_env import OBS_DIM, SERVANT_POOL, FGOSimEnv
 from env.rich_obs import KINDS, RESERVE_E, RICH_DIM, encode_effects, np_damage
-from export_onnx import export_model
+from laplace.export_onnx import export_model
 from simulator import CardChoice, equip_ce
 from simulator.models import Effect
 from simulator.models import EffectType as E

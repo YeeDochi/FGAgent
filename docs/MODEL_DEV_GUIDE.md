@@ -3,7 +3,7 @@
 FGAgent의 **전투 모델**을 개발하는 사람을 위한 문서입니다. 화면 인식과 탭을 맡는 `harness/`는 읽거나 고칠 필요가 없습니다. 모델과 하네스는 아래 텐서 규격 하나로만 연결됩니다.
 
 ```text
-학습 (train.py, bc_pretrain.py) → .zip → export_onnx.py → .onnx → POST /v1/reload → 실행 중인 브리지 → 하네스
+학습 (laplace.train, laplace.bc_pretrain) → .zip → laplace.export_onnx → .onnx → POST /v1/reload → 실행 중인 브리지 → 하네스
 └──────────────── 모델 담당 ────────────────┘                                          └─ 하네스 담당 ─┘
 ```
 
@@ -12,8 +12,8 @@ FGAgent의 **전투 모델**을 개발하는 사람을 위한 문서입니다. �
 ## 먼저 알아둘 것
 
 1. **일반 전투는 거의 포화 상태이고, 스토리 보스는 거의 못 이깁니다.** v8은 미학습 서번트 벤치마크에서 승률 100%(300판에서는 99.3%)지만, 스토리 보스 12종 평균 승률은 **1.9%** 입니다([표](#스토리-보스-12종)). 개선 여지는 보스전에 있습니다.
-2. **`--model`을 항상 직접 지정하세요.** 스크립트마다 기본 모델이 다르고 대부분 최신이 아닙니다([표](#기본-모델이-스크립트마다-다름)).
-3. **v8과 v9의 `.zip`은 아직 git에 없습니다.** 저장소에는 `.onnx`만 있습니다. ONNX로는 이어서 학습할 수 없으므로 `models/fgo_sim_ppo_v8_best.zip`을 따로 받으세요. `models/fgo_sim_ppo_v9_best.zip`, v6과 v7의 `.zip`, `data/bc_demos_v7.npz`, `deck_net.py`도 마찬가지입니다.
+2. **`--model`을 항상 직접 지정하세요.** 지정하지 않으면 v9를 씁니다([표](#기본-모델)).
+3. **v8과 v9의 `.zip`은 아직 git에 없습니다.** 저장소에는 `.onnx`만 있습니다. ONNX로는 이어서 학습할 수 없으므로 `models/archive/fgo_sim_ppo_v8_best.zip`을 따로 받으세요. `models/fgo_sim_ppo_v9_best.zip`, v6과 v7의 `.zip`, `data/bc_demos_v7.npz`, `sheba/deck_net.py`도 마찬가지입니다.
 4. **동시에 학습할 때는 `--log-dir`과 `--save-prefix`를 나누세요.** 기본값이 같으면 서로의 로그와 체크포인트를 덮어씁니다.
 
 ## 1. 빠른 시작
@@ -31,13 +31,13 @@ python -m venv .venv
 
 ```powershell
 # 1) v8에서 이어서 학습
-.\.venv\Scripts\python.exe train.py --resume models/fgo_sim_ppo_v8_best.zip --pool atlas_na_train --timesteps 600000 --n-envs 8 --story-boss-prob 0.15 --meta-prob 0.35 --farming-prob 0.45 --break-bar-prob 0.4 --append-prob 0.7 --ce-prob 0.9 --field-prob 0.3 --speed-clear --lr 7e-5 --device cpu --save-prefix fgo_sim_ppo_v10 --log-dir logs_v10
+.\.venv\Scripts\python.exe -m laplace.train --resume models/archive/fgo_sim_ppo_v8_best.zip --pool atlas_na_train --timesteps 600000 --n-envs 8 --story-boss-prob 0.15 --meta-prob 0.35 --farming-prob 0.45 --break-bar-prob 0.4 --append-prob 0.7 --ce-prob 0.9 --field-prob 0.3 --speed-clear --lr 7e-5 --device cpu --save-prefix fgo_sim_ppo_v10 --log-dir logs_v10
 
 # 2) 미학습 서번트 63명으로 평가
-.\.venv\Scripts\python.exe eval.py --env sim --pool atlas_na_unseen --episodes 50 --seed-start 100 --model models/fgo_sim_ppo_v10_best.zip
+.\.venv\Scripts\python.exe -m laplace.eval --env sim --pool atlas_na_unseen --episodes 50 --seed-start 100 --model models/fgo_sim_ppo_v10_best.zip
 
 # 3) ONNX로 변환. PyTorch와 행동이 같은지도 검사
-.\.venv\Scripts\python.exe export_onnx.py --model models/fgo_sim_ppo_v10_best.zip --out models/fgo_sim_ppo_v10_best.onnx
+.\.venv\Scripts\python.exe -m laplace.export_onnx --model models/fgo_sim_ppo_v10_best.zip --out models/fgo_sim_ppo_v10_best.onnx
 
 # 4) 실행 중인 브리지의 모델 교체. 하네스는 재시작하지 않음
 Invoke-RestMethod -Method Post http://127.0.0.1:8765/v1/reload -ContentType application/json -Body '{"model":"models/fgo_sim_ppo_v10_best.onnx"}'
@@ -162,7 +162,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8765/v1/reload -ContentType appl
 
 - **최소 턴**은 `웨이브 수 + 모든 브레이크 게이지 수`입니다. 대미지가 다음 게이지로 넘어가지 않기 때문입니다. 게이지 2개짜리 단일 웨이브 보스는 3턴이 만점입니다.
 - **스스로 퇴장한 서번트는 사망으로 세지 않습니다.** 아라쉬의 보구, 진궁의 아군 희생, 하베트로트의 스킬처럼 아군 효과(`FORCE_DEATH`, `INSTANT_DEATH`, `HP_LOSS_LETHAL`)로 쓰러진 경우입니다.
-- `eval.py`와 `quest_eval.py`는 `--speed-clear` 없이 기본 보상으로 평가합니다. **학습 로그의 보상과 평가 보상을 비교하지 마세요.**
+- `laplace/eval.py`와 `laplace/quest_eval.py`는 `--speed-clear` 없이 기본 보상으로 평가합니다. **학습 로그의 보상과 평가 보상을 비교하지 마세요.**
 
 ### 관측에 없는 정보
 
@@ -176,7 +176,7 @@ v10 설계에서 가장 먼저 볼 부분입니다. 지금 정책은 아래를 �
 | 필드 특성, 버프 남은 턴, 크리티컬 버프 | 버프를 기다리거나 아낄 근거가 없음 |
 | 서번트가 누구인지 | 효과 벡터 14개로 줄이면서 특공 조건, 발동형 효과 등이 사라짐 |
 
-`--include-break-obs`는 적마다 1차원을 더해 관측을 341차원으로 만듭니다. 손패 구간도 `301..340`으로 밀립니다. **341차원 모델은 지금 배포할 수 없습니다.** 브리지, `advisor.py`, `bc_pretrain.py`, `export_onnx.py`의 검증이 모두 338차원을 씁니다.
+`--include-break-obs`는 적마다 1차원을 더해 관측을 341차원으로 만듭니다. 손패 구간도 `301..340`으로 밀립니다. **341차원 모델은 지금 배포할 수 없습니다.** 브리지, `server/advisor.py`, `laplace/bc_pretrain.py`, `laplace/export_onnx.py`의 검증이 모두 338차원을 씁니다.
 
 ## 3. 학습 과정
 
@@ -190,16 +190,16 @@ v7은 BC → 주회 → 일반화 순서로 만들었습니다(커밋 `08cf4ba`)
 | 추가 학습 | `fgo_sim_ppo_v8` | 600,000스텝 | 8e-5 |
 | 추가 학습 | `fgo_sim_ppo_v9` | 600,000스텝 | 7e-5 |
 
-학습률은 모두 5e-5까지 선형으로 줄어듭니다. 단계별 `--*-prob` 값은 체크포인트에 남지 않습니다. 아래 0, 1단계 명령은 `bc_pretrain.py`의 예시 설정에 위 학습률을 넣은 것이고, 2단계 명령은 v8에서 v9를 학습할 때 실제로 쓴 설정입니다.
+학습률은 모두 5e-5까지 선형으로 줄어듭니다. 단계별 `--*-prob` 값은 체크포인트에 남지 않습니다. 아래 0, 1단계 명령은 `laplace/bc_pretrain.py`의 예시 설정에 위 학습률을 넣은 것이고, 2단계 명령은 v8에서 v9를 학습할 때 실제로 쓴 설정입니다.
 
 ### 0단계: Lookahead 행동 복제
 
 Lookahead 플래너가 주회 전투를 하고, 빠르게 이긴 판만 모아 새 정책을 가르칩니다. 가치망도 할인 보상으로 함께 학습하므로 PPO가 무작위 critic으로 시작하지 않습니다.
 
 ```powershell
-.\.venv\Scripts\python.exe bc_pretrain.py --episodes 1500 --model models/fgo_sim_ppo_v8_best.onnx --save-dataset data/bc_demos_v10.npz --save models/fgo_sim_bc_v10
+.\.venv\Scripts\python.exe -m laplace.bc_pretrain --episodes 1500 --model models/archive/fgo_sim_ppo_v8_best.onnx --save-dataset data/bc_demos_v10.npz --save models/fgo_sim_bc_v10
 # 저장한 데이터로 다시 학습
-.\.venv\Scripts\python.exe bc_pretrain.py --load-dataset data/bc_demos_v10.npz --epochs 50 --save models/fgo_sim_bc_v10
+.\.venv\Scripts\python.exe -m laplace.bc_pretrain --load-dataset data/bc_demos_v10.npz --epochs 50 --save models/fgo_sim_bc_v10
 ```
 
 - 기본으로 `웨이브 수 + 1`턴 안에 이긴 판만 씁니다(`--max-extra-turns`).
@@ -208,7 +208,7 @@ Lookahead 플래너가 주회 전투를 하고, 빠르게 이긴 판만 모아 �
 ### 1단계: 4축 주회 (`--resume`)
 
 ```powershell
-.\.venv\Scripts\python.exe train.py --resume models/fgo_sim_bc_v10.zip --pool atlas_na_train --timesteps 600000 --meta-prob 1.0 --farming-prob 1.0 --append-prob 0.8 --ce-prob 0.9 --field-prob 0.3 --speed-clear --lr 1.5e-4 --device cpu --save-prefix fgo_sim_ppo_v10_stage1 --log-dir logs_v10_stage1
+.\.venv\Scripts\python.exe -m laplace.train --resume models/fgo_sim_bc_v10.zip --pool atlas_na_train --timesteps 600000 --meta-prob 1.0 --farming-prob 1.0 --append-prob 0.8 --ce-prob 0.9 --field-prob 0.3 --speed-clear --lr 1.5e-4 --device cpu --save-prefix fgo_sim_ppo_v10_stage1 --log-dir logs_v10_stage1
 ```
 
 `--meta-prob`는 아래 세 파티 중 하나를 같은 확률로 뽑습니다. 4번째 축은 스스로 퇴장하는 서번트입니다.
@@ -223,7 +223,7 @@ Lookahead 플래너가 주회 전투를 하고, 빠르게 이긴 판만 모아 �
 ### 2단계: 일반화와 스토리 보스
 
 ```powershell
-.\.venv\Scripts\python.exe train.py --resume models/fgo_sim_ppo_v10_stage1_best.zip --pool atlas_na_train --timesteps 600000 --story-boss-prob 0.15 --meta-prob 0.35 --farming-prob 0.45 --break-bar-prob 0.4 --append-prob 0.7 --ce-prob 0.9 --field-prob 0.3 --speed-clear --lr 7e-5 --device cpu --save-prefix fgo_sim_ppo_v10 --log-dir logs_v10
+.\.venv\Scripts\python.exe -m laplace.train --resume models/fgo_sim_ppo_v10_stage1_best.zip --pool atlas_na_train --timesteps 600000 --story-boss-prob 0.15 --meta-prob 0.35 --farming-prob 0.45 --break-bar-prob 0.4 --append-prob 0.7 --ce-prob 0.9 --field-prob 0.3 --speed-clear --lr 7e-5 --device cpu --save-prefix fgo_sim_ppo_v10 --log-dir logs_v10
 ```
 
 | 인자 | 확률로 바뀌는 것 |
@@ -248,7 +248,7 @@ Lookahead 플래너가 주회 전투를 하고, 빠르게 이긴 판만 모아 �
 ### 미학습 서번트 63명
 
 ```powershell
-.\.venv\Scripts\python.exe eval.py --env sim --pool atlas_na_unseen --episodes 50 --seed 100 --model models/fgo_sim_ppo_v8_best.zip
+.\.venv\Scripts\python.exe -m laplace.eval --env sim --pool atlas_na_unseen --episodes 50 --seed 100 --model models/archive/fgo_sim_ppo_v8_best.zip
 ```
 
 `--seed`는 `--seed-start`의 줄임으로 인식됩니다. 재측정 값은 2026-12-25에 현재 시뮬레이터(Pass 8)에서 위 명령으로 잰 것입니다.
@@ -280,7 +280,7 @@ Lookahead 플래너가 주회 전투를 하고, 빠르게 이긴 판만 모아 �
 ### 스토리 보스 12종
 
 ```powershell
-.\.venv\Scripts\python.exe quest_eval.py --quest all_story --episodes 30 --model models/fgo_sim_ppo_v8_best.zip
+.\.venv\Scripts\python.exe -m laplace.quest_eval --quest all_story --episodes 30 --model models/archive/fgo_sim_ppo_v8_best.zip
 ```
 
 기본 파티(쿠 훌린, 제갈공명, 알트리아 캐스터, 알트리아, 헤라클레스, 마슈, 보구 1레벨)로 v8이 낸 결과입니다. 랜덤은 모두 0%입니다.
@@ -297,7 +297,7 @@ Lookahead 플래너가 주회 전투를 하고, 빠르게 이긴 판만 모아 �
 
 v9는 평균 1.4%입니다(사자왕 13.3%, 가웨인 3.3%, 나머지 0%). 스토리 보스를 15% 섞어 60만 스텝을 더 학습해도 오르지 않았으므로, 같은 구조로 학습량만 늘리는 방법은 추천하지 않습니다.
 
-정책만 쓴 결과이며 Lookahead는 켜지 않았습니다. 예장 없는 고정 파티라서 파티 자체의 한계도 섞여 있습니다. 덱까지 맞춘 승률은 `orchestrator.py`나 `deck_builder.py`로 확인하세요.
+정책만 쓴 결과이며 Lookahead는 켜지 않았습니다. 예장 없는 고정 파티라서 파티 자체의 한계도 섞여 있습니다. 덱까지 맞춘 승률은 `trismegistus/orchestrator.py`나 `sheba/deck_builder.py`로 확인하세요.
 
 ### Lookahead 회귀 테스트
 
@@ -307,17 +307,17 @@ v9는 평균 1.4%입니다(사자왕 13.3%, 가웨인 3.3%, 나머지 0%). 스�
 
 아르퀘이드 + 더블 코얀스카야의 3턴 클리어, 최저 난수(0.90배)에서도 웨이브를 확실히 끝내는지, 스타 스킬의 가치 등을 검사합니다. 테스트는 49개입니다.
 
-**이 명령은 기본 모델인 v5로 돌아갑니다.** 새 모델로 검사하려면 이렇게 실행하세요.
+**이 테스트는 `models/archive/fgo_sim_ppo_v5_best.onnx`를 직접 지정해 돌아갑니다.** 새 모델로 검사하려면 이렇게 실행하세요.
 
 ```powershell
-.\.venv\Scripts\python.exe -c "import advisor, pytest; advisor.resolve_default_model = lambda m=None: m or 'models/fgo_sim_ppo_v8_best.onnx'; raise SystemExit(pytest.main(['-q', 'tests/test_lookahead.py']))"
+.\.venv\Scripts\python.exe -c "import sys, pytest; sys.path.insert(0, 'tests'); import test_lookahead as t; t.MODEL = 'models/archive/fgo_sim_ppo_v8_best.onnx'; raise SystemExit(pytest.main(['-q', '--import-mode=prepend', 'tests/test_lookahead.py']))"
 ```
 
 모델을 바꾸면 실패가 나오지만 대부분 플래너 문제가 아닙니다. 일부 테스트가 "정책 혼자서는 스킬을 낭비하고 3턴 클리어도 못 한다"는 v5의 약점을 전제로 하기 때문입니다.
 
 | 모델 | 통과 | 전제가 맞지 않아 실패 | 실제로 확인할 실패 |
 |---|---|---|---|
-| v5 (기본) | 49 | 0 | 0 |
+| v5 (테스트에 지정) | 49 | 0 | 0 |
 | v8 | 46 | 3 | 0 |
 | v9 (배포 중) | 40 | 8 | 1 |
 
@@ -339,7 +339,7 @@ v9는 평균 1.4%입니다(사자왕 13.3%, 가웨인 3.3%, 나머지 0%). 스�
 
 v8은 653.8 KB이고, 변환했을 때 PyTorch와 100/100 같은 행동을 골랐습니다. 지연 시간은 CPU 평균 0.024 ms로 기록되어 있으며, 다른 학습이 돌아가는 상태에서 다시 재면 0.031 ms였습니다.
 
-`export_onnx.py`는 SB3의 `features_extractor → mlp_extractor.policy_net → action_net`만 변환합니다. 이 구조를 벗어난 모델은 위 규격에 맞춰 직접 `torch.onnx.export`를 호출하세요.
+`laplace/export_onnx.py`는 SB3의 `features_extractor → mlp_extractor.policy_net → action_net`만 변환합니다. 이 구조를 벗어난 모델은 위 규격에 맞춰 직접 `torch.onnx.export`를 호출하세요.
 
 ### 모델 교체
 
@@ -347,18 +347,19 @@ v8은 653.8 KB이고, 변환했을 때 PyTorch와 100/100 같은 행동을 골�
 - **대시보드**: `http://127.0.0.1:8768`에서 모델을 고르고 교체합니다. `models/*.onnx`만 나옵니다.
 - **확인**: `Invoke-RestMethod http://127.0.0.1:8765/v1/health`의 `model` 값을 보세요. `obs_dim`은 모델의 입력 크기일 뿐이라 모델 검사에는 쓸 수 없습니다.
 
-> `/v1/reload`는 입력 크기를 검사하지 않습니다. 규격이 다른 모델도 교체는 성공하고 다음 `/v1/decide`에서 실패합니다. 먼저 `export_onnx.py`의 검증을 통과시키세요.
+> `/v1/reload`는 입력 크기를 검사하지 않습니다. 규격이 다른 모델도 교체는 성공하고 다음 `/v1/decide`에서 실패합니다. 먼저 `laplace/export_onnx.py`의 검증을 통과시키세요.
 
-### 기본 모델이 스크립트마다 다름
+### 기본 모델
 
 | 스크립트 | `--model`이 없을 때 |
 |---|---|
-| `bridge_server.py`, `advisor.py`, `web_advisor.py`(전투 추천), `bc_pretrain.py`, `tests/test_lookahead.py` | v5 `.onnx` |
-| `launch_fgagent.bat`로 켠 브리지 | v5 `.onnx` (`--model`을 넘기지 않음) |
-| `deck_builder.py`, `scout_redeck.py` | v2 `.onnx` |
-| `orchestrator.py` | v7 `.onnx` |
-| `deck_net.py` (`--policy`) | 번호가 가장 큰 `fgo_sim_ppo_v*_best.onnx` |
-| `eval.py`, `quest_eval.py`, `export_onnx.py` | v1 `.zip` (`fgo_sim_ppo_best.zip`) |
+| `server/bridge_server.py`, `server/advisor.py`, `server/web_advisor.py`, `laplace/bc_pretrain.py`, `sheba/deck_builder.py`, `sheba/scout_redeck.py`, `trismegistus/orchestrator.py` | v9 `.onnx` (`server.advisor.DEFAULT_MODEL`) |
+| `launch_fgagent.bat`로 켠 브리지 | v9 `.onnx` (`--model`로 지정) |
+| `sheba/deck_net.py` (`--policy`) | `models/`에서 번호가 가장 큰 `fgo_sim_ppo_v*_best.onnx` |
+| `laplace/quest_eval.py`, `laplace/export_onnx.py` | v9 `.zip` |
+| `laplace/eval.py` | 방금 학습한 `fgo_sim_ppo_best.zip`이 있으면 그것, 없으면 v9 `.zip` |
+
+이전 모델은 `models/archive/`에 있습니다.
 
 ## 6. v10 이후 구조 제안
 
@@ -368,7 +369,7 @@ v8은 653.8 KB이고, 변환했을 때 PyTorch와 100/100 같은 행동을 골�
 
 지금 MLP는 338개 숫자를 순서대로만 봅니다. 서번트, 스킬, 적, 카드를 토큰 18개로 나누면 "이 카드는 이 서번트의 것" 같은 관계를 배우기 쉽습니다. 저장소 루트에 파일 두 개를 만드세요. 아래 코드는 이어 학습, ONNX 변환, Lookahead 실행까지 확인했습니다.
 
-`token_policy.py`
+`laplace/token_policy.py`
 
 ```python
 import torch
@@ -421,8 +422,8 @@ print(f"{sum(p.numel() for p in model.policy.parameters()):,} parameters")
 
 ```powershell
 .\.venv\Scripts\python.exe make_token_init.py
-.\.venv\Scripts\python.exe train.py --resume models/fgo_sim_token_init.zip --pool atlas_na_train --timesteps 1000000 --meta-prob 0.35 --farming-prob 0.45 --story-boss-prob 0.15 --break-bar-prob 0.4 --append-prob 0.7 --ce-prob 0.9 --field-prob 0.3 --speed-clear --device auto --save-prefix fgo_sim_token --log-dir logs_token
-.\.venv\Scripts\python.exe export_onnx.py --model models/fgo_sim_token_best.zip --out models/fgo_sim_token_best.onnx
+.\.venv\Scripts\python.exe -m laplace.train --resume models/fgo_sim_token_init.zip --pool atlas_na_train --timesteps 1000000 --meta-prob 0.35 --farming-prob 0.45 --story-boss-prob 0.15 --break-bar-prob 0.4 --append-prob 0.7 --ce-prob 0.9 --field-prob 0.3 --speed-clear --device auto --save-prefix fgo_sim_token --log-dir logs_token
+.\.venv\Scripts\python.exe -m laplace.export_onnx --model models/fgo_sim_token_best.zip --out models/fgo_sim_token_best.onnx
 ```
 
 | | MLP (v8) | 위 Transformer |
@@ -432,7 +433,7 @@ print(f"{sum(p.numel() for p in model.policy.parameters()):,} parameters")
 | CPU 추론 (같은 PC, 학습 중에 측정) | 0.031 ms | 0.267 ms |
 
 - 추론은 1 ms보다 짧지만, Lookahead는 한 턴에 정책을 여러 번 부릅니다. **모델 크기를 키우면 Lookahead 시간도 재세요.** 12후보로 한 번 쟀을 때 208 ms였습니다.
-- **`bc_pretrain.py`는 이 구조를 지원하지 않습니다.** 항상 기본 MLP를 새로 만들고, 옵티마이저에도 `features_extractor`의 가중치를 넣지 않습니다. 둘 다 고쳐야 BC를 쓸 수 있습니다.
+- **`laplace/bc_pretrain.py`는 이 구조를 지원하지 않습니다.** 항상 기본 MLP를 새로 만들고, 옵티마이저에도 `features_extractor`의 가중치를 넣지 않습니다. 둘 다 고쳐야 BC를 쓸 수 있습니다.
 - 성능은 아직 학습해 보지 않아 알 수 없습니다.
 
 ### B. 기믹 플래그와 캐릭터 임베딩 (관측 변경)
@@ -447,33 +448,33 @@ print(f"{sum(p.numel() for p in model.policy.parameters()):,} parameters")
 | 파일 | 고칠 것 |
 |---|---|
 | `env/fgo_sim_env.py` | `OBS_DIM`, `_get_obs`. 기존 338개 뒤에 붙이면 이전 모델은 앞부분만 잘라 쓸 수 있음 |
-| `advisor.py` | `build_env_from_state_dict`가 새 정보를 채우도록. `PolicyRunner`가 모델의 입력 크기에 맞추도록 |
-| `bc_pretrain.py` | 새 `OBS_DIM`으로 데이터셋을 다시 만들기 |
-| `export_onnx.py` | 새 관측 크기로 검증 |
+| `server/advisor.py` | `build_env_from_state_dict`가 새 정보를 채우도록. `PolicyRunner`가 모델의 입력 크기에 맞추도록 |
+| `laplace/bc_pretrain.py` | 새 `OBS_DIM`으로 데이터셋을 다시 만들기 |
+| `laplace/export_onnx.py` | 새 관측 크기로 검증 |
 
-`lookahead.py`는 환경의 `_get_obs`를 그대로 실행하므로 대개 고칠 것이 없습니다. 다만 `np.clip`과 `_encode_effects`를 빠른 버전으로 바꿔 쓰니, `test_fast_observation_is_the_env_observation`으로 확인하세요.
+`laplace/lookahead.py`는 환경의 `_get_obs`를 그대로 실행하므로 대개 고칠 것이 없습니다. 다만 `np.clip`과 `_encode_effects`를 빠른 버전으로 바꿔 쓰니, `test_fast_observation_is_the_env_observation`으로 확인하세요.
 
 ### C. MCTS와 Lookahead 개선
 
-지금 [`lookahead.py`](../lookahead.py)는 트리 탐색이 아닙니다. 턴 전체 계획을 후보로 만들고, 전투를 복사해 1~3턴 돌린 뒤, 사람이 정한 가중치로 점수를 매깁니다. 후보는 정책 샘플, 스킬을 아끼는 턴, 웨이브마다 보구 한 번씩 쓰는 계획 등입니다.
+지금 [`laplace/lookahead.py`](../laplace/lookahead.py)는 트리 탐색이 아닙니다. 턴 전체 계획을 후보로 만들고, 전투를 복사해 1~3턴 돌린 뒤, 사람이 정한 가중치로 점수를 매깁니다. 후보는 정책 샘플, 스킬을 아끼는 턴, 웨이브마다 보구 한 번씩 쓰는 계획 등입니다.
 
 AlphaZero 방식으로 바꿀 때 참고할 점입니다.
 
 - **재사용할 부분**: `_PlanEnv.fork`가 빠른 상태 복사를 제공합니다. 시뮬레이션마다 난수를 따로 쓰고 남은 덱도 다시 섞으므로 숨은 정보를 보지 않습니다.
 - **확률 노드**: 대미지, 크리티컬, 카드 배분, 효과 성공이 모두 확률적입니다. 결정론적 MCTS를 그대로 쓰면 운 좋은 결과를 고릅니다. 턴 단위 매크로 행동에 확률 노드를 두거나 Gumbel, Stochastic MuZero 계열을 검토하세요.
 - **가치망**: `_Planner._position`의 고정 가중치를 학습한 가치로 바꾸는 것이 가장 작은 첫 실험입니다. 지금 ONNX에는 가치 출력이 없으므로 `value` 출력을 추가하거나 `.zip`의 `policy.predict_values`를 쓰세요.
-- **정책 반복**: `bc_pretrain.py`는 플래너가 고른 행동 하나만 정답으로 씁니다. 방문 횟수나 후보 점수의 분포를 목표로 바꾸고, 새 정책으로 데이터를 다시 모으면 전문가 반복이 됩니다. 이긴 판만 남기는 필터도 바꿔야 보스전을 배울 수 있습니다.
+- **정책 반복**: `laplace/bc_pretrain.py`는 플래너가 고른 행동 하나만 정답으로 씁니다. 방문 횟수나 후보 점수의 분포를 목표로 바꾸고, 새 정책으로 데이터를 다시 모으면 전문가 반복이 됩니다. 이긴 판만 남기는 필터도 바꿔야 보스전을 배울 수 있습니다.
 - **지킬 것**: 실제 전투의 난수는 0.90까지 낮아집니다. 웨이브를 끝내는 판단은 `DAMAGE_ROLL_FLOOR`(0.90) 기준을 유지하세요.
 
-브리지는 기본으로 후보 12개, 2턴을 봅니다. `--lookahead`로 켜고 `--lookahead-candidates`, `--lookahead-horizon`(1~3)으로 조절합니다. `--to-the-end`를 더하면 [`rollout_search.py`](../rollout_search.py)로 전투가 끝날 때까지 둡니다.
+브리지는 기본으로 후보 12개, 2턴을 봅니다. `--lookahead`로 켜고 `--lookahead-candidates`, `--lookahead-horizon`(1~3)으로 조절합니다. `--to-the-end`를 더하면 [`laplace/rollout_search.py`](../laplace/rollout_search.py)로 전투가 끝날 때까지 둡니다.
 
 ### D. DeckNet: 덱 시너지 모델
 
-[`deck_net.py`](../deck_net.py)는 덱과 퀘스트를 특징 376개로 바꿔 승률과 덱 점수를 예측하는 MLP입니다(파라미터 97,346개). 수백 개 덱을 먼저 거른 뒤 상위 몇 개만 시뮬레이션합니다.
+[`sheba/deck_net.py`](../sheba/deck_net.py)는 덱과 퀘스트를 특징 376개로 바꿔 승률과 덱 점수를 예측하는 MLP입니다(파라미터 97,346개). 수백 개 덱을 먼저 거른 뒤 상위 몇 개만 시뮬레이션합니다.
 
 ```powershell
-.\.venv\Scripts\python.exe deck_net.py train --samples 150 --epochs 25 --save models/deck_net.pt
-.\.venv\Scripts\python.exe deck_net.py recommend --quest camelot_gawain --model models/deck_net.pt --pool-size 18
+.\.venv\Scripts\python.exe -m sheba.deck_net train --samples 150 --epochs 25 --save models/deck_net.pt
+.\.venv\Scripts\python.exe -m sheba.deck_net recommend --quest camelot_gawain --model models/deck_net.pt --pool-size 18
 ```
 
 - 전투 모델이 이기는 덱을 배우므로, **전투 모델이 크게 바뀌면 다시 학습해야 합니다.**
@@ -483,9 +484,9 @@ AlphaZero 방식으로 바꿀 때 참고할 점입니다.
 ## 7. 배포 전 확인
 
 - [ ] 미학습 서번트 벤치마크를 v8과 같은 시드, 같은 시뮬레이터로 비교
-- [ ] `quest_eval.py --quest all_story` 결과가 v8보다 나빠지지 않음
+- [ ] `laplace/quest_eval.py --quest all_story` 결과가 v8보다 나빠지지 않음
 - [ ] 새 모델로 `tests/test_lookahead.py` 실행. 실패가 있으면 전제 조건 때문인지 플래너 때문인지 확인
-- [ ] `export_onnx.py`의 Action Match가 100%
+- [ ] `laplace/export_onnx.py`의 Action Match가 100%
 - [ ] 이전 모델 이름을 적어 두고 교체 (되돌릴 때 `/v1/reload`에 사용)
 - [ ] `.zip`도 함께 커밋. ONNX만 있으면 다음 사람이 이어서 학습할 수 없음
 

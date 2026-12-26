@@ -6,16 +6,16 @@ from collections import Counter
 import numpy as np
 import pytest
 
-import deck_builder as db
-import deck_net as dn
-import orchestrator as orc
-from advisor import PolicyRunner
+from sheba import deck_builder as db
+from sheba import deck_net as dn
+from trismegistus import orchestrator as orc
+from server.advisor import DEFAULT_MODEL, PolicyRunner
 from harness.config import parse_config
-from servant_lookup import find_servant
+from sheba.servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, BattleEngine, Enemy
 from simulator.servant_pool import parse_servant
 
-MODEL = next((m for m in (db.V2_MODEL, "models/fgo_sim_ppo_best.onnx") if (db.DATA_PATH.parents[1] / m).exists()), None)
+MODEL = DEFAULT_MODEL if (db.DATA_PATH.parents[1] / DEFAULT_MODEL).exists() else None
 PARTY_NET = db.DATA_PATH.parents[1] / "models/deck_net.onnx"
 BEFORE_RANKUPS = {"strengthened_skills": [True, False, False], "strengthened_np": False}  # Altria's, whose skill 1 has no quest
 CES = ["kaleidoscope_mlb", "golden_sumo", "black_grail_mlb", "prisma_cosmos_mlb"]
@@ -242,12 +242,12 @@ def test_random_roster_json_is_the_random_roster():
     assert db.load_roster(data) == (db.sample_random_roster(12, seed=4), list(CRAFT_ESSENCES))
 
 
-def test_default_model_prefers_v2(tmp_path, monkeypatch):
+def test_default_model_prefers_the_shipped_one(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "models").mkdir()
     with pytest.raises(FileNotFoundError):
         db.default_model()
-    for name in ("models/fgo_sim_ppo_best.onnx", "models/fgo_sim_ppo_v2_best.onnx"):
+    for name in ("models/fgo_sim_ppo_best.onnx", DEFAULT_MODEL):
         (tmp_path / name).touch()
         assert db.default_model() == name
 

@@ -2,8 +2,8 @@ import numpy as np
 from sb3_contrib.common.maskable.utils import get_action_masks, is_masking_supported
 from stable_baselines3.common.vec_env import DummyVecEnv
 
-from grouped_vec_env import GroupedVecEnv
-from train import make_env
+from laplace.grouped_vec_env import GroupedVecEnv
+from laplace.train import make_env
 
 
 def test_same_battles_as_one_env_after_another():

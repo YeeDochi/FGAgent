@@ -5,18 +5,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import deck_builder as db
-import scout_redeck as sr
-import train
-from advisor import PolicyRunner
-from bridge_server import DEFAULT_ENEMY_HP, BridgeContext, decide
+from sheba import deck_builder as db
+from sheba import scout_redeck as sr
+from laplace import train
+from server.advisor import DEFAULT_MODEL, PolicyRunner
+from server.bridge_server import DEFAULT_ENEMY_HP, BridgeContext, decide
 from env.fgo_sim_env import META_ARCHETYPES, OBS_DIM, PARTY_ARCHETYPES, FGOSimEnv, _ally_effects, get_servant_pool
-from servant_lookup import find_servant
+from sheba.servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, EffectType as E, Enemy
 from simulator import formulas as F
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = next((ROOT / m for m in (db.V2_MODEL, "models/fgo_sim_ppo_best.onnx") if (ROOT / m).exists()), None)
+MODEL = ROOT / DEFAULT_MODEL if (ROOT / DEFAULT_MODEL).exists() else None
 needs_model = pytest.mark.skipif(MODEL is None, reason="no ONNX model")
 
 

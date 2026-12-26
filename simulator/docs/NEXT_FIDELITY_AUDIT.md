@@ -62,7 +62,7 @@ python -m simulator.audit data/atlas_servants_na.json 9 10 12  # 9, 10, 12번 �
 - **필드 조건과 관측:** `env/fgo_sim_env.py`의 `_encode_effects`는 `needs_field`를 보지 않습니다. 필드가 맞지 않아도 "햇빛에서 버스터 30%" 같은 효과가 켜진 것처럼 관측에 들어갑니다. 해당 효과는 NA 44건입니다. 버프 합계도 `while_field`(16건)를 보지 않습니다.
 - **조건부 효과와 관측:** 같은 함수들은 `needs_hp`, `after_func`, `while_hp`, `while_has`, `on`, `hp_scale`도 보지 않습니다. 조건이 맞지 않아도 켜진 것처럼 관측에 들어갑니다. 새 효과 종류 `CHECK`는 아무 일도 하지 않으므로 무시하면 됩니다.
 - **`live_conditions`:** `tests/test_simulator.py`의 세 테스트가 `parse_effects`의 기본 동작(HP·상태·공격 종류 조건을 읽지 않음)을 고정하고 있어 인자로 나눴습니다. 테스트를 고치면 인자를 없앨 수 있습니다.
-- **필드 넣기:** `env/`, `quest_eval.py`, `advisor.py`는 `field_traits`를 아직 넘기지 않으므로 필드가 비어 있습니다. 퀘스트 파일이 있으면 `load_quest_field(경로)`로 읽을 수 있습니다.
+- **필드 넣기:** `env/`, `laplace/quest_eval.py`, `server/advisor.py`는 `field_traits`를 아직 넘기지 않으므로 필드가 비어 있습니다. 퀘스트 파일이 있으면 `load_quest_field(경로)`로 읽을 수 있습니다.
 - **기존 모델:** 강화 무효·내성, 특성 부여, 필드가 없는 시뮬레이터에서 학습했습니다. 관측 크기는 그대로지만 새 효과는 관측에서 구분되지 않습니다.
 - **보구 선택:** 지정하지 않으면 에미야는 아츠, 스페이스 이슈타르는 버스터로 바뀝니다. 실제 화면에서는 선택 창이 뜹니다.
 - **진궁과 관측:** `harness/party_reader.py`의 `dies` 검사는 `FORCE_DEATH`가 있으면 모두 자신이 쓰러지는 보구로 봐서, 아군을 희생하는 진궁도 아라쉬처럼 다룹니다. `Effect.target`까지 봐야 합니다.

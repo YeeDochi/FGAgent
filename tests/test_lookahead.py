@@ -8,27 +8,27 @@ import urllib.error
 import urllib.request
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict, resolve_default_model
-from bridge_server import BridgeContext, decide, make_handler
+from server.advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict
+from server.bridge_server import BridgeContext, decide, make_handler
 from env.fgo_sim_env import FGOSimEnv
-from lookahead import _LowRollRNG, _PlanEngine, _PlanEnv, _Planner, plan_turn_with_lookahead
-from servant_lookup import find_servant
+from laplace.lookahead import _LowRollRNG, _PlanEngine, _PlanEnv, _Planner, plan_turn_with_lookahead
+from sheba.servant_lookup import find_servant
 from simulator import Effect, EffectType as E, Enemy, Skill, TargetType as T
 from simulator.formulas import damage_roll
 
 ORDER_CHANGE = range(36, 45)
+# Not the default model: these tests need a policy that wastes skills and misses the 3-turn clear on its own
+MODEL = Path(__file__).resolve().parents[1] / "models/archive/fgo_sim_ppo_v5_best.onnx"
 
 
 @pytest.fixture(scope="module")
 def runner():
-    try:
-        return PolicyRunner(resolve_default_model(None))
-    except FileNotFoundError:
-        pytest.skip("no exported model")
+    return PolicyRunner(MODEL)
 
 
 def quest(*hps, cls="saber"):
@@ -374,7 +374,7 @@ def test_decide_with_lookahead(runner):
 
 
 def test_policy_finishes_the_turn_when_the_plan_stops_being_legal(runner, monkeypatch):
-    monkeypatch.setattr("bridge_server.plan_turn_with_lookahead", lambda *a, **kw: [53, 48, 49])  # NP is not ready
+    monkeypatch.setattr("server.bridge_server.plan_turn_with_lookahead", lambda *a, **kw: [53, 48, 49])  # NP is not ready
     out = decide(dict(ARCUEID_STATE, lookahead=True), runner)
     assert out["actions"] == decide(ARCUEID_STATE, runner)["actions"]
 

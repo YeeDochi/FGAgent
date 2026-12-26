@@ -10,12 +10,12 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-import deck_builder as db
-from advisor import PolicyRunner, resolve_default_model
-from bridge_server import BridgeContext, make_handler
+from sheba import deck_builder as db
+from server.advisor import PolicyRunner, resolve_default_model
+from server.bridge_server import BridgeContext, make_handler
 from harness.client import BridgeClient
 from harness.config import BridgeConfig
-from servant_lookup import find_servant
+from sheba.servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, Enemy
 
 ARCUEID = {"name": "arcueid", "append5": 1}

@@ -14,8 +14,8 @@ FGO(Fate/Grand Order)의 비시스템(스토리/범용) 전투에서 에이전�
   - 커맨드 카드(B/A/Q), 퍼스트 카드 보너스, 컬러 체인, 브레이브 체인
   - NP 100% 보구 활성화 및 `action_masks()` 구현
   - 밸런스 1차 검증 완료 (랜덤 승률 ~50.0% / 10.3턴 vs 단순 휴리스틱 ~97.7% / 7.6턴)
-- [x] `train.py`: `sb3-contrib` `MaskablePPO` 학습 스크립트 및 승률/평균 턴수/리워드 추이 로깅
-- [x] `eval.py`: 랜덤 에이전트 vs 학습된 PPO 에이전트 100판 성능 비교 + 1판 턴별 전투 로그 출력
+- [x] `laplace/train.py`: `sb3-contrib` `MaskablePPO` 학습 스크립트 및 승률/평균 턴수/리워드 추이 로깅
+- [x] `laplace/eval.py`: 랜덤 에이전트 vs 학습된 PPO 에이전트 100판 성능 비교 + 1판 턴별 전투 로그 출력
 - [x] 로컬 CPU(2분 15초) / Colab T4 학습 실행 및 전/후 성능 검증 완료 (승률 100%, 평균 7턴대 클리어)
 
 ---
@@ -57,6 +57,6 @@ FGO(Fate/Grand Order)의 비시스템(스토리/범용) 전투에서 에이전�
 - [x] **보구 1~5레벨, NP 200%·300%**
 - [x] **심화 기믹 1차:** 무적관통/강화해제/대숙정방어/봉인
 - [x] **심화 기믹 추가:** 브레이크 게이지 (`simulator/models.py`, `engine.py`, `quests.py`, `replay`, `env/fgo_sim_env.py`)
-- [x] **실제 스토리 퀘스트 도전:** Atlas Academy 퀘스트 JSON 기반 PPO 전략 탐색 및 HTML 리플레이 (`quest_eval.py`, `data/quest_shinjuku_moriarty.json`)
-- [x] **경량 ONNX 추론 변환:** `export_onnx.py` (`653.8 KB`, PyTorch 대비 100% 일치, CPU 평균 `0.023 ms`)
-- [x] **실전 전투 추천 모드:** 현재 전투 상태 JSON/대화형 입력 시 최적의 스킬·오더체인지·타겟·카드 3장 조합을 추천하는 CLI 도구 (`advisor.py`)
+- [x] **실제 스토리 퀘스트 도전:** Atlas Academy 퀘스트 JSON 기반 PPO 전략 탐색 및 HTML 리플레이 (`laplace/quest_eval.py`, `data/quest_shinjuku_moriarty.json`)
+- [x] **경량 ONNX 추론 변환:** `laplace/export_onnx.py` (`653.8 KB`, PyTorch 대비 100% 일치, CPU 평균 `0.023 ms`)
+- [x] **실전 전투 추천 모드:** 현재 전투 상태 JSON/대화형 입력 시 최적의 스킬·오더체인지·타겟·카드 3장 조합을 추천하는 CLI 도구 (`server/advisor.py`)

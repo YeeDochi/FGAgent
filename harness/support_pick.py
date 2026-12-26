@@ -123,7 +123,7 @@ def _matcher() -> sl.FaceMatcher | None:
 
 @lru_cache(maxsize=None)
 def _has_data(number: int) -> bool:
-    from servant_lookup import find_servant
+    from sheba.servant_lookup import find_servant
 
     try:
         return find_servant(str(number)) is not None

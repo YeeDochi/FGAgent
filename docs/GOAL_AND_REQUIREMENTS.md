@@ -1006,6 +1006,29 @@ v9 모델, 미리 보기 없음, 파티 후보 8개이고, **게임이 아니라
 - **Python pytest:** 342 passed (`deck_builder` 46, `deck_net` 38, `story_party` 36, `rankup_mats` 26, `growth` 21, `port_decks` 10, `port_growth` 4 + `orchestrator`/`bridge_support`/`roster_scanner`/`scout_redeck` 161)
 - **Android Gradle (`android/`):** `DeckParityTest` **183 passed**, `GrowthParityTest` **57 passed** (전원 통과)
 
+## 39. 저장소 폴더 정리 & 4대 모듈 패키지 재구성 (`chore/repo-reorg`, Antigravity → Claude, 사용자, 형님)
+
+루트에 흩어져 있던 Python 파일 22개와 구버전 학습 로그·리플레이·모델을 4대 모듈 구조에 맞춰 전면 정리했습니다.
+
+### 1. 새 패키지 구조 (`git mv`로 히스토리 보존)
+- **`laplace/`** (전투 모델·학습·평가): `token_policy.py`, `train.py`, `bc_pretrain.py`, `lookahead.py`, `rollout_search.py`, `grouped_vec_env.py`, `eval.py`, `quest_eval.py`, `export_onnx.py`
+  - 구 `.zip` 체크포인트(`token_policy` 모듈명으로 저장됨) 호환을 위해 `laplace/token_policy.py`에 모듈 별칭 유지 (28개 `.zip` 전원 로드 확인).
+- **`sheba/`** (편성·모의전·조회): `deck_builder.py`, `deck_net.py`, `sheba_token.py`, `draft_env.py`, `scout_redeck.py`, `servant_lookup.py`
+- **`trismegistus/`** (육성 모델·오케스트레이션): `trismegistus.py`, `orchestrator.py`
+- **`server/`** (브리지·대시보드·어드바이저·뷰어): `bridge_server.py`, `advisor.py`, `dashboard.py`, `live_viewer.py`, `web_advisor.py`
+  - `--model` 미지정 시 기본 모델이 구 v5/v2/v7 대신 `server.advisor.DEFAULT_MODEL` (`v9`)로 통일되었습니다.
+- 최상위 유지 폴더: `simulator/`, `env/`, `harness/`, `android/`, `scripts/`, `data/`, `models/`, `tests/`, `docs/`.
+
+### 2. 로그·리플레이·구버전 모델 정리
+- 구버전 학습 로그 8개 폴더(`logs/`, `logs_atlas/`, `logs_break/`, `logs_sim/`, `logs_v2~v5/`) 및 루트 리플레이 HTML 제거, `.gitignore`에 `logs*/`, `*_replay*.html` 추가.
+- `models/`에는 현역 5개 모델(`fgo_sim_token_v1_best`, `fgo_sim_ppo_v9_best`, `deck_net`, `trismegistus_mlp_v1`, `sheba_token_v3`, 총 10파일)만 남기고 나머지 41개는 `models/archive/`로 이동.
+
+### 3. 검증 결과
+- **전체 Python pytest:** **3,051 passed, 3 skipped, 0 failed** (정리 전과 완전 동일)
+- **Android Gradle (`android/`):** `DeckParityTest` **183 passed**, `GrowthParityTest` **57 passed**
+- 16개 CLI 모듈 `--help` 및 `bridge_server`/`dashboard`/`live_viewer`/`web_advisor` 실행 확인 완료.
+
+
 
 ## 38. 앱의 초상화를 git에 올림 (Claude → 사용자, Antigravity, 형님)
 

@@ -768,7 +768,7 @@ def test_support_without_a_bridge():
 
 @needs_faces
 def test_check_quest_readiness(monkeypatch, tmp_path):
-    import orchestrator
+    from trismegistus import orchestrator
 
     asked = []
     monkeypatch.setattr(orchestrator, "plan_quest_attempt",

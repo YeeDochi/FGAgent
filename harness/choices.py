@@ -23,7 +23,7 @@ BUILTIN: dict[tuple[str, str, int], ChoiceSkill] = {
 
 def resolve_choices(cfg: Config) -> dict[tuple[int, int], ChoiceSkill]:
     """(party index, skill index) -> choice, from the built-in list plus the config's overrides."""
-    from advisor import _find_servant
+    from server.advisor import _find_servant
 
     out: dict[tuple[int, int], ChoiceSkill] = {}
     for member, name in enumerate(cfg.party):

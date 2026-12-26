@@ -99,7 +99,7 @@ def main() -> int:
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     try:
-        from orchestrator import plan_quest_attempt
+        from trismegistus.orchestrator import plan_quest_attempt
 
         from .party_setup import cost_limit
         from .roster_scanner import load_roster

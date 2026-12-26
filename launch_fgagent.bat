@@ -7,13 +7,13 @@ echo   FGAgent Mission Control Launcher
 echo ========================================
 
 :: 1. Bridge Server (8765)
-powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList 'bridge_server.py --host 127.0.0.1 --port 8765 --model models/fgo_sim_ppo_v9_best.onnx --record-dir traces_live' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"
+powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList '-m server.bridge_server --host 127.0.0.1 --port 8765 --model models/fgo_sim_ppo_v9_best.onnx --record-dir traces_live' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"
 
 :: 2. Live Overlay Viewer (8767)
-powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8767 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList 'live_viewer.py --dir debug_run2 --port 8767' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"
+powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8767 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList '-m server.live_viewer --dir debug_run2 --port 8767' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"
 
 :: 3. Mission Control Dashboard (8768)
-powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8768 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList 'dashboard.py --host 127.0.0.1 --port 8768 --bridge-url http://127.0.0.1:8765 --watch-dir debug_run2' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"
+powershell -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8768 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -WindowStyle Minimized -FilePath 'C:\Users\ghksq\FGAgent\.venv\Scripts\python.exe' -ArgumentList '-m server.dashboard --host 127.0.0.1 --port 8768 --bridge-url http://127.0.0.1:8765 --watch-dir debug_run2' -WorkingDirectory 'C:\Users\ghksq\FGAgent' }"
 
 timeout /t 2 /nobreak >nul
 

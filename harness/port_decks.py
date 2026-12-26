@@ -23,10 +23,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import deck_builder as db  # noqa: E402
-import deck_net as dn  # noqa: E402
-import orchestrator as orc  # noqa: E402
-from servant_lookup import find_servant  # noqa: E402
+from sheba import deck_builder as db  # noqa: E402
+from sheba import deck_net as dn  # noqa: E402
+from trismegistus import orchestrator as orc  # noqa: E402
+from sheba.servant_lookup import find_servant  # noqa: E402
 from simulator import CRAFT_ESSENCES, CardType, Effect, Enemy, Servant, load_quest  # noqa: E402
 from simulator import formulas as F  # noqa: E402
 from simulator import story_db  # noqa: E402

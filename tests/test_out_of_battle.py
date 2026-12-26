@@ -333,7 +333,7 @@ def test_plan_from_deck_builder():
 
 
 def test_plan_reads_a_real_deck_builder_config():
-    import deck_builder as db
+    from sheba import deck_builder as db
     from simulator import load_preset
 
     party = [load_preset("mash"), load_preset("heracles")]

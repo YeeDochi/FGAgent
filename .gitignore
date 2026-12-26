@@ -9,14 +9,13 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
-# Generated HTML replays (can be regenerated anytime via eval.py / quest_eval.py / -m simulator)
-ppo_replay*.html
-quest_replay*.html
+# Generated HTML replays (can be regenerated anytime via -m laplace.eval / -m laplace.quest_eval / -m simulator)
+*_replay*.html
 simulator/replay.html
 
 # Temp test folders & live harness artifacts
 models_test/
-logs_test/
+logs*/
 harness_config.json
 debug_frames*/
 debug_run*/

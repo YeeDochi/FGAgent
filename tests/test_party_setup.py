@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 import pytest
 
-import deck_builder as db
+from sheba import deck_builder as db
 from harness import __main__ as cli, account_walk as walk, party_setup as ps, spirit_list as sl
 from harness.account_scan import SIMULATED_CES
 from harness.executor import ScreenLost
@@ -413,7 +413,7 @@ def test_the_command_plans_within_the_limit_and_places_the_party(phone, monkeypa
         asked.append((args, kwargs))
         return {"win_rate": 0.8, "best_party": party}
 
-    monkeypatch.setattr("orchestrator.plan_quest_attempt", plan)
+    monkeypatch.setattr("trismegistus.orchestrator.plan_quest_attempt", plan)
     monkeypatch.setattr(cli, "_device", lambda *a: game)
     monkeypatch.setattr(cli, "PartyWalk", partial(ps.PartyWalk, sleep=lambda s: None))
     command = ["--config", str(config), "party", "--quest", "camelot_gawain", "--friend", "Oda Nobunaga", "--party-index", "14"]

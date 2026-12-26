@@ -17,7 +17,7 @@ from harness.config import BridgeConfig, DelayConfig, load_config, parse_config
 from harness.face_cache import Face
 from harness.logging_fmt import render, turn_line
 from harness.navigator import NavResult
-from dashboard import HarnessBusy
+from server.dashboard import HarnessBusy
 
 CONFIG = {"_comment": "mine", "party": ["artoria", "mash"], "np_levels": [1, 1], "log_level": "quiet",
           "waves": [[{"name": "a", "class_name": "archer", "max_hp": 1000}]], "farm": {"runs": 2}}
@@ -194,7 +194,7 @@ def test_the_model_server_is_started_only_if_none_answers():
     mine = Process()
     server = ModelServer(mine, mine.answers, sleep)
     assert server.ready(BridgeConfig(url="http://127.0.0.1:9001", api_key="k"))
-    assert mine.started == [["bridge_server.py", "--port", "9001", "--model", BridgeConfig().model, "--api-key", "k"]]
+    assert mine.started == [["-m", "server.bridge_server", "--port", "9001", "--model", BridgeConfig().model, "--api-key", "k"]]
     assert (ROOT / BridgeConfig().model).is_file()
     server.stop()
     assert not mine.on
@@ -311,7 +311,7 @@ def test_a_mock_battle_keeps_to_the_known_cost_limit(monkeypatch, tmp_path, caps
     from harness import mock_battle
 
     asked = []
-    monkeypatch.setattr("orchestrator.plan_quest_attempt", lambda *a, cost_limit, **kw: asked.append(cost_limit) or {"decision": "FIGHT"})
+    monkeypatch.setattr("trismegistus.orchestrator.plan_quest_attempt", lambda *a, cost_limit, **kw: asked.append(cost_limit) or {"decision": "FIGHT"})
     roster = tmp_path / "roster.json"
     for known in (None, 64):
         roster.write_text(json.dumps({"servants": [], "_party_limit": known}), encoding="utf-8")

@@ -8,16 +8,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from advisor import (
+from server.advisor import (
     SAMPLE_STATE, PolicyRunner, buff_to_dict, build_env_from_state_dict, parse_buff, recommend_turn, resolve_default_model,
 )
-from bridge_server import _normalize_request, decide
+from server.bridge_server import _normalize_request, decide
 from env.fgo_sim_env import (
     IRREGULAR_WAVES, OBS_DIM, PARTY_ARCHETYPES, STARTING_NP_CE_KEYS, TRAINING_CE_KEYS, TRAINING_FIELD_TRAITS, FGOSimEnv,
     _buff_sum, _encode_effects, _has_any_buff,
 )
-from lookahead import _PlanEnv
-from servant_lookup import find_servant
+from laplace.lookahead import _PlanEnv
+from sheba.servant_lookup import find_servant
 from simulator import (
     CRAFT_ESSENCES, SERVANT_POOL, Buff, CardType, Effect, EffectType as E, Enemy, Skill, TargetType as T, equip_ce,
 )
@@ -297,7 +297,7 @@ def test_deaths_by_the_enemy_are_still_punished():
 
 
 def test_onnx_policy_advisor_and_fga_bridge_modes():
-    onnx_path = Path("models/fgo_sim_ppo_best.onnx")
+    onnx_path = Path("models/fgo_sim_ppo_v9_best.onnx")
     if not onnx_path.exists():
         pytest.skip("ONNX model not exported yet")
 
@@ -332,9 +332,9 @@ def test_bridge_server_http_loopback_and_noisy_ocr_fallback():
     import urllib.request
     from http.server import ThreadingHTTPServer
 
-    from bridge_server import make_handler
+    from server.bridge_server import make_handler
 
-    onnx_path = Path("models/fgo_sim_ppo_best.onnx")
+    onnx_path = Path("models/fgo_sim_ppo_v9_best.onnx")
     if not onnx_path.exists():
         pytest.skip("ONNX model not exported yet")
 
@@ -392,7 +392,7 @@ def test_bridge_server_http_loopback_and_noisy_ocr_fallback():
 
 
 def test_full_na_servant_lookup_aliases_and_collection_no():
-    from servant_lookup import SERVANT_INDEX, find_servant
+    from sheba.servant_lookup import SERVANT_INDEX, find_servant
 
     assert SERVANT_INDEX.count >= 400
     assert find_servant("oberon").class_name == "pretender"
@@ -410,10 +410,10 @@ def test_bridge_server_telemetry_hot_reload_and_api_key(tmp_path):
     import urllib.request
     from http.server import ThreadingHTTPServer
 
-    from bridge_server import BridgeContext, make_handler
+    from server.bridge_server import BridgeContext, make_handler
 
-    onnx_path = Path("models/fgo_sim_ppo_best.onnx")
-    break_onnx = Path("models/fgo_sim_ppo_break_best.onnx")
+    onnx_path = Path("models/fgo_sim_ppo_v9_best.onnx")
+    break_onnx = Path("models/archive/fgo_sim_ppo_break_best.onnx")
     if not onnx_path.exists():
         pytest.skip("ONNX model not exported yet")
 

@@ -18,8 +18,8 @@ import cv2
 import numpy as np
 import pytest
 
-from advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
-from bridge_server import _normalize_request, decide, make_handler
+from server.advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
+from server.bridge_server import _normalize_request, decide, make_handler
 from harness import battle_ocr, device, logging_fmt
 from harness.__main__ import main
 from harness.battle_ocr import read_apples_left
@@ -48,7 +48,7 @@ from harness.vision import (
     ASSETS, DigitReader, Frame, dialog_kind, has_recommended_support_tab, is_apple, is_loading, load_template,
     party_dot, read_enemy_gauge, read_mini_hand_colors, screen_name, skill_look, support_tabs_shown,
 )
-from servant_lookup import find_servant
+from sheba.servant_lookup import find_servant
 from simulator import MYSTIC_CODES, BattleEngine, CardChoice, Enemy
 from samples import sample_picture
 
@@ -2414,7 +2414,7 @@ def test_bridge_is_asked_about_the_own_servants():
 
 def test_recommendation_request_has_skill_levels_and_quest_waves(http_server):
     """What arrives at the server, and that the real server understands it."""
-    from deck_builder import _support_member, _support_waves
+    from sheba.deck_builder import _support_member, _support_waves
 
     bodies = []
 

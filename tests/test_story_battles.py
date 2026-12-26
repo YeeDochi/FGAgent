@@ -5,8 +5,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from advisor import build_env_from_state_dict, quest_enemy
-from bridge_server import _normalize_request
+from server.advisor import build_env_from_state_dict, quest_enemy
+from server.bridge_server import _normalize_request
 from harness import battle_ocr
 from harness.client import ServantSkill
 from harness.config import EnemyConfig, parse_config
@@ -15,7 +15,7 @@ from harness.locations import Locations
 from harness.state import BattleState
 from harness.story_battles import FOLDER, StoryBattle, StoryFinder, Wave, export, load_battles
 from harness.vision import EnemyGauge, Frame
-from servant_lookup import find_servant
+from sheba.servant_lookup import find_servant
 from simulator import story_db
 from simulator.quests import load_quest, load_quest_field
 

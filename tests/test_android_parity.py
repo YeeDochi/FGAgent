@@ -13,7 +13,7 @@ from env.fgo_sim_env import (
     FRONT_BASE_DIM, FRONT_DIM, NP_FEAT_DIM, NUM_ACTIONS, OBS_DIM, SKILL_FEAT_DIM, _encode_effects,
 )
 from scripts import export_android_tables as export
-from servant_lookup import find_servant
+from sheba.servant_lookup import find_servant
 from simulator import MYSTIC_CODES, CardType, EffectType as E, TargetType as T
 from simulator.formulas import class_advantage
 from simulator.models import INSTANT

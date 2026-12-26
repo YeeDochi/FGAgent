@@ -141,7 +141,7 @@ for battle in story_db.find_by_korean_name("불타는 도시"):  # 이름 전체
 
 ## 6. 강화학습에 연결하기
 
-기존 `env/`와 `train.py`는 아직 이 시뮬레이터를 쓰지 않습니다. 연결에 필요한 재료는 준비돼 있습니다.
+기존 `env/`와 `laplace/train.py`는 아직 이 시뮬레이터를 쓰지 않습니다. 연결에 필요한 재료는 준비돼 있습니다.
 
 ```python
 from simulator import BattleEngine, SERVANT_POOL, Enemy, effect_features

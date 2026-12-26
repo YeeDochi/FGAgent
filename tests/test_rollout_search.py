@@ -5,11 +5,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import web_advisor
-from advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict
-from bridge_server import BridgeContext, _normalize_request, recommend
+from server import web_advisor
+from server.advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict
+from server.bridge_server import BridgeContext, _normalize_request, recommend
 from env.fgo_sim_env import NUM_ACTIONS, FGOSimEnv
-from rollout_search import _ToTheEnd, plan_turn_to_the_end
+from laplace.rollout_search import _ToTheEnd, plan_turn_to_the_end
 from simulator.quests import load_quest
 
 ROUNDS = (4, 1), (2, 2)

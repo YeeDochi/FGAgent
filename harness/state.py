@@ -51,7 +51,7 @@ class Hand:
 
 def skill_cooldowns(name: str) -> list[int] | None:
     """Max-level cooldowns from the simulator's data, or None if the servant is unknown there."""
-    from advisor import _find_servant
+    from server.advisor import _find_servant
 
     try:
         return [s.cooldown for s in _find_servant(name).skills]
@@ -82,7 +82,7 @@ class BuffTracker:
     """
 
     def __init__(self, cfg: Config) -> None:
-        from advisor import _find_servant
+        from server.advisor import _find_servant
         from simulator import MYSTIC_CODES, BattleEngine, load_preset
 
         party = []
@@ -180,7 +180,7 @@ class BuffTracker:
     @staticmethod
     def describe(unit) -> list[dict]:
         """The "buffs" of a request. The server works out passives itself and has no way to take triggers."""
-        from advisor import buff_to_dict
+        from server.advisor import buff_to_dict
 
         return [buff_to_dict(b) for b in unit.buffs if not b.passive and not b.sub_effects]
 

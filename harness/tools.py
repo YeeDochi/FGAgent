@@ -934,7 +934,7 @@ class FGOToolbox:
     def check_quest_readiness(self, quest_key: str, roster_path: str | None = None, friends: list[Any] | None = None,
                               n_eval: int = 5, max_cost: int | None = None, must_borrow: bool = False) -> dict[str, Any]:
         roster = self._roster_file(roster_path)
-        import orchestrator  # slow to load, and nothing else here needs it
+        from trismegistus import orchestrator  # slow to load, and nothing else here needs it
 
         return orchestrator.plan_quest_attempt(roster, quest_key, n_eval=n_eval, friends=friends or (), must_borrow=must_borrow,
                                                cost_limit=cost_limit(max_cost) if max_cost else None)

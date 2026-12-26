@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import deck_builder as db
-import orchestrator as orc
+from sheba import deck_builder as db
+from trismegistus import orchestrator as orc
+from server.advisor import DEFAULT_MODEL
 from harness import roster_scanner as rs
 from harness.__main__ import main
 from harness.party_reader import PartySlotRead
@@ -13,7 +14,7 @@ from simulator import SERVANT_POOL
 
 QUEST = "camelot_gawain"
 KOYAN = "Koyanskaya of Light"
-needs_model = pytest.mark.skipif(not (db.DATA_PATH.parents[1] / orc.V7_MODEL).exists(), reason="no ONNX model")
+needs_model = pytest.mark.skipif(not (db.DATA_PATH.parents[1] / DEFAULT_MODEL).exists(), reason="no ONNX model")
 
 
 def empty(*servants, ces=()):
@@ -112,7 +113,7 @@ def test_names_that_several_servants_share():
 
 
 def test_canonical_names_still_mean_the_same_servant():
-    from servant_lookup import ALIASES
+    from sheba.servant_lookup import ALIASES
 
     for spec in (*SERVANT_POOL, *ALIASES, *(str(r["collectionNo"]) for r in db._records() if r["collectionNo"])):
         name = rs.canonical_name(spec)

@@ -36,7 +36,7 @@ from env.fgo_sim_env import (  # noqa: E402
 )
 from env.rich_obs import _encode as _encode_rich_effects  # noqa: E402
 from env.rich_obs import rich_features  # noqa: E402
-from servant_lookup import ALIASES, STORY_ALIASES, find_servant  # noqa: E402
+from sheba.servant_lookup import ALIASES, STORY_ALIASES, find_servant  # noqa: E402
 from simulator import (  # noqa: E402
     CRAFT_ESSENCES, MYSTIC_CODES, BattleEngine, Buff, CardType, CommandCard, Effect, EffectType as E, Enemy, NoblePhantasm,
     Servant, Skill, TargetType as T, equip_ce,

@@ -106,7 +106,7 @@ def read_members(frame: Frame, loc: Locations, matcher: sl.FaceMatcher | None = 
 
 def _identity(spec: str) -> object:
     """The same for "koyan" and "314"."""
-    from servant_lookup import find_servant
+    from sheba.servant_lookup import find_servant
 
     try:
         servant = find_servant(spec)

@@ -5,7 +5,7 @@ so the comparison covers exactly what each model would have told the harness to 
 
 Usage:
     python scripts/replay_traces.py --traces traces/ \
-        --model-a models/fgo_sim_ppo_best.onnx --model-b models/fgo_sim_ppo_break_best.onnx
+        --model-a models/fgo_sim_ppo_v9_best.onnx --model-b models/fgo_sim_token_v1_best.onnx
 """
 from __future__ import annotations
 
@@ -18,9 +18,9 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from advisor import PolicyRunner  # noqa: E402
-from bridge_server import decide  # noqa: E402
-from web_advisor import describe_actions, flatten_actions, read_trace  # noqa: E402
+from server.advisor import PolicyRunner  # noqa: E402
+from server.bridge_server import decide  # noqa: E402
+from server.web_advisor import describe_actions, flatten_actions, read_trace  # noqa: E402
 
 FIRST_CARD_ACTION = 48  # raw actions 48..55 are command cards and NPs
 ORDER_CHANGES = range(36, 45)
@@ -199,8 +199,8 @@ def print_report(res: dict[str, Any], max_diffs: int = 5) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Compare two models on recorded battle traces")
     parser.add_argument("--traces", nargs="+", required=True, help="JSONL trace file(s) or directories")
-    parser.add_argument("--model-a", default="models/fgo_sim_ppo_best.onnx")
-    parser.add_argument("--model-b", default="models/fgo_sim_ppo_break_best.onnx")
+    parser.add_argument("--model-a", default="models/fgo_sim_ppo_v9_best.onnx")
+    parser.add_argument("--model-b", default="models/fgo_sim_token_v1_best.onnx")
     parser.add_argument("--max-diffs", type=int, default=5, help="How many differing turns to print")
     parser.add_argument("--json", metavar="PATH", help="Also write the full result, with every diff, to this file")
     return parser.parse_args()

@@ -287,7 +287,7 @@ def cmd_formation(cfg: Config, args) -> int:
 
 def cmd_party(cfg: Config, args) -> int:
     """Let the simulator choose the best party for a quest, and put it into a saved party."""
-    import orchestrator
+    from trismegistus import orchestrator
 
     walk = PartyWalk(_device(cfg, args), say=lambda text: print(f"[편성] {text}", flush=True)) if args.execute else None
     if args.members:
@@ -523,7 +523,7 @@ def cmd_roster(cfg: Config | None, args) -> int:
     if args.show:
         print(format_roster(load_roster(path)))
     if args.check_quest:
-        import orchestrator  # slow to load, and nothing else here needs it
+        from trismegistus import orchestrator  # slow to load, and nothing else here needs it
 
         print(f"[퀘스트] {args.check_quest} | 로스터 {path}", flush=True)
         result = orchestrator.plan_quest_attempt(path, args.check_quest, win_threshold=WIN_THRESHOLD)

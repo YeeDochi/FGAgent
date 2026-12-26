@@ -222,7 +222,7 @@ def scans(level, np_level, skills):
 
 
 def test_the_best_card_of_a_servant_counts(tmp_path):
-    import orchestrator
+    from trismegistus import orchestrator
 
     path = tmp_path / "roster.json"
     save_roster(path, {**load_roster(path), "servants": [{"name": "Mash Kyrielight", "level": 80, "append2": 10}]})

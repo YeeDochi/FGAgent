@@ -10,7 +10,7 @@ import java.nio.FloatBuffer
 import kotlin.math.exp
 
 /**
- * Runs a battle model that FGAgent exported (`python export_onnx.py`).
+ * Runs a battle model that FGAgent exported (`python -m laplace.export_onnx`).
  *
  * This module only knows the Java API of ONNX Runtime. The native part comes from `app` on Android, and from the
  * desktop build of the same version in unit tests.

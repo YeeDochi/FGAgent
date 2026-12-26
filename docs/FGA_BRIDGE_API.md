@@ -5,8 +5,8 @@ Fate-Grand-Automata (FGA, Android/Kotlin) 하네스와 **FGAgent** 정책 엔진
 - **Schema Version:** `1.0`
 - **Transport:**
   - **Mode A (Local HTTP/JSON — 권장):** `http://127.0.0.1:8765` (PC ADB 포워딩 `adb reverse tcp:8765 tcp:8765` 또는 Termux 로컬 서버)
-  - **Mode B (On-Device ONNX):** `models/fgo_sim_ppo_best.onnx` (`653.8 KB`, `obs[B, 338]` + `action_mask[B, 56]` → `masked_logits[B, 56]`)를 FGA 앱 내부에서 `onnxruntime-android`로 직접 실행할 때도 동일한 액션 인덱스(`0..55`) 규격을 사용합니다.
-- **Reference Server:** `python bridge_server.py --port 8765`
+  - **Mode B (On-Device ONNX):** `models/fgo_sim_ppo_v9_best.onnx` (`653.8 KB`, `obs[B, 338]` + `action_mask[B, 56]` → `masked_logits[B, 56]`)를 FGA 앱 내부에서 `onnxruntime-android`로 직접 실행할 때도 동일한 액션 인덱스(`0..55`) 규격을 사용합니다.
+- **Reference Server:** `python -m server.bridge_server --port 8765`
 
 ---
 
@@ -21,7 +21,7 @@ Fate-Grand-Automata (FGA, Android/Kotlin) 하네스와 **FGAgent** 정책 엔진
   "status": "ok",
   "schema_version": "1.0",
   "backend": "onnx",
-  "model": "models/fgo_sim_ppo_best.onnx",
+  "model": "models/fgo_sim_ppo_v9_best.onnx",
   "obs_dim": 338,
   "num_actions": 56,
   "servants_indexed": 423

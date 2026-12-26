@@ -8,7 +8,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-import trismegistus as tm
+from trismegistus import trismegistus as tm
 from harness import growth, tools
 from harness.materials import ITEM_KEYS, LORE, ascension_cost, skill_cost
 from test_harness import needs_faces

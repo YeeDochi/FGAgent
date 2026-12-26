@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-import dashboard
-from dashboard import LOG_LINES, HarnessRunner, make_handler
+from server import dashboard
+from server.dashboard import LOG_LINES, HarnessRunner, make_handler
 
 DEAD_BRIDGE = "http://127.0.0.1:1"
 PNG = b"\x89PNG\r\n\x1a\n"

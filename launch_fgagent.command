@@ -10,7 +10,7 @@ fi
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 trap 'exit 0' INT TERM HUP
 
-start() {  # port, script, args...
+start() {  # port, -m module, args...
   local port=$1; shift
   if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null; then
     echo "포트 $port: 이미 사용 중이라 건너뜁니다"
@@ -19,9 +19,9 @@ start() {  # port, script, args...
   fi
 }
 
-start 8765 bridge_server.py --model models/fgo_sim_token_v1_best.onnx --to-the-end --record-dir traces_live
-start 8767 live_viewer.py --dir debug_run2
-start 8768 dashboard.py --bridge-url http://127.0.0.1:8765 --watch-dir debug_run2
+start 8765 -m server.bridge_server --model models/fgo_sim_token_v1_best.onnx --to-the-end --record-dir traces_live
+start 8767 -m server.live_viewer --dir debug_run2
+start 8768 -m server.dashboard --bridge-url http://127.0.0.1:8765 --watch-dir debug_run2
 
 sleep 2
 open http://127.0.0.1:8768
