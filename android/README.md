@@ -14,9 +14,9 @@ FGO 스토리를 스스로 미는 휴대폰 앱입니다. PC 없이 휴대폰 �
 | `app` | 앱 화면(`harness/ui`와 같은 파일), 오버레이, 안드로이드 연결 |
 | 나머지 `scripts`, `libautomata`, `prefs` | 대부분 FGA 코드 |
 
-## 처음 한 번: 초상화 만들기
+## 새 서번트가 나왔을 때: 초상화 다시 만들기
 
-서번트와 예장의 초상화는 게임 그림이라 git에 없습니다. 저장소의 맨 위 폴더에서 만드세요. 없으면 APK를 만들 때 멈추고 알려 줍니다.
+서번트와 예장의 초상화(`app/src/main/assets`의 `faces`, `account/pictures`, `Kr/ces`)는 git에 있으므로 처음에는 할 일이 없습니다. 새 서번트나 예장이 나오면 저장소의 맨 위 폴더에서 다시 만들어 커밋하세요.
 
 ```powershell
 .\.venv\Scripts\python.exe -m harness.face_cache
@@ -25,7 +25,7 @@ FGO 스토리를 스스로 미는 휴대폰 앱입니다. PC 없이 휴대폰 �
 .\.venv\Scripts\python.exe -m harness.port_menus pictures android/app/src/main/assets/Kr
 ```
 
-첫 줄은 Atlas Academy에서 그림 약 4,000장을 `harness_cache/`에 받습니다. 새 서번트가 나왔을 때도 네 줄을 다시 실행합니다.
+첫 줄은 Atlas Academy에서 그림 약 4,000장을 `harness_cache/`에 받습니다.
 
 ## 빌드와 시험
 

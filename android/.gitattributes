@@ -2,3 +2,4 @@
 * text=auto
 # A shell can't run it with the line endings of Windows
 gradlew text eol=lf
+*.bin binary

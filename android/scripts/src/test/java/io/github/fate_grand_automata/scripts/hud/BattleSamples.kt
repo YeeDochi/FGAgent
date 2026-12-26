@@ -48,7 +48,7 @@ object BattleSamples {
     }
 
     /**
-     * Crops of screenshots show a real account, and portraits are art of the game. So they are not in git, and a test
+     * Crops of screenshots show a real account. So they are not in git, and a test
      * that needs them is skipped where their folder is missing.
      */
     fun local(file: File): File {

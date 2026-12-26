@@ -101,13 +101,17 @@ kotlin {
     }
 }
 
-// Portraits of servants and craft essences are art of the game, so they are not in git. The app knows nobody without them.
+// The app knows nobody without the portraits of servants and craft essences
 val checkPortraits = tasks.register("checkPortraits") {
     val portraits = listOf("faces/faces.bin", "faces/ces.bin", "faces/materials.bin", "account/pictures", "Kr/ces")
         .associateWith { file("src/main/assets/$it") }
     doLast {
         val missing = portraits.filterValues { !it.exists() }.keys
-        if (missing.isNotEmpty()) throw GradleException("No portraits: $missing. README.md says how to make them.")
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "No portraits: $missing. They are in git, and README.md says how to make them.",
+            )
+        }
     }
 }
 
