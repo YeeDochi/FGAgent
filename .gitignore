@@ -14,6 +14,7 @@ __pycache__/
 simulator/replay.html
 
 # Temp test folders & live harness artifacts
+dist/
 models_test/
 logs*/
 harness_config.json

@@ -1,0 +1,47 @@
+name: Build Laplace APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "models/deck_net.onnx"
+      - "models/fgo_sim_token_v1_best.onnx"
+      - "models/trismegistus_mlp_v1.onnx"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Run parity tests (Deck & Growth)
+        run: ./gradlew :scripts:test --tests "*DeckParityTest" --tests "*GrowthParityTest" --no-daemon
+
+      - name: Assemble Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Upload Laplace Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Laplace-debug-apk-${{ github.run_number }}
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
