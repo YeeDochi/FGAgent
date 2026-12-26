@@ -23,6 +23,7 @@ class ListScroller(
     private val screen: MenuScreen,
     private val reader: OriginListReader,
     private val layout: ListLayout,
+    private val uncover: (picture: MenuPicture, isList: Boolean) -> Boolean = { _, _ -> false },
 ) {
     private class Look(val picture: MenuPicture, val tiles: List<Tile>, val bar: IntRange?) {
         val top = tiles[0].y
@@ -45,6 +46,10 @@ class ListScroller(
         repeat(SETTLE_LOOKS) {
             val picture = screen.look()
             val tiles = reader.findTiles(picture, layout)
+            if (uncover(picture, tiles.isNotEmpty())) {
+                before = null
+                return@repeat
+            }
             val look = if (tiles.isEmpty()) null else Look(picture, tiles, layout.barHandle(picture))
             if (look != null && before != null && isSame(look, before)) return look
             before = look

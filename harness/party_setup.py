@@ -18,7 +18,7 @@ import numpy as np
 
 from . import battle_ocr
 from .account_scan import CE_MAX_LEVELS, SIMULATED_CES
-from .account_walk import CLOSE, FORMATION, LOOK_S, LOOKS, MenuWalk, _sample, find
+from .account_walk import CLOSE, FORMATION, LOOK_S, LOOKS, MIN_WORD, MenuWalk, _sample, find, shows
 from .executor import ScreenLost
 from .geometry import Geometry, Point
 from .list_scroll import ListScroller
@@ -47,7 +47,6 @@ CANCEL, OK, CANCEL_OK = (206, 1048), (1750, 1048), (1256, 950)
 CE_OK, GRID, GRID_SIZES = (1700, 454), (46, 1006), 3
 PARTY_ENTRY, MENU_OK = (1430, 260), (1750, 1004)  # of the Formation menu, and OK on its party screen
 TAKE_OUT = 0, 90  # the button on the card that is in the slot now, from the middle of the card
-MIN_WORD = 0.8
 # The total cost on the lists: rows and columns, size compared to the digits of the item list
 COST_AT, COST_SCALE, MIN_DIGIT, MIN_DIGIT_LEAD = (slice(165, 225), slice(360, 640)), 0.65, 0.8, 0.08
 
@@ -169,23 +168,12 @@ def staying(members: Sequence[Member], shown: Sequence[PartyMember], support: in
 
 
 def _slots(image: np.ndarray, word: str) -> list[int]:
-    return [slot for slot, x in enumerate(CARD_X) if _shows(image, word, (x, SELECT_Y))]
+    return [slot for slot, x in enumerate(CARD_X) if shows(image, word, (x, SELECT_Y))]
 
 
 def empty_slots(image: np.ndarray) -> list[int]:
     """The slots that say SELECT."""
     return _slots(image, "slot_select")
-
-
-def _shows(image: np.ndarray, name: str, middle: tuple[int, int]) -> bool:
-    """Whether a sample is here, up to 12 pixels away."""
-    sample = _sample(name)
-    h, w = sample.shape
-    x, y = middle[0] - w // 2 - 12, middle[1] - h // 2 - 12
-    area = cv2.cvtColor(image[max(y, 0) : y + h + 24, max(x, 0) : x + w + 24], cv2.COLOR_BGR2GRAY)
-    if area.shape[0] < h or area.shape[1] < w:
-        return False
-    return cv2.minMaxLoc(cv2.matchTemplate(area, sample, cv2.TM_CCOEFF_NORMED))[1] >= MIN_WORD
 
 
 def _find_take_out(image: np.ndarray) -> tuple[int, int] | None:
@@ -224,6 +212,13 @@ class PartyWalk(MenuWalk):
     """Starts on the party screen before a battle, or on any screen of the menus that is known. It ends on a party screen."""
     seen_limit: int | None = None  # the highest total cost, once a list has shown it
     _in_menu = False  # whether the party screen is the one of the menu
+
+    def _is_known(self, image: np.ndarray) -> bool:
+        """The party screen before a battle has no title that is known."""
+        if super()._is_known(image) or find(image, "party_cancel") or find(image, "cancel_party"):
+            return True
+        frame = Frame(image, "Kr")
+        return screen_name(frame, locations_for(frame)) == "party"
 
     def _to_party(self) -> None:
         """Stay on a party screen, or open the one of the menu."""
@@ -308,7 +303,7 @@ class PartyWalk(MenuWalk):
         self._tap_at(PLACES.party_slot(slot) if layout is SERVANTS else PLACES.ce_slot(slot))
         self._wait_for(title)
         for _ in range(GRID_SIZES):
-            if _shows(self._shot(), "grid_six", GRID):
+            if shows(self._shot(), "grid_six", GRID):
                 return
             self._tap(GRID)
         raise ScreenLost("The list does not show six icons in a row")
@@ -323,7 +318,7 @@ class PartyWalk(MenuWalk):
     def _choose(self, number: int, layout: Layout, matcher: FaceMatcher | None = None, *, level: int | None = None,
                 mlb: bool | None = None) -> None:
         """Tap a card of the open list. Cards that are in the party already are not taken again."""
-        for page in ListScroller(self.device, layout, sleep=self._sleep).pages():
+        for page in ListScroller(self.device, layout, sleep=self._sleep, uncover=self._uncover).pages():
             for tile in read_page(page.image, matcher, layout=layout):
                 if (tile.face and tile.face.collection_no == number and not tile.in_party and not tile.is_material
                         and level in (None, tile.level)
@@ -338,7 +333,8 @@ class PartyWalk(MenuWalk):
         """Take the servant out of a slot, with the craft essence."""
         self._open(slot, SERVANTS)
         if not (at := self._take_out()):  # the list is where it was the last time
-            at = next((at for _ in ListScroller(self.device, SERVANTS, sleep=self._sleep).pages() if (at := self._take_out())), None)
+            pages = ListScroller(self.device, SERVANTS, sleep=self._sleep, uncover=self._uncover).pages()
+            at = next((at for _ in pages if (at := self._take_out())), None)
         if not at:
             raise ScreenLost(f"The servant of slot {slot + 1} is not in the list. A filter may hide it.")
         self._tap((at[0] - TAKE_OUT[0], at[1] - TAKE_OUT[1]))

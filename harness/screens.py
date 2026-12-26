@@ -10,15 +10,16 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .account_walk import BY_LEVEL, DIRECTION, ENHANCE, FORMATION, LOOK_S, LOOKS, MY_ROOM, TERMINAL, AccountWalk, find
+from .account_walk import (
+    BY_LEVEL, DIRECTION, ENHANCE, FORMATION, LOOK_S, LOOKS, MY_ROOM, NO_SERVANT, TERMINAL, AccountWalk, find, shows,
+)
 from .executor import ScreenLost
 from .list_scroll import ListScroller
-from .party_setup import _shows, servant_number
+from .party_setup import servant_number
 from .spirit_list import APPEND_LIST, SKILL_LIST, TILE_H, TILE_W, Layout, Tile, find_tiles, read_page, tile_view
 
 # To choose a servant for enhancement or ascension. A bonus of the day is written over the portrait
 LEVEL_LIST = replace(SKILL_LIST, skills=0, covered=(60, 114))
-NO_SERVANT = 296, 610  # the plus where the servant will be
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,8 @@ class NotInList(ScreenLost):
 
 
 class ScreenWalk(AccountWalk):
+    closes_dialogs = False
+
     @staticmethod
     def check(name: str, servant: str | int | None = None, level: int | None = None) -> int | None:
         """The collection number of the servant. Raises ValueError if `open` could not be asked for this."""
@@ -94,7 +97,7 @@ class ScreenWalk(AccountWalk):
 
     def _find(self, number: int, level: int | None, layout: Layout) -> Tile:
         """Scroll until the first card of the servant with this level is in view."""
-        for page in ListScroller(self.device, layout, sleep=self._sleep).pages():
+        for page in ListScroller(self.device, layout, sleep=self._sleep, uncover=self._uncover).pages():
             for tile in read_page(page.image, None, layout=layout):
                 if tile.face and tile.face.collection_no == number and not tile.is_material and level in (None, tile.level):
                     return tile
@@ -106,7 +109,7 @@ class ScreenWalk(AccountWalk):
         for _ in range(LOOKS):
             self._sleep(LOOK_S)
             image = self._shot()
-            if (find(image, screen.title) and not _shows(image, "no_servant", NO_SERVANT)
+            if (find(image, screen.title) and not shows(image, "no_servant", NO_SERVANT)
                     and not find_tiles(tile_view(image, screen.servants), screen.servants)):
                 return
         raise ScreenLost("The servant was not chosen. Nothing more is tapped.")

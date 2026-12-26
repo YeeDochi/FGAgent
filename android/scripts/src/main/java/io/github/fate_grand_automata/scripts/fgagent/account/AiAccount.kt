@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.IImageLoader
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetupException
+import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.lib_automata.EntryPoint
 import io.github.lib_automata.ExitManager
@@ -24,6 +25,7 @@ class AiAccount @Inject constructor(
     api: IFgoAutomataApi,
     private val scanner: AccountScanner,
     private val files: AccountFiles,
+    private val button: RunButton,
 ) : EntryPoint(exitManager),
     IFgoAutomataApi by api {
     sealed class ExitReason(val cause: Exception? = null) {
@@ -38,11 +40,15 @@ class AiAccount @Inject constructor(
         class Unexpected(cause: Exception) : ExitReason(cause)
     }
 
-    /** @param saved the parts that were read before it ended */
-    class ExitException(val reason: ExitReason, val saved: List<AccountPart>, val account: Account) :
+    /**
+     * @param saved the parts that were read before it ended
+     * @param at what was being read then, and for how long
+     */
+    class ExitException(val reason: ExitReason, val saved: List<AccountPart>, val account: Account, val at: String) :
         Exception(reason.cause)
 
     private val saved = mutableListOf<AccountPart>()
+    private var at = ""
 
     override fun script(): Nothing {
         val reason = try {
@@ -66,12 +72,30 @@ class AiAccount @Inject constructor(
             ExitReason.Unexpected(e)
         }
 
-        throw ExitException(reason, saved, files.account())
+        throw ExitException(reason, saved, files.account(), at)
     }
 
     override fun pausedStatus() = null
 
-    private fun read(scan: AccountScan) {
+    private fun read(scan: AccountScan) = scanner.showing(
+        when (scan) {
+            AccountScan.Everything -> AccountWalk.SERVANT_LISTS + 2
+            AccountScan.Changes -> AccountWalk.SERVANT_LISTS
+            else -> 1
+        },
+    ) {
+        try {
+            readParts(scan)
+        } catch (e: Exception) {
+            button.scan?.let {
+                at = it.text(isOver = true)
+                it.log()
+            }
+            throw e
+        }
+    }
+
+    private fun readParts(scan: AccountScan) {
         fun read(part: AccountPart, read: AccountWalk.() -> Account) {
             scanner.read(part, read)
             saved += part

@@ -34,7 +34,8 @@ def write_number(image, text, x, y):
 
 
 class ListPhone:
-    """The list of items. `moves`: how far each swipe gets, in rows; afterwards as far as it should."""
+    """The list of items. `moves`: how far each swipe gets, in rows; afterwards as far as it should. Like the game, it takes no
+    swipe that does not begin on a card."""
 
     def __init__(self, bag=BAG, moves=(), unknown=(), bar=True, y=0, bar_works=True, short=0):
         self.bar_works, self.dragged, self.short = bar_works, 0, short  # `short`: pixels that the bar stays away from its end
@@ -75,6 +76,9 @@ class ListPhone:
             if self.bar_works:
                 size = self.handle()
                 self.y = min(max(0, self.y + round((y2 - y1) * self.longest / (849 - size))), self.longest)
+            return
+        tops = [(item_list.COLUMNS[n % 2], 178 + PITCH * (n // 2) - self.y) for n in range(len(self.bag))]
+        if not any(x <= x1 <= x + 640 and y <= y1 <= y + item_list.CARD_H for x, y in tops):
             return
         rows = self.moves.pop(0) if self.moves else 2
         self.y = min(max(0, self.y + round(rows * PITCH) * (1 if y1 > y2 else -1)), self.longest)

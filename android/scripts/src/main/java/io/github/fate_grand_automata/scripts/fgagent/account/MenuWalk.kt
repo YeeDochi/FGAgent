@@ -2,13 +2,16 @@ package io.github.fate_grand_automata.scripts.fgagent.account
 
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseHelp
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseList
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseMenu
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseNews
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseNotice
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.SortDialog
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleEnhance
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleFormation
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleMyRoom
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleTerminal
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.ToTerminal
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -20,9 +23,24 @@ import kotlin.time.Duration.Companion.seconds
  * it throws [ScreenLostException] and taps nothing more.
  */
 abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: MenuFinder) {
-    /** How many explanations were closed */
+    /** How many windows were closed that nobody expected */
     protected var helps = 0
         private set
+
+    /** Whether a button that says 닫기 may be pressed wherever it comes up. Not where it could end something that was begun. */
+    protected open val closesDialogs = false
+
+    /** Whether windows are looked for in the whole screen. Not where most of the screens are none of those in [MenuMark]. */
+    protected open val findsWindows = true
+
+    private var lastTitle: MenuMark? = null
+
+    /** Looks in a row that showed nothing known, and windows in a row that were closed */
+    private var strange = 0
+    private var closed = 0
+
+    /** Whether what is expected hasn't come up for some time */
+    private var isStuck = false
 
     // -- steps ------------------------------------------------------------------------------------
 
@@ -42,14 +60,68 @@ abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: M
      * themselves once a day.
      */
     protected fun shot(): MenuPicture {
-        repeat(MAX_HELPS + 1) {
+        while (true) {
             val picture = screen.look()
-            val close = menus.find(picture, CloseHelp) ?: menus.find(picture, CloseNews) ?: return picture
-            tapFound(close)
-            helps++
+            if (!uncover(picture)) return picture
+        }
+    }
+
+    /**
+     * Closes a window that covers the screen.
+     *
+     * @param isExpected `false` if what should be there isn't, whatever the title says
+     * @return whether it did, so that [picture] is out of date
+     */
+    protected fun uncover(picture: MenuPicture, isExpected: Boolean = true): Boolean {
+        val close = menus.find(picture, CloseHelp) ?: menus.find(picture, CloseNews) ?: unexpected(picture, isExpected)
+        if (close == null) {
+            // Only then it is really gone
+            if (strange == 0) closed = 0
+            return false
+        }
+        if (++closed > MAX_PAGES) throw ScreenLostException("The window that covers the screen does not close")
+        tapFound(close)
+        helps++
+        // It still fades out
+        strange = 0
+
+        return true
+    }
+
+    /** What closes a window at a place where none was seen before. That takes long, so only if nothing else explains the screen. */
+    private fun unexpected(picture: MenuPicture, isExpected: Boolean): Point? {
+        if (!findsWindows) return null
+        strange = if (isExpected && !isStuck && isKnown(picture)) 0 else strange + 1
+
+        // One menu fades into the next
+        return if (strange < 2) null else menus.findClose(picture, closesDialogs)
+    }
+
+    /** Whether this is one of the screens on the way, so that nothing covers it */
+    protected open fun isKnown(picture: MenuPicture): Boolean {
+        val mark = (listOfNotNull(lastTitle) + MenuMark.titles + SortDialog + CloseMenu + WAYS_BACK).firstOrNull {
+            picture.shows(it)
+        }
+        if (mark?.isTitle == true) lastTitle = mark
+
+        return mark != null
+    }
+
+    /**
+     * Does [act], and once more if a window came up that took the tap.
+     *
+     * @param act has to check that the right screen is there
+     * @param seen what should come of it, or `null`
+     */
+    protected fun <T : Any> follow(act: () -> Unit, seen: () -> T?): T? {
+        repeat(MAX_HELPS) {
+            val before = helps
+            act()
+            seen()?.let { return it }
+            if (helps == before) return null
         }
 
-        throw ScreenLostException("The window with an X on the screen does not close")
+        return null
     }
 
     /** What two looks in a row have in common. The screen may still be fading in. `null` if there is no such thing */
@@ -68,10 +140,15 @@ abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: M
     protected fun MenuPicture.shows(mark: MenuMark) = menus.find(this, mark) != null
 
     protected fun appears(marks: List<MenuMark>, looks: Int = LOOKS): MenuMark? {
-        repeat(looks) {
-            val picture = shot()
-            marks.firstOrNull { picture.shows(it) }?.let { return it }
-            screen.wait(LOOK_WAIT)
+        try {
+            repeat(looks) { i ->
+                isStuck = i % STUCK_AFTER >= STUCK_AFTER - 2
+                val picture = shot()
+                marks.firstOrNull { picture.shows(it) }?.let { return it }
+                screen.wait(LOOK_WAIT)
+            }
+        } finally {
+            isStuck = false
         }
 
         return null
@@ -88,11 +165,13 @@ abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: M
     protected fun toMenu(title: MenuMark, icon: Point) {
         closeNotices()
         repeat(MAX_WAY) {
-            val here = waitFor(MenuMark.titles, FIRST_LOOKS)
+            // The maps of the story and the quests on them have titles of their own, and lead to the Terminal
+            val here = appears(MenuMark.titles, FEW_LOOKS) ?: waitFor(MenuMark.titles + WAYS_BACK, FIRST_LOOKS)
             when (here) {
                 title -> return
 
                 in WITH_MENU -> {
+                    if (here == TitleTerminal) closeNotices()
                     tap(MENU)
                     // It doesn't open if the screen was still coming in
                     if (appears(listOf(CloseMenu)) != null) tap(icon)
@@ -136,6 +215,9 @@ abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: M
 
         /** The game may just have been brought to the front. */
         const val FIRST_LOOKS = 30
+
+        /** For a title that may just be coming in */
+        const val FEW_LOOKS = 3
         val LOOK_WAIT = 400.milliseconds
         val AFTER_TAP: Duration = 500.milliseconds
         const val MAX_WAY = 8
@@ -144,6 +226,13 @@ abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: M
         const val MAX_NOTICES = 15
         const val MAX_HELPS = 5
 
+        /** Of explanations, one right after the other */
+        const val MAX_PAGES = 15
+
+        /** Every so many looks for something that should be there, two look for a window over it. */
+        const val STUCK_AFTER = 6
+
+        val WAYS_BACK = listOf(ToTerminal, CloseList)
         val WITH_MENU = listOf(TitleFormation, TitleEnhance, TitleMyRoom, TitleTerminal)
         val CLOSE = Point(137, 63, Side.Left)
         val MENU = Point(1845, 975, Side.Right)

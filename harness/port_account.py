@@ -42,15 +42,15 @@ import numpy as np
 from . import raising, summons
 from . import spirit_list as sl
 from .account_scan import ScanError
-from .account_walk import LETTERS, PLACES, QP_AT, _sample, find
+from .account_walk import LETTERS, NO_SERVANT, PLACES, QP_AT, _sample, find, shows
 from .daily_quests import read_quests
 from .face_cache import Face, load_faces
 from .item_list import item_names, read_items
 from .materials import _costs
-from .party_setup import CARD_X, CES, SELECT_Y, SERVANTS, _shows, read_total_cost
+from .party_setup import CARD_X, CES, SELECT_Y, SERVANTS, read_total_cost
 from .port_menus import MAGIC
 from .port_samples import small
-from .screens import LEVEL_LIST, NO_SERVANT
+from .screens import LEVEL_LIST
 from .vision import ASSETS, Frame, fp_summon_screen, locations_for, party_dot
 
 CE_SIZE = 27, 20  # of the 2,200 craft essences. No two are as much alike as the faces of servants are
@@ -61,7 +61,8 @@ CURRENCIES = summons.FRIEND_POINTS, summons.QUARTZ
 FOLDERS = "account", "list_badges", "list_digits", "item_digits", "card_digits", "items", "daily"
 # Screens longer than 16:9: what belongs to the left or right side keeps away this much more from it
 INSET = 128
-SIDES = {"sort_dialog": "middle", "notice_close": "middle", "cancel_party": "middle", "party_cancel": "left"}
+SIDES = {"sort_dialog": "middle", "notice_close": "middle", "cancel_party": "middle", "party_cancel": "left",
+         "to_terminal": "left", "close_list": "left"}
 LAYOUTS = {"spirit": sl.SPIRIT_LIST, "skill": sl.SKILL_LIST, "append": sl.APPEND_LIST}
 PARTY_LAYOUTS = {"title_choose_servant": ("servants", SERVANTS, 7), "title_choose_ce": ("ces", CES, 3)}  # and how far off the middle
 # How much higher they are on a longer screen: Cancel, and the cards of a party
@@ -212,7 +213,7 @@ def _party_text(picture: np.ndarray, title: str | None) -> str:
     dot = party_dot(frame, locations_for(frame))
     cards = _part(picture, "middle")[0]
     y = SELECT_Y - (WIDE_CARDS if picture.shape[1] > 1920 else 0)
-    places = [f"{word}:" + ",".join(str(i) for i, x in enumerate(CARD_X) if _shows(cards, f"slot_{word}", (x, y)))
+    places = [f"{word}:" + ",".join(str(i) for i, x in enumerate(CARD_X) if shows(cards, f"slot_{word}", (x, y)))
               for word in ("select", "support")]
     return "\t".join([str(dot + 1) if dot is not None else "-", "cancel" if "party_cancel" in _marks(picture) else "-", " ".join(places)])
 
@@ -260,7 +261,7 @@ def _sample_of(path: Path) -> tuple[str, str, bytes]:
 def _comeback_text(picture: np.ndarray, is_daily: bool) -> str:
     if is_daily:
         return " | ".join(f"{q.kind} {q.level} {q.y} {q.class_name or '-'}" for q in read_quests(picture))
-    is_empty = _shows(picture, "no_servant", NO_SERVANT)
+    is_empty = shows(picture, "no_servant", NO_SERVANT)
     return f"{'empty' if is_empty else '-'}\t{tiles_text(sl.read_page(picture, None, layout=LEVEL_LIST), [], False)}"
 
 

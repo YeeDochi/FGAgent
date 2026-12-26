@@ -1,9 +1,9 @@
 package io.github.fate_grand_automata.ui.laplace
 
 import io.github.fate_grand_automata.prefs.core.PrefsCore
+import io.github.fate_grand_automata.runner.OverlayButton
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetupException
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScan
-import io.github.fate_grand_automata.scripts.fgagent.account.AiAccount
 import io.github.fate_grand_automata.util.AiModel
 import io.github.fate_grand_automata.util.AndroidAccountFiles
 import io.github.fate_grand_automata.util.AndroidAiFiles
@@ -56,6 +56,7 @@ class LaplaceApi @Inject constructor(
     private val files: AndroidAiFiles,
     private val accounts: AndroidAccountFiles,
     private val mock: MockBattle,
+    private val button: OverlayButton,
 ) {
     private val accountPage by lazy { AccountPage(accounts.catalog) }
 
@@ -145,12 +146,7 @@ class LaplaceApi @Inject constructor(
             put("service", phone.isServiceOn)
             put(
                 "reading",
-                if (accounts.isReading) {
-                    RunLog.lines.lastOrNull { MARK in it }?.substringAfter(MARK)?.trim()
-                        ?: ""
-                } else {
-                    null
-                },
+                if (accounts.isReading) button.scan?.text().orEmpty() else null,
             )
             put("asked", accounts.isAsked)
             put("read", accounts.changes)
@@ -257,7 +253,6 @@ class LaplaceApi @Inject constructor(
 
         private val DONE = buildJsonObject { put("done", true) }
         private val PICTURE = Regex("""(face|item)/([\w-]+)\.(?:webp|png)""")
-        private const val MARK = AiAccount.MARK
 
         private fun error(text: String?) = buildJsonObject { put("error", text ?: "알 수 없는 문제입니다") }
 

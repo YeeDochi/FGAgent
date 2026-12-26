@@ -30,7 +30,9 @@ class RaiseButtons(ok: List<Pixels>, close: Pixels) {
  * FGAgent.
  */
 class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons: RaiseButtons) :
-    AccountWalk(screen, readers, Account(), {}) {
+    AccountWalk(screen, readers, Account(), ScanReport()) {
+    override val closesDialogs = false
+
     /**
      * Once, with up to 20 embers. Which ones may be used is what was last set in the dialog of the game.
      *
@@ -145,7 +147,7 @@ class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons
 
     private fun choose(title: MenuMark, layout: ListLayout, servant: Int, level: Int): Boolean {
         var isFound = false
-        ListScroller(screen, readers.lists, layout).forEachPage { _, picture ->
+        ListScroller(screen, readers.lists, layout, ::uncover).forEachPage { _, picture ->
             val card = readers.lists.read(picture, layout)
                 .firstOrNull { it.card?.number == servant && !it.isMaterial && it.level == level }
             if (card != null) {
@@ -181,7 +183,6 @@ class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons
     }
 
     private companion object {
-        val NO_SERVANT = Point(296, 610)
         const val CARD_WIDTH = 184
         const val CARD_HEIGHT = 201
 

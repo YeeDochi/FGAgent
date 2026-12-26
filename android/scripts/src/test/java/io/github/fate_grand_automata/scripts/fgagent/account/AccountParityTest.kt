@@ -1,11 +1,14 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
 import io.github.fate_grand_automata.scripts.fgagent.FaceBook
+import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.scripts.hud.BattleSamples
+import io.github.lib_automata.Pixels
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 
 /** The scan of the account has to read the same here as in FGAgent (`python -m harness.port_account samples`). */
@@ -37,6 +40,27 @@ class AccountParityTest {
         assertEquals(items, seen.joinToString(" | ") { "${it.key} ${it.count}" })
     }
 
+    /** The capture of the whole screen shows our own button and the line behind it too. */
+    @TestFactory
+    fun `our own line covers no title`() = AccountSamples.each("menus") { (file, _) ->
+        val picture = AccountSamples.picture(file)
+        val screen = picture.screen
+        val isLong = picture.stage.isWide
+        val xs = RunButton.asideX(isLong)..RunButton.asideX(isLong) + WIDEST_BUTTON + RunButton.lineWidth(isLong)
+        val data = screen.data.copyOf()
+        for (y in 0 until (RunButton.LINE_HEIGHT * picture.scale).roundToInt()) {
+            for (x in (xs.first * picture.scale).toInt()..(xs.last * picture.scale).toInt()) {
+                // As much like letters as anything can be
+                val color = if (x / 3 % 2 == 0 && y in 8..24) 255 else 20
+                for (c in 0..2) data[(y * screen.width + x) * 3 + c] = color.toByte()
+            }
+        }
+        val covered = MenuPicture(Pixels(screen.width, screen.height, data))
+        val menus = AccountSamples.readers.menus
+
+        for (mark in MenuMark.entries) assertEquals(menus.find(picture, mark), menus.find(covered, mark), "$mark")
+    }
+
     @TestFactory
     fun menus() = AccountSamples.each("menus") { (file, marks) ->
         val picture = AccountSamples.picture(file)
@@ -62,6 +86,9 @@ class AccountParityTest {
         }
     }
 }
+
+/** At 1080 pixels, on a phone that shows everything larger than usual */
+private const val WIDEST_BUTTON = 245
 
 object AccountSamples {
     val folder = File("src/test/resources/account")

@@ -81,8 +81,11 @@ def at_end(image: np.ndarray, layout: Layout, down: bool) -> bool:
 
 
 class ListScroller:
-    def __init__(self, device: Device, layout: Layout = SPIRIT_LIST, sleep: Callable[[float], None] = time.sleep) -> None:
-        self.device, self.layout, self._sleep = device, layout, sleep
+    """`uncover` gets every look, and whether the list is there. It returns True if it has closed a window over it."""
+
+    def __init__(self, device: Device, layout: Layout = SPIRIT_LIST, sleep: Callable[[float], None] = time.sleep,
+                 uncover: Callable[[np.ndarray, bool], bool] = lambda image, is_list: False) -> None:
+        self.device, self.layout, self._sleep, self._uncover = device, layout, sleep, uncover
         self._row = PITCH_Y * layout.zoom  # height of a row on the screen
         self._by = round((layout.view[1] - layout.view[0] - TILE_H * layout.zoom) * SPARE - SLIDE)
         self._by = min(self._by, round(2 * self._row * SPARE))
@@ -95,6 +98,9 @@ class ListScroller:
             shot = self.device.screenshot()
             self._size, image = shot.shape[:2], normalized(shot)
             tiles = find_tiles(tile_view(image, self.layout), self.layout)
+            if self._uncover(image, bool(tiles)):
+                before = None
+                continue
             now = None
             if tiles:
                 points = cv2.blur(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (7, 7)).astype(np.int16)

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from harness import account_scan as scan, account_walk as walk
-from harness import list_scroll, spirit_list as sl
+from harness import list_scroll, raising, spirit_list as sl
 from harness.executor import ScreenLost
 from harness.face_cache import Face
 from harness.party_setup import CES, SERVANTS
@@ -252,12 +252,18 @@ class MenuPhone:
     """The menus as far as the scan goes: titles, buttons and lists are where the game has them."""
 
     ENTRIES = {"enhance": {"entry_skill": 455, "entry_append": 1400}, "my_room": {"entry_items": 935}}  # height, not scrolled
+    NEXT = (1539, 794), 0.82
+    WAYS = {"map": "to_terminal", "quests": "close_list"}  # screens of the story, without a title that is known
     ICONS = {"formation": walk.FORMATION, "enhance": walk.ENHANCE, "my_room": walk.MY_ROOM}
 
     def __init__(self, screen="formation", dead=()):
         self.screen, self.order, self.picked, self.menu_y, self.dead, self.taps = screen, "sort_level", None, 0, dead, []
         self.notices, self.helps, self.news = 0, 0, 0  # login bonuses, and explanations and news with an X, in front of all
         self.tab, self.sizes = walk.CE_TAB, {walk.SERVANT_TAB: 8, walk.CE_TAB: 6}  # icons in a row
+        self.sizes |= {"skill_list": 5, "append_list": 6}  # of the lists to choose a servant from, which have three sizes
+        self.chosen = False  # whether a servant is on the screen that raises one
+        self.windows = {}  # screen -> where its first visit opens a window: the middle of its X, and how large that is
+        self.pages = 0  # of these windows before the one with the X. They have a button for the next page
 
     def _put(self, image, name, y=None):
         sample = walk._sample(name)
@@ -270,10 +276,13 @@ class MenuPhone:
         if self.screen == "sort":
             self._put(image, "sort_dialog")
             return image
+        if self.screen in self.WAYS:
+            self._put(image, self.WAYS[self.screen])
+            return image
         self._put(image, "title_" + {"skill_list": "skill", "append_list": "append"}.get(self.screen, self.screen).removesuffix("_bar"))
         if self.screen == "card":
             self._put(image, self.order)
-            for x, y in self.sizes:
+            for x, y in walk.SERVANT_TAB, walk.CE_TAB:
                 image[y - 45 : y + 45, x - 124 : x + 124] = (40, 90, 220) if (x, y) == self.tab else (200, 90, 20)
         if self.screen.endswith("_bar"):
             self._put(image, "menu_close")
@@ -285,6 +294,16 @@ class MenuPhone:
             self._put(image, "news_close")
         if self.helps:
             self._put(image, "help_close")
+        if self.screen in ("skill", "append") and not self.chosen:
+            sample = walk._sample("no_servant")
+            (x, y), (h, w) = walk.NO_SERVANT, sample.shape
+            image[y - h // 2 : y - h // 2 + h, x - w // 2 : x - w // 2 + w] = sample[..., None]
+        if self.screen in self.windows:
+            image[:] = image // 4  # what is under a window is dark
+            if self.pages:
+                put_cross(image, *self.NEXT, "help_next")
+            else:
+                put_cross(image, *self.windows[self.screen])
         return image
 
     def swipe(self, x1, y1, x2, y2, ms):
@@ -295,6 +314,13 @@ class MenuPhone:
         self.taps.append((self.screen, x, y))
         near = lambda p: abs(x - p[0]) < 60 and abs(y - p[1]) < 30
         if self.screen in self.dead:
+            return
+        if self.screen in self.windows and self.pages:
+            self.pages -= near(self.NEXT[0])
+            return
+        if self.screen in self.windows:  # a tap beside its X does nothing
+            if near(self.windows[self.screen][0]):
+                del self.windows[self.screen]
             return
         if self.helps:
             assert near((1869, 51))
@@ -326,13 +352,25 @@ class MenuPhone:
         elif self.screen in ("skill", "append") and near(walk.CHOOSE_SERVANT):
             self.screen += "_list"
         elif near(walk.CLOSE):
-            self.screen = {"card": "formation", "party": "formation", "skill": "enhance", "append": "enhance", "items": "my_room"}.get(
+            self.screen = {"card": "formation", "party": "formation", "skill": "enhance", "append": "enhance", "items": "my_room",
+                           "map": "terminal", "quests": "map"}.get(
                 self.screen, self.screen.removesuffix("_list"))
+        elif self.screen in self.sizes and near(walk.GRID):
+            most = 5 if self.screen == "skill_list" else 6
+            self.sizes[self.screen] = most + (self.sizes[self.screen] - most + 1) % 3
         elif self.screen == "card" and near(walk.GRID):
             self.sizes[self.tab] = {5: 6, 6: 7, 7: 8, 8: 5}[self.sizes[self.tab]]
         else:
             assert self.screen == "card"
-            self.tab = next(t for t in self.sizes if near(t))
+            self.tab = next(t for t in (walk.SERVANT_TAB, walk.CE_TAB) if near(t))
+
+
+def put_cross(image, middle, size=1.0, name="help_close"):
+    """The X of a window, with a light frame below it"""
+    sample = cv2.resize(walk._sample(name), None, fx=size, fy=size, interpolation=cv2.INTER_CUBIC)
+    (x, y), (h, w) = middle, sample.shape
+    image[y + 60 : 1000, 300 : x] = 225
+    image[y - h // 2 : y - h // 2 + h, x - w // 2 : x - w // 2 + w] = sample[..., None]
 
 
 TITLES = [n for n in walk.PLACES if n.startswith("title_")]
@@ -365,7 +403,9 @@ def menu_phone(monkeypatch):
     def make(*args):
         phone = MenuPhone(*args)
         monkeypatch.setattr(walk, "find_tiles", lambda image, layout: (
-            phone.screen.endswith("_list") if layout.skills or layout == APPEND_LIST else phone.sizes[phone.tab] == layout.columns))
+            phone.screen not in phone.windows and (
+                phone.screen.endswith("_list") and phone.sizes[phone.screen] == layout.columns if layout.skills else
+                phone.sizes[phone.tab] == layout.columns)))
         return phone
     return make
 
@@ -393,7 +433,7 @@ def test_a_notice_that_does_not_close_ends_the_walk(menu_phone):
     assert len(phone.taps) <= walk.MAX_NOTICES + 1
 
 
-@pytest.mark.parametrize("start", ["formation", "card", "enhance", "append_list"])
+@pytest.mark.parametrize("start", ["formation", "card", "enhance", "append_list", "map", "quests"])
 def test_the_walk_opens_every_list_once(monkeypatch, menu_phone, start):
     phone, seen = menu_phone(start), []
 
@@ -464,7 +504,158 @@ def test_an_explanation_is_closed_by_its_x(menu_phone):
     phone.helps = 999
     with pytest.raises(ScreenLost, match="does not close"):
         walk.MenuWalk(phone, sleep=lambda s: None)._to_menu("title_enhance", walk.ENHANCE)
-    assert phone.helps >= 999 - walk.MAX_HELPS - 1
+    assert phone.helps >= 999 - walk.MAX_PAGES - 1
+
+
+def test_a_window_that_does_not_close_ends_it():
+    phone = MenuPhone("formation")
+    phone.windows = {"formation": ((1698, 43), 0.88)}
+    phone.tap = lambda x, y: phone.taps.append((x, y))
+    with pytest.raises(ScreenLost, match="does not close"):
+        walk.MenuWalk(phone, sleep=lambda s: None)._to_menu("title_enhance", walk.ENHANCE)
+    assert len(phone.taps) == walk.MAX_PAGES
+
+
+class SortPhone:
+    """A list and its sort dialog. An explanation with two pages comes up right before one of the taps, and takes it."""
+
+    def __init__(self, before_tap):
+        self.is_open, self.key, self.on, self.pages, self.before_tap, self.taps = False, walk.BY_LEVEL, {walk.SMART_SORTING}, 0, before_tap, 0
+        self.saved = self.key, self.on
+
+    def screenshot(self):
+        image = np.full((1080, 1920, 3), 60, np.uint8)
+        if self.pages:
+            put_cross(image, *((1698, 43), 0.88) if self.pages == 1 else (*MenuPhone.NEXT, "help_next"))
+            return image
+        name = "sort_dialog" if self.is_open else "title_skill"
+        sample, (x, y) = walk._sample(name), walk.PLACES[name]
+        image[y : y + sample.shape[0], x : x + sample.shape[1]] = sample[..., None]
+        if self.is_open:
+            image[self.key[1] - 40 : self.key[1] + 40, self.key[0] - 120 : self.key[0] + 120] = 240
+            for x, y in self.on:
+                image[y - 30 : y + 30, x - 42 : x + 42] = 250, 160, 20
+        return image
+
+    def tap(self, x, y):
+        near = lambda p: abs(x - p[0]) < 30 and abs(y - p[1]) < 30
+        if self.pages:
+            self.pages -= near(MenuPhone.NEXT[0] if self.pages == 2 else (1698, 43))
+            return
+        self.taps += 1
+        if self.taps == self.before_tap:
+            self.pages = 2
+        elif not self.is_open:
+            assert near(walk.SORT)
+            self.is_open, (self.key, self.on) = True, self.saved
+        elif near(walk.SORT_OK):
+            self.is_open, self.saved = False, (self.key, self.on)
+        elif near(walk.SMART_SORTING):
+            self.on = self.on ^ {walk.SMART_SORTING}
+        else:
+            self.key = next(k for k in walk.SORT_KEYS if near(k))
+
+
+@pytest.mark.parametrize("before_tap", range(6))
+def test_the_list_is_sorted_whenever_a_window_comes_up(before_tap):
+    phone = SortPhone(before_tap)
+    before = walk.AccountWalk(phone, sleep=lambda s: None)._set_sorting("title_skill", walk.BY_DATE)
+    assert before == (walk.BY_LEVEL, {walk.SMART_SORTING})
+    assert not phone.is_open and phone.saved == (walk.BY_DATE, set())
+
+
+@pytest.mark.parametrize("pages", [1, 2, 7])
+def test_an_explanation_of_several_pages_is_read_to_its_end(menu_phone, pages):
+    phone = menu_phone("terminal")
+    phone.windows, phone.pages = {"enhance": ((1698, 43), 0.88)}, pages
+    walk.MenuWalk(phone, sleep=lambda s: None)._to_menu("title_enhance", walk.ENHANCE)
+    assert phone.screen == "enhance" and not phone.windows and not phone.pages
+
+
+@pytest.mark.parametrize("middle, size", [((1539, 794), 0.82), ((1748, 968), 1.0), ((1700, 900), 0.92)])
+def test_the_button_for_the_next_page_is_found_at_any_size(middle, size):
+    image = np.random.default_rng(1).integers(20, 90, (1080, 1920, 3)).astype(np.uint8)
+    assert walk.find_close(image) is None
+    put_cross(image, middle, size, "help_next")
+    x, y = walk.find_close(image)
+    assert abs(x - middle[0]) <= 3 and abs(y - middle[1]) <= 3
+
+
+@pytest.mark.parametrize("name", ["help_close", "news_close"])
+@pytest.mark.parametrize("middle, size", [((1698, 43), 0.88), ((1910, 49), 1.0), ((1500, 300), 1.25), ((1100, 520), 0.7), ((1647, 227), 1.4)])
+def test_the_x_of_a_window_is_found_anywhere(name, middle, size):
+    image = np.random.default_rng(1).integers(40, 120, (1080, 2100, 3), np.uint8)
+    assert walk.find_close(image, with_button=True) is None
+    put_cross(image, middle, size, name)
+    x, y = walk.find_close(image)
+    assert abs(x - middle[0]) <= 4 and abs(y - middle[1]) <= 4
+    assert walk.find_close(image // 4) is None  # it is under another window
+
+
+def test_a_button_closes_a_window_only_where_nothing_can_be_lost(menu_phone):
+    image = np.full((1080, 1920, 3), 60, np.uint8)
+    sample = walk._sample("notice_close")
+    h, w = sample.shape
+    image[20 : 20 + h, 40 : 40 + w] = sample[..., None]  # it leaves a menu
+    assert walk.find_close(image, with_button=True) is None
+    image[862 - h // 2 : 862 - h // 2 + h, 960 - w // 2 : 960 - w // 2 + w] = sample[..., None]
+    assert walk.find_close(image) is None and walk.find_close(image, with_button=True) == (960, 862)
+    assert walk.AccountWalk.closes_dialogs and not raising.RaiseWalk.closes_dialogs and not walk.MenuWalk.closes_dialogs
+
+
+@pytest.mark.parametrize("screen", ["enhance", "skill", "skill_list", "append", "formation", "card", "items", "my_room"])
+def test_a_new_account_sees_an_explanation_on_every_screen(monkeypatch, menu_phone, screen):
+    """The one of the Enhance menu has its X where nobody looked for it, and the scan ended there."""
+    phone = menu_phone("terminal")
+    phone.windows = {screen: ((1698, 43), 0.88)}
+    monkeypatch.setattr(walk.AccountWalk, "_scan", lambda self, name, *a, **k: phone.screen)
+    monkeypatch.setattr(walk.AccountWalk, "_check_account", lambda self, cards: None)
+    monkeypatch.setattr(walk.AccountWalk, "_scan_newest", lambda self, known, cards: ("newest", ("sorted", ())))
+    monkeypatch.setattr(walk.AccountWalk, "_set_sorting", lambda self, *a, **k: None)
+    monkeypatch.setattr(walk.AccountWalk, "_read_qp", lambda self: 5)
+    monkeypatch.setattr(walk, "scan_items", lambda *a, **k: phone.screen)
+    reader = walk.AccountWalk(phone, sleep=lambda s: None)
+    assert reader.servants() == {"by_level": "card", "by_np": "card", "newest": "newest", "by_skill": "skill_list",
+                                 "by_append": "append_list"}
+    assert reader.resources() == {"qp": 5, "items": "items"}
+    assert not phone.windows
+
+
+@pytest.mark.parametrize("skills, appends", [(5, 6), (6, 7), (7, 8)])
+def test_the_lists_of_the_enhance_menu_get_their_size_too(monkeypatch, menu_phone, skills, appends):
+    phone, seen = menu_phone("enhance"), []
+    phone.sizes |= {"skill_list": skills, "append_list": appends}
+    for entry, title, layout in (("entry_skill", "title_skill", SKILL_LIST), ("entry_append", "title_append", APPEND_LIST)):
+        reader = walk.AccountWalk(phone, sleep=lambda s: None)
+        reader._to_menu("title_enhance", walk.ENHANCE)
+        reader._enter(entry, title)
+        reader._open_servants(title, layout)
+        seen.append((phone.screen, phone.sizes[phone.screen]))
+    assert seen == [("skill_list", 5), ("append_list", 6)]
+
+
+@pytest.mark.parametrize("after", [0, 1, 3])
+@pytest.mark.parametrize("name, middle, size", [("help_close", (1698, 43), 0.88), ("news_close", (1500, 200), 1.2)])
+def test_a_window_that_opens_while_a_list_is_read_is_closed(after, name, middle, size):
+    phone = ListPhone(SPIRIT_LIST, 14)
+    screenshot = phone.screenshot
+
+    def covered():
+        image = screenshot()
+        if len(phone.swipes) == after and not phone.taps:
+            image[:] = image // 4
+            put_cross(image, middle, size, name)
+        return image
+
+    def tap(x, y):
+        assert abs(x - middle[0]) < 20 and abs(y - middle[1]) < 20
+        phone.taps.append((x, y))
+
+    phone.taps, phone.tap, phone.screenshot = [], tap, covered
+    reader = walk.MenuWalk(phone, sleep=lambda s: None)
+    scroller = list_scroll.ListScroller(phone, SPIRIT_LIST, sleep=lambda s: None, uncover=reader._uncover)
+    rows = {page.first_row + t.row for page in scroller.pages() for t in page.tiles}
+    assert rows == set(range(14)) and len(phone.taps) == 1
 
 
 @pytest.mark.parametrize("start", ["terminal", "my_room", "items", "skill_list"])
@@ -476,7 +667,7 @@ def test_resources_are_read_from_two_menus(monkeypatch, menu_phone, start):
         return {1: None, 2: 14, 3: 149}.get(len(looks), 149872840)  # still fading in
 
     monkeypatch.setattr(walk, "read_count", number)
-    monkeypatch.setattr(walk, "scan_items", lambda *a: phone.screen)
+    monkeypatch.setattr(walk, "scan_items", lambda *a, **k: phone.screen)
     assert walk.AccountWalk(phone, sleep=lambda s: None).resources() == {"qp": 149872840, "items": "items"}
     assert set(looks) == {"skill"} and phone.screen == "my_room"
     monkeypatch.setattr(walk, "read_count", lambda *a: None)
@@ -659,3 +850,66 @@ def test_each_part_is_saved_as_soon_as_it_is_complete(tmp_path, monkeypatch):
     assert load_roster(path) == new
     with pytest.raises(ValueError, match="quartz"):
         next(walk.scan_into_roster(path, None, ("quartz",)))
+
+
+# -- a second look at what could not be read -----------------------------------------------------
+class Looks:
+    """A device whose screenshots are the numbers of the looks."""
+
+    def __init__(self): self.count = 0
+
+    def screenshot(self):
+        self.count += 1
+        return self.count
+
+
+@pytest.fixture
+def page_reader(monkeypatch):
+    """Makes a reader of a list whose looks show these cards. "?" = one that cannot be read, "e" = an ember in a list without
+    levels"""
+    more = {"?": {"face": None}, "e": {"material": "ember", "class_name": "ALL", "level": None, "max_level": None}}
+
+    def make(*looks, tops=(300,), **options):
+        monkeypatch.setattr(walk, "normalized", lambda image: image)
+        monkeypatch.setattr(walk, "read_page", lambda image, matcher, layout: [
+            replace(card(2, 90, 90), row=i // 8, column=i % 8, y=tops[min(image, len(tops) - 1)] + i // 8 * 224,
+                    **more.get(c, {})) for i, c in enumerate(looks[image])])
+        return walk.PageReader(Looks(), SPIRIT_LIST, sleep=lambda s: None, **options)
+    return make
+
+
+def test_what_is_clear_is_looked_at_once(page_reader):
+    reader = page_reader("x" * 24)
+    reader.add(list_scroll.Page(0, 0, []))
+    assert reader.device.count == 0 and len(reader.pages) == 1 and not reader.unclear
+
+
+def test_a_card_that_light_covers_is_read_a_moment_later(page_reader):
+    reader = page_reader("x?xxxxxx", "xx?xxxxx")
+    reader.add(list_scroll.Page(3, 0, []))
+    assert reader.device.count == 1 and not reader.unclear
+    assert len(scan.collect([(0, tiles) for _, tiles in reader.pages])) == 8
+    reader.check_above(9)
+
+
+def test_the_scan_stops_as_soon_as_nobody_will_see_the_card_again(page_reader):
+    reader = page_reader(*["x?xxxxxx"] * 9)
+    reader.add(list_scroll.Page(3, 0, []))
+    assert reader.device.count == 3 and reader.unclear == [25]
+    reader.check_above(3)  # the next page may still show it
+    with pytest.raises(scan.ScanError, match="not certain: row 4, column 2"):
+        reader.check_above(4)
+
+
+def test_materials_do_not_matter_behind_the_servants(page_reader):
+    reader = page_reader("xxxxxeee", "xxxxxeee", "x?xxxeee", servants_only=True)
+    reader.add(list_scroll.Page(0, 0, []))
+    assert reader.device.count == 0
+    reader.add(list_scroll.Page(1, 2, []))
+    assert reader.device.count == 1 and not reader.unclear
+
+
+def test_a_list_that_has_moved_meanwhile_is_not_mixed_up(page_reader):
+    reader = page_reader("x?xxxxxx", "x" * 8, tops=(300, 320))
+    reader.add(list_scroll.Page(0, 0, []))
+    assert len(reader.pages) == 1 and reader.unclear == [1]

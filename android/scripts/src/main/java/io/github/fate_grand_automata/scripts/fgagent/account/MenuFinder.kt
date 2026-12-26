@@ -6,6 +6,8 @@ import io.github.fate_grand_automata.scripts.hud.findFast
 import io.github.fate_grand_automata.scripts.hud.mean
 import io.github.lib_automata.Pixels
 import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * The titles, buttons and menu entries that show which screen this is.
@@ -54,6 +56,10 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
     /** The question that follows */
     ConfirmCancel(Point(790, 60)),
 
+    /** The button at the top left of a map of the story, and of the list of quests of a place on it */
+    ToTerminal(Point(37, 28, Side.Left)),
+    CloseList(Point(37, 28, Side.Left)),
+
     EntrySkills,
     EntryAppends,
     EntryItems,
@@ -97,6 +103,8 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
             CloseMenu -> "menu_close"
             CancelChanges -> "party_cancel"
             ConfirmCancel -> "cancel_party"
+            ToTerminal -> "to_terminal"
+            CloseList -> "close_list"
             EntrySkills -> "entry_skill"
             EntryAppends -> "entry_append"
             EntryItems -> "entry_items"
@@ -127,6 +135,9 @@ enum class MenuWord(internal val file: String) {
 
     /** The plus where the servant to raise will be */
     NoServant("no_servant"),
+
+    /** The button of an explanation with several pages. Only the last one has an X. */
+    NextPage("help_next"),
 }
 
 /**
@@ -159,6 +170,62 @@ class MenuFinder(pictures: Map<String, Pixels>) {
         }
 
         else -> findAt(picture, mark, mark.at?.side ?: Side.Right)
+    }
+
+    /**
+     * What closes a window that nobody expected: an X at any place and of any size, because every window has its own and each
+     * shape of screen moves them. An explanation of several pages only has it on the last one, and a button on the others.
+     * This takes much longer than [find].
+     *
+     * @param withButton also a button that says 닫기
+     */
+    fun findClose(picture: MenuPicture, withButton: Boolean): Point? {
+        val middle = picture.stage.width / 2
+        val corner = picture.crop(middle - 100, 0, picture.stage.width, CROSS_BOTTOM)
+        crosses.firstNotNullOfOrNull {
+            it.findSurely(corner)
+        }?.let { return Point(middle - 100 + it.x, it.y, Side.Left) }
+        val right = picture.crop(middle + NEXT_X, NEXT_Y, middle - NEXT_X, MenuStage.HEIGHT - NEXT_Y)
+        nextButtons.firstNotNullOfOrNull {
+            it.findSurely(right)
+        }?.let { return Point(middle + NEXT_X + it.x, NEXT_Y + it.y, Side.Left) }
+        if (!withButton) return null
+        val below = picture.crop(middle - BUTTON_X, BUTTON_Y.first, 2 * BUTTON_X, BUTTON_Y.last - BUTTON_Y.first)
+
+        return samples.getValue(MenuMark.CloseNotice).findSurely(below)
+            ?.let { Point(middle - BUTTON_X + it.x, BUTTON_Y.first + it.y, Side.Left) }
+    }
+
+    private val crosses by lazy {
+        CROSS_SCALES.flatMap { scale ->
+            listOf(MenuMark.CloseHelp, MenuMark.CloseNews).map { mark ->
+                val sample = samples.getValue(mark)
+                sample.resizeCubic((sample.width * scale).roundToInt(), (sample.height * scale).roundToInt())
+            }
+        }
+    }
+
+    private val nextButtons by lazy {
+        val sample = words.getValue(MenuWord.NextPage)
+        NEXT_SCALES.map { sample.resizeCubic((sample.width * it).roundToInt(), (sample.height * it).roundToInt()) }
+    }
+
+    /** The middle of it in [area]. What only has a similar shape is much paler. */
+    private fun GrayImage.findSurely(area: GrayImage): Point? {
+        val match = findFast(area, 2)?.takeIf { it.score >= MIN_LOOK } ?: return null
+        val seen = area.part(match.x, match.y, width, height)
+
+        return if (seen.contrast() < MIN_SHARE_CONTRAST * contrast()) {
+            null
+        } else {
+            Point(match.x + width / 2, match.y + height / 2, Side.Left)
+        }
+    }
+
+    private fun GrayImage.contrast(): Double {
+        val mean = values.average()
+
+        return sqrt(values.sumOf { (it - mean) * (it - mean) } / values.size)
     }
 
     /** @param x and [y] where the middle of it should be, from the left end of the screen */
@@ -255,6 +322,24 @@ class MenuFinder(pictures: Map<String, Pixels>) {
     private companion object {
         // What is there scores 0.95 or more, others up to 0.42
         const val MIN_LOOK = 0.85
+
+        /** Of the contrast of a sample. An X has 0.94 or more, what looks a little like one up to 0.2. */
+        const val MIN_SHARE_CONTRAST = 0.6
+
+        /** The usual sizes first. The news are drawn by the phone, not by the game, so nobody knows how large they are. */
+        val CROSS_SCALES = listOf(1.0, 0.9, 1.12, 1.25, 0.8, 1.4, 0.7, 1.57)
+        const val CROSS_BOTTOM = 560
+
+        /** The explanations are as wide as the screen allows. */
+        val NEXT_SCALES = listOf(1.0, 0.92, 0.82, 0.75, 1.1)
+
+        /** Right of the middle of the screen */
+        const val NEXT_X = 300
+        const val NEXT_Y = 600
+
+        /** From the middle of the screen to both sides. The button that leaves a menu says the same at the top. */
+        const val BUTTON_X = 560
+        val BUTTON_Y = 480..1020
 
         /** Of the brightness of a sample. What lies under a dialog has 0.3. */
         const val MIN_SHARE_BRIGHT = 0.6
