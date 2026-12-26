@@ -125,7 +125,7 @@
 ## 5. 설계 원칙
 
 - `simulator/`에는 Python과 NumPy만 씁니다. `gymnasium`과 `torch`를 넣지 않습니다.
-- 하네스는 읽지 못한 값을 추측하지 않고 `None`으로 둡니다. 성정석과 영주는 쓰지 않습니다.
+- 하네스는 읽지 못한 값을 추측하지 않고 `None`으로 둡니다. 성정석과 영주는 쓰지 않습니다. 예외로 성정석은 설정에서 직접 켰을 때 소환에만 씁니다(기본 꺼짐).
 - 338차원 관측이나 56개 행동을 바꾸면 이전 모델이 모두 호환되지 않습니다. 바꾸기 전에 상의하세요.
 - `env/fgo_env.py`와 `colab_train.ipynb`는 초기 버전입니다. 새 기능은 `env/fgo_sim_env.py`에 넣습니다.
 - `harness_config.json`, `roster.json`, `traces_live/`, `debug_*`, `unknown_screens/`, 리플레이 HTML은 개인 정보나 재생성 가능한 결과라 커밋하지 않습니다.

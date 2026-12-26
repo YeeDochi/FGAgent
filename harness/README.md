@@ -57,7 +57,7 @@ Copy-Item harness/config.example.json harness_config.json   # 파티, 적, 게�
 | `farm.max_refills` | 한 번 실행하는 동안 사과를 쓰는 최대 횟수 |
 | `farm.decline_friend_request` | `false`면 친구 신청 화면에서 멈춤 |
 
-파밍과 스토리에서 성정석과 영주는 어떤 설정으로도 쓰지 않습니다. 사과도 그림 색을 확인한 뒤에만 누르고, 예상과 다르면 멈춥니다.
+파밍과 스토리에서 성정석과 영주는 쓰지 않습니다. 예외는 하나로, `policy.spend`에 `saint_quartz_summons`를 넣으면 스토리에서 진 뒤 **소환에만** 성정석을 씁니다(기본 꺼짐). AP 회복과 부활에는 어떤 설정으로도 쓰지 않습니다. 사과도 그림 색을 확인한 뒤에만 누르고, 예상과 다르면 멈춥니다.
 
 ### 파티 확인 화면 읽기
 
