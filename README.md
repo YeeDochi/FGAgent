@@ -8,6 +8,7 @@ PC 하네스(ADB)뿐 아니라 PC·인터넷 연결 없이 스마트폰에서 �
 - 프로젝트 목표·명명·개발 일지 → [`docs/GOAL_AND_REQUIREMENTS.md`](docs/GOAL_AND_REQUIREMENTS.md)
 - 전투·편성·육성 모델을 개발한다면 → [`docs/MODEL_DEV_GUIDE.md`](docs/MODEL_DEV_GUIDE.md)
 - 화면 인식과 조작(하네스)을 개발한다면 → [`harness/README.md`](harness/README.md)
+- 우선순위 남은 작업(TODO) → [`TODO.md`](TODO.md)
 - 현재 상태와 다음 할 일 → [`HANDOFF.md`](HANDOFF.md)
 
 ## 시스템 구성 (4대 모듈)
@@ -182,8 +183,9 @@ FGAgent/
 | [`harness/README.md`](harness/README.md) | 하네스 설정과 명령 |
 | [`simulator/README.md`](simulator/README.md) | 시뮬레이터 API |
 | [`simulator/docs/KNOWN_GAPS.md`](simulator/docs/KNOWN_GAPS.md) | 아직 구현되지 않은 게임 규칙 |
-| [`HANDOFF.md`](HANDOFF.md) | 현재 상태와 다음 할 일 |
-| [`ROADMAP.md`](ROADMAP.md) | 초기 단계별 계획 |
+| [`TODO.md`](TODO.md) | 우선순위별 남은 작업 목록 (모델·하네스·UI·배포) |
+| [`HANDOFF.md`](HANDOFF.md) | 현재 상태와 다음 세션 인수인계 요약 |
+| [`ROADMAP.md`](ROADMAP.md) | Phase 1~6 전체 개발 로드맵 |
 
 ## 라이선스 및 출처
 
