@@ -1597,7 +1597,8 @@ class FakeWorld(FakeGame):
     def swipe(self, x1, y1, x2, y2, duration_ms=300):
         assert self.mode == "support" and y2 < y1
         self.log.append("scroll")
-        self.scroll += round((y1 - y2) / self.geo.scale)
+        end = 400 * (len(self.lists[0]) - 1)  # the last row is at the top then
+        self.scroll = min(self.scroll + round((y1 - y2) / self.geo.scale), end)
 
 
 def navigate(world, mode="farm", on_unknown=None, save_frames=None, client=None, **over):

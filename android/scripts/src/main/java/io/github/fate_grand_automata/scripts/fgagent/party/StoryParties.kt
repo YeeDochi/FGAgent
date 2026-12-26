@@ -4,6 +4,7 @@ import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.enums.GameServer
+import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.FriendChooser
 import io.github.fate_grand_automata.scripts.fgagent.NextQuest
@@ -109,28 +110,46 @@ class StoryParties @Inject constructor(
     fun chooser(): FriendChooser? {
         plan = null
         val battle = battle() ?: return null
+        val limit = accounts.account().partyLimit
+        val wishes = tryFor(battle) { wishes(battle, limit) } ?: return null
+        log("Next battle: ${battle.title} (${battle.key})")
+        log(wishes.text(::nameOf))
 
         return object : FriendChooser {
-            override fun choose(friends: List<StoryFriend>): StoryFriend? {
-                plan = try {
-                    plan(battle, friends, accounts.account().partyLimit)
-                } catch (e: IllegalArgumentException) {
-                    log("No party was chosen for ${battle.title}: ${e.message}")
-                    null
-                }
-                plan?.let {
-                    log("Next battle: ${battle.title} (${battle.key})")
-                    it.reasons { number -> accounts.catalog.servants[number]?.name ?: "No.$number" }.forEach(::log)
+            override fun tabs(good: List<SupportClass>) = wishes.tabs(good)
+
+            override fun chooseAtOnce(friends: List<StoryFriend>) = tryFor(battle) { plan(battle, friends, limit) }
+                ?.takeIf(wishes::isNear)
+                ?.let {
+                    log("Found somebody as good as that")
+                    use(it)
                 }
 
-                return plan?.friend
-            }
+            override fun choose(friends: List<StoryFriend>) = tryFor(battle) {
+                plan(battle, friends, limit)
+            }?.let(::use)
 
             override fun forget() {
                 log("The friend who was chosen is not in the list any more, so the party of the game goes")
                 plan = null
             }
         }
+    }
+
+    private fun use(party: StoryParty): StoryFriend {
+        plan = party
+        party.reasons(::nameOf).forEach(::log)
+
+        return party.friend
+    }
+
+    private fun nameOf(servant: Int) = accounts.catalog.servants[servant]?.name ?: "No.$servant"
+
+    private fun <T> tryFor(battle: DeckStoryBattle, choose: () -> T) = try {
+        choose()
+    } catch (e: IllegalArgumentException) {
+        log("No party was chosen for ${battle.title}: ${e.message}")
+        null
     }
 
     /** The one to be ready for. If it isn't certain which one comes, that is the hardest. */
@@ -153,20 +172,24 @@ class StoryParties @Inject constructor(
         get() = waves.sumOf { wave -> (wave.front.values + wave.reserve).sumOf { it.maxHp + it.breakBars.sum() } }
 
     /** @throws IllegalArgumentException if there is no such party */
-    private fun plan(battle: DeckStoryBattle, friends: List<StoryFriend>, limit: Int?): StoryParty {
-        val roster = DeckRoster.of(accounts.account(), decks.deckBook)
-
-        return decks.openDeckNet().use {
-            StoryPlanner(decks.deckBook, it)
-                .plan(
-                    roster,
-                    decks.deckStories.quest(battle),
-                    friends,
-                    limit?.let(::costLimit),
-                    if (battle.key in lost) emptyList() else accounts.account().storyParty,
-                )
-        }
+    private fun plan(battle: DeckStoryBattle, friends: List<StoryFriend>, limit: Int?) = withPlanner {
+        plan(roster(), decks.deckStories.quest(battle), friends, limit?.let(::costLimit), partyToKeep(battle))
     }
+
+    /** @throws IllegalArgumentException if there is no party for this battle */
+    private fun wishes(battle: DeckStoryBattle, limit: Int?) = withPlanner {
+        val servants = decks.deckBook.servants(rarity = 5).filter { it in accounts.catalog.servants }
+
+        wishes(roster(), decks.deckStories.quest(battle), servants, limit?.let(::costLimit), partyToKeep(battle))
+    }
+
+    private fun <T> withPlanner(choose: StoryPlanner.() -> T) =
+        decks.openDeckNet().use { StoryPlanner(decks.deckBook, it).choose() }
+
+    private fun roster() = DeckRoster.of(accounts.account(), decks.deckBook)
+
+    private fun partyToKeep(battle: DeckStoryBattle) =
+        if (battle.key in lost) emptyList() else accounts.account().storyParty
 
     /** What a party may cost, and what the servants and Craft Essences do */
     fun costLimit(limit: Int) = DeckLimit(limit) { servant, ce -> costs.of(servant.number, ce?.number) }

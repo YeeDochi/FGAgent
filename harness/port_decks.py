@@ -256,6 +256,7 @@ def _stories(rng: np.random.Generator, known: Sequence[int], keys: Sequence[tupl
             if found and i % 4 != 3:  # after another battle, with the same account
                 before = story_party.plan(file, battles[i - 1], friends, limit).members
             plan = story_party.plan(file, battle, friends, limit, before) if found else None  # it can't be as cheap as that
+            wishes = story_party.wishes(file, battle, limit, before) if found else None
 
         def own(party: Iterable[Member]) -> list[list[Any]]:
             return [[m.servant, m.level, m.ce and [m.ce, m.ce_mlb]] for m in party]
@@ -265,7 +266,10 @@ def _stories(rng: np.random.Generator, known: Sequence[int], keys: Sequence[tupl
                     "current": own(before),
                     "plan": plan and {"friend": plan.friend.servant, "members": own(plan.members), "kept": plan.kept,
                                       "forecast": [round(plan.win, 5), round(plan.strength, 5)],
-                                      "reasons": plan.reasons(lambda number: f"No.{number}")}})
+                                      "reasons": plan.reasons(lambda number: f"No.{number}")},
+                    "wishes": wishes and {"servants": wishes.servants, "strength": round(wishes.strength, 5),
+                                          "text": wishes.text(lambda number: f"No.{number}"),
+                                          "tabs": wishes.tabs(["lancer", "assassin"]), "near": wishes.is_near(plan)}})
     return out
 
 

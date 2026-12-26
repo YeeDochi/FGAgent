@@ -57,10 +57,8 @@ class LiveSupportList @Inject constructor(
         return true
     }
 
-    override fun scrollDown() {
-        screen.scrollDown()
-        TAP_WAIT.wait()
-    }
+    /** This already waits until the list stands still. */
+    override fun scrollDown() = screen.scrollDown()
 
     override fun look() = reader.read(hud.screenshot(), layout)
 

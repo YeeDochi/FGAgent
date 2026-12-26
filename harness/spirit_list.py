@@ -314,8 +314,8 @@ def read_level(gray: np.ndarray, tile: Tile) -> tuple[int, int] | None:
     if not (slash and level.isdigit() and most.isdigit()) or level[0] == "0" or most[0] == "0":
         return None
     level, most = int(level), int(most)
-    # Grails raise the highest level by 5, and by 2 above 100
-    possible = most == 1 or most % 5 == 0 or most > 100 and most % 2 == 0
+    # Grails raise the highest level by 5, and by 2 above 90
+    possible = most == 1 or most % 5 == 0 or most > 90 and most % 2 == 0
     return (level, most) if level <= most <= 120 and possible else None
 
 

@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent.decks
 
+import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyCosts
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyMember
@@ -88,6 +89,19 @@ class DeckParityTest {
     )
 
     /**
+     * @param tabs if Lancer and Assassin are good against the enemies
+     * @param near whether the chosen friend is good enough
+     */
+    @Serializable
+    private class Wanted(
+        val servants: List<Int>,
+        val strength: Float,
+        val text: String,
+        val tabs: List<String>,
+        val near: Boolean,
+    )
+
+    /**
      * @param friends collection numbers and levels
      * @param parties those that go with any friend
      * @param current the party of another battle, which stays if it is about as good
@@ -102,6 +116,7 @@ class DeckParityTest {
         val parties: List<Wearer>,
         val current: List<List<JsonElement>>,
         val plan: Chosen?,
+        val wishes: Wanted?,
     )
 
     private inline fun <reified T> samples(name: String) =
@@ -228,6 +243,17 @@ class DeckParityTest {
             }
             assertEquals(story.plan.forecast[0], plan.forecast.win, 2e-4f)
             assertEquals(story.plan.forecast[1], plan.forecast.strength, 2e-4f)
+
+            val everybody = Decks.book.servants(rarity = 5).filter { it in AccountSamples.catalog.servants }
+            val wishes = planner.wishes(DeckRoster(servants, ces), quest, everybody, limit, current)
+            assertEquals(story.wishes!!.servants, wishes.servants)
+            assertEquals(story.wishes.strength, wishes.strength, 2e-4f)
+            assertEquals(story.wishes.text, wishes.text { "No.$it" })
+            assertEquals(
+                story.wishes.tabs,
+                wishes.tabs(listOf(SupportClass.Lancer, SupportClass.Assassin)).map { it.name.lowercase() },
+            )
+            assertEquals(story.wishes.near, wishes.isNear(plan))
         }
     }
 

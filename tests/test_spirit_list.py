@@ -182,7 +182,7 @@ def test_missing_cache_says_what_to_do(tmp_path):
 
 @pytest.mark.parametrize("text,expected", [
     ("90/90", (90, 90)), ("1/1", (1, 1)), ("106/106", (106, 106)), ("101/120", (101, 120)), ("65/85", (65, 85)),
-    ("90/96", None), ("100/105", (100, 105)), ("107/107", None), ("91/90", None), ("120/122", None),
+    ("90/96", (90, 96)), ("92/92", (92, 92)), ("86/86", None), ("97/97", None), ("100/105", (100, 105)), ("107/107", None), ("91/90", None), ("120/122", None),
 ])
 def test_which_highest_levels_there_are(monkeypatch, text, expected):
     monkeypatch.setattr(sl, "_read_text", lambda *args: text)

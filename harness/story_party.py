@@ -6,6 +6,7 @@ takes a moment. The FGAgent app does the same in `decks/StoryPlanner.kt`, and bo
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -18,7 +19,7 @@ from .party_setup import Member, cost_limit, member, staying
 from .roster_scanner import load_roster, remember
 from .spirit_list import default_matcher
 from .story_battles import StoryBattle
-from .support_pick import Support
+from .support_pick import CLASS_TABS, Support
 
 NET = Path(__file__).resolve().parent.parent / "models" / "deck_net.onnx"
 FRIEND_PLACE = 2  # in the front line. The model rates every place in it the same
@@ -26,6 +27,15 @@ FRIEND_PLACE = 2  # in the front line. The model rates every place in it the sam
 # taking the best one changed the party before 40% of the battles in part 1 and 64% in part 2. This makes it 4% and 21%, and as
 # many battles are won (78% and 29%): the model does not see such small differences well.
 KEEP_WITHIN = 0.1
+
+# Looking for a friend, tried with 70 story battles and the real support list of a beginner, in which all ten tabs have at least
+# 15 rows. The first 2 looks at 3 tabs missed the best friend of the whole list by 8.8 points on average, "all" and the two
+# tabs of `Wishes.tabs` with 5 looks each by 1.1 points, and it takes 6.7 looks instead of 5.9, because it stops at the first
+# friend who is NEAR_WISH.
+WISH_LEVEL = 90  # that most friends have
+WISHES = 20  # how many of the five stars are rated with every party, after all of them with one: finds the same best one
+WISHES_FOR_TABS = 15
+NEAR_WISH = 0.01
 
 
 @dataclass(frozen=True)
@@ -38,6 +48,34 @@ class Friend:
     def skills(self) -> list[int]:
         """A guess, since only the level is read: skills are usually raised along with it."""
         return [min(max((self.level + 5) // 10, 1), 10)] * 3
+
+
+@dataclass(frozen=True)
+class Wishes:
+    """Whom to look for in the support list, which only shows two of its many friends at a time."""
+    servants: tuple[int, ...]  # the best ones for the battle, the best first
+    strength: float  # with the best one
+
+    def tabs(self, good: Sequence[str]) -> list[str]:
+        """The two class tabs to look at besides "all": the one where most of these are, and another one that the game marks as
+        good against the enemies."""
+        there = Counter(_tab(n) for n in self.servants[:WISHES_FOR_TABS])
+        order = sorted((*CLASS_TABS, "extra"), key=lambda tab: -there[tab])
+        first = order[0]
+        return [first, next((tab for tab in order[1:] if tab in good), order[1])]
+
+    def text(self, name: Callable[[int], str]) -> str:
+        """For the player. `name` of a servant by its collection number."""
+        return f"찾는 프렌드: {', '.join(map(name, self.servants[:3]))} 등 {100 * self.strength:.1f}점에 가까운 서번트"
+
+    def is_near(self, plan: StoryParty) -> bool:
+        """Whether looking for a better friend than the one of this plan is not worth the time."""
+        return plan.strength >= self.strength - NEAR_WISH
+
+
+def _tab(servant: int) -> str:
+    name = next((f.class_name for f in default_matcher().faces if f.collection_no == servant), "")
+    return name if name in CLASS_TABS else "extra"
 
 
 def servant_name(number: int) -> str:
@@ -136,13 +174,22 @@ def _same(members: Sequence[Member], account: Sequence, ce_pool: Sequence[str]) 
     return tuple(who), tuple(wears)
 
 
+def wishes(roster: str | Path, battle: str, limit: int | None = None, current: Sequence[Member] = ()) -> Wishes:
+    """Whom the model would borrow for this battle if everybody was in the support list. Takes and raises the same as `plan`."""
+    numbers = sorted({f.collection_no for f in default_matcher().faces if f.rarity == 5})
+    first = plan(roster, battle, [Friend(n, WISH_LEVEL) for n in numbers], limit, current, parties=1)
+    best = plan(roster, battle, [f for f, _ in first.friends[:WISHES]], limit, current)
+    return Wishes(tuple(f.servant for f, _ in best.friends), best.strength)
+
+
 def plan(roster: str | Path, battle: str, friends: Sequence[Friend], limit: int | None = None,
-         current: Sequence[Member] = ()) -> StoryParty:
+         current: Sequence[Member] = (), parties: int | None = None) -> StoryParty:
     """The best friend for this story battle, and the best own servants with that one.
 
     `limit`: how much the own ones may cost. Default: what the roster file remembers of the game. `current`: the own servants
     of the last battle. They stay if they are about as likely to win, because it takes the game more than a minute to change
-    them. Raises ValueError if there is no such party, or if the simulator does not know the battle.
+    them. `parties`: only try the first ones, which is quicker. Raises ValueError if there is no such party, or if the simulator
+    does not know the battle.
     """
     from sheba import deck_builder as db
     from sheba import deck_net
@@ -169,29 +216,30 @@ def plan(roster: str | Path, battle: str, friends: Sequence[Friend], limit: int 
         same = None
     if same:
         genomes = [same, *(g for g in genomes if g != same)]
+    genomes = genomes[:parties]
     if not genomes:
         raise ValueError("The account has too few servants for a party" + (f" that costs at most {limit}" if limit else ""))
-    parties = [(friend, genome) for friend in range(len(friends)) for genome in genomes]
+    options = [(friend, genome) for friend in range(len(friends)) for genome in genomes]
 
     def with_friend(own: Sequence, friend: object) -> list:
         return [*own[:FRIEND_PLACE], friend, *own[FRIEND_PLACE:]]
 
     features = deck_net.DeckEncoder(waves, field).encode([
-        (with_friend([db.rated(account[i].servant) for i in who], guests[friend].servant), with_friend(ces, None)) for friend, (who, ces) in parties])
+        (with_friend([db.rated(account[i].servant) for i in who], guests[friend].servant), with_friend(ces, None)) for friend, (who, ces) in options])
     ratings = rate(features)
-    def best_of(options: Iterable[int]) -> int:
-        return max(options, key=lambda i: (ratings[i][1], ratings[i][0]))
+    def best_of(places: Iterable[int]) -> int:
+        return max(places, key=lambda i: (ratings[i][1], ratings[i][0]))
 
-    best, before, after, kept = best_of(range(len(parties))), None, None, False
+    best, before, after, kept = best_of(range(len(options))), None, None, False
     if same:
-        old = best_of(range(0, len(parties), len(genomes)))  # with each friend, it is the first one
+        old = best_of(range(0, len(options), len(genomes)))  # with each friend, it is the first one
         before, after = float(ratings[old][0]), float(ratings[best][0])
         if kept := before >= after - KEEP_WITHIN:
             best = old
-    friend, (who, ces) = parties[best]
+    friend, (who, ces) = options[best]
     members = tuple(member(account[i].entry.key, account[i].level, ce) for i, ce in zip(who, ces))
     # Of each friend with this party, or the best one for that friend
     each = [f * len(genomes) if kept else best_of(range(f * len(genomes), (f + 1) * len(genomes))) for f in range(len(friends))]
     order = sorted(each, key=lambda i: (ratings[i][1], ratings[i][0]), reverse=True)
     return StoryParty(battle, friends[friend], members, float(ratings[best][0]), float(ratings[best][1]),
-                      tuple((friends[parties[i][0]], float(ratings[i][1])) for i in order), before, after, kept)
+                      tuple((friends[options[i][0]], float(ratings[i][1])) for i in order), before, after, kept)

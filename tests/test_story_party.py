@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,7 @@ from test_harness import FakeWorld, navigate, needs_faces
 from test_support_pick import Lists, servant
 
 BATTLE = "1000008/1"
+FAR = ((37,), .9)  # the model would like somebody better than all who are there, on the tab "caster"
 OWN = [(1, 40), (12, 80), (15, 60), (17, 50), (26, 60), (35, 30), (38, 70), (47, 60), (64, 60)]
 
 
@@ -188,10 +190,12 @@ class Walk:
 class Game:
     """A story quest whose name is readable, with two supports, and a planner that wants the weaker one."""
 
-    def __init__(self, monkeypatch, roster, walk=None, wanted=(15, 20), battles=None, there=(), size=(1920, 1080), **over):
+    def __init__(self, monkeypatch, roster, walk=None, wanted=(15, 20), battles=None, there=(), size=(1920, 1080), wishes=((15,), .805),
+                 lists=None, good=(), **over):
         self.world = FakeWorld(size, "menu", lists=[(0, 1, 2)], after=["withdraw"], ap=1)
         self.walk, self.plans, self.current, self.there = walk or Walk(), [], [], there
-        Lists(monkeypatch, self.world, {"all": [[(0, 90, False, servant()), (1, 20, False, servant(3, 15)), (2, 95, False, None)]]}, ())
+        first = [(0, 90, False, servant()), (1, 20, False, servant(3, 15)), (2, 95, False, None)]
+        Lists(monkeypatch, self.world, lists or {"all": [first]}, good)
         battles = [b for b in load_battles() if b.key == BATTLE] if battles is None else battles
         monkeypatch.setattr(navigator, "way_back", lambda frame: navigator.CLOSE_LIST)
         monkeypatch.setattr(navigator, "read_quest", lambda frame, at: NextQuest("마슈의 특훈", tuple(battles), 1))
@@ -199,6 +203,8 @@ class Game:
         monkeypatch.setattr(navigator, "read_members", lambda frame, loc: list(self.there))
         monkeypatch.setattr(navigator, "party_support_slot", lambda frame, loc: 2)
         monkeypatch.setattr(sp, "plan", self.plan)
+        monkeypatch.setattr(sp, "wishes", lambda roster, battle, limit=None, current=(): sp.Wishes(*wishes))
+        monkeypatch.setattr(sp, "_tab", {15: "archer", 37: "caster"}.get)
         monkeypatch.setattr(sp, "servant_name", "No.{}".format)  # the names come with the pictures of the game
         self.wanted = sp.Friend(*wanted)
         self.nav = navigate(self.world, "story", **over)
@@ -210,8 +216,10 @@ class Game:
         limit = limit or json.loads(roster.read_text(encoding="utf-8")).get("_party_limit", 99)
         return sp.StoryParty(battle, self.wanted, (Member(12, limit - 2), Member(17, 1), Member(1, 1)), .9, .8)
 
-    def run(self):
+    def run(self, scrolls=False):
         assert self.nav.run().outcome == "defeated"
+        if scrolls:
+            return [entry for entry in self.world.log if entry != "battle"]
         return [entry for entry in self.world.log if entry not in ("battle", "scroll")]
 
 
@@ -305,34 +313,89 @@ def test_without_a_plan_the_strongest_support_and_the_party_of_the_game_go(monke
 
 
 def test_a_failing_plan_does_not_stop_the_story(monkeypatch, roster):
-    game = Game(monkeypatch, roster)
-    monkeypatch.setattr(sp, "plan", lambda *a, **k: (_ for _ in ()).throw(ValueError("too few servants")))
-    assert game.run() == ["all:0"] and game.walk.done == []
+    for name in ("wishes", "plan"):
+        game = Game(monkeypatch, roster)
+        monkeypatch.setattr(sp, name, lambda *a, **k: (_ for _ in ()).throw(ValueError("too few servants")))
+        assert game.run() == ["all:0"] and game.walk.done == []
 
 
 def test_the_party_stays_if_the_friend_has_gone(monkeypatch, roster):
-    game = Game(monkeypatch, roster, wanted=(15, 99))
-    game.wanted = sp.Friend(999, 1)
+    game = Game(monkeypatch, roster, wanted=(999, 1), wishes=FAR)
     assert game.run() == ["all:0"] and game.walk.done == []
 
 
 def test_the_friend_is_found_again_although_the_list_stops_elsewhere(monkeypatch, roster):
-    game = Game(monkeypatch, roster)
-    game.world.lists = [(0, 1, 2, *[1] * 9)]  # long enough to scroll twice
+    game = Game(monkeypatch, roster, wishes=FAR)
+    game.world.lists = [(0, 1, 2, *[1] * 9)]  # long enough to scroll
     read, looks = navigator.read_supports, []
 
     def look(frame, loc):
         looks.append(read(frame, loc))
-        if not game.plans:
+        if len(game.plans) < 2:  # one for those in the first view, one for all
             return looks[-1]
-        # The plan is made, and now the friend only comes into view after the list has moved twice
+        # Now the friend only comes into view after the list has moved once, not at once as before
         [friend] = [s for s in looks[0] if s.level == 20]
         place = next(Point(friend.point.x, y + 70) for i, y in game.world._rows() if i == 1 and y >= 340)
-        return [replace(friend, point=place)] if len(looks) == 6 else [s for s in looks[0] if s.level == 90]
+        return [replace(friend, point=place)] if game.world.scroll else [s for s in looks[0] if s.level == 90]
 
     monkeypatch.setattr(navigator, "read_supports", look)
-    assert game.run() == ["all:1"] and len(looks) == 6
+    log = game.run(scrolls=True)
+    assert log[-2:] == ["scroll", "all:1"]
     assert game.walk.done == ["show 15", (15, [12, 17, 1])]
+
+
+# -- how far it looks for the friend -----------------------------------------------------------
+@needs_faces
+def test_wishes_are_the_best_of_everybody(roster, monkeypatch):
+    all_faces = sp.default_matcher().faces
+    some = {2, 8, 37, 59, 70, 76, 77, 98, 106, 150, 196, 278, 312, 390}  # so that the test is quick
+    monkeypatch.setattr(sp, "default_matcher", lambda: SimpleNamespace(faces=[f for f in all_faces if f.collection_no in some]))
+    monkeypatch.setattr(sp, "WISHES", 5)
+    wishes = sp.wishes(roster, BATTLE)
+    stars = sorted({f.collection_no for f in all_faces if f.collection_no in some and f.rarity == 5})
+    best = sp.plan(roster, BATTLE, [sp.Friend(n, 90) for n in stars])
+    assert (wishes.servants[0], wishes.strength) == (best.friend.servant, best.strength) and len(wishes.servants) == 5
+    assert wishes.is_near(best) and not wishes.is_near(replace(best, strength=best.strength - .02))
+    assert wishes.text(str).startswith(f"찾는 프렌드: {best.friend.servant}, ")
+    with pytest.raises(ValueError):
+        sp.wishes(roster, "1/1")
+
+
+@needs_faces
+@pytest.mark.parametrize("servants, good, expected", [
+    ((2, 8, 11, 59), (), ["saber", "archer"]),  # Artoria, Altera, Emiya, and Jeanne, who is on the "extra" tab
+    ((2, 8, 11, 59), ("rider", "lancer"), ["saber", "lancer"]),  # a good class of which nobody is wanted, too
+    ((2, 11, 12), ("archer", "saber"), ["archer", "saber"]),
+    ((59, 106), ("assassin",), ["extra", "assassin"]),
+    ((), ("caster",), ["saber", "caster"]),
+])
+def test_which_tabs_are_looked_at(servants, good, expected):
+    assert sp.Wishes(servants, 1.0).tabs(good) == expected
+
+
+def test_it_stops_at_the_first_friend_who_is_about_as_good_as_the_wishes(monkeypatch, roster):
+    game = Game(monkeypatch, roster)
+    assert game.run(scrolls=True) == ["all:1"] and len(game.plans) == 1
+
+
+def test_it_looks_through_the_tabs_of_the_wishes(monkeypatch, roster):
+    """The friend is on the tab of a class that is marked as good, further down."""
+    weak, wanted = (0, 90, False, servant()), (2, 20, True, servant(3, 15))
+    game = Game(monkeypatch, roster, wishes=FAR, good=("lancer", "archer"),
+                lists={"all": [[weak]], "caster": [[weak]], "archer": [[weak], [wanted]], "lancer": [[wanted]]})
+    assert game.run() == ["archer:2"]
+    assert game.plans == [(BATTLE, who, None) for who in ([1], [15], [1, 15])]  # everybody once, and then all together
+
+
+def test_somebody_who_is_still_in_view_is_picked_at_once(monkeypatch, roster):
+    weak, wanted = (0, 90, False, servant()), (2, 20, True, servant(3, 15))
+    game = Game(monkeypatch, roster, wishes=FAR, good=("archer",),
+                lists={"all": [[weak]], "caster": [[weak]], "archer": [[weak], *[[wanted]] * 4]})
+    log = game.run(scrolls=True)
+    assert log == ["scroll"] * (2 + 2 + 3) + ["archer:2"]  # to the end of each list, and not once more
+    # But not if the last tab is empty
+    game = Game(monkeypatch, roster, wishes=FAR, good=("archer",), lists={"all": [[weak]], "caster": [[weak], *[[wanted]] * 4]})
+    assert game.run(scrolls=True) == ["scroll"] * (2 + 3 + 1) + ["caster:2"]
 
 
 def test_farming_never_touches_the_party(monkeypatch, roster):

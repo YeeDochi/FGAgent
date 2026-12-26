@@ -266,9 +266,9 @@ class SupportListReader(
         }
     }
 
-    /** Grails raise it by 5, and by 2 above 100. */
+    /** Grails raise it by 5, and by 2 above 90. */
     private fun isHighestLevel(level: Int) =
-        level <= MAX_LEVEL && (level == 1 || level % 5 == 0 || (level > 100 && level % 2 == 0))
+        level <= MAX_LEVEL && (level == 1 || level % 5 == 0 || (level > 90 && level % 2 == 0))
 
     /**
      * The text that ends in the upper right corner of a portrait. `null` if a character could be two.

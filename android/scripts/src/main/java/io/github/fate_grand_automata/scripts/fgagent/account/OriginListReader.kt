@@ -366,8 +366,8 @@ class OriginListReader(
         val parts = text(view, tile, LEVEL_X, LEVEL_Y, LEVEL_PITCH, levelGlyphs, MAX_LEVEL_TEXT)?.split('/')
         if (parts?.size != 2 || parts.any { it.isEmpty() || it[0] == '0' }) return null
         val (level, most) = parts.map { it.toInt() }
-        // Grails raise it by 5, and by 2 above 100
-        val isPossible = most == 1 || most % 5 == 0 || (most > 100 && most % 2 == 0)
+        // Grails raise it by 5, and by 2 above 90
+        val isPossible = most == 1 || most % 5 == 0 || (most > 90 && most % 2 == 0)
 
         return (level to most).takeIf { level <= most && most <= MAX_LEVEL && isPossible }
     }

@@ -111,7 +111,7 @@ def test_strength_puts_level_first_then_stars_then_class():
 
 
 class Lists:
-    """What `read_supports` would see in a FakeWorld: {tab: [strongest in the first view, in the second view]}."""
+    """What `read_supports` would see in a FakeWorld: {tab: [supports in the first view, after scrolling once, ...]}."""
 
     def __init__(self, monkeypatch, world, lists, good=("archer",)):
         self.world, self.lists = world, lists
@@ -120,15 +120,15 @@ class Lists:
 
     def read(self, frame, loc):
         views = self.lists.get(self.world.tab, [])
-        depth = 1 if self.world.scroll else 0
+        depth = (self.world.scroll + 30) // 530  # how far a swipe goes
         rows = views[depth] if depth < len(views) else []
         # The world takes a tap at this place of its row as a choice.
         places = {i: Point(loc.support_list.x + 130, y + 70) for i, y in self.world._rows()}
-        return [Support(places[i], level, up, False, face) for i, level, up, face in rows]
+        return [Support(places[i], level, up, False, face, *guest) for i, level, up, face, *guest in rows]
 
 
-def story(monkeypatch, lists, good=("archer",), **over):
-    world = FakeWorld(lists=[(0, 1, 2)], after=["withdraw"])
+def story(monkeypatch, lists, good=("archer",), rows=(0, 1, 2), **over):
+    world = FakeWorld(lists=[rows], after=["withdraw"])
     Lists(monkeypatch, world, lists, good)
     nav = navigate(world, "story", **over)
     assert nav.run().outcome == "defeated"
@@ -146,9 +146,26 @@ def test_a_strong_support_is_better_than_the_guest_on_top(monkeypatch):
 def test_it_goes_back_to_the_best_one_if_nobody_is_strong(monkeypatch):
     lists = {"all": [[(0, 18, False, servant(3))], [(1, 30, False, servant(3))]],
              "archer": [[(1, 40, True, servant(4))], [(2, 20, True, servant(3))]]}
-    assert story(monkeypatch, lists) == ["scroll", "scroll", "archer:1"]
+    # The third time the list has not moved, so that was the end
+    assert story(monkeypatch, lists) == ["scroll"] * 3 * 2 + ["archer:1"]
     lists["archer"][1] = [(2, 50, True, servant(4))]
-    assert story(monkeypatch, lists) == ["scroll", "scroll", "scroll", "archer:2"]
+    assert story(monkeypatch, lists) == ["scroll"] * (3 * 2 + 1) + ["archer:2"]
+
+
+def test_it_scrolls_down_four_times(monkeypatch):
+    weak = [[(n, 40, True, servant(4))] for n in range(9)]
+    strong = {n: [*weak[:n], [(n + 2, 90, True, servant())]] for n in (4, 5)}
+    assert story(monkeypatch, {"all": weak[:1], "archer": strong[4]}, rows=range(12)) == ["scroll"] * 4 + ["archer:6"]
+    assert "archer:7" not in story(monkeypatch, {"all": weak[:1], "archer": strong[5]}, rows=range(12))
+
+
+def test_views_with_only_guests_of_the_story_do_not_count(monkeypatch):
+    guest, strong = [(n, 20, True, servant(3), True) for n in range(9)], (8, 90, True, servant())
+    assert story(monkeypatch, {"all": [guest[:1]], "archer": [guest[:2], guest[2:3], *[[(4, 40, True, servant())]] * 4, [strong]]},
+                 rows=range(12)) == ["scroll"] * 6 + ["archer:8"]
+    # If there is nobody else, it does not go on for ever
+    only = [[g] for g in guest]
+    assert story(monkeypatch, {"all": only, "archer": only}, rows=range(12)).count("scroll") == 7 * 2
 
 
 def test_the_first_support_is_taken_if_nothing_is_readable(monkeypatch):

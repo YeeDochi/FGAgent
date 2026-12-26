@@ -204,6 +204,13 @@ class DeckBook private constructor(private val json: JsonObject) {
 
     fun knows(servant: Int) = servant in servants
 
+    /** Collection numbers of the servants with so many stars, in order */
+    fun servants(rarity: Int) =
+        servants.filterValues { it.getValue("rarity").jsonPrimitive.int == rarity }.keys.sorted()
+
+    /** @return `null` if the simulator doesn't know this servant */
+    fun className(servant: Int) = servants[servant]?.getValue("className")?.jsonPrimitive?.content
+
     /** @return `null` if the simulator has no numbers of it, e.g. of most that aren't fully limit broken */
     fun craftEssence(key: DeckCeKey) = craftEssences[key]
 

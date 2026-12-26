@@ -24,7 +24,8 @@ class SupportPickerTest {
         isGood: Boolean = false,
         isBad: Boolean = false,
         isKnown: Boolean = true,
-    ) = Support(Location(), level, isGood, isBad, tables.find(SERVANTS.getValue(stars)).takeIf { isKnown })
+        isGuest: Boolean = false,
+    ) = Support(Location(), level, isGood, isBad, tables.find(SERVANTS.getValue(stars)).takeIf { isKnown }, isGuest)
 
     /** @param lists for every tab what is seen at first, after scrolling once, ... */
     private class FakeList(val good: List<SupportClass>, vararg lists: Pair<SupportClass, List<List<Support>>>) :
@@ -47,7 +48,8 @@ class SupportPickerTest {
             done += "scroll"
         }
 
-        override fun look() = lists[tab]?.getOrNull(depth).orEmpty()
+        /** Scrolling at the end changes nothing. */
+        override fun look() = lists[tab]?.let { it.getOrNull(depth) ?: it.last() }.orEmpty()
         override fun goodClasses() = good
     }
 
@@ -78,7 +80,7 @@ class SupportPickerTest {
         val list = FakeList(emptyList(), All to listOf(listOf(support(18, 3), strong)))
 
         assertEquals(strong, SupportPicker(list).pick())
-        assertEquals(listOf("All", "All"), list.done)
+        assertEquals(listOf("All"), list.done)
     }
 
     @Test
@@ -104,7 +106,45 @@ class SupportPickerTest {
         )
 
         assertEquals(best, SupportPicker(list).pick())
-        assertEquals(listOf("All", "Archer", "scroll", "All", "scroll", "Archer", "scroll"), list.done)
+        // The second time the list has not moved, so that was the end
+        assertEquals(
+            listOf(
+                "All",
+            ) + listOf("Archer", "scroll", "scroll", "All", "scroll", "scroll") + listOf("Archer", "scroll"),
+            list.done,
+        )
+    }
+
+    private val weak = List(9) { listOf(support(40 + it, 4, isGood = true)) }
+
+    @Test
+    fun scrollsDownFourTimes() {
+        val strong = support(90, isGood = true)
+        fun pick(at: Int) = SupportPicker(
+            FakeList(listOf(Archer), All to weak.take(1), Archer to weak.take(at) + listOf(listOf(strong))),
+        ).pick()
+
+        assertEquals(strong, pick(at = 4))
+        assertEquals(44, pick(at = 5)?.level)
+    }
+
+    @Test
+    fun viewsWithOnlyGuestsDoNotCount() {
+        val guests = List(9) { listOf(support(10 + it, 3, isGuest = true)) }
+        val strong = support(90, isGood = true)
+        val list = FakeList(
+            listOf(Archer),
+            All to guests.take(1),
+            Archer to guests.take(2) + weak.take(4) + listOf(listOf(strong)),
+        )
+
+        assertEquals(strong, SupportPicker(list).pick())
+        assertEquals(listOf("All", "Archer") + List(6) { "scroll" }, list.done)
+
+        // If there is nobody else, it does not go on for ever
+        val only = FakeList(listOf(Archer), All to guests, Archer to guests)
+        assertEquals(17, SupportPicker(only).pick()?.level)
+        assertEquals(7 * 2 + 7, only.done.count { it == "scroll" })
     }
 
     @Test
@@ -125,10 +165,27 @@ class SupportPickerTest {
         assertNull(SupportPicker(FakeList(listOf(Archer), All to listOf(emptyList()))).pick())
     }
 
-    /** Wants one of them, or nobody */
-    private class FakeChooser(private val wanted: StoryFriend?) : FriendChooser {
+    /**
+     * Wants one of them, or nobody
+     *
+     * @param isGreat whether nobody else could be better
+     */
+    private class FakeChooser(
+        private val wanted: StoryFriend?,
+        private val isGreat: Boolean = false,
+        private val tabs: List<SupportClass> = emptyList(),
+    ) : FriendChooser {
+        val askedAtOnce = mutableListOf<List<Int>>()
         var asked: List<StoryFriend>? = null
         var forgets = 0
+
+        override fun tabs(good: List<SupportClass>) = tabs + good
+
+        override fun chooseAtOnce(friends: List<StoryFriend>): StoryFriend? {
+            askedAtOnce += friends.map { it.servant }
+
+            return wanted?.takeIf { isGreat && it in friends }
+        }
 
         override fun choose(friends: List<StoryFriend>): StoryFriend? {
             asked = friends
@@ -153,9 +210,41 @@ class SupportPickerTest {
 
         assertEquals(wanted, SupportPicker(list, chooser).pick())
         // Everybody who is known, once
-        assertEquals(listOf(2 to 90, 15 to 50, 2 to 120, 3 to 110), chooser.asked?.map { it.servant to it.level })
+        assertEquals(listOf(2 to 120, 3 to 110, 2 to 90, 15 to 50), chooser.asked?.map { it.servant to it.level })
+        assertEquals(listOf(listOf(2), listOf(3), listOf(2), listOf(15)), chooser.askedAtOnce)
         assertEquals(0, chooser.forgets)
-        assertEquals(listOf("All", "Archer", "scroll", "All", "scroll", "Archer", "scroll"), list.done)
+        // Still in view at the end of the last list
+        assertEquals(listOf("All", "scroll", "scroll", "Archer", "scroll", "scroll"), list.done)
+    }
+
+    @Test
+    fun theSearchStopsAtSomebodyWhoIsGoodEnough() {
+        val wanted = support(50, 3)
+        val list = FakeList(
+            listOf(Archer),
+            All to listOf(listOf(support(120)), listOf(support(110, 4), wanted), listOf(support(100))),
+        )
+
+        assertEquals(wanted, SupportPicker(list, FakeChooser(StoryFriend(15, 50), isGreat = true)).pick())
+        assertEquals(listOf("All", "scroll"), list.done)
+    }
+
+    @Test
+    fun theTabsOfTheWishesAreLookedAtAndTheNearestPlaceIsGoneBackTo() {
+        val wanted = support(50, 3)
+        val list = FakeList(
+            listOf(Lancer),
+            All to listOf(listOf(support(120)), listOf(support(110, 4)), listOf(wanted), listOf(support(100))),
+            Saber to listOf(listOf(support(90)), listOf(wanted), listOf(support(80))),
+            Lancer to listOf(listOf(support(70))),
+        )
+
+        assertEquals(wanted, SupportPicker(list, FakeChooser(StoryFriend(15, 50), tabs = listOf(Saber))).pick())
+        assertEquals(
+            listOf("All") + List(4) { "scroll" } + "Saber" + List(3) { "scroll" } +
+                listOf("Lancer", "scroll") + listOf("Saber", "scroll"),
+            list.done,
+        )
     }
 
     @Test
@@ -173,19 +262,27 @@ class SupportPickerTest {
     fun theOneWhoIsWantedIsFoundWhereverTheListStops() {
         val wanted = support(50, 3)
         val strong = support(120)
-        for (last in 4..6) {
-            var looks = 0
+        for (last in 0..2) {
+            var depth = 0
             val list = object : SupportList {
-                override fun open(tab: SupportClass) = true
-                override fun scrollDown() = Unit
-                override fun look() = if (++looks == 3 || looks == last) listOf(strong, wanted) else listOf(strong)
+                override fun open(tab: SupportClass) = true.also { depth = 0 }
+                override fun scrollDown() {
+                    depth++
+                }
+                override fun look() = if (depth ==
+                    if (chooser.asked == null) 1 else last
+                ) {
+                    listOf(strong, wanted)
+                } else {
+                    listOf(strong)
+                }
                 override fun goodClasses() = emptyList<SupportClass>()
+                val chooser = FakeChooser(StoryFriend(15, 50))
             }
-            val chooser = FakeChooser(StoryFriend(15, 50))
 
-            assertEquals(wanted, SupportPicker(list, chooser).pick())
-            assertEquals(last, looks)
-            assertEquals(0, chooser.forgets)
+            assertEquals(wanted, SupportPicker(list, list.chooser).pick())
+            assertEquals(last, depth)
+            assertEquals(0, list.chooser.forgets)
         }
     }
 
@@ -197,7 +294,7 @@ class SupportPickerTest {
 
             override fun open(tab: SupportClass) = true
             override fun scrollDown() = Unit
-            override fun look() = listOf(strong, support(50, 3)).take(if (looks++ < 3) 2 else 1)
+            override fun look() = listOf(strong, support(50, 3)).take(if (looks++ < 1) 2 else 1)
             override fun goodClasses() = emptyList<SupportClass>()
         }
         val chooser = FakeChooser(StoryFriend(15, 50))

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -63,13 +63,36 @@ MAX_HANDLED = 50  # consecutive screens left to the handler
 MAX_RETRIES = 20
 BACK_TIMEOUT_S = 10.0  # the support screen has a Back button at the same place, so do not tap twice in a hurry
 MAX_BACK_TAPS = 3
-GOOD_TABS, LOOKS_PER_TAB = 2, 2  # story: how many class tabs to look at besides "all", and how far down each list
+# Story: how many class tabs to look at besides "all", and how far down each list. The guests of the story come first in all of
+# them, so views with nobody else don't count, up to so many.
+GOOD_TABS, LOOKS_PER_TAB, GUEST_LOOKS = 2, 5, 3
+STANDS_STILL = 40  # script units; a row has 400
 RECOMMEND_TIMEOUT_S = 60.0  # hard quests take the simulator longer than its default one; the party screen can wait
 
 AFTER_BATTLE = {"battle", "results", "drops", "rank_up", "ce_reward", "ce_details", "friend_request", "story"}
 PARTY_TRIES, PARTY_SWITCH_S = 4, 1.2
 PARTY_LOOKS = 3  # before a party that seems to be another one is put in
 BEFORE_PARTY = {"menu", "start_question", "stamina", "support", "party", "story"}
+
+
+def _strongest(supports: Iterable[Support]) -> Support:
+    return max(supports, key=lambda s: s.strength)
+
+
+def _friends(supports: Iterable[Support]) -> list[story_party.Friend]:
+    """Everybody who is known, once."""
+    return list(dict.fromkeys(friend for s in supports if (friend := story_party.friend_of(s))))
+
+
+def _of_friend(supports: Iterable[Support], friend: story_party.Friend) -> list[Support]:
+    return [s for s in supports if story_party.friend_of(s) == friend]
+
+
+def _is_same_view(supports: Sequence[Support], before: Sequence[Support]) -> bool:
+    """Whether the list has not moved, because this is its end."""
+    return len(supports) == len(before) and all(
+        (a.level, a.face, a.guest) == (b.level, b.face, b.guest) and abs(a.point.y - b.point.y) < STANDS_STILL
+        for a, b in zip(supports, before))
 
 
 class UnknownScreenHandler(Protocol):
@@ -157,6 +180,7 @@ class Navigator:
         self._story_support: Support | None = None  # picked for a story quest; its slot shows on the party screen
         self._quest: NextQuest | None = None  # the story quest that was opened last, if its name was readable
         self._plan: story_party.StoryParty | None = None  # to put into the game before this battle
+        self._in_view: list[Support] = []  # what the support list showed last
 
     def _load_template(self) -> np.ndarray:
         path = Path(self.cfg.support.template_path)
@@ -833,43 +857,69 @@ class Navigator:
 
     def _pick_story_support(self) -> bool:
         """For a story quest: whom the party model wants for the battle that comes, together with the own party. If it is not
-        known which battle that is, the one that is most likely to win any. Looks at the first ones on the class tabs that the
-        game marks as good, and among all. False if none is readable, and nobody is picked then."""
-        loc = self.ex.loc
-        frame, some = self._pick_class("all")
-        if not some or not read_supports(frame, loc):
+        known which battle that is, the one that is most likely to win any. Looks through "all" and the class tabs that suit the
+        battle, until somebody is about as good as the best one that the model can think of. False if none is readable, and
+        nobody is picked then."""
+        first = self._supports_in_view("all", 0)
+        if not first:
             return False
-        battle, seen = self._battle_to_plan(), []  # and where each support was
-        for tab in [*good_tabs(frame, loc)[:GOOD_TABS], "all"]:
-            for depth in range(LOOKS_PER_TAB):
-                found = self._supports_in_view(tab, depth)
-                if not found and not depth:
-                    break  # an empty list
+        good, battle, self._plan = good_tabs(self._look(), self.ex.loc), self._battle_to_plan(), None
+        wishes = self._wishes(battle) if battle else None
+        seen: list[tuple[Support, str, int]] = []  # and where it was
+        for tab in ["all", *wishes.tabs(good)] if wishes else [*good[:GOOD_TABS], "all"]:
+            for depth, found in self._look_through(tab, first if not seen and tab == "all" else None):
+                known = _friends(s for s, _, _ in seen)
                 seen += [(s, tab, depth) for s in found]
-                if battle is None and found and (best := max(found, key=lambda s: s.strength)).strength >= ENOUGH:
-                    return self._take_support(best)
+                if not wishes:
+                    if found and (best := _strongest(found)).strength >= ENOUGH:
+                        return self._take_support(best)
+                    continue
+                new = [friend for friend in _friends(found) if friend not in known]
+                if new and (plan := self._plan_party(battle, new)) and wishes.is_near(plan):
+                    log.info("Found somebody as good as that among %d friends", len(known) + len(new))
+                    self._use_plan(plan)
+                    return self._take_support(_strongest(_of_friend(found, plan.friend)))
         if not seen:
             return False
-        self._plan = self._plan_party(battle, [s for s, _, _ in seen]) if battle else None
-        if self._plan:
-            for tab in dict.fromkeys(tab for s, tab, _ in seen if story_party.friend_of(s) == self._plan.friend):
-                if friend := self._find_friend(self._plan.friend, tab):
-                    return self._take_support(friend)
+        if wishes and (friends := _friends(s for s, _, _ in seen)) and (plan := self._plan_party(battle, friends)):
+            places = [(depth, tab) for s, tab, depth in seen if story_party.friend_of(s) == plan.friend]
+            if friend := self._find_friend(plan.friend, places):
+                self._use_plan(plan)
+                return self._take_support(friend)
             log.warning("The friend of the plan is not in the list any more, so the party of the game is kept")
-            self._plan = None
         _, tab, depth = max(seen, key=lambda x: x[0].strength)
         for step in range(depth + 1):  # go back to where the strongest one was
             found = self._supports_in_view(tab, step)
-        return bool(found) and self._take_support(max(found, key=lambda s: s.strength))
+        return bool(found) and self._take_support(_strongest(found))
 
-    def _find_friend(self, friend: story_party.Friend, tab: str) -> Support | None:
-        """The list does not stop at the same place every time, so look after each step, and go one further than before."""
-        for depth in range(LOOKS_PER_TAB + 1):
-            found = self._supports_in_view(tab, depth)
-            if there := [s for s in found if story_party.friend_of(s) == friend]:
-                return max(there, key=lambda s: s.strength)
-            if not found and not depth:
-                break  # an empty list
+    def _look_through(self, tab: str, first: list[Support] | None = None) -> Iterator[tuple[int, list[Support]]]:
+        """The supports of a tab, one view after the other. `first`: what is in view if this tab is open already."""
+        before, looks = [], 0
+        for depth in range(LOOKS_PER_TAB + GUEST_LOOKS):
+            found = first if first is not None and not depth else self._supports_in_view(tab, depth)
+            if not found if not depth else _is_same_view(found, before):
+                return  # an empty list, or the end of it
+            yield depth, found
+            before = found
+            looks += not found or not all(s.guest for s in found)
+            if looks == LOOKS_PER_TAB:
+                return
+
+    def _find_friend(self, friend: story_party.Friend, places: list[tuple[int, str]]) -> Support | None:
+        """`places`: how far down which tabs this friend was seen. The list does not stop at the same place every time, so look
+        after each step, and go one further than before."""
+        if there := _of_friend(self._in_view, friend):
+            return _strongest(there)
+        nearest = {}
+        for depth, tab in sorted(places, key=lambda place: place[0]):
+            nearest.setdefault(tab, depth)
+        for tab, last in nearest.items():
+            for depth in range(last + 2):
+                found = self._supports_in_view(tab, depth)
+                if there := _of_friend(found, friend):
+                    return _strongest(there)
+                if not found and not depth:
+                    break  # an empty list
         return None
 
     def _party_to_keep(self, battle: str) -> Sequence[story_party.Member]:
@@ -877,28 +927,41 @@ class Navigator:
         goes, or somebody who was raised for this battle could be left out."""
         return () if battle in self.lost else story_party.last_party(self.roster)
 
-    def _plan_party(self, battle: StoryBattle, supports: list[Support]) -> story_party.StoryParty | None:
-        friends = list(dict.fromkeys(f for s in supports if (f := story_party.friend_of(s))))
+    def _wishes(self, battle: StoryBattle) -> story_party.Wishes | None:
+        """None if no party can be planned for this battle."""
         try:
-            plan = story_party.plan(self.roster, battle.key, friends, current=self._party_to_keep(battle.key))
+            wishes = story_party.wishes(self.roster, battle.key, current=self._party_to_keep(battle.key))
         except (OSError, ValueError) as exc:
             log.warning("No party was chosen for %s: %s", battle.name, exc)
             return None
         log.info("Next battle: %s (%s)", battle.name, battle.key)
+        log.info(wishes.text(story_party.servant_name))
+        return wishes
+
+    def _plan_party(self, battle: StoryBattle, friends: list[story_party.Friend]) -> story_party.StoryParty | None:
+        try:
+            return story_party.plan(self.roster, battle.key, friends, current=self._party_to_keep(battle.key))
+        except (OSError, ValueError) as exc:
+            log.warning("No party was chosen for %s: %s", battle.name, exc)
+            return None
+
+    def _use_plan(self, plan: story_party.StoryParty) -> None:
+        self._plan = plan
         for reason in plan.reasons(story_party.servant_name):
             log.info(reason)
-        return plan
 
     def _supports_in_view(self, tab: str, depth: int) -> list[Support]:
         """Show the list of this tab, or the next part of it if `depth` is not 0, and read it."""
         if depth:
             self.ex.swipe(*self.ex.loc.support_swipe, LIST_SWIPE_MS)
         else:
+            self._in_view = []
             if not self._pick_class(tab)[1]:
                 return []
             self.ex.tap(self.ex.loc.support_list_top)  # it may have been left scrolled down
         self.ex.sleep(0.5)
-        return read_supports(self._look(), self.ex.loc)
+        self._in_view = read_supports(self._look(), self.ex.loc)
+        return self._in_view
 
     def _take_support(self, support: Support) -> bool:
         log.info("Support for this story quest: %s", support)

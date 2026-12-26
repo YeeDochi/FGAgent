@@ -1,5 +1,13 @@
 package io.github.fate_grand_automata.scripts.fgagent.decks
 
+import io.github.fate_grand_automata.scripts.enums.SupportClass
+import io.github.fate_grand_automata.scripts.enums.SupportClass.Archer
+import io.github.fate_grand_automata.scripts.enums.SupportClass.Assassin
+import io.github.fate_grand_automata.scripts.enums.SupportClass.Caster
+import io.github.fate_grand_automata.scripts.enums.SupportClass.Extra
+import io.github.fate_grand_automata.scripts.enums.SupportClass.Lancer
+import io.github.fate_grand_automata.scripts.enums.SupportClass.Rider
+import io.github.fate_grand_automata.scripts.enums.SupportClass.Saber
 import io.github.fate_grand_automata.scripts.fgagent.StoryBattle
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyMember
 import java.io.File
@@ -67,6 +75,31 @@ class StoryPlannerTest {
         // The account does not have these any more
         assertNull(with(1.0, other + PartyMember(2, 1)).before)
         assertNull(with(1.0, listOf(PartyMember(15, 1), PartyMember(64, 1, craftEssence = 34))).before)
+    }
+
+    @Test
+    fun `which tabs are looked at`() {
+        fun tabs(vararg servants: Int, good: List<SupportClass> = emptyList()) =
+            StoryWishes(servants.toList(), 1f, Decks.book::className).tabs(good)
+
+        // Artoria, Altera, Emiya, and Jeanne, who is on the "extra" tab
+        assertEquals(listOf(Saber, Archer), tabs(2, 8, 11, 59))
+        // A good class of which nobody is wanted, too
+        assertEquals(listOf(Saber, Lancer), tabs(2, 8, 11, 59, good = listOf(Rider, Lancer)))
+        assertEquals(listOf(Archer, Saber), tabs(2, 11, 12, good = listOf(Archer, Saber)))
+        assertEquals(listOf(Extra, Assassin), tabs(59, 106, good = listOf(Assassin)))
+        assertEquals(listOf(Saber, Caster), tabs(good = listOf(Caster)))
+    }
+
+    @Test
+    fun `nobody is wished for without a party`() {
+        assertFailsWith<IllegalArgumentException> { planner.wishes(roster(1), quest, listOf(2, 8)) }
+        val wishes = planner.wishes(roster(1, 12, 351), quest, listOf(2, 8, 37, 59), count = 3)
+        val best = planner.plan(roster(1, 12, 351), quest, listOf(2, 8, 37, 59).map { StoryFriend(it, 90) })
+
+        assertEquals(3, wishes.servants.size)
+        assertEquals(best.friend.servant to best.forecast.strength, wishes.servants[0] to wishes.strength)
+        assertTrue(wishes.isNear(best))
     }
 
     @Test
