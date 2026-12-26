@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.scripts.fgagent
 import io.github.fate_grand_automata.scripts.hud.AreaAxis
 import io.github.lib_automata.Pixels
 import java.nio.ByteBuffer
+import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
@@ -56,11 +57,13 @@ class FaceBook(private val data: ByteArray) {
     private val all = Comparison(IntArray(size) { it })
 
     /** About a seventh of the pixels, spread over the whole picture */
-    private val some = Comparison(IntArray(size / SPARSE) { it / CHANNELS * CHANNELS * SPARSE + it % CHANNELS })
+    private val some =
+        Comparison(IntArray(size / SPARSE) { it / CHANNELS * CHANNELS * SPARSE + it % CHANNELS }, isPacked = true)
 
     /** The same without some rows. The first are the rows, the second all of their pixels and the third some of them. */
     private var uncovered: Triple<List<Int>, Comparison, Comparison>? = null
 
+    @Synchronized
     private fun without(covered: ClosedRange<Double>): Pair<Comparison, Comparison> {
         // A row counts if no part of it is covered
         val open = (0 until height).filter {
@@ -74,11 +77,20 @@ class FaceBook(private val data: ByteArray) {
         }
         val few = IntArray(at.size / SPARSE) { at[it / CHANNELS * CHANNELS * SPARSE + it % CHANNELS] }
 
-        return (Comparison(at) to Comparison(few)).also { (all, some) -> uncovered = Triple(open, all, some) }
+        return (Comparison(at) to Comparison(few, isPacked = true)).also { (all, some) ->
+            uncovered =
+                Triple(open, all, some)
+        }
     }
 
-    /** Correlates the pixels [at] of a picture with those of all faces. */
-    private inner class Comparison(private val at: IntArray) {
+    /**
+     * Correlates the pixels [at] of a picture with those of the faces.
+     *
+     * @param isPacked keeps a copy of only these pixels, which is much faster to go through
+     */
+    private inner class Comparison(private val at: IntArray, isPacked: Boolean = false) {
+        private val packed =
+            if (isPacked) ByteArray(numbers.size * at.size) { data[start(it / at.size) + at[it % at.size]] } else null
         private val norms = FloatArray(numbers.size) { face ->
             val start = start(face)
             var sum = 0.0
@@ -92,18 +104,29 @@ class FaceBook(private val data: ByteArray) {
             sqrt(squares - sum * sum / at.size).toFloat()
         }
 
-        fun scores(picture: FloatArray): FloatArray {
+        /** @param faces which of them. The others get the lowest score there is. */
+        fun scores(picture: FloatArray, faces: IntArray? = null): FloatArray {
             val mean = at.sumOf { picture[it].toDouble() } / at.size
             val norm = sqrt(at.sumOf { (picture[it] - mean) * (picture[it] - mean) }) + 1e-6
             val kernel = FloatArray(at.size) { ((picture[at[it]] - mean) / norm).toFloat() }
+            if (faces == null) return FloatArray(numbers.size) { score(kernel, it) }
 
-            return FloatArray(numbers.size) { face ->
-                val start = start(face)
-                var product = 0f
-                for (i in at.indices) product += (data[start + at[i]].toInt() and 0xFF) * kernel[i]
-
-                product / (norms[face] + 1e-6f)
+            return FloatArray(numbers.size) { -1f }.also { scores ->
+                for (face in faces) scores[face] = score(kernel, face)
             }
+        }
+
+        private fun score(kernel: FloatArray, face: Int): Float {
+            var product = 0f
+            if (packed != null) {
+                val start = face * kernel.size
+                for (i in kernel.indices) product += (packed[start + i].toInt() and 0xFF) * kernel[i]
+            } else {
+                val start = start(face)
+                for (i in kernel.indices) product += (data[start + at[i]].toInt() and 0xFF) * kernel[i]
+            }
+
+            return product / (norms[face] + 1e-6f)
         }
     }
 
@@ -124,16 +147,27 @@ class FaceBook(private val data: ByteArray) {
      * Whose face is in one of [areas], which are guesses for the same face.
      *
      * @param covered the part of its height that something else covers, from 0 to 1
+     * @param areClose whether all areas are at most a pixel away from the one in the middle of the list. Then nobody has to be
+     * looked for in the others who looks quite different there.
      */
-    fun find(screen: Pixels, areas: List<Area>, covered: ClosedRange<Double>? = null): Match {
+    fun find(
+        screen: Pixels,
+        areas: List<Area>,
+        covered: ClosedRange<Double>? = null,
+        areClose: Boolean = false,
+    ): Match {
         val (all, some) = if (covered == null) all to some else without(covered)
         val pictures = areas.map { picture(screen, it) }
-        val best = pictures.withIndex()
-            .map { (i, picture) -> i to some.scores(picture).max() }
-            .sortedByDescending { it.second }
-            .take(CLOSER_LOOKS)
-            .map { it.first }
-        val scores = best.map { all.scores(pictures[it]) }
+        val middle = pictures.size / 2
+        val first = if (areClose) some.scores(pictures[middle]) else null
+        val likely = first?.highest(CLOSE_FACES)?.toIntArray()
+        val rough = pictures.mapIndexed { i, picture ->
+            if (first != null && i == middle) first else some.scores(picture, likely)
+        }
+        val best = rough.indices.sortedByDescending { rough[it].max() }.take(CLOSER_LOOKS)
+        // Somebody who looks this much different with some of the pixels is not among the best two with all of them
+        val worth = best.flatMap { look -> rough[look].highest(CLOSER_FACES) }.distinct().toIntArray()
+        val scores = best.map { all.scores(pictures[it], worth) }
 
         val look = scores.indices.maxBy { scores[it].max() }
         val face = numbers.indices.maxBy { scores[look][it] }
@@ -141,6 +175,12 @@ class FaceBook(private val data: ByteArray) {
         val score = scores[look][face].toDouble()
 
         return Match(name(face), numbers[face], score, score - other, best[look])
+    }
+
+    private fun FloatArray.highest(count: Int): List<Int> {
+        val least = sortedArray().let { it[max(size - count, 0)] }
+
+        return indices.filter { this[it] >= least }
     }
 
     private fun picture(screen: Pixels, area: Area): FloatArray {
@@ -170,5 +210,11 @@ class FaceBook(private val data: ByteArray) {
 
         /** How many areas are compared with all pixels */
         private const val CLOSER_LOOKS = 3
+
+        /** How many faces are compared with all pixels, for each of these areas */
+        private const val CLOSER_FACES = 60
+
+        /** How many faces are looked for a pixel further */
+        private const val CLOSE_FACES = 200
     }
 }

@@ -32,7 +32,7 @@ class ScriptRunnerMessageBox @Inject constructor(
                         .let {
                             if (error != null) {
                                 it.setNeutralButton(R.string.unexpected_error_copy) { _, _ ->
-                                    clipboardManager.set(context, error)
+                                    clipboardManager.set(context, error, about = "$title\n$message")
                                 }
                             }
                         }

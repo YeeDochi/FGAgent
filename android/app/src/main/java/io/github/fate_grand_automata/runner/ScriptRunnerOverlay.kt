@@ -13,6 +13,7 @@ import io.github.fate_grand_automata.di.script.ScriptComponentBuilder
 import io.github.fate_grand_automata.prefs.core.CompletedRunsHolder
 import io.github.fate_grand_automata.prefs.core.PrefsCore
 import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
+import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.ui.highlight.HighlightManager
 import io.github.fate_grand_automata.ui.runner.ScriptRunnerUI
 import io.github.fate_grand_automata.ui.runner.ScriptRunnerUIAction
@@ -75,6 +76,9 @@ class ScriptRunnerOverlay @Inject constructor(
                 isRecording = uiStateHolder.isRecording,
                 enabled = uiStateHolder.isPlayButtonEnabled,
                 onDrag = { x, y -> onDrag(x, y) },
+                scan = button.scan,
+                isLongScreen = isLongScreen,
+                pixel = screenHeight / 1080f,
             )
         }.view
 
@@ -105,10 +109,12 @@ class ScriptRunnerOverlay @Inject constructor(
     /** The game has a button at the usual place, and the lists would be covered there. At the top, there is only a hint. */
     private fun stepAside() {
         home = Location(scriptCtrlBtnLayoutParams.x, scriptCtrlBtnLayoutParams.y)
-        val height = display.metrics.let { minOf(it.widthPixels, it.heightPixels) }
-        val isLong = display.metrics.let { maxOf(it.widthPixels, it.heightPixels) } * 9 > height * 16
-        moveButton(Location(height * (if (isLong) 430 else 305) / 1080, 0))
+        moveButton(Location(screenHeight * RunButton.asideX(isLongScreen) / 1080, 0))
     }
+
+    private val screenHeight get() = display.metrics.let { minOf(it.widthPixels, it.heightPixels) }
+    private val isLongScreen
+        get() = display.metrics.let { maxOf(it.widthPixels, it.heightPixels) } * 9 > screenHeight * 16
 
     private fun stepBack() {
         home?.let(::moveButton)

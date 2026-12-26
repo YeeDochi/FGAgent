@@ -58,6 +58,7 @@
     <string name="account_other_server">Only the Korean server can be read.</string>
     <string name="account_other_account">The game shows another account than the saved one, so nothing was changed. To read this one, first delete the saved account in the settings of Laplace.</string>
     <string name="account_unreadable">Something could not be read for certain, so this part was not saved. Please try again. %1$s</string>
+    <string name="account_stopped_at">Where it stopped: %1$s</string>
     <string name="account_servants">Servants: %1$d</string>
     <string name="account_ces">Craft Essences: %1$d kinds</string>
     <string name="account_items">Items: %1$d kinds</string>

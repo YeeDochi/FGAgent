@@ -35,9 +35,10 @@ MIN_ITEM, MIN_ITEM_LEAD = 0.90, 0.02  # right ones scored 0.94 or more; gems of 
 SAME_PICTURE = 0.985  # the same one scored 0.987 or more, gems of another class up to 0.97
 APPLE_ITEMS = {"gold": "golden_apple", "silver": "silver_apple", "cobalt": "cobalt_apple", "bronze": "bronze_apple"}
 
-SWIPE = 1700, 900, 1700, 500, 1000  # less than two rows, because only three are always complete
+SWIPE, SWIPE_MS = 400, 1000  # less than two rows, because only three are always complete
+CARD_MIDDLE = 320  # half the width of a card
 SETTLE_LOOKS, SETTLE_S = 12, 0.3
-LIST = Layout(2, 1.0, COLUMNS[0] - 960, VIEW, SWIPE[0] - 960, slice(1868 - 960, 1888 - 960), (176, 1025))  # its scroll bar
+LIST = Layout(2, 1.0, COLUMNS[0] - 960, VIEW, 1700 - 960, slice(1868 - 960, 1888 - 960), (176, 1025))  # its scroll bar
 MAX_IGNORED = 5  # swipes in a row that the game may ignore
 # Sometimes it stops taking swipes on this list for good, but the scroll bar still works. It is used after this many.
 BAR_AFTER = 2
@@ -152,8 +153,9 @@ def join(items: list[Item], page: list[Item]) -> list[Item] | None:
 
 
 def scan_items(device: Device, sleep: Callable[[float], None] = time.sleep,
-               seen: Callable[[np.ndarray], None] = lambda image: None) -> list[Item]:
-    """All items. `seen` gets every page."""
+               seen: Callable[[np.ndarray], None] = lambda image: None,
+               uncover: Callable[[np.ndarray, bool], bool] = lambda image, is_list: False) -> list[Item]:
+    """All items. `seen` gets every page, and `uncover` every look, like that of `ListScroller`."""
     scale = device.screenshot().shape[0] / 1080
 
     def settled() -> np.ndarray:
@@ -161,25 +163,29 @@ def scan_items(device: Device, sleep: Callable[[float], None] = time.sleep,
         for _ in range(SETTLE_LOOKS):
             image = normalized(device.screenshot())
             places = _cards(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
+            if uncover(image, bool(places)):
+                before = None
+                continue
             if places and places == before:
                 return image
             before = places
             sleep(SETTLE_S)
         raise ScanError("The list of items is not there, or it does not stand still")
 
-    def swipe(down: bool, by: int = SWIPE[1] - SWIPE[3]) -> None:
-        x1, y1, x2, _, ms = SWIPE
-        y2 = y1 - by
-        if not down:
-            y1, y2 = y2, y1
-        device.swipe(*(round(v * scale) for v in (x1, y1, x2, y2)), ms)
+    def swipe(down: bool, by: int = SWIPE) -> None:
+        """From the middle of a card, because the game takes no swipe that begins between two rows, and seldom one beside
+        them."""
+        x, y = _cards(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))[-1 if down else 0]
+        x, y1 = x + CARD_MIDDLE, y + CARD_H // 2
+        y2 = min(max(y1 - by if down else y1 + by, VIEW[0] + 10), VIEW[1] - 10)
+        device.swipe(*(round(v * scale) for v in (x, y1, x, y2)), SWIPE_MS)
 
     def drag_bar(down: bool, to_top: bool = False, times: int = 1) -> None:
         top, bottom = bar_handle(image, LIST)
         x, y = 960 + (LIST.bar_x.start + LIST.bar_x.stop) // 2, (top + bottom) // 2
         by = max(round(BAR_MOVE * (bottom - top) / (VIEW[1] - VIEW[0])), 10)
         by = LIST.bar_y[0] - top - 10 if to_top else times * (by if down else -by)
-        device.swipe(*(round(v * scale) for v in (x, y, x, y + by)), SWIPE[4])
+        device.swipe(*(round(v * scale) for v in (x, y, x, y + by)), SWIPE_MS)
 
     def place(image: np.ndarray) -> tuple:
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)

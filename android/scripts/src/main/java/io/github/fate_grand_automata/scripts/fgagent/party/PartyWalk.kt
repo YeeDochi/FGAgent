@@ -61,6 +61,10 @@ class PartyWalk(
 ) : MenuWalk(screen, readers.menus) {
     private val isWide get() = screen.stage.isWide
 
+    /** The party screen before a battle has no title that is known. */
+    override fun isKnown(picture: MenuPicture) = super.isKnown(picture) || picture.shows(CancelChanges) ||
+        picture.shows(ConfirmCancel) || readers.beforeBattle?.isShown(picture) == true
+
     /** Whether the party screen that was seen last is the one before a battle */
     private var isBeforeBattle = false
 
@@ -346,7 +350,7 @@ class PartyWalk(
     /** Taps a card of the open list. Those that are in the party already are not taken again. */
     private fun choose(layout: ListLayout, number: Int, isRight: (Tile) -> Boolean) {
         var isFound = false
-        ListScroller(screen, readers.lists, layout).forEachPage { _, picture ->
+        ListScroller(screen, readers.lists, layout, ::uncover).forEachPage { _, picture ->
             val tile = readers.cards(picture, layout)
                 .firstOrNull { it.card?.number == number && !it.isInParty && !it.isMaterial && isRight(it) }
             tile?.tap(layout)
@@ -382,7 +386,7 @@ class PartyWalk(
         var button = takeOutButton()
         // It is where the list was the last time
         if (button == null) {
-            ListScroller(screen, readers.lists, ListLayout.PartyServants).forEachPage { _, _ ->
+            ListScroller(screen, readers.lists, ListLayout.PartyServants, ::uncover).forEachPage { _, _ ->
                 button = takeOutButton()
 
                 button == null

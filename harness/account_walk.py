@@ -18,8 +18,8 @@ import cv2
 import numpy as np
 
 from .account_scan import (
-    NEWEST, Cards, ScanError, collect, collect_top, count_materials, is_other_account, is_scanned, merge_ces, merge_changes, merge_into_roster,
-    newer_than, numbers_of,
+    NEWEST, Cards, ScanError, agreed, collect, collect_top, count_materials, describe, is_other_account, is_scanned, is_unclear,
+    merge_ces, merge_changes, merge_into_roster, newer_than, numbers_of,
 )
 from .battle_ocr import read_count
 from .device import Device
@@ -41,6 +41,8 @@ EMBERS = "embers"  # and the cards that raise servants, without the servants
 WIDTH = 1920
 MIN_LOOK = 0.85  # what is there scores 0.95 or more, other titles up to 0.42
 LOOKS, LOOK_S = 16, 0.5
+FEW_LOOKS = 3  # for a title that may just be coming in
+MORE_LOOKS, MORE_LOOK_S = 3, 0.4  # at cards that could not be read
 AFTER_TAP_S = 0.6
 
 # Sample -> where its upper left corner is. None: anywhere in the list of the menu
@@ -53,7 +55,8 @@ PLACES: dict[str, tuple[int, int] | None] = {
     "help_close": (1845, 27), "news_close": (1696, 42), "notice_close": (860, 805), "menu_close": (1690, 680),
     "entry_skill": None, "entry_append": None, "entry_items": None, "entry_level": None, "entry_ascension": None,
     "title_gate": (1405, 5), "title_daily": (1490, 5), "entry_gate": None, "entry_daily": None,
-    "title_choose_servant": (1460, 5), "title_choose_ce": (1370, 5), "party_cancel": (150, 1022), "cancel_party": (790, 60)}
+    "title_choose_servant": (1460, 5), "title_choose_ce": (1370, 5), "party_cancel": (150, 1022), "cancel_party": (790, 60),
+    "to_terminal": (37, 28), "close_list": (37, 28)}
 # The first and last column of every letter in the samples of the titles. The menus look different in the first part of the
 # story: another background, and the letters stand closer. So each letter is looked for on its own.
 LETTERS: dict[str, tuple[tuple[int, int], ...]] = {
@@ -79,16 +82,29 @@ MIN_SHARE_BRIGHT = 0.6  # of the brightness of a sample. What lies under a dialo
 MIN_BRIGHT = 200  # titles are white; under a dialog, and while a party is changed, they are dimmed to 77
 WORD_BEFORE = 110, 15  # where the end of another word would be, left of the first letter
 WORD_ROWS = slice(8, 38)  # only letters as tall as those of a title reach there, not the explanations beside it
+MIN_WORD = 0.8  # for `shows`
 MENUS = ("title_formation", "title_enhance", "title_my_room", "title_terminal")  # screens with the MENU button
+WAYS_BACK = "to_terminal", "close_list"  # the button at the top left of a map of the story, and of the quests of a place
 MENU_ENTRIES = slice(150, 890), slice(1060, 1720)  # not under the MENU button
 
 CLOSE, MENU, NOTICE_CLOSE = (137, 63), (1845, 975), (960, 843)
 MAX_NOTICES = 15  # a day can start with several login bonuses
 MAX_HELPS = 5  # windows with an X at the top right: explanations of a screen that is opened the first time, and the news
+MAX_PAGES = 15  # of them, one right after the other
 TERMINAL, FORMATION, ENHANCE, MY_ROOM = (204, 890), (454, 890), (708, 890), (1713, 895)
 SPIRIT_ORIGINS = (1430, 705)
 SERVANT_TAB, CE_TAB, CHOOSE_SERVANT = (148, 193), (430, 193), (295, 600)
 GRID, GRID_SIZES = (48, 1008), 4  # the button at the bottom left, and how many sizes it goes through
+NO_SERVANT = 296, 610  # the plus where the servant to raise will be
+SIZE_LOOKS = 3  # at a list with cards of another size, which may still be coming in
+# A window at an unknown place: every window has its X somewhere else, and the news draw it in any size. The usual sizes first
+CROSS_SCALES = 1.0, 0.9, 1.12, 1.25, 0.8, 1.4, 0.7, 1.57
+CROSS_AREA = slice(0, 560), slice(860, None)
+NEXT_SCALES = 1.0, 0.92, 0.82, 0.75, 1.1  # the explanations are as wide as the screen allows
+NEXT_AREA = slice(600, 1080), slice(1260, None)
+BUTTON_AREA = slice(480, 1020), slice(400, 1520)  # not the button that leaves a menu, which says 닫기 at the top
+MIN_SHARE_CONTRAST = 0.6  # of a sample. An X has 0.94 or more, what looks a little like one up to 0.2
+STUCK_AFTER = 6  # every so many looks for something that should be there, two look for a window over it
 QP_AT, QP_SCALE = (1296, 1038), 1.23  # last digit of "보유QP" before a servant is chosen, and how much smaller it is
 SORT, SORT_OK = (1687, 194), (1280, 952)
 SORT_BY = {"sort_level": (480, 286), "sort_np": (1116, 286)}
@@ -124,6 +140,51 @@ def find(image: np.ndarray, name: str) -> tuple[int, int] | None:
     if score < MIN_LOOK or area[y : y + h, x : x + w].mean() < MIN_SHARE_BRIGHT * sample.mean():
         return None
     return x0 + x + w // 2, y0 + y + h // 2
+
+
+def shows(image: np.ndarray, name: str, middle: tuple[int, int]) -> bool:
+    """Whether a sample is here, up to 12 pixels away."""
+    sample = _sample(name)
+    h, w = sample.shape
+    x, y = middle[0] - w // 2 - 12, middle[1] - h // 2 - 12
+    area = cv2.cvtColor(image[max(y, 0) : y + h + 24, max(x, 0) : x + w + 24], cv2.COLOR_BGR2GRAY)
+    if area.shape[0] < h or area.shape[1] < w:
+        return False
+    return cv2.minMaxLoc(cv2.matchTemplate(area, sample, cv2.TM_CCOEFF_NORMED))[1] >= MIN_WORD
+
+
+@lru_cache(maxsize=None)
+def _crosses() -> list[np.ndarray]:
+    return [cv2.resize(_sample(name), None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            for scale in CROSS_SCALES for name in ("help_close", "news_close")]
+
+
+@lru_cache(maxsize=None)
+def _next_buttons() -> tuple[np.ndarray, ...]:
+    return tuple(cv2.resize(_sample("help_next"), None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC) for s in NEXT_SCALES)
+
+
+def find_close(image: np.ndarray, with_button: bool = False) -> tuple[int, int] | None:
+    """What closes a window that nobody expected: an X at any place and of any size. An explanation of several pages only has
+    it on the last one, and 다음 on the others. `with_button`: also a button that says 닫기. This takes much longer than
+    `find`."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    for sample in _crosses():
+        if at := _find_surely(gray, sample, CROSS_AREA):
+            return at
+    for sample in _next_buttons():
+        if at := _find_surely(gray, sample, NEXT_AREA):
+            return at
+    return _find_surely(gray, _sample("notice_close"), BUTTON_AREA) if with_button else None
+
+
+def _find_surely(gray: np.ndarray, sample: np.ndarray, part: tuple[slice, slice]) -> tuple[int, int] | None:
+    """The middle of it. What only has a similar shape is much paler."""
+    area, (h, w) = gray[part], sample.shape
+    _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, sample, cv2.TM_CCOEFF_NORMED))
+    if score < MIN_LOOK or area[y : y + h, x : x + w].std() < MIN_SHARE_CONTRAST * sample.std():
+        return None
+    return part[1].start + x + w // 2, part[0].start + y + h // 2
 
 
 def _find_title(gray: np.ndarray, sample: np.ndarray, name: str) -> tuple[int, int] | None:
@@ -162,38 +223,86 @@ class OtherAccount(ScanError):
 class MenuWalk:
     """Steps between the screens in PLACES."""
 
+    closes_dialogs = False  # with a button that says 닫기, wherever it comes up. Not where it could end what was begun
+
     def __init__(self, device: Device, *, say: Callable[[str], None] = log.info,
                  sleep: Callable[[float], None] = time.sleep, save_frames: str | Path | None = None) -> None:
         self.device, self.say, self._sleep = device, say, sleep
         self._save_to = Path(save_frames) if save_frames else None  # keeps every page that was read
         self._scale = 1.0  # size of the device's screen compared to 1920x1080
-        self._helps = 0  # how many explanations were closed
+        self._helps = 0  # how many windows were closed that nobody expected
+        self._closed = 0  # of them in a row
+        self._strange, self._last_title = 0, None  # looks in a row that showed nothing known
+        self._stuck = False  # whether what is expected has not come up for some time
 
     # -- steps ----------------------------------------------------------------------------------
     def _shot(self) -> np.ndarray:
         """The screen, after closing what may cover it: a new account sees an explanation on most screens, and the news
         open by themselves once a day."""
-        for _ in range(MAX_HELPS + 1):
+        while True:
             shot = self.device.screenshot()
             self._scale, image = shot.shape[0] / HEIGHT, normalized(shot)
             if abs(image.shape[1] - WIDTH) > 2:
                 raise ScreenLost("The account can only be read on a 16:9 screen, e.g. 1920x1080")
-            if (close := find(image, "help_close") or find(image, "news_close")) is None:
+            if not self._uncover(image):
                 return image
-            self._tap(close)
-            self._helps += 1
-        raise ScreenLost("The window with an X on the screen does not close. Nothing more is tapped.")
+
+    def _uncover(self, image: np.ndarray, expected: bool = True) -> bool:
+        """Closes a window that covers the screen. `expected`: False if what should be there is not, whatever the title says.
+        Returns whether it did, so that the image is out of date."""
+        close = find(image, "help_close") or find(image, "news_close") or self._unexpected(image, expected)
+        if not close:
+            if not self._strange:  # only then it is really gone
+                self._closed = 0
+            return False
+        self._closed += 1
+        if self._closed > MAX_PAGES:
+            raise ScreenLost("The window that covers the screen does not close. Nothing more is tapped.")
+        self._tap(close)
+        self._helps += 1
+        self._strange = 0  # it still fades out
+        return True
+
+    def _unexpected(self, image: np.ndarray, expected: bool) -> tuple[int, int] | None:
+        """What closes a window at a place where none was seen before. That takes long, so only if nothing else explains the
+        screen."""
+        self._strange = 0 if expected and not self._stuck and self._is_known(image) else self._strange + 1
+        return find_close(image, self.closes_dialogs) if self._strange >= 2 else None  # one menu fades into the next
+
+    def _is_known(self, image: np.ndarray) -> bool:
+        """Whether this is one of the screens on the way, so that nothing covers it."""
+        titles = [n for n in PLACES if n.startswith("title_")]
+        name = next((n for n in (self._last_title, *titles, "sort_dialog", "menu_close", *WAYS_BACK) if n and find(image, n)), None)
+        if name in titles:
+            self._last_title = name
+        return name is not None
+
+    def _follow(self, act: Callable[[], None], *names: str) -> str:
+        """Do something that opens one of these, and once more if a window came up that took the tap. `act` has to check that
+        the right screen is there."""
+        for _ in range(MAX_HELPS):
+            before = self._helps
+            act()
+            if name := self._appears(*names):
+                return name
+            if self._helps == before:
+                break
+        raise ScreenLost(f"Expected {' or '.join(names)}, but the screen shows something else. Nothing more is tapped.")
 
     def _where(self) -> str | None:
         image = self._shot()
         return next((n for n in PLACES if n.startswith("title_") and find(image, n)), None)
 
     def _appears(self, *names: str, looks: int = LOOKS) -> str | None:
-        for _ in range(looks):
-            image = self._shot()
-            if name := next((n for n in names if find(image, n)), None):
-                return name
-            self._sleep(LOOK_S)
+        try:
+            for look in range(looks):
+                self._stuck = look % STUCK_AFTER >= STUCK_AFTER - 2
+                image = self._shot()
+                if name := next((n for n in names if find(image, n)), None):
+                    return name
+                self._sleep(LOOK_S)
+        finally:
+            self._stuck = False
         return None
 
     def _wait_for(self, *names: str) -> str:
@@ -214,11 +323,15 @@ class MenuWalk:
     def _to_menu(self, title: str, icon: tuple[int, int]) -> None:
         """Open one of MENUS from any screen that is known here."""
         self._close_notices()
-        for _ in range(6):
-            here = self._wait_for(*(n for n in PLACES if n.startswith("title_")))
+        titles = [n for n in PLACES if n.startswith("title_")]
+        for _ in range(8):
+            # The maps of the story and the quests on them have titles of their own, and lead to the Terminal
+            here = self._appears(*titles, looks=FEW_LOOKS) or self._wait_for(*titles, *WAYS_BACK)
             if here == title:
                 return
             if here in MENUS:
+                if here == "title_terminal":
+                    self._close_notices()
                 self._tap(MENU)
                 if self._appears("menu_close"):  # it does not if the screen was still coming in
                     self._tap(icon)
@@ -245,9 +358,71 @@ class MenuWalk:
                 return self._tap(point)
         raise ScreenLost(f"The menu has no {name}")
 
+    def _enter(self, entry: str, opens: str, menu: str = "title_enhance") -> None:
+        """From a menu that is open to a screen behind it."""
+        self._follow(lambda: self._open_entry(entry, menu), opens)
+
+
+class PageReader:
+    """Reads one page of a list after the other. What is not certain is looked at again right away, because light that moves
+    over a card is gone a moment later. Otherwise a single card could spoil minutes of work.
+
+    `dated` is for a list that shows dates instead of levels. `servants_only`: the materials behind the servants do not matter.
+    Not every order of the list shows their level."""
+
+    def __init__(self, device: Device, layout: Layout, matcher: FaceMatcher | None = None, *, dated: bool = False,
+                 servants_only: bool = False, sleep: Callable[[float], None] = time.sleep,
+                 uncover: Callable[[np.ndarray], bool] = lambda image: False):
+        self.device, self.layout, self.matcher, self._sleep, self._uncover = device, layout, matcher, sleep, uncover
+        self.dated, self.servants_only = dated, servants_only
+        self.pages: list[tuple[int, list[Tile]]] = []  # (first row, tiles)
+        self._seen: dict[int, list[Tile]] = {}  # place in the list -> all readings of the card there
+
+    @property
+    def unclear(self) -> list[int]:
+        """The places of the cards that no look so far could read"""
+        return [place for place, tiles in sorted(self._seen.items())
+                if not (self.servants_only and any(t.material or t.is_material for t in tiles))
+                and ((card := agreed(tiles)) is None or is_unclear(card, self.layout, self.dated))]
+
+    def _read(self, image: np.ndarray) -> list[Tile]:
+        return read_page(image, self.matcher, layout=self.layout)
+
+    def _place(self, first_row: int, t: Tile) -> int:
+        return (first_row + t.row) * self.layout.columns + t.column
+
+    def _add(self, first_row: int, tiles: list[Tile]) -> None:
+        self.pages.append((first_row, tiles))
+        for t in tiles:
+            self._seen.setdefault(self._place(first_row, t), []).append(t)
+
+    def add(self, page: Page) -> None:
+        tiles = self._read(page.image)
+        self._add(page.first_row, tiles)
+        places = {self._place(page.first_row, t) for t in tiles}
+        for _ in range(MORE_LOOKS):
+            if not places.intersection(self.unclear):
+                return
+            self._sleep(MORE_LOOK_S)
+            image = normalized(self.device.screenshot())
+            if self._uncover(image):
+                continue
+            again = self._read(image)
+            same = [(t.row, t.column) for t in tiles] == [(t.row, t.column) for t in again]
+            if not same or any(abs(a.y - b.y) > 2 for a, b in zip(tiles, again)):
+                return  # the list has moved
+            self._add(page.first_row, again)
+
+    def check_above(self, row: int) -> None:
+        """Stops right away, rather than at the end of the list, if a card above this row is not certain: nobody will see it
+        again. Raises ScanError."""
+        if lost := [p for p in self.unclear if p // self.layout.columns < row]:
+            raise ScanError(f"A card is not certain: {describe(lost[0], self._seen[lost[0]][-1], self.layout.columns)}")
+
 
 class AccountWalk(MenuWalk):
     saved: dict[str, Any] = {"servants": []}  # the roster that will be updated
+    closes_dialogs = True
 
     def _check_account(self, cards: Cards) -> None:
         if is_other_account(self.saved, cards):
@@ -258,21 +433,22 @@ class AccountWalk(MenuWalk):
         self._wait_for("title_card")
         if find(self._shot(), order):
             return
-        self._tap(SORT)
-        self._wait_for("sort_dialog")
-        self._tap(SORT_BY[order])
-        self._tap(SORT_OK)
-        self._wait_for(order)
+        self._follow(lambda: self._tap(SORT), "sort_dialog")
+        self._follow(lambda: (self._tap(SORT_BY[order]), self._tap(SORT_OK)), order)
 
     def _open_tab(self, tab: tuple[int, int]) -> None:
         """A tab of the Spirit Origin List, with eight icons in a row. Each tab remembers its own size."""
         self._wait_for("title_card")
         self._tap(tab)
         for tries in range(GRID_SIZES):
-            for _ in range(LOOKS):
+            helps = self._helps
+            for _ in range(2 * LOOKS):
                 image = self._shot()
                 if find(image, "title_card") and _is_open(image, tab):
                     break
+                if helps != self._helps and find(image, "title_card"):  # perhaps the tap went to the window
+                    helps = self._helps
+                    self._tap(tab)
                 self._sleep(LOOK_S)
             else:
                 raise ScreenLost("The tab did not open. Nothing more is tapped.")
@@ -305,50 +481,62 @@ class AccountWalk(MenuWalk):
     def _set_sorting(self, title: str, key: tuple[int, int], on: Iterable[tuple[int, int]] = (),
                      switches: tuple[tuple[int, int], ...] = ENHANCE_SWITCHES) -> tuple[tuple[int, int], frozenset]:
         """Returns what was chosen before, to set it again afterwards."""
-        self._wait_for(title)
-        self._tap(SORT)
+        def ask() -> None:
+            self._wait_for(title)
+            self._tap(SORT)
+
+        self._follow(ask, "sort_dialog")
         before, wanted = self._sorting(switches), (key, frozenset(on))
-        for switch in before[1] ^ wanted[1]:
-            self._tap(switch)
-        if before[0] != key:
-            self._tap(key)
-        if self._sorting(switches, wanted) != wanted:
+        now, helps = before, None
+        while now != wanted and helps != self._helps:  # a window that came up took the taps
+            helps = self._helps
+            for switch in now[1] ^ wanted[1]:
+                self._tap(switch)
+            if now[0] != key:
+                self._tap(key)
+            now = self._sorting(switches, wanted)
+        if now != wanted:
             raise ScreenLost("The list cannot be sorted. Nothing more is tapped.")
-        self._tap(SORT_OK)
-        self._wait_for(title)
+        self._follow(lambda: self._tap(SORT_OK), title)
         self._sleep(1.0)  # the list behind it is put in order
         return before
 
     def _direct(self, order: str) -> bool:
         """Let the list begin with the highest level or the newest card. Returns whether it began with the others."""
-        for turned in (False, True):
-            for _ in range(LOOKS if turned else 4):
-                if find(self._shot(), order):
-                    return turned
-                self._sleep(LOOK_S)
-            if not turned:
-                self._tap(DIRECTION)
-        raise ScreenLost("The direction of the list is not clear. Nothing more is tapped.")
+        if self._appears(order, looks=4):
+            return False
+        self._follow(lambda: self._tap(DIRECTION), order)
+        return True
 
     def _to_spirit_origins(self) -> None:
+        def ask() -> None:
+            self._wait_for("title_formation")
+            self._tap(SPIRIT_ORIGINS)
+
         if self._where() != "title_card":
             self._to_menu("title_formation", FORMATION)
-            self._tap(SPIRIT_ORIGINS)
-        self._wait_for("title_card")
+            self._follow(ask, "title_card")
 
     def _open_servants(self, title: str, layout: Layout) -> None:
-        """The list to choose a servant from, on one of the screens of the Enhance menu."""
+        """The list to choose a servant from, on one of the screens of the Enhance menu, with icons as large as `layout` has
+        them. Each of these lists remembers its own size."""
         self._wait_for(title)
         self._tap(CHOOSE_SERVANT)
-        for _ in range(LOOKS):
+        others = 0
+        for _ in range(GRID_SIZES * LOOKS):
             helps, image = self._helps, self._shot()
             if helps != self._helps:  # it came up after the title, and perhaps the tap went to it
                 self._sleep(1.0)
                 image = self._shot()
             if find_tiles(tile_view(image, layout), layout):
                 return
+            is_other = helps == self._helps and find(image, title) and not shows(image, "no_servant", NO_SERVANT)  # a list
+            others = others + 1 if is_other else 0
             if helps != self._helps:
                 self._tap(CHOOSE_SERVANT)
+            elif others == SIZE_LOOKS:
+                self._tap(GRID)
+                others = 0
             self._sleep(LOOK_S)
         raise ScreenLost("The list of servants did not open. Nothing more is tapped.")
 
@@ -360,41 +548,43 @@ class AccountWalk(MenuWalk):
 
     def _scan(self, name: str, layout: Layout = SPIRIT_LIST, servants_only: bool = False,
               matcher: FaceMatcher | None = None) -> Cards:
-        pages: list[tuple[int, list[Tile]]] = []
+        reader = PageReader(self.device, layout, matcher, servants_only=servants_only, sleep=self._sleep, uncover=self._uncover)
         # Read while the list stands still. In parallel, reading slows the emulator down so much that swipes go wrong.
-        for page in ListScroller(self.device, layout, sleep=self._sleep).pages():
+        for page in ListScroller(self.device, layout, sleep=self._sleep, uncover=self._uncover).pages():
             self._save(name, page)
-            pages.append((page.first_row, read_page(page.image, matcher, layout=layout)))
-            if servants_only and _only_materials(pages[-1][1]):
+            reader.add(page)
+            if servants_only and _only_materials(reader.pages[-1][1]):
                 break
-        return collect(pages, servants_only=servants_only, layout=layout)
+            if not servants_only:
+                reader.check_above(page.first_row)
+        return collect(reader.pages, servants_only=servants_only, layout=layout)
 
     def _scan_top(self, name: str, title: str, key: tuple[int, int], layout: Layout = SPIRIT_LIST,
                   switches: tuple[tuple[int, int], ...] = ENHANCE_SWITCHES) -> tuple[Cards, tuple]:
         """The cards of the open list that are above level 1 (or NP level 1), and how the list was sorted before."""
         before = self._set_sorting(title, key, switches=switches)
         turned = self._direct("order_down_card" if title == "title_card" else "order_down")
-        pages: list[tuple[int, list[Tile]]] = []
-        for page in ListScroller(self.device, layout, sleep=self._sleep).pages():
+        reader = PageReader(self.device, layout, servants_only=True, sleep=self._sleep, uncover=self._uncover)
+        for page in ListScroller(self.device, layout, sleep=self._sleep, uncover=self._uncover).pages():
             self._save(name, page)
-            pages.append((page.first_row, read_page(page.image, None, layout=layout)))
-            if any(t.material or t.level == 1 for t in pages[-1][1]):
+            reader.add(page)
+            if any(t.material or t.level == 1 for t in reader.pages[-1][1]):
                 break
         if turned:
             self._tap(DIRECTION)
-        return collect_top(pages, layout), before
+        return collect_top(reader.pages, layout), before
 
     def _scan_newest(self, known: list[int], cards: int | None = None) -> tuple[Cards, tuple]:
         """The servants of the open list, from the newest to those that were already there the last time. All of them if
         nothing is known from then. `cards`: this many are enough. And how the list was sorted before."""
         before = self._set_sorting("title_skill", BY_DATE)
         turned = self._direct("order_newest")
-        pages: list[tuple[int, list[Tile]]] = []
+        reader = PageReader(self.device, SKILL_LIST, dated=True, sleep=self._sleep, uncover=self._uncover)
         newest: Cards = {}
-        for page in ListScroller(self.device, SKILL_LIST, sleep=self._sleep).pages():
+        for page in ListScroller(self.device, SKILL_LIST, sleep=self._sleep, uncover=self._uncover).pages():
             self._save("newest", page)
-            pages.append((page.first_row, read_page(page.image, None, layout=SKILL_LIST)))
-            newest = collect(pages, layout=SKILL_LIST, dated=True)
+            reader.add(page)
+            newest = collect(reader.pages, layout=SKILL_LIST, dated=True)
             if newer_than(numbers_of(newest), known) or cards and len(newest) >= cards:
                 break
         if turned:
@@ -407,7 +597,7 @@ class AccountWalk(MenuWalk):
         The lists begin with them, so most of each list is not looked at."""
         out: dict[str, Cards] = {}
         self._to_menu("title_enhance", ENHANCE)
-        self._open_entry("entry_skill")
+        self._enter("entry_skill", "title_skill")
         self._open_servants("title_skill", SKILL_LIST)
         self.say("1/4 레벨과 스킬")
         out["by_skill"], before = self._scan_top("top_skill", "title_skill", BY_LEVEL, SKILL_LIST)
@@ -420,7 +610,7 @@ class AccountWalk(MenuWalk):
         out["newest"], _ = self._scan_newest(self.saved.get("_newest", []))
         self._set_sorting("title_skill", *before)
         self._to_menu("title_enhance", ENHANCE)
-        self._open_entry("entry_append")
+        self._enter("entry_append", "title_append")
         self._open_servants("title_append", APPEND_LIST)
         self.say("3/4 어펜드 스킬")
         out["by_append"], before = self._scan_top("top_append", "title_append", BY_LEVEL, APPEND_LIST)
@@ -449,7 +639,7 @@ class AccountWalk(MenuWalk):
                 ("by_skill", "entry_skill", "title_skill", SKILL_LIST),
                 ("by_append", "entry_append", "title_append", APPEND_LIST)), start=3):
             self._to_menu("title_enhance", ENHANCE)
-            self._open_entry(entry)
+            self._enter(entry, title)
             self._open_servants(title, layout)
             self.say(f"{n}/4 {'스킬' if n == 3 else '어펜드 스킬'}")
             if n == 3:
@@ -480,16 +670,15 @@ class AccountWalk(MenuWalk):
     def resources(self) -> dict[str, Any]:
         """QP and the items of My Room, for `merge_resources`."""
         self._to_menu("title_enhance", ENHANCE)
-        self._open_entry("entry_skill")
-        self._wait_for("title_skill")
+        self._enter("entry_skill", "title_skill")
         self.say("QP")
         qp = self._read_qp()
         self._to_menu("title_my_room", MY_ROOM)
-        self._open_entry("entry_items", "title_my_room")
-        self._wait_for("title_items")
+        self._enter("entry_items", "title_items", "title_my_room")
         self.say("소지 아이템")
         numbers = itertools.count()
-        items = scan_items(self.device, self._sleep, lambda image: self._save("items", Page(next(numbers), image, [])))
+        items = scan_items(self.device, self._sleep, lambda image: self._save("items", Page(next(numbers), image, [])),
+                           uncover=self._uncover)
         self._to_menu("title_my_room", MY_ROOM)
         return {"qp": qp, "items": items}
 

@@ -458,8 +458,10 @@ class ScriptManager @Inject constructor(
                 AccountPart.Items -> context.getString(R.string.account_items, e.account.items.size)
             }
         }
+        val at = context.getString(R.string.account_stopped_at, e.at)
+            .takeIf { e.reason != AiAccount.ExitReason.Done && e.at.isNotEmpty() }
 
-        return (listOf(result) + saved).joinToString("\n")
+        return (listOfNotNull(result, at) + saved).joinToString("\n")
     }
 
     private fun partyMessage(e: AiParty.ExitException): String {

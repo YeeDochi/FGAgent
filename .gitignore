@@ -21,9 +21,12 @@ debug_frames*/
 debug_run*/
 debug_farm*/
 traces_live/
-# Large generated training datasets
+# Large generated training datasets & local experimental checkpoints
 data/bc_demos*.npz
 data/deck_dataset*.npz
+data/boss_dagger*.npz
+data/sheba_token*.npz
+models/experiments/
 unknown_screens/
 
 # OS / IDE

@@ -210,6 +210,8 @@ class SummonWalk(
     private val reader: SummonReader,
     private val hasMenu: () -> Boolean,
 ) : MenuWalk(screen, menus) {
+    override val findsWindows = false
+
     init {
         require(!screen.stage.isWide) { "Summons are only known on a screen of 16:9" }
     }

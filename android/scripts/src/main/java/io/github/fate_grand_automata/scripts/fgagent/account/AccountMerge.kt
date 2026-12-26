@@ -24,7 +24,7 @@ class ListPage(val firstRow: Int, val tiles: List<Tile>)
  */
 
 /** One card from all its readings. What one page left open, e.g. because an animation covered it, comes from another. */
-private fun agreed(tiles: List<Tile>): Tile? {
+internal fun agreed(tiles: List<Tile>): Tile? {
     fun <T : Any> only(value: (Tile) -> T?): Pair<Boolean, T?> {
         val values = tiles.mapNotNull(value).distinct()
 
@@ -44,7 +44,13 @@ private fun agreed(tiles: List<Tile>): Tile? {
     )
 }
 
-private fun describe(place: Int, tile: Tile, columns: Int) =
+/** Whether something is missing that every card of the list shows */
+internal fun Tile.isUnclear(layout: ListLayout, isDated: Boolean = false) = card == null ||
+    (level == null && !isDated) ||
+    (layout.skills > 0 && skills == null) ||
+    (card.kind != Kind.Card && className == null)
+
+internal fun describe(place: Int, tile: Tile, columns: Int) =
     "row ${place / columns + 1}, column ${place % columns + 1}: ${tile.card ?: "not certain (${tile.guess})"}, " +
         "${tile.level}/${tile.maxLevel}"
 
@@ -68,12 +74,7 @@ fun collect(pages: List<ListPage>, layout: ListLayout, servantsOnly: Boolean = f
         throw ScanException("A card in row ${it / columns + 1} was not seen")
     }
     if (servantsOnly) cards = cards.filterValues { it.card != null && !it.isMaterial }
-    val unclear = cards.entries.filter { (_, tile) ->
-        tile.card == null ||
-            (tile.level == null && !isDated) ||
-            (layout.skills > 0 && tile.skills == null) ||
-            (tile.card.kind != Kind.Card && tile.className == null)
-    }
+    val unclear = cards.entries.filter { (_, tile) -> tile.isUnclear(layout, isDated) }
     if (unclear.isNotEmpty()) {
         val (place, tile) = unclear[0]
         throw ScanException("${unclear.size} cards are not certain, e.g. ${describe(place, tile, columns)}")

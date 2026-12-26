@@ -214,7 +214,11 @@ class CardListPhone(
     }
 }
 
-/** The items of My Room. @param rows how far each swipe gets, and afterwards as far as it should */
+/**
+ * The items of My Room. Like the game, it takes no swipe that doesn't begin on a card.
+ *
+ * @param rows how far each swipe gets, and afterwards as far as it should
+ */
 class ItemListPhone(
     private val bag: List<Pair<String, Int>>,
     vararg rows: Double,
@@ -265,11 +269,19 @@ class ItemListPhone(
         val by = if (x > 1860) {
             dragged++
             if (worksBar) ((toY - fromY) * longest / (849.0 - handle)).roundToInt() else 0
+        } else if (!isOnCard(x, fromY)) {
+            0
         } else {
             ((waiting.removeFirstOrNull() ?: 2.0) * PITCH).roundToInt() * (fromY - toY).sign
         }
         moves += by
         offset = (offset + by).coerceIn(0, longest)
+    }
+
+    private fun isOnCard(x: Int, y: Int) = bag.indices.any {
+        val left = if (it % 2 == 0) 278 else 943
+        val top = 178 + PITCH * (it / 2) - offset
+        x in left..left + 640 && y in top..top + 188
     }
 
     companion object {

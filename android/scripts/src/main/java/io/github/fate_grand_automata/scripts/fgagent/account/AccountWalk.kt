@@ -21,6 +21,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleSkill
 import io.github.lib_automata.Pixels
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.system.measureTimeMillis
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -72,37 +73,53 @@ class AccountReaders(
  * This is a port of `harness/account_walk.py` in FGAgent.
  *
  * @param saved the account that will be updated
- * @param say what is being read now
+ * @param report hears what is being read now
  */
 open class AccountWalk(
     screen: MenuScreen,
     protected val readers: AccountReaders,
     private val saved: Account,
-    private val say: (String) -> Unit,
+    private val report: ScanReport,
 ) : MenuWalk(screen, readers.menus) {
+    override val closesDialogs = true
+
     // -- the lists of cards -----------------------------------------------------------------------
 
     private fun toOrigins() {
-        if (!shot().shows(TitleOrigins)) {
-            toMenu(TitleFormation, FORMATION)
+        if (shot().shows(TitleOrigins)) return
+        toMenu(TitleFormation, FORMATION)
+        follow({
+            waitFor(TitleFormation)
             tap(SPIRIT_ORIGINS)
-        }
-        waitFor(TitleOrigins)
+        }) { appears(listOf(TitleOrigins)) } ?: throw ScreenLostException("The Spirit Origin List did not open")
+    }
+
+    /** From a menu that is open to a screen behind it */
+    private fun enter(entry: MenuMark, opens: MenuMark, menu: MenuMark = TitleEnhance) {
+        follow({ openEntry(entry, menu) }) { appears(listOf(opens)) }
+            ?: throw ScreenLostException("$entry did not open $opens")
     }
 
     /** A tab of the Spirit Origin List, with eight cards in a row. Each tab remembers its own size. */
     private fun openTab(tab: Point) {
-        waitFor(TitleOrigins)
-        tap(tab)
+        var picture = follow({
+            waitFor(TitleOrigins)
+            tap(tab)
+        }) { opened(tab) }
         repeat(GRID_SIZES) { tries ->
-            val picture = (0 until LOOKS).firstNotNullOfOrNull {
-                shot().takeIf { it.shows(TitleOrigins) && it.isOpen(tab) } ?: null.also { screen.wait(LOOK_WAIT) }
-            } ?: throw ScreenLostException("The tab did not open")
-            if (readers.lists.findTiles(picture, ListLayout.Origins).isNotEmpty()) return
-            if (tries < GRID_SIZES - 1) tap(if (screen.stage.isWide) WIDE_GRID else GRID)
+            val list = picture ?: throw ScreenLostException("The tab did not open")
+            if (readers.lists.findTiles(list, ListLayout.Origins).isNotEmpty()) return
+            if (tries < GRID_SIZES - 1) {
+                tap(if (screen.stage.isWide) WIDE_GRID else GRID)
+                picture = opened(tab)
+            }
         }
 
         throw ScreenLostException("The list does not show eight cards in a row")
+    }
+
+    private fun opened(tab: Point) = (0 until LOOKS).firstNotNullOfOrNull {
+        shot().takeIf { it.shows(TitleOrigins) && it.isOpen(tab) } ?: null.also { screen.wait(LOOK_WAIT) }
     }
 
     /** The open tab is red and yellow, the others are blue. */
@@ -113,11 +130,15 @@ open class AccountWalk(
         return red > blue
     }
 
-    /** The list to choose a servant from, on one of the screens of the Enhance menu */
+    /**
+     * The list to choose a servant from, on one of the screens of the Enhance menu, with cards as large as [layout] has them.
+     * Each of these lists remembers its own size.
+     */
     protected fun openServants(title: MenuMark, layout: ListLayout) {
         waitFor(title)
         tap(CHOOSE_SERVANT)
-        repeat(LOOKS) {
+        var others = 0
+        repeat(GRID_SIZES * LOOKS) {
             val before = helps
             var picture = shot()
             if (helps != before) {
@@ -126,17 +147,27 @@ open class AccountWalk(
                 picture = shot()
             }
             if (readers.lists.findTiles(picture, layout).isNotEmpty()) return
+            others = if (helps == before && isOtherSize(picture, title)) others + 1 else 0
             if (helps != before && picture.shows(title)) tap(CHOOSE_SERVANT)
+            // The list may still be coming in
+            if (others == SIZE_LOOKS) {
+                tap(if (screen.stage.isWide) WIDE_GRID else GRID)
+                others = 0
+            }
             screen.wait(LOOK_WAIT)
         }
 
         throw ScreenLostException("The list of servants did not open")
     }
 
+    /** Whether a list may be open, though none with the cards that were expected */
+    private fun isOtherSize(picture: MenuPicture, title: MenuMark) = picture.shows(title) &&
+        !menus.isAt(picture, MenuWord.NoServant, screen.stage.x(NO_SERVANT), NO_SERVANT.y)
+
     // -- sorting ----------------------------------------------------------------------------------
 
     /** @param switches those that are on */
-    private data class Sorting(val key: Point, val switches: Set<Point> = emptySet())
+    internal data class Sorting(val key: Point, val switches: Set<Point> = emptySet())
 
     /** What is chosen in the sort dialog. Two equal looks, as it fades in, or one that shows what is [wanted] */
     private fun sorting(switches: List<Point>, wanted: Sorting? = null): Sorting {
@@ -166,16 +197,25 @@ open class AccountWalk(
     }
 
     /** @return what was chosen before, to set it again afterwards */
-    private fun sort(title: MenuMark, wanted: Sorting): Sorting {
+    internal fun sort(title: MenuMark, wanted: Sorting): Sorting {
         val switches = if (title == TitleOrigins) ORIGIN_SWITCHES else ENHANCE_SWITCHES
-        waitFor(title)
-        tap(SORT)
+        follow({
+            waitFor(title)
+            tap(SORT)
+        }) { appears(listOf(SortDialog)) } ?: throw ScreenLostException("The sort settings did not open")
         val before = sorting(switches)
-        for (switch in (before.switches - wanted.switches) + (wanted.switches - before.switches)) tap(switch)
-        if (before.key != wanted.key) tap(wanted.key)
-        if (sorting(switches, wanted) != wanted) throw ScreenLostException("The list cannot be sorted")
-        tap(SORT_OK)
-        waitFor(title)
+        var now = before
+        var seen = -1
+        // Again if a window came up that took the taps
+        while (now != wanted && helps != seen) {
+            seen = helps
+            for (switch in (now.switches - wanted.switches) + (wanted.switches - now.switches)) tap(switch)
+            if (now.key != wanted.key) tap(wanted.key)
+            now = sorting(switches, wanted)
+        }
+        if (now != wanted) throw ScreenLostException("The list cannot be sorted")
+        follow({ tap(SORT_OK) }) { appears(listOf(title)) }
+            ?: throw ScreenLostException("The sort settings did not close")
         // The list behind it is put in order
         screen.wait(1.seconds)
 
@@ -184,12 +224,11 @@ open class AccountWalk(
 
     /** Lets the list begin with the highest level or the newest card. @return whether it began with the others */
     private fun direct(first: MenuMark): Boolean {
-        for (isTurned in listOf(false, true)) {
-            if (appears(listOf(first), if (isTurned) LOOKS else 4) != null) return isTurned
-            if (!isTurned) tap(DIRECTION)
-        }
+        if (appears(listOf(first), 4) != null) return false
+        follow({ tap(DIRECTION) }) { appears(listOf(first)) }
+            ?: throw ScreenLostException("The direction of the list is not clear")
 
-        throw ScreenLostException("The direction of the list is not clear")
+        return true
     }
 
     /** Sorts the open list while [read] goes through it, and puts it back afterwards. */
@@ -205,33 +244,47 @@ open class AccountWalk(
 
     // -- the lists --------------------------------------------------------------------------------
 
-    /** @param isEnough whether the pages so far are, so that the rest of the list isn't looked at */
+    /**
+     * @param expected how many cards will be read, if somebody knows that
+     * @param isEnough whether the pages so far are, so that the rest of the list isn't looked at. `null` = the whole list
+     */
     private fun pages(
         layout: ListLayout,
         cards: CardBook? = null,
-        isEnough: (List<ListPage>) -> Boolean = { false },
+        isDated: Boolean = false,
+        expected: Int? = null,
+        isEnough: ((List<ListPage>) -> Boolean)? = null,
     ): List<ListPage> {
-        val pages = mutableListOf<ListPage>()
-        ListScroller(screen, readers.lists, layout).forEachPage { firstRow, picture ->
-            val tiles = if (cards ==
-                null
-            ) {
-                readers.lists.read(picture, layout)
-            } else {
-                readers.lists.read(picture, layout, cards)
-            }
-            pages += ListPage(firstRow, tiles)
-
-            !isEnough(pages)
+        val reader = PageReader(screen, layout, isDated, servantsOnly = isEnough != null, ::uncover) {
+            if (cards == null) readers.lists.read(it, layout) else readers.lists.read(it, layout, cards)
         }
+        report.restart()
+        ListScroller(screen, readers.lists, layout, ::uncover).forEachPage { firstRow, picture ->
+            val took = measureTimeMillis { reader.add(firstRow, picture) }
+            val share = when {
+                expected != null -> reader.cards / expected.coerceAtLeast(1).toDouble()
+                isEnough == null -> layout.shareSeen(picture)
+                else -> null
+            }
+            report.read(share, reader.cards, reader.unclear.size, took)
+            // Where the list may end early, what comes last doesn't have to be readable
+            if (isEnough == null) reader.checkAbove(firstRow)
 
-        return pages
+            isEnough == null || !isEnough(reader.pages)
+        }
+        report.end()
+
+        return reader.pages
     }
 
     /** The cards of the open list that are above level 1, or NP level 1 */
-    private fun top(title: MenuMark, key: Point, layout: ListLayout) =
+    private fun top(title: MenuMark, key: Point, layout: ListLayout, expected: Int? = null) =
         sorted(title, key, if (title == TitleOrigins) HighestOriginFirst else HighestFirst) {
-            collectTop(pages(layout) { it.last().tiles.any { tile -> tile.isMaterial || tile.level == 1 } }, layout)
+            val pages = pages(layout, expected = expected) {
+                it.last().tiles.any { tile -> tile.isMaterial || tile.level == 1 }
+            }
+
+            collectTop(pages, layout)
         }
 
     /**
@@ -245,7 +298,7 @@ open class AccountWalk(
 
         return sorted(TitleSkills, BY_DATE, NewestFirst) {
             cards(
-                pages(ListLayout.Skills) { pages ->
+                pages(ListLayout.Skills, isDated = true) { pages ->
                     cards(pages).let { it.size >= enough || newerThan(numbersOf(it), known) != null }
                 },
             )
@@ -260,21 +313,21 @@ open class AccountWalk(
      */
     fun changes(): Account {
         toMenu(TitleEnhance, ENHANCE)
-        openEntry(EntrySkills)
+        enter(EntrySkills, TitleSkills)
         openServants(TitleSkills, ListLayout.Skills)
-        say("1/4 레벨과 스킬")
+        report.begin("서번트 레벨과 스킬")
         val bySkill = top(TitleSkills, BY_LEVEL, ListLayout.Skills)
         check(bySkill)
-        say("2/4 새로 생긴 서번트")
+        report.begin("새로 생긴 서번트")
         val newest = newest(saved.newest)
         toMenu(TitleEnhance, ENHANCE)
-        openEntry(EntryAppends)
+        enter(EntryAppends, TitleAppends)
         openServants(TitleAppends, ListLayout.Appends)
-        say("3/4 어펜드 스킬")
-        val byAppend = top(TitleAppends, BY_LEVEL, ListLayout.Appends)
+        report.begin("서번트 어펜드 스킬")
+        val byAppend = top(TitleAppends, BY_LEVEL, ListLayout.Appends, bySkill.size)
         toOrigins()
         openTab(SERVANT_TAB)
-        say("4/4 보구 단계")
+        report.begin("서번트 보구 단계")
         val byNp = top(TitleOrigins, BY_NP, ListLayout.Origins)
 
         return saved.with(ServantChanges(newest, bySkill, byAppend, byNp))
@@ -285,27 +338,28 @@ open class AccountWalk(
         toOrigins()
         openTab(SERVANT_TAB)
         val byLevel = originsSorted(BY_LEVEL, SortedByLevel) {
-            say("1/4 레벨과 강화 재료")
+            report.begin("서번트 레벨, 재료")
             collect(pages(ListLayout.Origins), ListLayout.Origins)
         }
         check(byLevel)
         val byNp = originsSorted(BY_NP, SortedByNp) {
-            say("2/4 보구 단계")
-            val pages =
-                pages(ListLayout.Origins) { it.last().tiles.all { tile -> tile.isMaterial || tile.card == null } }
+            report.begin("서번트 보구 단계")
+            val pages = pages(ListLayout.Origins, expected = byLevel.values.count { !it.isMaterial }) {
+                it.last().tiles.all { tile -> tile.isMaterial || tile.card == null }
+            }
             collect(pages, ListLayout.Origins, servantsOnly = true)
         }
 
         toMenu(TitleEnhance, ENHANCE)
-        openEntry(EntrySkills)
+        enter(EntrySkills, TitleSkills)
         openServants(TitleSkills, ListLayout.Skills)
-        say("3/4 스킬")
+        report.begin("서번트 스킬")
         val newest = newest(emptyList(), NEWEST)
         val bySkill = collect(pages(ListLayout.Skills), ListLayout.Skills)
         toMenu(TitleEnhance, ENHANCE)
-        openEntry(EntryAppends)
+        enter(EntryAppends, TitleAppends)
         openServants(TitleAppends, ListLayout.Appends)
-        say("4/4 어펜드 스킬")
+        report.begin("서번트 어펜드 스킬")
         val byAppend = collect(pages(ListLayout.Appends), ListLayout.Appends)
         toMenu(TitleEnhance, ENHANCE)
 
@@ -317,7 +371,7 @@ open class AccountWalk(
         toOrigins()
         openTab(SERVANT_TAB)
         val cards = originsSorted(BY_LEVEL, SortedByLevel) {
-            say("강화 재료")
+            report.begin("강화 재료")
             collect(pages(ListLayout.Origins), ListLayout.Origins)
         }
         check(cards)
@@ -340,7 +394,7 @@ open class AccountWalk(
     fun craftEssences(): Account {
         toOrigins()
         openTab(CE_TAB)
-        say("개념예장")
+        report.begin("개념예장")
 
         return saved.withCraftEssences(collect(pages(ListLayout.Origins, readers.craftEssences), ListLayout.Origins))
     }
@@ -348,15 +402,14 @@ open class AccountWalk(
     /** QP and the items of My Room */
     fun items(): Account {
         toMenu(TitleEnhance, ENHANCE)
-        openEntry(EntrySkills)
-        waitFor(TitleSkills)
-        say("QP")
+        enter(EntrySkills, TitleSkills)
+        report.begin("아이템과 QP")
         val qp = qp()
         toMenu(TitleMyRoom, MY_ROOM)
-        openEntry(EntryItems, TitleMyRoom)
-        waitFor(TitleItems)
-        say("소지 아이템")
-        val items = ItemScroller(screen, readers.items).items()
+        enter(EntryItems, TitleItems, TitleMyRoom)
+        report.restart()
+        val items = ItemScroller(screen, readers.items, ::uncover) { items, share -> report.read(share, items) }.items()
+        report.end()
         toMenu(TitleMyRoom, MY_ROOM)
 
         return saved.copy(qp = qp, items = items.map { OwnedItem(it.key, it.count) })
@@ -365,32 +418,51 @@ open class AccountWalk(
     /** Two equal looks, because the screen may still be fading in */
     protected fun qp() = steady { readers.items.qp(it) } ?: throw ScanException("QP cannot be read")
 
-    private companion object {
-        val MY_ROOM = Point(1713, 895)
+    companion object {
+        /** How many lists [servants] and [changes] read */
+        const val SERVANT_LISTS = 4
 
-        val SPIRIT_ORIGINS = Point(1430, 705, Side.Right)
-        val SERVANT_TAB = Point(148, 193, Side.Left)
-        val CE_TAB = Point(430, 193, Side.Left)
-        val CHOOSE_SERVANT = Point(295, 600)
+        /** Where the plus is, on a screen without a servant */
+        val NO_SERVANT = Point(296, 610)
+        private const val SIZE_LOOKS = 3
 
-        val SORT = Point(1687, 194, Side.Right)
-        val DIRECTION = Point(1869, 200, Side.Right)
+        private val MY_ROOM = Point(1713, 895)
+
+        private val SPIRIT_ORIGINS = Point(1430, 705, Side.Right)
+        private val SERVANT_TAB = Point(148, 193, Side.Left)
+        private val CE_TAB = Point(430, 193, Side.Left)
+        private val CHOOSE_SERVANT = Point(295, 600)
+
+        internal val SORT = Point(1687, 194, Side.Right)
+        private val DIRECTION = Point(1869, 200, Side.Right)
 
         // The dialog of the sort button
-        val SORT_OK = Point(1280, 952)
-        val SORT_KEYS = listOf(286, 428, 574).flatMap { y -> listOf(480, 798, 1116, 1434).map { x -> Point(x, y) } }
-        val BY_LEVEL = Point(480, 286)
-        val BY_NP = Point(1116, 286)
-        val BY_DATE = Point(1116, 574)
+        internal val SORT_OK = Point(1280, 952)
+        internal val SORT_KEYS = listOf(286, 428, 574).flatMap { y ->
+            listOf(480, 798, 1116, 1434).map { x -> Point(x, y) }
+        }
+        internal val BY_LEVEL = Point(480, 286)
+        private val BY_NP = Point(1116, 286)
+        internal val BY_DATE = Point(1116, 574)
 
         // Smart sorting (only in the Enhance menu) and select sorting put some cards first
-        val ENHANCE_SWITCHES = listOf(Point(866, 706), Point(1530, 706))
-        val ORIGIN_SWITCHES = listOf(Point(1200, 706))
+        internal val SMART_SORTING = Point(866, 706)
+        private val ENHANCE_SWITCHES = listOf(SMART_SORTING, Point(1530, 706))
+        private val ORIGIN_SWITCHES = listOf(Point(1200, 706))
     }
 }
 
-/** Goes through the list of items. */
-internal class ItemScroller(private val screen: MenuScreen, private val reader: ItemListReader) {
+/**
+ * Goes through the list of items.
+ *
+ * @param onRead hears how many there are so far, and how much of the list that is
+ */
+internal class ItemScroller(
+    private val screen: MenuScreen,
+    private val reader: ItemListReader,
+    private val uncover: (picture: MenuPicture, isList: Boolean) -> Boolean = { _, _ -> false },
+    private val onRead: (items: Int, share: Double?) -> Unit = { _, _ -> },
+) {
     private class Look(val picture: MenuPicture, val cards: List<Point>, val bar: IntRange?) {
         fun isSame(other: Look) = cards.size == other.cards.size && isNear(bar?.first, other.bar?.first) &&
             cards.zip(other.cards).all { (a, b) -> a.x == b.x && isNear(a.y, b.y) } &&
@@ -427,6 +499,10 @@ internal class ItemScroller(private val screen: MenuScreen, private val reader: 
         repeat(SETTLE_LOOKS) {
             val picture = screen.look()
             val cards = reader.cards(picture)
+            if (uncover(picture, cards.isNotEmpty())) {
+                before = emptyList()
+                return@repeat
+            }
             if (cards.isNotEmpty() && cards == before) {
                 val shift = picture.stage.shift(Side.Middle)
                 val bar = picture.barHandle(
@@ -443,9 +519,17 @@ internal class ItemScroller(private val screen: MenuScreen, private val reader: 
         throw ScanException("The list of items is not there, or it does not stand still")
     }
 
-    private fun swipe(isDown: Boolean, by: Int = SWIPE_FROM - SWIPE_TO) {
-        val x = SWIPE_X + screen.stage.shift(Side.Middle)
-        if (isDown) screen.swipe(x, SWIPE_FROM, SWIPE_FROM - by) else screen.swipe(x, SWIPE_FROM - by, SWIPE_FROM)
+    /** From the middle of a card, because the game takes no swipe that begins between two rows, and seldom one beside them. */
+    private fun swipe(look: Look, isDown: Boolean, by: Int = SWIPE) {
+        val card = if (isDown) look.cards.last() else look.cards.first()
+        val from = card.y + ItemListReader.CARD_HEIGHT / 2
+        val to = if (isDown) from - by else from + by
+
+        screen.swipe(
+            card.x + CARD_MIDDLE,
+            from,
+            to.coerceIn(ItemListReader.VIEW.first + 10..ItemListReader.VIEW.last - 10),
+        )
     }
 
     /**
@@ -455,7 +539,7 @@ internal class ItemScroller(private val screen: MenuScreen, private val reader: 
      * @return the list afterwards, and whether this is the end
      */
     private fun checkEnd(bottom: Look): Pair<Look, Boolean> {
-        swipe(isDown = false, by = PUSH_UP)
+        swipe(bottom, isDown = false, by = PUSH_UP)
         var look = lookAfter(bottom)
         val takesSwipes = !look.isSame(bottom)
         if (!takesSwipes) {
@@ -465,7 +549,7 @@ internal class ItemScroller(private val screen: MenuScreen, private val reader: 
         }
         repeat(2) {
             val bar = look.bar
-            if (takesSwipes || bar == null) swipe(isDown = true) else dragBar(bar, 2 * barWay(bar))
+            if (takesSwipes || bar == null) swipe(look, isDown = true) else dragBar(bar, 2 * barWay(bar))
             val next = lookAfter(look)
             if (!next.isSame(look)) return next to next.isSame(bottom)
         }
@@ -488,7 +572,7 @@ internal class ItemScroller(private val screen: MenuScreen, private val reader: 
     }
 
     private fun move(look: Look, ignored: Int, isDown: Boolean) {
-        if (ignored < BAR_AFTER || look.bar == null) return swipe(isDown)
+        if (ignored < BAR_AFTER || look.bar == null) return swipe(look, isDown)
 
         dragBar(look.bar, if (isDown) barWay(look.bar) else -barWay(look.bar))
     }
@@ -499,7 +583,7 @@ internal class ItemScroller(private val screen: MenuScreen, private val reader: 
         repeat(MAX_PAGES) {
             val bar = look.bar
             if (bar == null || bar.first <= BAR_Y.first + BAR_SLACK) return look
-            if (ignored < BAR_AFTER) swipe(isDown = false) else dragBar(bar, BAR_Y.first - bar.first - 10)
+            if (ignored < BAR_AFTER) swipe(look, isDown = false) else dragBar(bar, BAR_Y.first - bar.first - 10)
             val next = lookAfter(look)
             ignored = if (next.isSame(look)) ignored + 1 else 0
             look = next
@@ -517,6 +601,7 @@ internal class ItemScroller(private val screen: MenuScreen, private val reader: 
         var isTooFar = false
         repeat(MAX_PAGES) {
             val bar = look.bar
+            onRead(items.size, bar?.let { (it.last - BAR_Y.first) / (BAR_Y.last - BAR_Y.first).toDouble() })
             // Without a bar it is short, or this phone shows it elsewhere
             if (!isTooFar &&
                 if (bar == null) !hasMoved && ignored == 3 else bar.last >= BAR_Y.last - BAR_SLACK
@@ -557,10 +642,11 @@ internal class ItemScroller(private val screen: MenuScreen, private val reader: 
         const val SETTLE_LOOKS = 12
         val SETTLE_WAIT = 250.milliseconds
 
-        // Less than two rows, because only three are always complete
-        const val SWIPE_X = 1700
-        const val SWIPE_FROM = 900
-        const val SWIPE_TO = 500
+        /** Less than two rows, because only three are always complete */
+        const val SWIPE = 400
+
+        /** Half the width of a card */
+        const val CARD_MIDDLE = 320
 
         /** Must be less than a swipe down, to come back to the end */
         const val PUSH_UP = 250

@@ -5,10 +5,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
@@ -20,18 +24,28 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.fate_grand_automata.R
 import io.github.fate_grand_automata.prefs.core.PrefsCore
 import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
+import io.github.fate_grand_automata.scripts.fgagent.RunButton
+import io.github.fate_grand_automata.scripts.fgagent.account.ScanReport
 import io.github.fate_grand_automata.ui.FGATheme
 import io.github.fate_grand_automata.ui.prefs.remember
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun ScriptRunnerUI(
@@ -42,6 +56,9 @@ fun ScriptRunnerUI(
     onDrag: (Float, Float) -> Unit,
     enabled: Boolean,
     isRecording: Boolean,
+    scan: ScanReport? = null,
+    isLongScreen: Boolean = false,
+    pixel: Float = 1f,
 ) {
     val hidePlayButton by prefsCore.hidePlayButton.remember()
     val script by prefsCore.scriptMode.remember()
@@ -182,6 +199,46 @@ fun ScriptRunnerUI(
                     }
                 }
             }
+
+            scan?.let { ScanLabel(it, isLongScreen, pixel) }
         }
+    }
+}
+
+/**
+ * How far the reading of the account is. It is one line at the upper edge of the screen, because the titles of the menus and
+ * the lists below it are read from the same screen.
+ *
+ * @param pixel how large a pixel of a screen with a height of 1080 is here
+ */
+@Composable
+private fun ScanLabel(scan: ScanReport, isLongScreen: Boolean, pixel: Float) {
+    // The clock goes on while nothing else changes, so that everybody sees that the app is alive
+    val text by produceState(scan.text(!isLongScreen), scan, isLongScreen) {
+        while (true) {
+            value = scan.text(!isLongScreen)
+            delay(500.milliseconds)
+        }
+    }
+    val share = remember(text) { scan.share ?: 0.0 }
+
+    with(LocalDensity.current) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = (RunButton.LINE_TEXT * pixel).toSp(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .offset(y = (-5).dp)
+                .padding(start = 4.dp)
+                .widthIn(max = (RunButton.lineWidth(isLongScreen) * pixel).toDp())
+                .height((RunButton.LINE_HEIGHT * pixel).toDp())
+                .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                .background(Color(0xE6101828))
+                .drawBehind { drawRect(Color(0xFF2F6FB0), size = size.copy(width = size.width * share.toFloat())) }
+                .padding(horizontal = (16 * pixel).toDp())
+                .wrapContentHeight(),
+        )
     }
 }

@@ -6,6 +6,7 @@ import io.github.fate_grand_automata.scripts.hud.Glyphs
 import io.github.fate_grand_automata.scripts.hud.GrayImage
 import io.github.fate_grand_automata.scripts.hud.round
 import io.github.lib_automata.Pixels
+import java.util.stream.Collectors
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -70,6 +71,13 @@ enum class ListLayout(
         val shift = picture.stage.shift(barSide)
 
         return picture.barHandle(barX.first + shift..barX.last + shift, view.first - 6..view.last + 6)
+    }
+
+    /** How much of the whole list is above the lower end of the screen. `null` if it is short, or the bar is elsewhere. */
+    fun shareSeen(picture: MenuPicture): Double? {
+        val bar = barHandle(picture) ?: return null
+
+        return ((bar.last - barY.first) / (barY.last - barY.first).toDouble()).coerceIn(0.0, 1.0)
     }
 }
 
@@ -295,6 +303,7 @@ class OriginListReader(
             view.picture.screen,
             places.map { (dx, dy) -> view.area(tile.x + dx + FACE_X, tile.y + dy + FACE_Y, FACE_WIDTH, FACE_HEIGHT) },
             covered?.let { (it.first - FACE_Y) / FACE_HEIGHT..(it.last - FACE_Y) / FACE_HEIGHT },
+            areClose = true,
         )
 
         return Found(book.cardOf(match.number), match.score, match.lead)
@@ -393,7 +402,7 @@ class OriginListReader(
     fun read(picture: MenuPicture, layout: ListLayout, cards: CardBook = servants): List<Tile> {
         val view = View(picture, layout)
 
-        return findTiles(view, layout).map { found ->
+        return findTiles(view, layout).mapAtOnce { found ->
             val level = atAnyHeight(found) { level(view, it) }
             val tile = found.copy(
                 level = level?.first,
@@ -411,7 +420,7 @@ class OriginListReader(
             if (tile.maxLevel == 1 && cards === servants) {
                 val material = match(view, tile, materials)
                 if (material.isSure() && material.score > who.score && Metal.of(material.card!!.rarity) == tile.metal) {
-                    return@map tile.copy(
+                    return@mapAtOnce tile.copy(
                         card = material.card,
                         score = material.score,
                         className = className(view, tile),
@@ -427,6 +436,10 @@ class OriginListReader(
             )
         }
     }
+
+    /** With all cores, because a phone needs seconds for a page otherwise */
+    private fun <T, R> List<T>.mapAtOnce(transform: (T) -> R): List<R> =
+        parallelStream().map { transform(it) }.collect(Collectors.toList())
 
     private fun Found.isSure() = card != null && score >= MIN_SCORE
 

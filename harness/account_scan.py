@@ -28,7 +28,7 @@ class ScanError(RuntimeError):
     """The scan cannot be trusted. Nothing should be saved."""
 
 
-def _agreed(tiles: list[Tile]) -> Tile | None:
+def agreed(tiles: list[Tile]) -> Tile | None:
     """One card from all its readings, or None if two of them contradict each other. What one page left open, e.g.
     because an animation covered it, comes from another."""
     known = {name: {value for t in tiles if (value := getattr(t, name))}
@@ -40,7 +40,13 @@ def _agreed(tiles: list[Tile]) -> Tile | None:
     return replace(best, **{name: values.pop() for name, values in known.items() if values})
 
 
-def _describe(place: int, t: Tile, columns: int) -> str:
+def is_unclear(t: Tile, layout: Layout, dated: bool = False) -> bool:
+    """Whether something is missing that every card of the list shows."""
+    return bool(t.face is None or t.level is None and not dated or layout.skills and t.skill_levels is None
+                or t.material in ("ember", "fou") and not t.class_name)
+
+
+def describe(place: int, t: Tile, columns: int) -> str:
     who = t.face.name if t.face else f"not certain ({t.runner_up})"
     return f"row {place // columns + 1}, column {place % columns + 1}: {who}, {t.level}/{t.max_level}"
 
@@ -59,8 +65,8 @@ def collect(pages: Iterable[tuple[int, list[Tile]]], total: int | None = None, *
             seen[(first_row + t.row) * columns + t.column].append(t)
     if not seen:
         raise ScanError("The scan is empty")
-    cards = {place: _agreed(tiles) for place, tiles in sorted(seen.items())}
-    if problems := [_describe(place, seen[place][0], columns) for place, card in cards.items() if card is None]:
+    cards = {place: agreed(tiles) for place, tiles in sorted(seen.items())}
+    if problems := [describe(place, seen[place][0], columns) for place, card in cards.items() if card is None]:
         raise ScanError(f"{len(problems)} cards were read in two ways, e.g. {problems[0]}")
     if missing := [p for p in range(max(cards)) if p not in cards]:
         raise ScanError(f"{len(missing)} cards were not seen, the first in row {missing[0] // columns + 1}")
@@ -68,9 +74,7 @@ def collect(pages: Iterable[tuple[int, list[Tile]]], total: int | None = None, *
         cards = {place: t for place, t in cards.items() if t.face and not t.material}
     elif total is not None and len(cards) != total:
         raise ScanError(f"{len(cards)} cards were seen, but the game says {total}")
-    unclear = [_describe(place, t, columns) for place, t in cards.items()
-               if t.face is None or t.level is None and not dated or layout.skills and t.skill_levels is None
-               or t.material in ("ember", "fou") and not t.class_name]
+    unclear = [describe(place, t, columns) for place, t in cards.items() if is_unclear(t, layout, dated)]
     if unclear:
         raise ScanError(f"{len(unclear)} cards are not certain, e.g. {unclear[0]}")
     return cards
@@ -163,7 +167,7 @@ def merge_ces(roster: dict[str, Any], cards: Cards) -> dict[str, Any]:
             exp[f"{t.face.rarity}*"] += 1
             continue
         if t.max_level not in (levels := CE_MAX_LEVELS[t.face.rarity]):
-            raise ScanError(f"A maximum level that does not exist: {_describe(place, t, SPIRIT_LIST.columns)}")
+            raise ScanError(f"A maximum level that does not exist: {describe(place, t, SPIRIT_LIST.columns)}")
         copies[t.face.collection_no].append((levels.index(t.max_level), t.level))
         faces[t.face.collection_no] = t.face
     roster["_ces"], roster["ces"], roster["_ce_exp"] = [], [], dict(exp)
