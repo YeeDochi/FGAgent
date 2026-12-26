@@ -7,12 +7,17 @@ import numpy as np
 import pytest
 
 import deck_builder as db
+import deck_net as dn
+import orchestrator as orc
 from advisor import PolicyRunner
 from harness.config import parse_config
 from servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, BattleEngine, Enemy
+from simulator.servant_pool import parse_servant
 
 MODEL = next((m for m in (db.V2_MODEL, "models/fgo_sim_ppo_best.onnx") if (db.DATA_PATH.parents[1] / m).exists()), None)
+PARTY_NET = db.DATA_PATH.parents[1] / "models/deck_net.onnx"
+BEFORE_RANKUPS = {"strengthened_skills": [True, False, False], "strengthened_np": False}  # Altria's, whose skill 1 has no quest
 CES = ["kaleidoscope_mlb", "golden_sumo", "black_grail_mlb", "prisma_cosmos_mlb"]
 needs_model = pytest.mark.skipif(MODEL is None, reason="no ONNX model")
 
@@ -118,6 +123,77 @@ def test_what_is_locked_does_not_count_for_choosing_a_party():
     assert db._own_total(locked, db.E.DEF_UP) == 0 < db._own_total(plain, db.E.DEF_UP)
 
 
+def _altria(**extra):
+    [entry], _ = db.load_roster({"servants": [{"name": "2", "np_level": 2, "skill_levels": [10, 6, 10], **extra}]})
+    return entry
+
+
+@pytest.mark.parametrize("given", [
+    {"strengthened_skills": None, "strengthened_np": None}, {"strengthened_skills": [True] * 3, "strengthened_np": True}])
+def test_rosters_without_rank_ups_mean_what_they_did(given):
+    plain, explicit = _altria(), _altria(**given)
+    [record] = [r for r in db._records() if r["collectionNo"] == 2]
+    assert plain == db.RosterEntry(parse_servant(record, np_level=2, skill_levels=(10, 6, 10)), "2")
+    assert (plain.strengthened_skills, plain.strengthened_np) == (None, None)
+    assert explicit.servant == plain.servant
+    assert db._dps_score(explicit.servant, _waves()) == db._dps_score(plain.servant, _waves())
+    assert db._support_score(explicit.servant) == db._support_score(plain.servant)
+    np.testing.assert_array_equal(*(dn.encode_deck_quest([e.servant], [None], _waves()) for e in (plain, explicit)))
+
+
+def test_rank_ups_that_are_not_done():
+    best, before = _altria(), _altria(**BEFORE_RANKUPS)
+    assert (before.strengthened_skills, before.strengthened_np, before.key) == ((True, False, False), False, best.key)
+    assert [s.name for s in before.servant.skills] == ["Charisma B", "Mana Burst A", "Intuition A"]
+    assert (db._own_total(best.servant, db.E.NP_CHARGE) > 0) and db._own_total(before.servant, db.E.NP_CHARGE) == 0
+    assert before.servant.noble_phantasm.damage_mult < best.servant.noble_phantasm.damage_mult
+    assert (before.servant.np_level, before.servant.skill_levels, before.servant.atk) == (2, (10, 6, 10), best.servant.atk)
+    assert db._dps_score(before.servant, _waves()) < db._dps_score(best.servant, _waves())
+    # Each flag works alone
+    assert _altria(strengthened_np=False).servant.skills == best.servant.skills
+    assert _altria(strengthened_skills=[True, True, False]).servant.noble_phantasm == best.servant.noble_phantasm
+
+
+@pytest.mark.skipif(not PARTY_NET.exists(), reason="no party model")
+def test_the_party_model_sees_rank_ups():
+    from onnxruntime import InferenceSession
+
+    others = [find_servant(n) for n in ("waver", "arash", "mash", "koyan", "castoria")]
+    decks = [([_altria(**extra).servant, *others], [None] * 6) for extra in ({}, BEFORE_RANKUPS)]
+    best, before = x = dn.DeckEncoder(_waves()).encode(decks)
+    charge, share = (dn.FEATURE_NAMES.index(f"slot0.{name}") for name in ("self_charge", "np_share"))
+    assert best[charge] > before[charge] and best[share] > before[share]
+    net = InferenceSession(str(PARTY_NET), providers=["CPUExecutionProvider"])
+    first, second = net.run(None, {net.get_inputs()[0].name: x})[0]
+    assert np.abs(first - second).max() > 1e-4
+
+
+def test_rank_ups_with_locked_skills():
+    entry = _altria(**BEFORE_RANKUPS, _locked_skills=[3])
+    seen = db.rated(entry.servant)
+    assert (entry.strengthened_skills, entry.strengthened_np) == ((True, False, False), False)
+    assert [s.name for s in seen.skills] == ["Charisma B", "Mana Burst A", "Intuition A"]
+    assert [bool(s.effects) for s in seen.skills] == [True, True, False]
+    assert seen.skills[:2] == entry.servant.skills[:2] and seen.noble_phantasm == entry.servant.noble_phantasm
+
+
+def test_raising_a_servant_on_paper_does_not_do_its_rank_ups():
+    [owned], _ = orc.load_account({"servants": [{"name": "2", "level": 50, "skill_levels": [1, 1, 1], **BEFORE_RANKUPS}]})
+    after = orc._upgrade(owned, _enemy("lancer", 100_000)).after
+    assert after.servant.skill_levels == (10, 10, 10) and after.servant.atk > owned.servant.atk
+    for entry in (owned.entry, after.entry):
+        assert (entry.strengthened_skills, entry.strengthened_np) == ((True, False, False), False)
+        assert [s.name for s in entry.servant.skills] == ["Charisma B", "Mana Burst A", "Intuition A"]
+    assert after.servant.noble_phantasm == owned.servant.noble_phantasm
+
+
+def test_friends_can_have_rank_ups_left():
+    friend, _ = db._support_member({"name": "2", "np_level": 2, "skill_levels": [10, 6, 10], **BEFORE_RANKUPS}, "friend")
+    assert friend == _altria(**BEFORE_RANKUPS).servant
+    with pytest.raises(ValueError, match="strengthened_np"):
+        db._support_member({"name": "2", "strengthened_np": 0}, "friend")
+
+
 def test_load_roster_knows_two_names_of_one_servant():
     roster, ce_pool = db.load_roster({"servants": [{"name": n} for n in ("waver", "37", "zhuge_liang", "arcueid", "Archetype: Earth")]})
     assert [r.key for r in roster] == ["waver"] * 3 + ["arcueid"] * 2 and ce_pool == []
@@ -148,6 +224,10 @@ def test_load_roster_knows_mash_as_she_is_in_part_1(name):
     ({"servants": [{"name": "waver", "append5_level": 1.0}]}, "whole numbers"),
     ({"servants": [{"name": "waver", "np_level": "5"}]}, "whole numbers"),
     ({"servants": [{"name": "waver", "level_scale": 90}]}, "level_scale"),
+    ({"servants": [{"name": "waver", "strengthened_skills": [True, False]}]}, "strengthened_skills"),
+    ({"servants": [{"name": "waver", "strengthened_skills": [1, 0, 0]}]}, "strengthened_skills"),
+    ({"servants": [{"name": "waver", "strengthened_skills": True}]}, "strengthened_skills"),
+    ({"servants": [{"name": "waver", "strengthened_np": "no"}]}, "strengthened_np"),
     ({"servants": [{"name": "600710"}]}, "cannot be owned"),  # Hyde
     ({"ce_pool": ["excalibur"]}, "excalibur"),
     ({"ces": []}, "unknown key"),

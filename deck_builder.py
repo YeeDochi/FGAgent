@@ -62,7 +62,8 @@ META_SUPPORTS = ("Altria Caster", "Koyanskaya of Light", "Oberon", "Scáthach-Sk
                  "Zhuge Liang (Lord El-Melloi II)", "Lady Avalon", "Merlin")
 SUPPORT_GROWTH = {"np_level": "np_level", "skill_levels": "skill_levels", "append2": "append2_level",
                   "append5": "append5_level"}  # keys of a servant spec -> arguments of parse_servant
-SUPPORT_SPEC_KEYS = {"name", "ce", *SUPPORT_GROWTH}
+RANKUP_KEYS = {"strengthened_skills", "strengthened_np"}  # called the same in rosters, servant specs and parse_servant
+SUPPORT_SPEC_KEYS = {"name", "ce", *SUPPORT_GROWTH, *RANKUP_KEYS}
 FARMING_WAVE_HP, FARMING_ATK = (25_000, 45_000, 80_000), 6_000  # HP of a whole wave, split among three enemies
 
 
@@ -70,6 +71,10 @@ FARMING_WAVE_HP, FARMING_ATK = (25_000, 45_000, 80_000), 6_000  # HP of a whole 
 class RosterEntry:
     servant: Servant  # growth included, no CE
     key: str  # anything servant_lookup.find_servant takes; the same key twice is a second copy of one servant
+    # Which Rank Up Quests and Interludes `servant` was built with: one flag per skill, and one for the NP. None = all done.
+    # They only say what is in `servant` already; load_roster and parse_servant are what applies them.
+    strengthened_skills: tuple[bool, bool, bool] | None = None
+    strengthened_np: bool | None = None
 
 
 @dataclass
@@ -120,7 +125,7 @@ def default_model() -> str:
 # --- Roster -----------------------------------------------------------------------------------------------------
 
 # Arguments of parse_servant
-GROWTH_KEYS = {"np_level", "skill_levels", "level_scale", "fou_atk", "fou_hp", "append2_level", "append5_level"}
+GROWTH_KEYS = {"np_level", "skill_levels", "level_scale", "fou_atk", "fou_hp", "append2_level", "append5_level", *RANKUP_KEYS}
 ROSTER_TEMPLATE: dict[str, Any] = {
     "servants": [
         {"name": "arcueid", "np_level": 1, "skill_levels": [10, 10, 10], "level_scale": 1.0, "fou_atk": 1000, "fou_hp": 1000,
@@ -178,11 +183,24 @@ def rated(servant: Servant) -> Servant:
     return replace(servant, skills=tuple(replace(sk, effects=()) if sk.min_stars >= NEVER_STARS else sk for sk in servant.skills))
 
 
+def _rankups(data: dict[str, Any], where: str) -> dict[str, Any]:
+    """The RANKUP_KEYS of a servant as arguments of parse_servant and RosterEntry, without the ones left out or null."""
+    given = {k: data[k] for k in sorted(RANKUP_KEYS) if data.get(k) is not None}
+    if (skills := given.get("strengthened_skills")) is not None:
+        if not isinstance(skills, (list, tuple)) or len(skills) != 3 or any(type(done) is not bool for done in skills):
+            raise ValueError(f"{where}: strengthened_skills must be three times true or false, one per skill")
+        given["strengthened_skills"] = tuple(skills)
+    if type(given.get("strengthened_np", True)) is not bool:
+        raise ValueError(f"{where}: strengthened_np must be true or false")
+    return given
+
+
 def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry], list[str]]:
     """(servants, CE inventory) of a roster JSON file or its content; ROSTER_TEMPLATE shows the format.
 
     "name" is anything find_servant takes. Growth left out means NP1, skills 10/10/10, natural max level, no Fous, append
-    skills locked (level 0).
+    skills locked (level 0). "strengthened_skills": [true, false, false] and "strengthened_np": false tell which Rank Up
+    Quests and Interludes are not done yet; left out or null means done, and so does true where there is no such quest.
     List a servant or CE once per copy. Keys starting with "_" are comments, except LOCKED; other unknown keys are errors, so that a
     typo does not silently leave a servant at the defaults. Raises ValueError.
     """
@@ -217,6 +235,8 @@ def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry],
             raise ValueError(f"{where}: np_level, fou_atk, fou_hp, append levels and the three skill_levels must be whole numbers")
         if type(growth.get("level_scale", 1.0)) not in (int, float):
             raise ValueError(f"{where}: level_scale must be a number")
+        rankups = _rankups(growth, where)
+        growth = {k: v for k, v in growth.items() if k not in RANKUP_KEYS} | rankups
         try:
             build, number = _source(name)
             if not number:
@@ -227,7 +247,7 @@ def load_roster(source: str | Path | dict[str, Any]) -> tuple[list[RosterEntry],
         except ValueError as exc:
             raise ValueError(f"{where}: {exc}") from exc
         # "waver" and "37" are copies of one servant, and a deck may only hold one of them
-        roster.append(RosterEntry(servant, keys.setdefault(number, str(name).strip())))
+        roster.append(RosterEntry(servant, keys.setdefault(number, str(name).strip()), **rankups))
     return roster, list(ce_pool)
 
 
@@ -613,7 +633,7 @@ def _support_member(spec: Any, where: str) -> tuple[Servant, str | None]:
         raise ValueError(f"{where}: np_level, append2, append5 and the three skill_levels must be whole numbers")
     if ce and (not isinstance(ce, str) or ce not in CRAFT_ESSENCES):
         raise ValueError(f"{where}: unknown craft essence {ce!r}; choose from {', '.join(CRAFT_ESSENCES)}")
-    growth = {arg: data[key] for key, arg in SUPPORT_GROWTH.items() if key in data}
+    growth = {arg: data[key] for key, arg in SUPPORT_GROWTH.items() if key in data} | _rankups(data, where)
     try:
         return _source(name)[0](**growth), ce
     except ValueError as exc:

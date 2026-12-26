@@ -143,7 +143,7 @@ def _grown(owned: Owned, **growth: Any) -> Owned:
     """The same servant with other growth arguments."""
     spec = owned.spec | growth
     [entry], _ = db.load_roster({"servants": [spec]})
-    return replace(owned, spec=spec, entry=replace(owned.entry, servant=entry.servant))
+    return replace(owned, spec=spec, entry=replace(entry, key=owned.entry.key))
 
 
 # --- Upgrades ---------------------------------------------------------------------------------------------------

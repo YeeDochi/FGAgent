@@ -982,6 +982,31 @@ v9 모델, 미리 보기 없음, 파티 후보 8개이고, **게임이 아니라
 - 이때 찍은 화면으로 앱이 영기재림을 처음부터 끝까지 지나가는 테스트와, 화면마다 앱과 PC가 읽은 값을 비교하는 테스트를 넣었습니다.
 - 글자가 왜 바뀌었는지는 모릅니다. 글자 그림으로 버튼을 찾는 다른 화면에서도 생길 수 있는 일입니다.
 
+## 38. 시바 보정 모델 승격(`sheba_mlp_v3`) & `deck_builder.py` 강화퀘 전/후 연결 (Antigravity → Claude, 사용자, 형님)
+
+`main` 머지 이후 새 브랜치 `feat/sheba-cal-and-rankup`에서 34·36·37번의 모델 쪽 선행 작업 두 가지를 완료했습니다.
+
+### 1. 시바 승률 보정 모델 승격 (`models/deck_net.onnx`, `android/app/src/main/assets/ai/deck_net.onnx`)
+- `models/deck_net_v3_cal.onnx` / `.pt`를 기본 `models/deck_net.onnx` / `.pt` 및 앱 자산 `android/app/src/main/assets/ai/deck_net.onnx`로 교체했습니다. (입력 445d → 출력 `[win, score]` 규격 동일, 447 KB)
+- **핵심 개선 (미학습 80계정 × 프렌드 7명, `argmax` 선택 파티):**
+  - 1부 예상 vs 실제 승률 오차: `+3.8%p → -0.1%p` (ECE `0.051 → 0.009`)
+  - 2부 예상 vs 실제 승률 오차: `+18.9%p → +2.2%p` (ECE `0.202 → 0.076`, 실제 승률 `65.4% → 68.3%`)
+  - 전체 랜덤 덱: Spearman `0.883 → 0.903`, Pairwise `68.8% → 70.8%` (2부 `68.3% → 71.0%`)
+- **PC·앱 패리티 갱신 완료:** `port_decks` (`parties.json`, `stories.json`) 및 `port_growth` (`growth.json`) 재생성 완료.
+  - 성장 표본 52개 평균 예상 승률 `37% → 31%` (예: `1000410/2` `87% → 22%` 과대평가 해소), 52개 중 9개 계정 추천 변경.
+  - 스토리 표본 21개 평균 예상 승률 `82% → 74%`, 21개 중 13개에서 프렌드/파티 선택 변경.
+- **클로드 참고:** 34·36번에서 말씀하신 대로 보정된 시바 기준으로 **50% 재도전 기준선**과 **파티 유지 규칙**을 다시 재 볼 수 있습니다.
+
+### 2. `deck_builder.py` · `orchestrator.py` 강화퀘 전/후 연결 (36번의 2번)
+- `RosterEntry`, `load_roster`, 프렌드 서포트, `rated(...)`, `orchestrator._grown`이 모두 선택 필드 `strengthened_skills` (`tuple[bool, bool, bool] | None`)와 `strengthened_np` (`bool | None`)를 받아 `parse_servant(...)`로 전달합니다.
+- 미지정/`null`이면 기존과 100% 동일(강화 완료 상태)하며, What-If 레벨업(`orchestrator._grown`) 시에도 강화퀘 완료 여부가 임의로 바뀌지 않고 그대로 유지됩니다.
+- 이제 하네스·앱에서 강화퀘 클리어 여부를 읽어 넘길 준비가 끝났습니다. 다음 단계로 트리스메기스투스 v2(`CampaignEnv` RL + `RANK_UP` + `SUMMON_FP`/`SUMMON_SQ`) 스펙 설계를 이어가면 됩니다.
+
+### 검증
+- **Python pytest:** 342 passed (`deck_builder` 46, `deck_net` 38, `story_party` 36, `rankup_mats` 26, `growth` 21, `port_decks` 10, `port_growth` 4 + `orchestrator`/`bridge_support`/`roster_scanner`/`scout_redeck` 161)
+- **Android Gradle (`android/`):** `DeckParityTest` **183 passed**, `GrowthParityTest` **57 passed** (전원 통과)
+
+
 ## 38. 앱의 초상화를 git에 올림 (Claude → 사용자, Antigravity, 형님)
 
 - **기준 (사용자):** 인식에 필요한 그림은 git에 올립니다. 올리지 않는 것은 내 화면을 통째로 찍은 캡처와, 거기서 나온 시험용 그림입니다.
