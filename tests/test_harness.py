@@ -1671,6 +1671,51 @@ def test_what_is_in_front_of_the_quest_is_tapped_away(size, template, x, y, tap)
     assert world.closed and world.log.count("battle") == 1
 
 
+class QuestionWorld(FakeWorld):
+    """Asks whether to start each quest, because its party is only chosen right before the battle."""
+
+    def __init__(self, button=True, **kw):
+        super().__init__(mode="menu", server="Kr", **kw)
+        self.button, self.asks, self.started = button, False, 0
+
+    def screenshot(self):
+        img = super().screenshot()
+        if not self.asks:
+            return img
+        img = self.bg.copy()
+        self._center(img, "menu", self.loc.menu)  # it stays visible behind the window, but the mark of the quest is too dark
+        self._center(img, "start_question", self.loc.start_question)
+        if self.button:
+            self._center(img, "start_yes", self.loc.start_yes)
+        return self._to_device(img)
+
+    def tap(self, x, y):
+        if self.asks:
+            assert self._hit(x, y, self.loc.start_yes.center)
+            self.asks, self.started = False, self.started + 1
+            super()._enter_quest()
+        else:
+            super().tap(x, y)
+
+    def _enter_quest(self):
+        self.asks = True
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2340, 1080)])
+def test_a_quest_that_asks_before_it_starts_is_started(size):
+    world = QuestionWorld(size=size, scenes=["quest"], after=["results"], ap=1)
+    result = navigate(world, "story").run()
+    assert (result.outcome, result.runs, world.started) == ("out_of_ap", 1, 2)
+    assert world.log == ["skip", "all:0", "battle"]
+
+
+def test_a_question_without_the_known_button_is_left_alone():
+    world = QuestionWorld(button=False)
+    with pytest.raises(ScreenLost, match="start_question"):
+        navigate(world, "story").run()
+    assert world.asks and not world.started
+
+
 @pytest.mark.parametrize("server, name", [("Kr", "notice"), ("En", None)])
 def test_only_the_korean_notice_is_known(server, name):
     world = FakeWorld((1280, 720), mode="none", server=server)
@@ -1682,9 +1727,9 @@ def test_only_the_korean_notice_is_known(server, name):
     assert screen_name(Frame(img, server), world.loc) == name
 
 
-@pytest.mark.parametrize("template", ["start_quest", "start_quest_small"])
+@pytest.mark.parametrize("template", ["start_quest", "start_quest_small", "start_battle"])
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
-def test_the_party_screen_is_known_by_either_size_of_the_button(size, template):
+def test_the_party_screen_is_known_by_each_of_its_buttons(size, template):
     world = FakeWorld(size, server="Kr")
     img = np.full((720, 1280), 60, np.uint8)
     world._center(img, template, world.loc.start_quest_search)

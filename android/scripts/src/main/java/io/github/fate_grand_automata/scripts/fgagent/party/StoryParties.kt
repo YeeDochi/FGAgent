@@ -55,7 +55,7 @@ class StoryParties @Inject constructor(
     private val costs by lazy { PartyCosts(accounts.catalog) }
     private val walk by lazy {
         val battleParty = LiveBattlePartyReader(
-            listOf(Images.StartQuest, Images.StartQuestSmall).map { images[it].pixels() },
+            listOf(Images.StartQuest, Images.StartQuestSmall, Images.StartBattle).map { images[it].pixels() },
             finder.partyScreen,
         )
         val readers = PartyReaders.of(scanner.readers, images.loadPictures("item_digits").pixels(), battleParty, shown)

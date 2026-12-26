@@ -376,11 +376,12 @@ def mini_card_owner(frame: Frame, loc: Locations, idx: int, faces: Mapping[int, 
     return best if top >= similarity and top - second >= lead else None
 
 
-# FGA's Korean sample is 5% larger than the button on a 1920x1080 screen of December 2026, where it scores 0.62
-START_QUEST = {"Kr": ("start_quest", "start_quest_small")}
+# FGA's Korean sample is 5% larger than the button on a 1920x1080 screen of December 2026, where it scores 0.62. After a scene
+# that comes before the party is chosen, the button only starts the battle and says so: the others score 0.43 there.
+START_QUEST = {"Kr": ("start_quest", "start_quest_small", "start_battle")}
 
 
-ONLY_KOREAN = {"notice", "news", "help", "touch"}  # there are no samples of the others
+ONLY_KOREAN = {"notice", "news", "help", "start_question", "touch"}  # there are no samples of the others
 
 
 # -- screens outside battle --------------------------------------------------------------------
@@ -406,6 +407,7 @@ def screen_name(frame: Frame, loc: Locations) -> str | None:
         ("notice", "notice_close", loc.notice_close, MIN_SIMILARITY),
         ("news", "news_close", loc.news_close, 0.85),  # other screens reach 0.66
         ("help", "help_close", loc.help_close, 0.85),
+        ("start_question", "start_question", loc.start_question, MIN_SIMILARITY),
         ("touch", "touch_screen", loc.touch_screen, 0.70),  # what is there reaches 0.87, other screens 0.50
         ("menu", "menu", loc.menu, MIN_SIMILARITY),
         ("party", START_QUEST.get(frame.server, "start_quest"), loc.start_quest_search, MIN_SIMILARITY),

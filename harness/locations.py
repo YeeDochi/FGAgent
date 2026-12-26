@@ -521,6 +521,16 @@ class Locations:
         return self._rr(-400, 20, 390, 95)
 
     @property
+    def start_question(self) -> Region:
+        """Where the game asks whether to start a quest whose party is only chosen right before its battle. What it says about
+        that is above, so the question can be higher or lower. Measured on the Korean server, like its button."""
+        return self._rc(-460, 600, 920, 320)
+
+    @property
+    def start_yes(self) -> Region:
+        return self._rc(130, 1050, 540, 160)
+
+    @property
     def touch_screen(self) -> Region:
         """Where the game asks for a tap anywhere: on its title, and when a servant got something new in the story."""
         return self._rc(-200, 1270, 640, 150)

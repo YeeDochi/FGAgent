@@ -4,6 +4,7 @@ import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.entrypoints.isInSupport
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.party.StoryParties
@@ -33,7 +34,12 @@ class QuestStart @Inject constructor(
 
     fun isSupportList() = isInSupport()
 
-    fun isParty() = listOf(Images.StartQuest, Images.StartQuestSmall).map { images[it] } in locations.startQuestRegion
+    fun isParty() = startButtons.map { images[it] } in locations.startQuestRegion
+
+    /** After a scene that comes before the party is chosen, the button only starts the battle. There is only a Korean sample. */
+    private val startButtons
+        get() = listOf(Images.StartQuest, Images.StartQuestSmall) +
+            listOfNotNull(Images.StartBattle.takeIf { prefs.gameServer is GameServer.Kr })
 
     /** @return `false` if there is nobody to pick */
     fun pickSupport(): Boolean {

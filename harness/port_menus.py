@@ -194,8 +194,9 @@ def write_samples(out: Path, pictures: list[Path]) -> dict[str, int]:
 def write_pictures(out: Path) -> int:
     """Into the folder of the app for the Korean server. Returns how many."""
     files = {file.relative_to(ASSETS / "Kr"): file.read_bytes()
-             for file in (*(ASSETS / "Kr").glob("*_close.png"), ASSETS / "Kr" / "touch_screen.png", *(ASSETS / "Kr" / "marks").glob("*.png"),
-                          *(ASSETS / "Kr" / "mystic_codes").glob("*.png"))}
+             for file in (*(ASSETS / "Kr").glob("*_close.png"),
+                          *(ASSETS / "Kr" / f"{name}.png" for name in ("start_battle", "start_question", "start_yes", "touch_screen")),
+                          *(ASSETS / "Kr" / "marks").glob("*.png"), *(ASSETS / "Kr" / "mystic_codes").glob("*.png"))}
     # The name says what it is before and after all limit breaks. The simulator does not know all of them before.
     files |= {Path("ces") / f"{before or ''}+{after}.png": cv2.imencode(".png", portrait)[1].tobytes()
               for (before, after), portrait in ce_portraits().items()}

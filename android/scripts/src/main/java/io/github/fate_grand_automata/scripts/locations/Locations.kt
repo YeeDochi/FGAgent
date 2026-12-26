@@ -33,6 +33,13 @@ class Locations @Inject constructor(
     /** The X of an explanation, which most screens show the first time they are opened */
     val helpCloseRegion = Region(-400, 20, 390, 95).xFromRight()
 
+    /**
+     * Where the game asks whether to start a quest whose party is only chosen right before its battle. What it says about that
+     * is above, so the question can be higher or lower. Only measured on the Korean server, like its button.
+     */
+    val startQuestionRegion = Region(-460, 600, 920, 320).xFromCenter()
+    val startYesRegion = Region(130, 1050, 540, 160).xFromCenter()
+
     /** Where the game asks for a tap anywhere: on its title, and when a servant got something new in the story */
     val touchScreenRegion = Region(-200, 1270, 640, 150).xFromCenter()
 

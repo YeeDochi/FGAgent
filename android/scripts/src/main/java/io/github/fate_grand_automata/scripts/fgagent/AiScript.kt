@@ -127,6 +127,9 @@ abstract class AiScript(
         News,
         Help,
 
+        /** Whether to start a quest that shows a scene first, and lets the party be chosen right before the battle */
+        StartQuestion,
+
         /** The game asks for a tap anywhere */
         Touch,
 
@@ -339,6 +342,8 @@ abstract class AiScript(
         Screen.News -> isKorean && locations.newsCloseRegion.exists(images[Images.NewsClose], similarity = MIN_X)
 
         Screen.Help -> isKorean && locations.helpCloseRegion.exists(images[Images.HelpClose], similarity = MIN_X)
+
+        Screen.StartQuestion -> isKorean && images[Images.StartQuestion] in locations.startQuestionRegion
 
         Screen.Touch ->
             isKorean &&

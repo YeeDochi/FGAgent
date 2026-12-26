@@ -69,7 +69,7 @@ RECOMMEND_TIMEOUT_S = 60.0  # hard quests take the simulator longer than its def
 AFTER_BATTLE = {"battle", "results", "drops", "rank_up", "ce_reward", "ce_details", "friend_request", "story"}
 PARTY_TRIES, PARTY_SWITCH_S = 4, 1.2
 PARTY_LOOKS = 3  # before a party that seems to be another one is put in
-BEFORE_PARTY = {"menu", "stamina", "support", "party", "story"}
+BEFORE_PARTY = {"menu", "start_question", "stamina", "support", "party", "story"}
 
 
 class UnknownScreenHandler(Protocol):
@@ -200,7 +200,7 @@ class Navigator:
         self._unknown_since = self._loading_since = None
         self._unknown_over()
         self._note_reason(name, frame)
-        if self.finished and name in ("menu", "stamina", "support", "party"):
+        if self.finished and name in ("menu", "start_question", "stamina", "support", "party"):
             raise _Stop(self._reason or "done")
         if self._enter(name, frame):
             getattr(self, f"_on_{name}")(frame)
@@ -436,6 +436,14 @@ class Navigator:
         else:
             return battle
         return None
+
+    def _on_start_question(self, frame: Frame) -> None:
+        """Some quests of the story first show a scene, and let the party be chosen right before the battle. The game asks about
+        that after the tap on the quest, with the menu still visible behind it."""
+        button = frame.find("start_yes", self.ex.loc.start_yes)
+        if button is not None:  # otherwise the window is still opening
+            self.ex.tap(button)
+            self.ex.sleep(self.cfg.delays.navigation)
 
     def _on_inventory_full(self, frame: Frame) -> None:
         raise _Stop("inventory_full")

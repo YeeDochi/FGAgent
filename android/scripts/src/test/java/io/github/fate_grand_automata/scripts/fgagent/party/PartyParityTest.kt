@@ -29,14 +29,14 @@ class PartyParityTest {
         assertEquals(words, seen)
     }
 
-    /** Those before a battle, in both sizes */
+    /** Those before a battle, in both sizes. After a scene the button says something else. */
     @TestFactory
     fun beforeBattles(): List<DynamicTest> {
         val reader = LiveBattlePartyReader(
-            listOf("start_quest", "start_quest_small").map { BattleSamples.asset("Kr/$it.png") },
+            listOf("start_quest", "start_quest_small", "start_battle").map { BattleSamples.asset("Kr/$it.png") },
             PartyScreenReader(AccountSamples.pictures("party_digits")),
         )
-        val shown = listOf("before" to true, "before_wide" to true, "changed_wide" to false)
+        val shown = listOf("before" to true, "before_wide" to true, "after_scene" to true, "changed_wide" to false)
 
         return shown.map { (name, isShown) ->
             DynamicTest.dynamicTest(name) {

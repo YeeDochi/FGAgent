@@ -62,11 +62,14 @@ class AiStory @Inject constructor(
 
             Screen.InterludeEnd -> locations.interludeCloseClick.click()
 
-            Screen.Notice -> close(Images.NoticeClose, locations.noticeCloseRegion)
+            // This costs AP and nothing else
+            Screen.StartQuestion -> press(Images.StartYes, locations.startYesRegion)
 
-            Screen.News -> close(Images.NewsClose, locations.newsCloseRegion)
+            Screen.Notice -> press(Images.NoticeClose, locations.noticeCloseRegion)
 
-            Screen.Help -> close(Images.HelpClose, locations.helpCloseRegion)
+            Screen.News -> press(Images.NewsClose, locations.newsCloseRegion)
+
+            Screen.Help -> press(Images.HelpClose, locations.helpCloseRegion)
 
             else -> error("$screen is the same in all runs")
         }
@@ -92,7 +95,7 @@ class AiStory @Inject constructor(
         Comeback.End.NoDailyQuest -> ExitReason.NoDailyQuest
     }
 
-    private fun close(button: Images, region: Region) {
+    private fun press(button: Images, region: Region) {
         tap(button, region)
         2.seconds.wait()
     }

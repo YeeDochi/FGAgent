@@ -69,7 +69,7 @@ DRY_RUN_SCREEN = 1920, 1080  # for the points of a dry run without a device
 # Names of `vision.screen_name` -> those of get_screen_state; the others are the same
 SCREENS = {"stamina": "ap_refill", "story": "story_cutscene"}
 # After one of these, the next battle screen belongs to another battle
-BATTLE_OVER = {"menu", "ap_refill", "support", "party", "results", "drops", "rank_up", "friend_request", "repeat",
+BATTLE_OVER = {"menu", "start_question", "ap_refill", "support", "party", "results", "drops", "rank_up", "friend_request", "repeat",
                "interlude", "inventory_full"}
 # Android packages, as listed in FGA's `GameServerEnum.kt`
 PACKAGES = {"Kr": "com.netmarble.fgok", "En": "com.aniplex.fategrandorder.en", "Jp": "com.aniplex.fategrandorder",
