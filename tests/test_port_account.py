@@ -3,16 +3,13 @@ from __future__ import annotations
 
 import json
 import struct
-from dataclasses import replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-from harness import compare_account, port_account as pa
-from harness import spirit_list as sl
-from harness.account_walk import _sample
+from harness import port_account as pa
 from harness.face_cache import Face
 
 
@@ -56,29 +53,3 @@ def test_no_picture_of_the_app_gets_lost():
     app = Path(__file__).parents[1] / "android" / "app" / "src" / "main" / "assets" / "Kr"
     for folder in pa.FOLDERS:
         assert {p.name for p in (app / folder).iterdir()} <= {p.name for p in (pa.ASSETS / folder).glob("*.png")}, folder
-
-
-def test_a_page_as_text(faces):
-    ember, fou = faces["materials"]
-    tile = sl.Tile(0, 0, 10, 20, "gold", face=faces["servants"][0], level=80, max_level=90, skill_levels=[10, 1, 0])
-    tiles = [tile, replace(tile, column=1, face=None, level=None, skill_levels=None),
-             replace(tile, column=2, face=ember, material="ember", class_name="saber", level=1, max_level=1, skill_levels=None),
-             replace(tile, column=3, material="np_up", skill_levels=None)]
-    assert compare_account.tiles_text(tiles, [ember, fou], ces=False).split(" | ") == [
-        "0 0 gold 80/90 10,1,0 2", "0 1 gold ?/90 - ?", "0 2 gold 1/1 - m1 ember saber", "0 3 gold 80/90 - 2 np_up"]
-
-
-@pytest.mark.parametrize("width, side, left", [(1920, "right", 0), (2340, "left", 128), (2340, "middle", 210), (2340, "right", 292)])
-def test_the_part_of_a_long_screen(width, side, left):
-    picture = np.tile(np.arange(width, dtype=np.int32), (3, 1))
-    part, at = compare_account._part(picture, side)
-    assert at == left == part[0, 0] and part.shape[1] == 1920
-
-
-def test_nothing_but_the_titles_is_kept_of_a_menu(monkeypatch):
-    screen = np.full((720, 1280, 3), 77, np.uint8)
-    monkeypatch.setattr(compare_account, "_marks", lambda picture: {"title_enhance": (1500, 60)})
-    kept = compare_account._menu_only(screen)[:, :, 0] > 0
-    h, w = _sample("title_enhance").shape
-    rows, columns = np.nonzero(kept)
-    assert rows.max() * 1.5 <= 60 + h // 2 + 13 and columns.min() * 1.5 >= 1500 - w // 2 - 152 and 0 < kept.mean() < 0.1

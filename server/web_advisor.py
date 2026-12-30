@@ -329,7 +329,7 @@ def _roster_data(data: Any) -> dict[str, Any]:
 
 
 def _harness_base() -> dict[str, Any] | None:
-    """The current harness config, so that a copied deck keeps its device settings."""
+    """The config of the PC harness of before, if there is one: a copied deck keeps what else the app reads from it."""
     try:
         base = json.loads(HARNESS_CONFIG_PATH.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -971,8 +971,8 @@ const TEXT = {
     deckStale: "입력이 바뀌었습니다. 다시 탐색하세요.", deckFailed: d => `덱을 찾지 못했습니다. 입력값을 확인하세요. (${d})`,
     rank: n => `${n}위 편성`, winRate: "승률", avgTurns: "평균 턴", score: "점수", noWin: "클리어 없음", noCe: "예장 없음",
     deckMeta: (r, n) => `후보 ${r.budget}덱, ${r.elapsed_s}초, 최종 평가 ${n}판씩, ${r.model.split(/[\\/]/).pop()}`, progress: p => `클리어하지 못했습니다. 적 HP를 평균 ${p} 깎았습니다.`,
-    copyConfig: "harness_config.json 복사", copied: "복사했습니다", copyFailed: "복사하지 못했습니다. 아래 내용을 직접 복사하세요.",
-    copyNote: keep => (keep ? "기존 harness_config.json의 기기 설정을 유지한 전체 파일 내용입니다." : "기존 harness_config.json이 없어 기기(adb) 설정은 빠져 있습니다.") + " 예장은 게임에서 직접 장착하세요.",
+    copyConfig: "battle.json 복사", copied: "복사했습니다", copyFailed: "복사하지 못했습니다. 아래 내용을 직접 복사하세요.",
+    copyNote: keep => "폰의 Android/data/앱 이름/files/fgagent/battle.json으로 저장하면 앱이 스킬 선택지와 적 정보를 읽습니다." + (keep ? " 이 PC에 있는 harness_config.json의 다른 설정도 들어 있습니다." : "") + " 파티와 예장은 게임에서 직접 넣으세요.",
     tabBoss: "보스 모의전 & 육성 추천", bossRun: "모의전으로 판정하기", bossRunning: "모의전 진행 중…", bossPick: "스토리 보스", recommended: "추천 클래스", noOrderChange: "이 퀘스트에서는 오더 체인지를 쓸 수 없습니다.",
     account: "내 계정", useSample: "샘플 뉴비 계정으로 테스트", sampleHint: "Lv.40~60 서번트 8기와 예장 3장을 가진 초보 계정입니다. roster.json 없이 바로 시험할 수 있습니다.", useOwn: "내 roster.json 사용",
     rosterText: "roster.json 내용", openRoster: "roster.json 파일 열기", rosterRead: (n, c, at) => `서번트 ${n}기, 예장 ${c}장` + (at ? `, ${at} 기준` : ""), rosterNone: "roster.json 내용을 붙여넣거나 파일을 여세요. 서로 다른 서번트가 6기 이상 필요합니다.",
@@ -1026,8 +1026,8 @@ const TEXT = {
     deckStale: "The input has changed. Search again.", deckFailed: d => `Could not find a deck. Check the values you entered. (${d})`,
     rank: n => `Formation #${n}`, winRate: "Win rate", avgTurns: "Avg. turns", score: "Score", noWin: "No clear", noCe: "No Craft Essence",
     deckMeta: (r, n) => `${r.budget} decks tried in ${r.elapsed_s} s, ${n} final battles each, ${r.model.split(/[\\/]/).pop()}`, progress: p => `Never cleared. Removed ${p} of the enemy HP on average.`,
-    copyConfig: "Copy harness_config.json", copied: "Copied", copyFailed: "Could not copy. Copy the text below by hand.",
-    copyNote: keep => (keep ? "The whole file, with the device settings of your current harness_config.json." : "There is no harness_config.json yet, so device (adb) settings are missing.") + " Equip Craft Essences in the game yourself.",
+    copyConfig: "Copy battle.json", copied: "Copied", copyFailed: "Could not copy. Copy the text below by hand.",
+    copyNote: keep => "Save it on the phone as Android/data/<app>/files/fgagent/battle.json, and the app reads the choices of skills and the enemies from it." + (keep ? " It also has the other settings of the harness_config.json on this PC." : "") + " Set the party and its Craft Essences in the game yourself.",
     tabBoss: "Boss readiness & growth", bossRun: "Simulate the boss fight", bossRunning: "Simulating battles…", bossPick: "Story boss", recommended: "Recommended classes", noOrderChange: "Order Change cannot be used in this quest.",
     account: "Your account", useSample: "Try the sample beginner account", sampleHint: "A beginner with 8 servants of Lv. 40 to 60 and 3 Craft Essences. No roster.json needed.", useOwn: "Use my roster.json",
     rosterText: "Content of roster.json", openRoster: "Open roster.json", rosterRead: (n, c, at) => `${n} servants, ${c} Craft Essences` + (at ? `, as of ${at}` : ""), rosterNone: "Paste your roster.json or open the file. You need at least 6 different servants.",
@@ -1489,7 +1489,7 @@ function deckView(d) {
     h("div", { className: "toolbar" }, h("button", { className: "btn", async onclick() {
       const ok = await copyText(text);
       status.textContent = ok ? t.copied : t.copyFailed;
-      if (!ok && !box.querySelector("textarea")) box.append(h("textarea", { value: text, readOnly: true, rows: 8, style: "width:100%", "aria-label": "harness_config.json" }));
+      if (!ok && !box.querySelector("textarea")) box.append(h("textarea", { value: text, readOnly: true, rows: 8, style: "width:100%", "aria-label": "battle.json" }));
     } }, t.copyConfig), status));
   return box;
 }

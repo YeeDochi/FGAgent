@@ -1,4 +1,4 @@
-"""Device access: ADB for real play, still images for offline inspection."""
+"""ADB: finds the emulator, takes its screenshots and taps. Only `checks play` uses it, to start the app."""
 from __future__ import annotations
 
 import logging
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Iterator, Protocol
+from typing import Iterator
 
 import cv2
 import numpy as np
@@ -43,26 +43,10 @@ ADB_LOCATIONS = (
 )
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 CONNECT_TIMEOUT = 3.0
-KEY_BACK = 4
-MAX_SWIPE_MS = 10_000  # has to stay below the adb timeout
 
 
 class DeviceError(RuntimeError):
     pass
-
-
-class Device(Protocol):
-    def screenshot(self) -> np.ndarray:
-        """Return the current screen as a BGR image."""
-        ...
-
-    def tap(self, x: int, y: int) -> None: ...
-
-    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None: ...
-
-    def keyevent(self, code: int) -> None: ...
-
-    def back(self) -> None: ...
 
 
 def decode_image(raw: bytes) -> np.ndarray:
@@ -107,18 +91,18 @@ def find_adb(explicit: str = "") -> str:
             path = next((path / n for n in ("adb.exe", "HD-Adb.exe", "adb") if (path / n).is_file()), path)
         if path.is_file():
             return str(path)
-        raise DeviceError(f"설정의 adb_path에 adb가 없습니다: {explicit}")
+        raise DeviceError(f"여기에는 adb가 없습니다: {explicit}")
     for cand in adb_candidates():
         if cand.is_file():
             return str(cand)
     if sys.platform == "darwin":
         raise DeviceError(
             "adb를 찾지 못했습니다. 터미널에서 `brew install --cask android-platform-tools`를 실행하거나, "
-            "adb 경로를 설정의 adb_path에 적어 주세요."
+            "환경 변수 ANDROID_HOME에 안드로이드 SDK 경로를 적어 주세요."
         )
     raise DeviceError(
-        "adb를 찾지 못했습니다. 에뮬레이터를 설치했다면 그 폴더의 adb.exe(BlueStacks는 HD-Adb.exe) 경로를 "
-        "설정의 adb_path에 적고, 휴대폰이라면 Android platform-tools를 C:\\platform-tools에 풀어 주세요."
+        "adb를 찾지 못했습니다. 환경 변수 ANDROID_HOME에 안드로이드 SDK 경로를 적거나, "
+        "Android platform-tools를 C:\\platform-tools에 풀어 주세요."
     )
 
 
@@ -194,12 +178,12 @@ def _no_device(devices: dict[str, str], serial: str) -> DeviceError:
         return DeviceError(f"기기가 응답하지 않습니다(상태: {state}). 에뮬레이터를 다시 켜거나 USB를 다시 꽂으세요.")
     if serial:
         return DeviceError(
-            f"설정의 adb_serial '{serial}' 기기가 없습니다. 연결된 기기: {', '.join(devices) or '없음'}. "
-            "adb_serial을 비우면 자동으로 찾습니다."
+            f"'{serial}' 기기가 없습니다. 연결된 기기: {', '.join(devices) or '없음'}. "
+            "--serial을 빼면 자동으로 찾습니다."
         )
     return DeviceError(
         "연결된 기기가 없습니다. 에뮬레이터를 켜고 설정에서 ADB(디버깅)를 켜거나, 휴대폰의 USB 디버깅을 켜고 연결하세요. "
-        "포트가 특이하면 adb_serial에 '127.0.0.1:포트'를 적으세요."
+        "포트가 특이하면 --serial에 '127.0.0.1:포트'를 적으세요."
     )
 
 
@@ -235,7 +219,7 @@ def pick_serial(adb: str, serial: str = "", auto_connect: bool = False) -> str:
         if auto_connect and len(emulators) == 1:
             ready = emulators
     if len(ready) > 1:
-        raise DeviceError(f"기기가 여러 대입니다: {', '.join(ready)}. 사용할 기기를 설정의 adb_serial에 적으세요.")
+        raise DeviceError(f"기기가 여러 대입니다: {', '.join(ready)}. 사용할 기기를 --serial에 적으세요.")
     return ready[0]
 
 
@@ -294,35 +278,5 @@ class AdbDevice:
     def tap(self, x: int, y: int) -> None:
         self._input("tap", int(x), int(y))
 
-    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
-        if not 0 < duration_ms <= MAX_SWIPE_MS:
-            raise ValueError(f"Swipe duration must be 1 to {MAX_SWIPE_MS} ms, got {duration_ms}")
-        self._input("swipe", int(x1), int(y1), int(x2), int(y2), int(duration_ms))
-
     def keyevent(self, code: int) -> None:
         self._input("keyevent", int(code))
-
-    def back(self) -> None:
-        self.keyevent(KEY_BACK)
-
-
-class ImageDevice:
-    """A single still image. Input is refused, so it can never be used to play."""
-
-    def __init__(self, path: str | Path) -> None:
-        self._img = decode_image(Path(path).read_bytes())
-
-    def screenshot(self) -> np.ndarray:
-        return self._img
-
-    def tap(self, x: int, y: int) -> None:
-        raise DeviceError("Still-image device cannot tap")
-
-    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
-        raise DeviceError("Still-image device cannot swipe")
-
-    def keyevent(self, code: int) -> None:
-        raise DeviceError("Still-image device has no keys")
-
-    def back(self) -> None:
-        self.keyevent(KEY_BACK)

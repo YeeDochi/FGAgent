@@ -1,10 +1,10 @@
-"""Reads the party confirm screen: skill, NP and append levels, whose support is borrowed, and which support fits.
+"""Reads the party confirm screen: skill, NP and append levels, and whose support is borrowed.
 
 A status bar on every servant card alternates about every 2 seconds between two views, told apart by the icon colour:
   - yellow icon: "7/10/1  2", the active skill levels and the NP level
   - cyan or blue icon: "-/-/-/-/1", the append skill levels, "-" = locked
 
-As everywhere in the harness, None means "could not tell" and is never replaced by a guess.
+As with everything that is read from a screen, None means "could not tell" and is never replaced by a guess.
 """
 from __future__ import annotations
 
@@ -12,13 +12,11 @@ import logging
 import re
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Sequence
 
 import cv2
 import numpy as np
 
-from .choices import BUILTIN
-from .config import ChoiceSkill
 from .geometry import Region
 from .locations import Locations
 from .vision import ASSETS, DigitReader, Frame, load_template
@@ -34,7 +32,7 @@ TextReader = Callable[[np.ndarray], str]  # BGR crop of a status bar without its
 @dataclass(frozen=True)
 class PartySlotRead:
     slot: int  # 0-based, front line first
-    skill_levels: tuple[int, int, int] | None = None  # 1 for a skill that is still locked, as in the config
+    skill_levels: tuple[int, int, int] | None = None  # 1 for a skill that is still locked
     np_level: int | None = None
     append2: int | None = None  # 0 = locked
     append5: int | None = None
@@ -218,7 +216,7 @@ def read_party_from_frames(frames: Sequence[Frame], loc: Locations, reader: Text
 
 
 def party_places(frame: Frame, loc: Locations) -> list[int]:
-    """The slots (0-5) with a servant, in order. A party may leave some empty, while the config lists it without gaps."""
+    """The slots (0-5) with a servant, in order. A party may leave some empty."""
     def empty(slot: int) -> bool:  # a grey card with "SELECT": no colour at all, where servants have a mean of 28 or more
         parts = [cv2.cvtColor(frame.crop_bgr(area), cv2.COLOR_BGR2HSV)
                  for area in (there.party_support_ribbon(slot), there.party_status_text(slot))]
@@ -240,63 +238,3 @@ def party_support_slot(frame: Frame, loc: Locations) -> int | None:
         if white.mean() > 0.45 and red.mean() > 0.06:
             found.append(slot)
     return found[0] if len(found) == 1 else None
-
-
-# -- which support -----------------------------------------------------------------------------
-STANDARD_CLASSES = {"saber", "archer", "lancer", "rider", "caster", "assassin", "berserker"}
-EXTRA_CLASSES = {"ruler", "avenger", "mooncancer", "alterego", "foreigner", "pretender", "beast", "shielder"}
-# Koyanskaya of Light, Castoria, Scáthach-Skadi. Skadi's Ruler form is under "extra", among many other classes.
-SUPPORT_CLASS = {"B": "assassin", "A": "caster", "Q": "caster"}
-# Their NPs do damage, but they are in a party for their skills.
-BOOSTERS = {"Koyanskaya of Light", "Oberon", "Scáthach-Skadi (Ruler)"}
-
-
-def support_tab(class_name: object) -> str | None:
-    """The support tab that lists a class, spelled like Atlas ("moonCancer") or not ("moon_cancer"). None if unknown."""
-    name = re.sub(r"[^a-z]", "", class_name.lower()) if isinstance(class_name, str) else ""
-    return name if name in STANDARD_CLASSES else "extra" if name in EXTRA_CLASSES else None
-
-
-def _np_card(servant, member: int, choices: Mapping[tuple[int, int], ChoiceSkill] | None) -> str:
-    """The NP's card type, after the skill that lets the player choose it."""
-    for skill in range(3):
-        if choices is None:
-            choice = BUILTIN.get((servant.name, servant.class_name, skill))
-        else:
-            choice = choices.get((member, skill))
-        if choice and choice.kind in ("np2", "np3"):
-            return {"np2": "AB", "np3": "QAB"}[choice.kind][choice.option]
-    return servant.noble_phantasm.card_type.value
-
-
-def choose_best_support_class(party_names: Sequence[str], support_slot: int | None = None,
-                              choices: Mapping[tuple[int, int], ChoiceSkill] | None = None) -> str:
-    """The support tab for the main damage dealer's NP card type; "all" if the party has none that is known.
-
-    `support_slot` (0-based) is left out, because that servant is going to be replaced. `choices` comes from
-    `resolve_choices`; without it, NP type changes use their defaults.
-    """
-    from sheba.servant_lookup import find_servant
-    from simulator import EffectType, TargetType
-
-    ranked = []
-    for member, name in enumerate(party_names):
-        if member == support_slot:
-            continue
-        try:
-            servant = find_servant(name)
-        except ValueError:
-            continue
-        np_ = servant.noble_phantasm
-        if not np_.damage_mult:
-            continue
-        # Arash only opens for the others. Chen Gong sacrifices somebody else and stays.
-        dies = any(e.effect_type in (EffectType.FORCE_DEATH, EffectType.INSTANT_DEATH) and e.target is TargetType.SELF
-                   for e in np_.effects)
-        ranked.append(((servant.name in BOOSTERS, dies, member >= 3, member), servant))
-    if not ranked:
-        return "all"
-    (*_, member), servant = min(ranked, key=lambda r: r[0])
-    card = _np_card(servant, member, choices)
-    log.info("Main damage dealer: %s (%s NP)", servant.name, {"B": "Buster", "A": "Arts", "Q": "Quick"}.get(card, card))
-    return SUPPORT_CLASS.get(card, "all")

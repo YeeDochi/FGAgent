@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Iterable, Mapping, NamedTuple
+from typing import Iterable, Mapping
 
 import cv2
 import numpy as np
@@ -13,7 +13,6 @@ from .geometry import SCRIPT_TO_IMAGE, Geometry, Point, Region
 from .locations import MINI_CARD_SCALE, STORY_TAB_SCALE, Locations
 
 ASSETS = Path(__file__).parent / "assets"
-SERVERS = ("En", "Jp", "Kr", "Cn", "Tw")
 MIN_SIMILARITY = 0.80
 
 
@@ -517,25 +516,6 @@ def is_apple(frame: Frame, loc: Locations, kind: str) -> bool:
         "cobalt": 88 <= h <= 110 and s > 150,
         "bronze": 8 <= h <= 24 and 60 <= s <= 170,
     }[kind])
-
-
-# -- overlays ----------------------------------------------------------------------------------
-class Box(NamedTuple):
-    region: Region
-    label: str
-    color: tuple[int, int, int]  # BGR
-
-
-def draw_boxes(img: np.ndarray, geo: Geometry, boxes: Iterable[Box]) -> None:
-    """Draw labelled regions onto a screenshot, in place."""
-    for r, label, color in boxes:
-        a = geo.to_screen(Point(r.x, r.y))
-        b = geo.to_screen(Point(r.x + r.w, r.y + r.h))
-        text = label.encode("ascii", "replace").decode()  # OpenCV fonts are ASCII only
-        cv2.rectangle(img, a, b, color, 2)
-        org = (a[0], max(a[1] - 4, 12))
-        cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
-        cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
 
 
 # -- digits ------------------------------------------------------------------------------------

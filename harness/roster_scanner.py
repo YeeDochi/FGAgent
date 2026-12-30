@@ -1,4 +1,4 @@
-"""The account's servants and craft essences in a local `roster.json`, kept up to date from the party confirm screen.
+"""The account's servants and craft essences in a local `roster.json`. `app_account` makes it from what the app has read.
 
 The file is what `orchestrator.py` and `deck_builder.py --roster` read. A level that is not known is left out of it, and
 those programs then assume the best: natural maximum level, NP1, skills 10/10/10, append skills locked.
@@ -8,18 +8,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import tempfile
-from collections import Counter
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from .config import Config
-    from .party_reader import PartySlotRead
+from typing import Any
 
 log = logging.getLogger("harness")
 
@@ -69,11 +63,6 @@ def load_roster(path: str | Path) -> dict[str, Any]:
         servants.append(_renamed(entry, OLD_SERVANT_KEYS, f"{path}: servant {i}"))
     data["servants"] = servants
     return data
-
-
-def remember_party_limit(path: str | Path, limit: int) -> None:
-    """How much a party may cost, for the next recommendation."""
-    remember(path, "_party_limit", limit)
 
 
 def remember(path: str | Path, key: str, value: Any) -> None:
@@ -198,129 +187,3 @@ def upsert_servant(
         entry.pop("level_scale", None)  # deck_builder's way to say the same
     entry.update(growth)
     return roster
-
-
-def _merge_ces(roster: dict[str, Any], equipped: Iterable[str]) -> None:
-    """The inventory has one entry per copy, so it needs as many as are equipped at the same time."""
-    from simulator import CRAFT_ESSENCES
-
-    owned = Counter(roster["ces"])
-    for ce, count in Counter(ce for ce in equipped if ce).items():
-        if ce not in CRAFT_ESSENCES:  # one of these would make the whole roster unusable
-            log.warning("Roster: skipping the unknown craft essence %r", ce)
-            continue
-        roster["ces"] += [ce] * (count - owned[ce])
-
-
-# -- where servants come from ------------------------------------------------------------------
-def sync_from_party_read(
-    roster_path: str | Path, party_names: Sequence[str], party_read_result: Sequence[PartySlotRead],
-    ces: Sequence[str] | None = None, *, support_slot: int | None = None,
-) -> dict[str, Any]:
-    """Save what the party confirm screen shows about the own servants. Returns the new roster.
-
-    `party_names` and `ces` (keys of CRAFT_ESSENCES, "" = none) go by slot, like the config. `support_slot` is the
-    card with the SUPPORT ribbon (`party_support_slot`), whose servant and CE belong to somebody else; None means that
-    nobody is borrowed, so do not pass it if the ribbon was merely not found. Cards that could not be read at all are
-    left out. Raises OSError or ValueError if the roster cannot be read or written.
-    """
-    roster, equipped = load_roster(roster_path), []
-    for read in party_read_result:
-        growth = {"np_level": read.np_level, "skill_levels": read.skill_levels, "append2": read.append2,
-                  "append5": read.append5}
-        if read.slot == support_slot or read.slot >= len(party_names) or all(v is None for v in growth.values()):
-            continue
-        upsert_servant(roster, party_names[read.slot], **growth)
-        if ces and read.slot < len(ces):
-            equipped.append(ces[read.slot])
-    _merge_ces(roster, equipped)
-    save_roster(roster_path, roster)
-    return roster
-
-
-def bootstrap_from_config(config: Config, roster_path: str | Path) -> dict[str, Any]:
-    """Start a roster from the party of a config, or add what is missing in an existing one. Returns the roster.
-
-    The config does not say who is the support. A servant that is listed twice counts once, with the levels and the CE
-    of the first slot. What the roster knows already wins, because the config may only have default levels.
-    """
-    roster, seen, equipped = load_roster(roster_path), set(), []
-    for slot, spec in enumerate(config.party):
-        name = canonical_name(spec)
-        if name in seen:
-            continue
-        seen.add(name)
-        known = next((e for e in roster["servants"] if canonical_name(e["name"]) == name), {})
-        levels = {"np_level": config.np_levels, "append2": config.append2, "append5": config.append5}
-        upsert_servant(roster, name, **{k: v[slot] for k, v in levels.items() if v and k not in known})
-        if config.ces:
-            equipped.append(config.ces[slot])
-    _merge_ces(roster, equipped)
-    save_roster(roster_path, roster)
-    return roster
-
-
-# -- command line ------------------------------------------------------------------------------
-_FIELDS = {
-    "level": re.compile(r"lv\.?\s*(\d+)", re.I),
-    "np_level": re.compile(r"np\s*(\d+)", re.I),
-    "skill_levels": re.compile(r"s\s*(\d+)\s*/\s*(\d+)\s*/\s*(\d+)", re.I),
-    "append2": re.compile(r"a2\s*=\s*(\d+)", re.I),
-    "append5": re.compile(r"a5\s*=\s*(\d+)", re.I),
-}
-
-
-def parse_servant_spec(text: str) -> dict[str, Any]:
-    """"arcueid:lv90:np2:s7/10/1:a2=0:a5=1" -> arguments of upsert_servant. Only the name is required.
-
-    Raises ValueError for anything that is not understood.
-    """
-    def field(part: str) -> tuple[str, Any] | None:
-        for key, pattern in _FIELDS.items():
-            if m := pattern.fullmatch(part):
-                numbers = [int(n) for n in m.groups()]
-                return key, numbers if key == "skill_levels" else numbers[0]
-        return None
-
-    parts = [p.strip() for p in text.split(":")]
-    first = next((i for i, p in enumerate(parts) if field(p)), len(parts))
-    name, extra = ": ".join(parts[:first]), parts[first:]
-    if not parts[0] or not name:
-        raise ValueError(f"{text!r} has no servant name; write e.g. euryale:lv70:np5:s10/10/10:a2=0:a5=1")
-    if first > 1 and _collection_no(name) is None:  # "Archetype: Earth" is a name, "koyan:lvl80" is not
-        extra = parts[1:]
-    out: dict[str, Any] = {}
-    for part in extra:
-        found = field(part)
-        if found is None:
-            raise ValueError(f"{text!r}: cannot read {part!r}; use lv90, np2, s7/10/1, a2=0 or a5=1")
-        if found[0] in out:
-            raise ValueError(f"{text!r}: {found[0]} is given twice")
-        out[found[0]] = found[1]
-    try:
-        return {"name": name} | _checked(out)
-    except ValueError as exc:
-        raise ValueError(f"{text!r}: {exc}") from exc
-
-
-def format_roster(roster: dict[str, Any]) -> str:
-    """The roster as a table; "-" = not known."""
-    from sheba.servant_lookup import find_servant
-
-    rows = [("Servant", "Class", "Lv", "NP", "Skills", "Append 2", "Append 5")]
-    for e in roster["servants"]:
-        name, class_name = str(e["name"]), "?"
-        if _collection_no(name) is not None:
-            servant = find_servant(name)
-            class_name = servant.class_name
-            if name.isdigit():
-                name = f"{servant.name} (No.{name})"
-        skills = "/".join(map(str, e["skill_levels"])) if e.get("skill_levels") else "-"
-        rows.append((name, class_name, *(str(e.get(k, "-")) for k in ("level", "np_level")), skills,
-                     *(str(e.get(k, "-")) for k in ("append2", "append5"))))
-    widths = [max(map(len, column)) for column in zip(*rows)]
-    lines = ["  ".join(cell.ljust(w) for cell, w in zip(row, widths)).rstrip() for row in rows]
-    lines.insert(1, "  ".join("-" * w for w in widths))
-    ces = ", ".join(ce if n == 1 else f"{ce} x{n}" for ce, n in Counter(roster["ces"]).items())
-    return "\n".join([*lines, "", f"Servants: {len(roster['servants'])}", f"Craft essences: {ces or '-'}",
-                      f"Updated: {roster['updated_at'] or '-'}"])

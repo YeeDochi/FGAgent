@@ -7,7 +7,7 @@ import pytest
 
 from harness import port_decks as pd
 from simulator import CardType, Effect, EffectType, TargetType
-from test_harness import needs_faces
+from fake_screens import needs_faces
 
 
 def test_only_what_changes_with_the_level_is_written_for_every_level():

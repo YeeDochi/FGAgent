@@ -1,6 +1,7 @@
 """Unit tests for Trismegistus v2 (242d obs, 42 actions, CampaignEnv, safety gates, ONNX contract)."""
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -36,6 +37,8 @@ from trismegistus.trismegistus_v2 import (
     encode_growth_state_v2,
     oracle_action_v2,
 )
+
+ANDROID = Path(__file__).parents[1] / "android"
 
 
 def _sample_candidate(
@@ -215,11 +218,16 @@ def test_campaign_env_fast_rollout() -> None:
 
 
 def test_campaign_env_as_the_app_asks() -> None:
-    from harness import growth, story_run
-    from harness.config import StoryConfig
+    from harness import growth
 
-    assert (APP_RETRY_WIN, APP_MAX_STEPS) == (story_run.RETRY_WIN, story_run.MAX_STEPS)
-    assert APP_MAX_DEFEATS == StoryConfig().max_defeats
+    def in_kotlin(file: str, pattern: str) -> float:
+        [number] = re.findall(pattern + r"([\d.]+)", (ANDROID / file).read_text(encoding="utf-8"))
+        return float(number)
+
+    scripts = "scripts/src/main/java/io/github/fate_grand_automata/scripts"
+    assert APP_RETRY_WIN == in_kotlin(f"{scripts}/ai/trismegistus/GrowthDecider.kt", "const val RETRY_WIN = ")
+    assert APP_MAX_STEPS == in_kotlin(f"{scripts}/fgagent/growth/Comeback.kt", "const val MAX_STEPS = ")
+    assert APP_MAX_DEFEATS == in_kotlin("prefs/src/main/java/io/github/fate_grand_automata/prefs/core/PrefsCore.kt", '"story_max_defeats", ')
     assert (APP_AP_UNKNOWN, APP_MIN_QP) == (growth.AP_UNKNOWN, growth.ASCENSION_QP)
     env = CampaignEnv(mode="fast", seed=3, app=True)
     for seed in range(20):

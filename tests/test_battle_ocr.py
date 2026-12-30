@@ -10,16 +10,14 @@ import cv2
 import numpy as np
 import pytest
 
-from harness.__main__ import main
 from harness.battle_ocr import (
     BattleHud, read_ally_hp, read_ally_np, read_battle_hud, read_crit_stars, read_enemy_hp, read_wave_counter,
 )
 from harness.geometry import Geometry
 from harness.locations import Locations
-from harness.state import BattleState
-from harness.vision import ASSETS, DigitReader, Frame, load_template, locations_for
+from harness.vision import ASSETS, Frame, load_template, locations_for
+from fake_screens import battle_screen
 from samples import sample_picture
-from test_harness import ENEMY, FakeGame, StubClient, draw_enemy, make_config, make_loop, save_png
 
 SIZES = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (2560, 1600)]  # the last one has black bars
 CAPTURES = Path(__file__).parent.parent / "debug_run2"
@@ -156,8 +154,7 @@ def test_regions_follow_the_wide_layout():
     wide, flat = Locations(geo), Locations(Geometry(1920, 1080))
     assert wide.wide and not flat.wide
     for slot in range(3):
-        for area in (Locations.ally_hp, Locations.ally_np, *(partial(f, skill=k) for k in range(3)
-                                                             for f in (Locations.skill_frame, Locations.skill_icon))):
+        for area in (Locations.ally_hp, Locations.ally_np, *(partial(Locations.skill_frame, skill=k) for k in range(3))):
             a, b = area(wide, slot), area(flat, slot)
             assert (a.x - b.x, a.y - b.y) == pytest.approx((100, -43.5))
         assert wide.enemy_hp(slot).x - flat.enemy_hp(slot).x == 156
@@ -194,7 +191,7 @@ def test_empty_slots_and_other_screens_read_as_none():
     assert read_enemy_hp(img, locations()) == [None, 14515, None]
     rng = np.random.default_rng(5)
     for screen in (background(2), np.zeros((1080, 1920, 3), np.uint8), np.full((1080, 1920, 3), 255, np.uint8),
-                   rng.integers(0, 256, (1080, 1920, 3), np.uint8), FakeGame().screenshot()):
+                   rng.integers(0, 256, (1080, 1920, 3), np.uint8), battle_screen().image):
         assert read_battle_hud(screen, locations()) == NOTHING
 
 
@@ -271,123 +268,6 @@ def test_stars_are_the_total_in_brackets():
         assert read_crit_stars(shown, locations()) == stars
 
 
-# -- battle state ------------------------------------------------------------------------------
-def battle(hud, enemies=(), **over):
-    """A state that has read one screen of the fake game with these numbers on it."""
-    img = FakeGame().screenshot()
-    for slot in enemies:
-        draw_enemy(img, slot)
-    draw_hud(img, hud)
-    state = BattleState(make_config(**over))
-    see(state, img, new_turn=True)
-    return state
-
-
-def see(state, img, new_turn=False):
-    frame = Frame(img, "Kr")
-    if new_turn:
-        state.begin_turn(frame, locations())
-    state.read_battle(frame, locations())
-
-
-def screen(hud, enemies=()):
-    img = FakeGame().screenshot()
-    for slot in enemies:
-        draw_enemy(img, slot)
-    return draw_hud(img, hud)
-
-
-TWO = [[{**ENEMY, "name": n, "break_bars": []} for n in ("left", "right")]] * 3
-
-
-def test_request_carries_what_the_screen_shows():
-    s = battle(BattleHud([15175, 13259, 14148], [15, 60, 100], [None, 38915, 47231], 7, (2, 3)), (1, 2), waves=TWO)
-    req = s.request()
-    assert [(p["hp"], p["np"]) for p in req["party"]] == [(15175, 15.0), (13259, 60.0), (14148, 100.0)]
-    assert [(e["name"], e["hp"], e["alive"]) for e in req["enemies"]] == [("left", 38915, True), ("right", 47231, True)]
-    assert (req["stars"], req["wave"], req["total_waves"]) == (7, 2, 3)
-    assert s.snapshot()["ocr"] == {
-        "wave": 2, "party_hp0": 15175, "party_hp1": 13259, "party_hp2": 14148, "party_np0": 15, "party_np1": 60,
-        "party_np2": 100, "stars0": 7, "enemy_hp0": None, "enemy_hp1": 38915, "enemy_hp2": 47231}
-
-
-def test_enemy_without_hp_is_dead_unless_its_bar_is_there():
-    both = BattleHud([None] * 3, [None] * 3, [None, 38915, 47231], None, (1, 3))
-    s = battle(both, (1, 2), waves=TWO)
-    one = BattleHud([None] * 3, [None] * 3, [None, None, 26029], None, (1, 3))
-    see(s, screen(one, (1, 2)))  # only the number is covered
-    assert s.enemy_alive[:2] == [True, True] and s.enemy_hp[:2] == [38915, 26029]
-    see(s, screen(one, (2,)))
-    assert s.enemy_alive[:2] == [False, True] and s.request()["enemies"][0]["hp"] == 0 and s.target == 1
-    see(s, screen(BattleHud([None] * 3, [None] * 3, [None] * 3, None, (1, 3)), (2,)))  # nothing readable: keep it all
-    assert s.enemy_alive[:2] == [False, True] and s.enemy_hp[1] == 26029
-
-    # An enemy that is only in the config is not there, unless nothing can be read at all
-    three = [[{**ENEMY, "name": n, "break_bars": []} for n in "abc"]]
-    assert battle(both, (1, 2), waves=three).enemy_alive == [False, True, True]
-    assert battle(NOTHING, (1, 2), waves=three).enemy_alive == [True] * 3
-
-    # Without the gauges, the numbers alone tell where the enemies are
-    s = battle(both, waves=TWO, visual_gauges=False)
-    assert s.enemy_slots[:2] == [1, 2] and s.enemy_hp[:2] == [38915, 47231]
-
-
-def test_wave_comes_from_the_counter_or_else_from_a_change():
-    def at(wave):
-        return screen(BattleHud([None] * 3, [None] * 3, [None] * 3, None, wave))
-
-    s = BattleState(make_config(waves=TWO))
-    seen = []
-    changed = at(None)
-    changed[17:57, 1310:1345] = 255 - changed[17:57, 1310:1345]
-    for img in (at((2, 3)), at((2, 3)), at((3, 3)), changed, changed):  # joined in wave 2; the last ones are unreadable
-        see(s, img, new_turn=True)
-        seen.append((s.wave, s.wave_turn))
-    assert seen == [(1, 0), (1, 1), (2, 0), (3, 0), (3, 1)]
-
-
-def test_unreadable_numbers_fall_back_to_taught_digits(tmp_path):
-    def write(img, text, x, y):
-        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2)
-
-    ocr = {"stars": [[2000, 1300, 160, 80]]}
-    sample = np.full((60, 300), 30, np.uint8)
-    write(sample, "0123456789", 5, 45)
-    DigitReader(tmp_path).teach("stars", sample, "0123456789")
-    cfg = make_config(ocr=ocr)
-    cfg.digits_dir = str(tmp_path)
-    img = np.full((1080, 1920, 3), 30, np.uint8)
-    write(img, "42", 1510, 1020)
-    s = BattleState(cfg)
-    see(s, img)
-    assert s.stars == 42
-    put_stars(img, 7)
-    see(s, img)
-    assert s.stars == 7  # the built-in digits come first
-    s = BattleState(make_config())
-    see(s, np.full((1080, 1920, 3), 30, np.uint8))
-    req = s.request()
-    assert req["stars"] == 0 and [p["np"] for p in req["party"]] == [0.0] * 3 and "hp" not in req["party"][0]
-    assert req["enemies"][0]["hp"] == ENEMY["max_hp"]
-
-
-def test_stale_np_is_dropped_but_hp_is_kept():
-    s = battle(BattleHud([15175] * 3, [80] * 3, [None] * 3, 5, None))
-    see(s, screen(NOTHING))
-    assert s.np == {} and s.stars is None and s.hp == {0: 15175, 1: 15175, 2: 15175}
-
-
-def test_check_shows_the_numbers(tmp_path, capsys):
-    config = tmp_path / "c.json"
-    config.write_text('{"party": ["artoria"], "waves": [[{"name": "x", "class_name": "saber", "max_hp": 1}]], '
-                      '"bridge": {"url": "http://127.0.0.1:9", "timeout_s": 0.1}}', encoding="utf-8")
-    path = save_png(tmp_path / "s.png", screen(BattleHud([15175, None, 987], [0, 68, 100], [None, 14515, None], 12, None)))
-    main(["--config", str(config), "check", "--screenshot", path])
-    out = capsys.readouterr().out
-    assert "아군 HP 15,175, ?, 987 | NP% 0, 68, 100 | 적 HP ?, 14,515, ? | 스타 12 | 웨이브 ?" in out
-    assert "기본값으로 전송: crit" in out
-
-
 # -- real captures -----------------------------------------------------------------------------
 # Read by eye.
 REAL = {
@@ -430,22 +310,6 @@ def test_real_captures(name):
     assert read_battle_hud(img, Locations(Geometry(1920, 1080))) == REAL[name]
 
 
-def test_real_battle_reaches_the_request():
-    images = [capture(f"turn_0{turn}_battle") for turn in range(1, 7)]
-    s = BattleState(make_config(waves=[TWO[0], [{**ENEMY, "break_bars": []}] * 3, TWO[0]]))
-    for turn, img in enumerate(images, 1):
-        want = REAL[f"turn_0{turn}_battle"]
-        frame = Frame(img, "Kr")
-        loc = locations_for(frame)
-        s.begin_turn(frame, loc)
-        s.read_battle(frame, loc)
-        req = s.request()
-        assert [p["hp"] for p in req["party"]] == want.ally_hp and [p["np"] for p in req["party"]] == want.ally_np
-        shown = want.enemy_hp if turn == 2 else want.enemy_hp[1:]
-        assert [e["hp"] if e["alive"] else None for e in req["enemies"]] == shown
-        assert (req["stars"], req["wave"]) == (want.stars, want.wave[0])
-
-
 @pytest.mark.parametrize("name", ["turn_05_cards", "turn_06_cards"])
 def test_real_number_behind_a_card_effect_is_not_guessed(name):
     assert read_ally_hp(capture(name), locations())[2] is None  # its last digit alone is clear
@@ -459,13 +323,3 @@ def test_reading_is_fast():
         read_battle_hud(img, loc)
         times.append(time.perf_counter() - start)
     assert min(times) < 0.025  # the best run, so that a busy machine does not fail it
-
-
-def test_loop_plays_on_with_numbers_on_screen():
-    game = FakeGame(turns=1)
-    shot = game.screenshot
-    game.screenshot = lambda: draw_hud(shot(), HUD) if game.mode == "battle" else shot()
-    loop = make_loop(game, StubClient(), waves=TWO)
-    loop.run()
-    first = loop.client.requests[0]
-    assert sum(c["crit_pct"] for c in first["hand"]) == HUD.stars * 10 and [p["np"] for p in first["party"]] == [0.0, 68.0, 300.0]

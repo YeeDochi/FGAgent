@@ -2,8 +2,8 @@
 
     python -m harness.mock_battle camelot_gawain --roster roster.json
 
-The app runs this as a process of its own, because it keeps a processor core busy for a minute or more and has to be
-possible to cancel. All of the thinking is in `orchestrator.plan_quest_attempt`.
+The app has mock battles of its own. `port_decks` gives it the bosses and the texts about them from here. All of the thinking
+is in `orchestrator.plan_quest_attempt`.
 """
 from __future__ import annotations
 

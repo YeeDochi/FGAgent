@@ -12,6 +12,7 @@ quests, and `harness.quest_row` after it, for the letters in their names.
 """
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import re
@@ -106,7 +107,8 @@ def rows(quests: list[SideQuest], known: dict[int, list[int]]) -> list[dict[str,
             {"phases": len(q.quest["phases"]), "battles": known[q.id]} for q in quests if known.get(q.id)]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    argparse.ArgumentParser(prog="python -m harness.side_quests", description=__doc__.splitlines()[0]).parse_args(argv)
     wars = json.loads((missions.CACHE / "nice_war.json").read_text(encoding="utf-8"))
     quests = listed(wars, time.time())
     found = rows(quests, fetch(quests))

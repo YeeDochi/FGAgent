@@ -10,6 +10,7 @@ the app doesn't read letters: it asks for each name how well it fits (`BattleNam
 """
 from __future__ import annotations
 
+import argparse
 import json
 import struct
 import sys
@@ -84,15 +85,15 @@ def write(assets: Path, servants: list[dict[str, Any]]) -> dict[str, list[int]]:
     return found
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str] | None = None) -> int:
     from .game_data import servants_of
 
-    if len(argv) != 1:
-        raise SystemExit(__doc__)
-    found = write(Path(argv[0]), json.loads(servants_of("KR").read_text(encoding="utf-8")))
+    parser = argparse.ArgumentParser(prog="python -m harness.battle_names", description=__doc__.splitlines()[0])
+    parser.add_argument("assets", type=Path, help="app/src/main/assets of the app")
+    found = write(parser.parse_args(argv).assets, json.loads(servants_of("KR").read_text(encoding="utf-8")))
     print(f"{len(found)} names in battles, {sum(len(numbers) > 1 for numbers in found.values())} of them of several servants")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

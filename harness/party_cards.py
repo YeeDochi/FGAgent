@@ -6,8 +6,7 @@ be told is None and never a guess.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import lru_cache
 
 import cv2
@@ -16,7 +15,6 @@ import numpy as np
 from . import figures, mystic_codes
 from . import spirit_list as sl
 from .account_scan import SIMULATED_CES
-from .config import Config
 from .face_cache import DEFAULT_DIR, Face, load_faces
 from .geometry import SCRIPT_TO_IMAGE, Region
 from .locations import Locations
@@ -114,47 +112,3 @@ def read_members(frame: Frame, loc: Locations, matcher: sl.FaceMatcher | None = 
             log.warning("Party slot %d is nobody who is known. The most similar is %s with %.2f", slot + 1, seen.face.name, seen.score)
         out.append(PartyMember(slot, seen.face if sure else None, read_ce(frame, there, slot)))
     return out
-
-
-def _identity(spec: str) -> object:
-    """The same for "koyan" and "314"."""
-    from sheba.servant_lookup import find_servant
-
-    try:
-        servant = find_servant(spec)
-    except ValueError:
-        return spec
-    return servant.name, servant.class_name
-
-
-UNKNOWN = "?"  # stands for a servant whose skills are not known
-PER_MEMBER = {"np_levels": 1, "skill_levels": [10, 10, 10], "append2": 0, "append5": 0}  # and what counts if it is not known
-
-
-def with_party(cfg: Config, members: Sequence[PartyMember], mystic_code: str | None = None) -> Config:
-    """The config for the party that the screen shows. It is the same one if the config has this party already, or if nobody
-    on the screen is known.
-
-    Levels are only kept for the servants that were there before; `party_reader` reads them. The rest of the config is about
-    the quest and stays.
-    """
-    if not any(m.face for m in members):
-        return cfg
-    old = [_identity(name) for name in cfg.party]
-    fits = len(members) == len(old) and all(m.face is None or _identity(m.face.spec) == was for m, was in zip(members, old))
-    ces = [m.ce or "" for m in members] if ce_portraits() else []
-    update = {"mystic_code": mystic_code or cfg.mystic_code}
-    if ces and (any(ces) or cfg.ces):
-        update["ces"] = ces
-    if not fits:
-        party, places = [m.face.spec if m.face else UNKNOWN for m in members], []
-        for m in members:
-            free = [i for i, was in enumerate(old) if m.face and was == _identity(m.face.spec) and i not in places]
-            places.append(free[0] if free else None)
-        # The spelling of the config, because the choices of skills are listed by it
-        party = [name if i is None else cfg.party[i] for name, i in zip(party, places)]
-        update |= {"party": party, "ces": ces, "choice_skills": {k: v for k, v in cfg.choice_skills.items() if k in party}}
-        for name, default in PER_MEMBER.items():
-            if values := getattr(cfg, name):
-                update[name] = [default if i is None else values[i] for i in places]
-    return replace(cfg, **update)

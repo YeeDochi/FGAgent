@@ -1,6 +1,6 @@
 """Reads which story quest is the next one: its name in the quest list, and how many of its battles are won already.
 
-The game marks that quest with NEXT, and `story_menu` finds the mark. There are only as many names as the story has, so this
+The game marks that quest with NEXT, and `StoryMenuReader.kt` finds the mark. There are only as many names as the story has, so this
 does not read letters: it asks for each name how well it fits, letter by letter. The letters are small pictures of a free
 font (Noto Sans KR) that looks almost like that of the game. The FGAgent app has the same in `QuestRowReader.kt`.
 
@@ -8,6 +8,7 @@ font (Noto Sans KR) that looks almost like that of the game. The FGAgent app has
 """
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
@@ -266,6 +267,11 @@ def draw(folder: Path = FOLDER) -> int:
     return len(chars)
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
+    argparse.ArgumentParser(prog="python -m harness.quest_row", description=__doc__.splitlines()[0]).parse_args(argv)
     print(f"{draw()} letters in {FOLDER}")
-    sys.exit(0)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

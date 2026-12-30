@@ -10,12 +10,11 @@ import pytest
 from harness import quest_row as q
 from harness.geometry import SCRIPT_TO_IMAGE, Point
 from harness.story_battles import load_battles
-from harness.story_menu import next_quest
 from harness.vision import Frame
 from samples import sample_picture
 
 ROW = 1040, 160  # where the samples were cut from, on a screen of 1920x1080
-AT = Point(1392, 418)  # where `next_quest` says to tap for that row
+AT = Point(1392, 418)  # under the mark of the next quest, where the app taps for that row
 SIZES = [(1280, 720), (1920, 1080), (2560, 1440)]
 
 
@@ -73,8 +72,7 @@ def test_the_mark_and_the_row_at_both_ends_of_the_swing(size, mark):
     sample = sample_picture(f"quest_list_{mark}.png")
     image[130 : 130 + sample.shape[0], 880 : 880 + sample.shape[1]] = sample
     frame = Frame(cv2.resize(image, size, interpolation=cv2.INTER_AREA), "Kr")
-    at = next_quest(frame)
-    assert at is not None and abs(at.y - (406 if mark == "up" else 426)) <= 2
+    at = Point(AT.x, 406 if mark == "up" else 426)  # under the mark, as it was seen on these two
     quest = q.read_quest(frame, at)  # the label above the name is not taken for it
     assert (quest.name, quest.phase) == ("마슈의 특훈", 1)
 

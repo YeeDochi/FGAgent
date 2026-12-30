@@ -10,10 +10,10 @@ from sheba import deck_builder as db
 from sheba import deck_net as dn
 from trismegistus import orchestrator as orc
 from server.advisor import DEFAULT_MODEL, PolicyRunner
-from harness.config import parse_config
 from sheba.servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, BattleEngine, Enemy
 from simulator.servant_pool import parse_servant
+from battle_setup import read_setup
 
 MODEL = DEFAULT_MODEL if (db.DATA_PATH.parents[1] / DEFAULT_MODEL).exists() else None
 PARTY_NET = db.DATA_PATH.parents[1] / "models/deck_net.onnx"
@@ -337,17 +337,17 @@ def test_search_rejects_bad_input(roster):
         db.search_best_deck(roster, CES, _waves(), None, budget=0)
 
 
-def test_export_is_a_valid_harness_config(roster):
+def test_the_app_can_read_what_is_exported(roster):
     deck = db.random_deck(roster, CES, np.random.default_rng(0))
     result = db.DeckEval(deck, 0.0, math.inf, 0.0, 5.0, 6)
     base = {"party": ["mash"], "adb_serial": "device", "choice_skills": {"emiya": {"s3": 1}}}
     data = json.loads(json.dumps(db.to_harness_config(result, _waves(), base), allow_nan=False))
-    config = parse_config(data)
+    config = read_setup(data)
     assert [find_servant(k).name for k in config.party] == [s.name for s in deck.party]
     assert config.np_levels == [s.np_level for s in deck.party]
     assert config.skill_levels == [list(s.skill_levels) for s in deck.party]
-    assert config.adb_serial == "device" and config.choice_skills == {}
-    assert [[e.max_hp for e in w] for w in config.waves] == [[40_000] * 3, [200_000]]
+    assert data["adb_serial"] == "device" and config.choice_skills == {}
+    assert [[e["max_hp"] for e in w] for w in config.waves] == [[40_000] * 3, [200_000]]
     assert [m["craft_essence"] for m in data["_deck_builder"]["party"]] == deck.ce_keys
 
 
@@ -359,7 +359,7 @@ def test_cli_prints_and_exports(tmp_path, capsys):
              "--eval-episodes", "1", "--final-episodes", "1", "--model", str(root / MODEL), "--out", str(out)])
     printed = capsys.readouterr().out
     assert all(f"#{n} " in printed for n in (1, 2, 3))
-    assert len(parse_config(json.loads(out.read_text(encoding="utf-8"))).party) == 6
+    assert len(read_setup(json.loads(out.read_text(encoding="utf-8"))).party) == 6
     assert set(CRAFT_ESSENCES) >= {m["craft_essence"] for m in json.loads(out.read_text("utf-8"))["_deck_builder"]["party"]} - {None}
 
 
@@ -380,7 +380,7 @@ def test_cli_with_own_roster(tmp_path, capsys):
     deck = json.loads((tmp_path / "deck.json").read_text(encoding="utf-8"))
     assert set(deck["party"]) <= {s["name"] for s in db.ROSTER_TEMPLATE["servants"]}
     assert {m["craft_essence"] for m in deck["_deck_builder"]["party"]} - {None} <= set(db.ROSTER_TEMPLATE["ce_pool"])
-    parse_config(deck)
+    read_setup(deck)
 
     db.main(["--roster", str(roster), "--ces", "golden_sumo", *args])  # --ces wins over the file
     assert "예장 1장" in capsys.readouterr().out

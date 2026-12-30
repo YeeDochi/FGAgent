@@ -11,10 +11,8 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from sheba import deck_builder as db
-from server.advisor import PolicyRunner, resolve_default_model
-from server.bridge_server import BridgeContext, make_handler
-from harness.client import BridgeClient
-from harness.config import BridgeConfig
+from server.advisor import PolicyRunner, build_env_from_state_dict, resolve_default_model
+from server.bridge_server import BridgeContext, _normalize_request, decide, make_handler
 from sheba.servant_lookup import find_servant
 from simulator import CRAFT_ESSENCES, Enemy
 
@@ -173,7 +171,6 @@ def post(runner):
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read())
 
-    send.url = f"http://127.0.0.1:{server.server_address[1]}"
     yield send
     server.shutdown()
     server.server_close()
@@ -188,13 +185,69 @@ def test_http_recommendation(post):
     assert len(body["warnings"]) == 1
 
 
-def test_harness_client_gets_the_recommendation(post):
-    config = BridgeConfig(url=post.url, api_key="secret")
-    answer = BridgeClient(config).recommend_support([ARCUEID, "koyan"], ["oberon", "nobody"], use_lookahead=False)
+def test_http_recommendation_of_a_class_that_is_not_in_every_list(post):
+    status, answer = post({"my_servants": [ARCUEID, "koyan"], "candidates": ["oberon", "nobody"], "use_lookahead": False})
+    assert status == 200
     check_rankings(answer["rankings"], 1)
     assert answer["recommended"]["class_name"] == "pretender" and len(answer["warnings"]) == 1
-    assert BridgeClient(config).recommend_support(["nobody"]) is None  # HTTP 400
-    assert BridgeClient(BridgeConfig(url=post.url)).recommend_support(["mash"]) is None  # HTTP 401
+
+
+def test_http_waves_as_a_program_sends_them(post, decks):
+    """With all fields, also those that have their usual value."""
+    enemy = {"name": "Moriarty", "class_name": "archer", "max_hp": 218960, "charge_max": 3, "break_bars": [177905], "np_aoe": False}
+    boss = {"name": "Boss", "class_name": "lancer", "max_hp": 60000, "charge_max": 4, "break_bars": [], "np_aoe": False}
+    waves, warnings = [[enemy, {**enemy, "np_aoe": True}], [boss]], []
+    parsed = db._support_waves(waves, warnings)
+    assert [[e.max_hp for e in w] for w in parsed] == [[218960, 218960], [60000]] and not warnings
+    assert parsed[0][0].break_bars == (177905,)
+    member = {"name": "arcueid", "np_level": 2, "skill_levels": [7, 10, 1]}
+    assert db._support_member(member, "x")[0].skill_levels == (7, 10, 1)
+    status, answer = post({"my_servants": [member, "koyan"], "candidates": ["merlin"], "quest_waves": waves, "n_eval": 1, "use_lookahead": False})
+    assert status == 200 and not answer["warnings"]
+    assert post({"my_servants": ["mash"], "candidates": ["merlin"], "n_eval": 1, "use_lookahead": False})[0] == 200  # the usual quest
+
+
+def test_the_server_accepts_enemies_whose_hp_nobody_could_read(runner):
+    out = decide({"party": [{"name": n} for n in ("artoria", "zhuge_liang", "cu_chulainn")], "enemies": [{}]}, runner)
+    assert out["actions"][-1]["type"] == "card_chain"
+    assert any("hp omitted" in w for w in out["warnings"])
+
+
+def fight(**over):
+    return {"party": [{"name": n} for n in ("artoria", "zhuge_liang", "cu_chulainn")],
+            "enemies": [{"name": n, "class_name": "archer", "hp": 20_000} for n in ("a", "b")], **over}
+
+
+@pytest.mark.parametrize("percent", [[30, 30, 20, 20, 20], [0] * 5, [100] * 5, [80, 0, 0, 0, 0]])
+def test_stars_are_on_the_cards_as_in_training(percent):
+    """The simulator deals them before the model acts, so it has never seen any in the engine's own counter."""
+    hand = [{"card": "B", "servant_idx": 0, "crit_pct": n} for n in percent]
+    state, _ = _normalize_request(fight(hand=hand, stars=0))
+    env = build_env_from_state_dict(state)
+    assert env.eng.stars == 0 and [c.stars * 10 for c in env.eng.hand] == percent
+
+
+def test_a_hand_that_was_read_wrongly_is_repaired():
+    hand = [{"card": "B", "servant_idx": 1}] * 3 + [{"card": "?", "servant_idx": 1}, {"card": "A", "servant_idx": 7}]
+    state, warnings = _normalize_request(fight(hand=hand))
+    assert [(c["card"], c["servant_idx"]) for c in state["hand"]] == [("B", 1)] * 4 + [("A", 0)]
+    assert any("hand[3]" in w for w in warnings) and any("hand[4]" in w for w in warnings)
+
+
+def test_the_dead_do_not_act_and_are_no_target(runner):
+    request = fight(target_idx=0)
+    request["party"][1]["alive"] = request["enemies"][0]["alive"] = False
+    state, warnings = _normalize_request(request)
+    assert state["target_idx"] == 1 and any("target_idx 0" in w for w in warnings)
+    assert (state["party"][1]["hp"], state["enemies"][0]["hp"]) == (0, 0)
+    actions = decide(request, runner)["actions"]
+    assert actions and not any(a.get("servant_idx") == 1 for a in actions)
+
+
+def test_locked_master_skills_are_never_planned(runner):
+    """The app and other clients send 99 for a skill that is not there."""
+    out = decide(fight(master_cooldowns=[99] * 3, reserve=[{"name": "mash"}]), runner)
+    assert out["actions"] and not {"master_skill", "order_change"} & {a["type"] for a in out["actions"]}
 
 
 def test_http_support_slot(post, decks):

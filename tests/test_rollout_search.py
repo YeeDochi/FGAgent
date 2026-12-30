@@ -81,12 +81,9 @@ def test_the_other_tools_take_a_token_model(token_runner):
 # ---------- "quest": what the screen does not show ----------
 
 def quest_request(**over):
-    from harness.client import wave_specs
-    from harness.config import parse_config
-
-    cfg = parse_config({"party": ["artoria", "waver", "mash", "heracles"], "quest": "lb1_ivan"})
-    waves = wave_specs(cfg.waves)
-    return {"party": [{"name": n} for n in cfg.party[:3]], "reserve": [{"name": cfg.party[3]}], "quest": cfg.quest,
+    waves = [[{"name": e.name, "class_name": e.class_name, "max_hp": e.max_hp, "charge_max": e.charge_max, "break_bars": list(e.break_bars),
+               "np_aoe": e.np_aoe} for e in wave] for wave in load_quest("lb1_ivan")]
+    return {"party": [{"name": n} for n in ("artoria", "waver", "mash")], "reserve": [{"name": "heracles"}], "quest": "lb1_ivan",
             "wave": len(waves), "total_waves": len(waves), "enemies": waves[-1]} | over
 
 

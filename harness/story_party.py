@@ -19,7 +19,7 @@ from .party_plan import Member, ce_number, cost_limit, member, staying
 from .roster_scanner import PARTY_OUTDATED, load_roster, remember
 from .spirit_list import default_matcher
 from .story_battles import StoryBattle
-from .support_pick import CLASS_TABS, Support
+from .support_pick import CLASS_TABS
 
 NET = Path(__file__).resolve().parent.parent / "models" / "deck_net.onnx"
 FRIEND_PLACE = 2  # in the front line. The model rates every place in it the same
@@ -119,11 +119,6 @@ def changed_party(roster: str | Path, shown: Sequence[PartyMember], support: int
     have = [member(1, ce=key) for key in load_roster(roster).get("ces", ())]
     return tuple(Member(servant, None, ce, full.get((servant, ce), max((m.ce_mlb for m in have if m.ce == ce), default=None)) if ce else None)
                  for servant, ce in here)
-
-
-def friend_of(support: Support) -> Friend | None:
-    """None if it is not certain who that is."""
-    return Friend(support.face.collection_no, support.level) if support.face else None
 
 
 @dataclass(frozen=True)

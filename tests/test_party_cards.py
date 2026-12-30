@@ -9,12 +9,10 @@ import pytest
 
 from harness import figures, mystic_codes, party_cards
 from harness import spirit_list as sl
-from harness.config import Config, parse_config
 from harness.face_cache import ORTENAUS, Face
 from harness.geometry import SCRIPT_TO_IMAGE, Geometry, Region
 from harness.locations import Locations
-from harness.party_cards import UNKNOWN, PartyMember, with_party
-from harness.party_reader import on_screen
+from harness.party_reader import on_screen, party_places
 from harness.vision import Frame, load_template
 from samples import draw_costs
 
@@ -109,50 +107,10 @@ def test_places_are_measured_from_what_is_on_the_screen(up):
     screen = np.full((720, 1280, 3), 40, np.uint8)
     draw_costs(screen, LOC.with_party_up(up), [4])
     assert on_screen(Frame(screen, "Kr"), LOC).party_up == up and on_screen(party_screen({}, {}), LOC) is None
+    assert party_places(party_screen({}, {}), LOC) == []
 
 
 NEW_MASH = min(ORTENAUS)
-
-
-def config() -> Config:
-    return parse_config({
-        "party": ["mash", "artoria", "11"], "np_levels": [1, 5, 2], "skill_levels": [[1, 1, 1], [9, 9, 9], [5, 5, 5]],
-        "ces": ["", "kaleidoscope", ""], "mystic_code": "chaldea", "choice_skills": {"11": {"s3": 0}},
-        "waves": [[{"name": "x", "class_name": "saber", "max_hp": 1000}]]})
-
-
-def member(slot: int, number: int | None, ce: str | None = None, file: str = NEW_MASH) -> PartyMember:
-    return PartyMember(slot, None if number is None else Face(number, "", "saber", 5, file), ce)
-
-
-@pytest.fixture
-def known_ces(monkeypatch):
-    monkeypatch.setattr(party_cards, "ce_portraits", lambda: {("kaleidoscope", "kaleidoscope_mlb"): None})
-
-
-def test_another_party_replaces_that_of_the_config(known_ces):
-    seen = with_party(config(), [member(0, 2, "kaleidoscope_mlb"), member(1, 15), member(2, None)], "combat_uniform")
-    assert seen.party == ["artoria", "15", UNKNOWN] and seen.mystic_code == "combat_uniform"
-    assert seen.np_levels == [5, 1, 1] and seen.skill_levels == [[9, 9, 9], [10, 10, 10], [10, 10, 10]]
-    assert seen.ces == ["kaleidoscope_mlb", "", ""] and seen.choice_skills == {}
-
-
-def test_the_party_of_the_config_stays_if_it_fits(known_ces):
-    cfg = config()
-    seen = with_party(cfg, [member(0, 1), member(1, None), member(2, 11)])  # nobody else can be in the second place
-    assert (seen.party, seen.np_levels, seen.choice_skills) == (cfg.party, cfg.np_levels, cfg.choice_skills)
-    assert seen.ces == ["", "", ""] and seen.mystic_code == "chaldea"
-    assert with_party(cfg, [member(0, None), member(1, None)]) is cfg  # the screen was moving
-
-
-def test_craft_essences_stay_without_their_portraits(monkeypatch):
-    monkeypatch.setattr(party_cards, "ce_portraits", dict)
-    assert with_party(config(), [member(0, 1), member(1, 2), member(2, 11)]).ces == ["", "kaleidoscope", ""]
-
-
-def test_mash_before_the_second_part_has_other_skills(known_ces):
-    seen = with_party(config(), [member(0, 1, file="f_8001000.png"), member(1, 2), member(2, 11)])
-    assert seen.party == ["mash_base", "artoria", "11"]
 
 
 def test_the_pictures_for_the_app(monkeypatch, tmp_path):

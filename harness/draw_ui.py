@@ -8,6 +8,7 @@ notched corners and a thin edge of pale gold, the long hexagons for buttons, and
 """
 from __future__ import annotations
 
+import argparse
 import math
 import random
 import re
@@ -455,7 +456,8 @@ def drawables() -> dict[str, str]:
     return out
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    argparse.ArgumentParser(prog="python -m harness.draw_ui", description=__doc__.splitlines()[0]).parse_args(argv)
     files = {UI / f"{name}.svg": text for name, text in pages().items()} | {RES / name: text for name, text in drawables().items()}
     changed = []
     for file, text in files.items():

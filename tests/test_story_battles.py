@@ -2,19 +2,12 @@
 import json
 from dataclasses import replace
 
-import numpy as np
 import pytest
 
 from server.advisor import build_env_from_state_dict, quest_enemy
 from server.bridge_server import _normalize_request
-from harness import battle_ocr
-from harness.client import ServantSkill
-from harness.config import EnemyConfig, parse_config
-from harness.geometry import Geometry
-from harness.locations import Locations
-from harness.state import BattleState
-from harness.story_battles import FOLDER, StoryBattle, StoryFinder, Wave, export, load_battles
-from harness.vision import EnemyGauge, Frame
+from harness.story_battles import FOLDER, EnemyConfig, StoryBattle, StoryFinder, Wave, export, load_battles
+from harness.vision import EnemyGauge
 from sheba.servant_lookup import find_servant
 from simulator import story_db
 from simulator.quests import load_quest, load_quest_field
@@ -132,109 +125,6 @@ def test_later_waves_correct_the_first():
     assert finder.look(1, 2, *screen(other.waves[1].front)).battles == (other,)
 
 
-# -- in a battle ------------------------------------------------------------------------------------
-@pytest.fixture
-def play(monkeypatch):
-    """Lets a BattleState look at made-up enemies on a black screen."""
-    config = {"party": ["artoria", "zhuge_liang"], "waves": [[{"name": "x", "class_name": "lancer", "max_hp": 77}]]}
-    frame, loc = Frame(np.zeros((1080, 1920, 3), np.uint8), "Kr"), Locations(Geometry(1920, 1080))
-
-    def start(**story):
-        state = BattleState(parse_config({**config, "story": story}))
-
-        def look(wave, enemies, new_turn=True):
-            """`enemies`: slot -> HP, or (HP, gauge)"""
-            seen = {s: e if isinstance(e, tuple) else (e, {}) for s, e in enemies.items()}
-            gauges = [EnemyGauge(**{"present": True, "breaks": 0, **seen[s][1]}) if s in seen else EnemyGauge() for s in range(3)]
-            monkeypatch.setattr(battle_ocr, "read_wave_counter", lambda *a: wave)
-            monkeypatch.setattr("harness.state.read_enemy_gauge", lambda f, l, s: gauges[s])
-            monkeypatch.setattr(battle_ocr, "read_enemy_hp", lambda *a: [seen[s][0] if s in seen else None for s in range(3)])
-            if new_turn:
-                state.begin_turn(frame, loc)
-            state.read_battle(frame, loc)
-            request = state.request()
-            return [(e["class_name"], e["hp"], e["max_hp"]) for e in request["enemies"] if e["alive"]], request
-
-        return state, look
-
-    return start
-
-
-def test_enemies_come_from_the_database(play, caplog):
-    state, look = play()
-    enemies, request = look((1, 1), {0: 2207, 1: 1004, 2: 1807})
-    assert enemies == [("saber", 2207, 2207), ("saber", 1004, 1004), ("saber", 1807, 1807)]
-    assert state.snapshot()["story_battle"] == "마슈의 특훈 (1000008/1)"
-    assert "not in the config" not in caplog.text and "config lists" not in caplog.text
-    # The reserve counts as another wave, as it did in the training
-    assert (request["wave"], request["total_waves"]) == (1, 2)
-    assert [[e["max_hp"] for e in wave] for wave in request["remaining_waves"]] == [[2207, 2207, 3227]]
-    assert state.cfg.waves[0][0].max_hp == 77
-
-
-def test_reserve_takes_the_places_of_the_fallen(play):
-    state, look = play()
-    look((1, 1), {0: 2207, 1: 1004, 2: 1807})
-    state.buffs_cast(ServantSkill(1, 2, None))
-    debuffed = [len(e["buffs"]) for e in state.request()["enemies"]]
-
-    # The one in the middle was only hurt, the others have been replaced by the first two of the reserve
-    enemies, request = look((1, 1), {0: (2207, {"charge": 0, "charge_max": 4}), 1: 900, 2: 2207})
-    assert enemies == [("saber", 2207, 2207), ("saber", 900, 1004), ("saber", 2207, 2207)]
-    # The left one looks as before: nobody can tell that it is new, but it is the same to the model
-    assert len(state.enemy_reserve) == 2 and state.enemy_reserve[-1].max_hp == 3227
-    now = [len(e["buffs"]) for e in request["enemies"]]
-    assert now[1] == debuffed[1] and now[2] == 0
-
-    # Now there is room for one more, so nobody is left in reserve
-    enemies, request = look((1, 1), {0: 3227, 1: 10})
-    assert enemies == [("saber", 3227, 3227), ("saber", 10, 1004)]
-    assert (request["wave"], request["total_waves"], request["remaining_waves"]) == (1, 1, [])
-
-
-def test_reserve_enters_a_place_that_was_empty(play):
-    b = next(b for b in BATTLES.values() if list(b.waves[-1].front) == [1] and len(b.waves[-1].reserve) > 3)
-    state, look = play()
-    wave, total = b.waves[-1], len(b.waves)
-    look((total, total), {1: (wave.front[1].max_hp, {"charge_max": wave.front[1].charge_max})})
-    assert state.found
-    entering = wave.reserve[0]
-    enemies, _ = look((total, total), {1: 5, 2: entering.max_hp})
-    assert (entering.class_name, entering.max_hp, entering.max_hp) in enemies and not state.guessed
-
-
-def test_other_battles_use_the_config(play):
-    state, look = play()
-    enemies, request = look((1, 2), {2: 76})
-    assert enemies == [("lancer", 76, 77)] and state.found is None and request["total_waves"] == 1
-    state, look = play(recognize_battles=False)
-    assert look((1, 1), {0: 2207, 1: 1004, 2: 1807})[0][0][0] == "lancer" and state.found is None
-
-
-def test_hurt_enemies_are_not_looked_up(play):
-    state, look = play()
-    look((1, 1), {2: 5})
-    look((1, 1), {0: 2207, 1: 1004, 2: 1807})
-    assert state.found is None
-
-
-def test_first_look_can_be_repeated(play):
-    state, look = play()
-    look((1, 1), {0: (None, {}), 1: (None, {}), 2: (None, {})})
-    assert state.found is None
-    enemies, _ = look((1, 1), {0: 2207, 1: 1004, 2: 1807}, new_turn=False)
-    assert state.found and [e[0] for e in enemies] == ["saber"] * 3 and len(state.wave_enemies) == 3
-
-
-def test_huge_reserves_do_not_go_beyond_the_training(play):
-    b = max(BATTLES.values(), key=lambda b: len(b.waves[0].reserve) if b.waves[0].front and len(b.waves) == 1 else 0)
-    front = b.waves[0].front
-    hp, gauges = screen(front)
-    state, look = play()
-    _, request = look((1, 1), {s: (hp[s], {"breaks": gauges[s].breaks, "charge_max": gauges[s].charge_max}) for s in front})
-    assert state.found and len(b.waves[0].reserve) > 9 and request["total_waves"] == 3 and len(request["remaining_waves"]) == 2
-
-
 def test_files_have_what_the_app_reads():
     """`StoryBattle` and `BattleSetup.Enemy` in the FGAgent app have the same names."""
     enemies = [e for path in FOLDER.glob("war_*.json") for b in json.loads(path.read_text(encoding="utf-8"))["battles"]
@@ -252,41 +142,34 @@ def test_files_have_what_the_app_reads():
 
 
 # -- how strong everybody really is ------------------------------------------------------------------
-def test_servants_are_as_strong_as_they_look(play, monkeypatch):
-    state, look = play()
-    state.cfg.skill_levels = [[4, 2, 1], [1, 1, 1]]
-    monkeypatch.setattr(battle_ocr, "read_ally_hp", lambda *a: [1500, 6000, None])
-    look((1, 1), {2: 5})
-    monkeypatch.setattr(battle_ocr, "read_ally_hp", lambda *a: [900, None, None])
-    _, request = look((1, 1), {2: 5})
-    assert [(p["hp"], p["max_hp"], p["skill_levels"]) for p in request["party"]] == [(900, 1500, [4, 2, 1]), (6000, 6000, [1, 1, 1])]
+def asked(party=({"name": "mash"},), **more):
+    """What the server makes of such a request, and its warnings"""
+    data, warnings = _normalize_request({"party": [dict(p) for p in party], **more})
+    return build_env_from_state_dict(data), warnings
 
-    data, warnings = _normalize_request(request)
+
+def told(e, **more):
+    """What a program can say about an enemy of these files"""
+    return {"name": e.name, "class_name": e.class_name, "max_hp": e.max_hp, "charge_max": e.charge_max, "break_bars": list(e.break_bars),
+            "source": e.source, **more}
+
+
+def test_servants_are_as_strong_as_they_look():
+    env, warnings = asked([{"name": "artoria", "hp": 900, "max_hp": 1500, "skill_levels": [4, 2, 1]}], enemies=[{"class_name": "saber", "max_hp": 5}])
     assert not [w for w in warnings if "party" in w]
-    env = build_env_from_state_dict(data)
     artoria, full = env.eng.party[0], find_servant("artoria")
     assert (artoria.hp, artoria.max_hp, artoria.skill_levels) == (900, 1500, (4, 2, 1))
     assert artoria.atk == round(full.atk * 1500 / full.max_hp)
 
 
-def test_hp_seen_late_is_no_full_hp(play, monkeypatch):
-    state, look = play()
-    monkeypatch.setattr(battle_ocr, "read_ally_hp", lambda *a: [1500, 6000, None])
-    _, request = look((2, 3), {2: 5})
-    assert all("max_hp" not in p for p in request["party"])
-
-
-def test_server_knows_what_no_screen_shows(play):
-    state, look = play()
-    _, request = look((1, 1), {0: 2207, 1: 900, 2: 1807})
-    assert state.found is None  # hurt
-    state, look = play()
-    look((1, 1), {0: 2207, 1: 1004, 2: 1807})
-    _, request = look((1, 1), {0: 2207, 1: 900, 2: 1807})
+def test_server_knows_what_no_screen_shows():
+    battle = BATTLES["1000008/1"]
+    [wave] = battle.waves
+    enemies = [told(wave.front[s], **({"hp": 900} if s == 1 else {})) for s in range(3)]
+    env, warnings = asked(enemies=enemies, wave=1, total_waves=2, remaining_waves=[[told(e) for e in wave.reserve]],
+                          field_traits=list(battle.field))
+    assert not [w for w in warnings if "source" in w or "field" in w]
     known = [e for wave in load_quest("1000008/1") for e in wave]
-    data, warnings = _normalize_request(request)
-    assert not [w for w in warnings if "source" in w]
-    env = build_env_from_state_dict(data)
     for shown, real in zip([*env.eng.enemies, *env.eng.waves[1]], [known[i] for i in (2, 1, 0, 3, 4, 5)], strict=True):
         assert (shown.name, shown.max_hp, shown.atk, shown.traits, shown.crit_rate) == (
             real.name, real.max_hp, real.atk, real.traits, real.crit_rate)
@@ -295,13 +178,10 @@ def test_server_knows_what_no_screen_shows(play):
 
 
 @pytest.mark.parametrize("key, class_name", [("1000411/4", "demonGodPillar"), ("1000718/5", "beastII")])
-def test_server_knows_enemies_of_classes_that_no_servant_has(play, key, class_name):
-    wave = BATTLES[key].waves[0]
-    _, look = play()
-    _, request = look((1, 1), {s: (e.max_hp, {"breaks": len(e.break_bars)}) for s, e in wave.front.items()})
-    data, warnings = _normalize_request(request)
+def test_server_knows_enemies_of_classes_that_no_servant_has(key, class_name):
+    env, warnings = asked(enemies=[told(e) for _, e in sorted(BATTLES[key].waves[0].front.items())])
     assert not [w for w in warnings if "source" in w or "class_name" in w]
-    [boss] = [e for e in build_env_from_state_dict(data).eng.enemies if e.class_name == class_name][:1]
+    [boss] = [e for e in env.eng.enemies if e.class_name == class_name][:1]
     assert boss.atk == next(e for e in load_quest(key)[0] if e.class_name == class_name).atk != 10000
 
 

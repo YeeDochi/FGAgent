@@ -7,7 +7,7 @@ import pytest
 from trismegistus import trismegistus_v2 as tm
 from harness import port_growth as pg
 from harness.growth import decide
-from test_harness import needs_faces
+from fake_screens import needs_faces
 
 
 @pytest.fixture(scope="module")

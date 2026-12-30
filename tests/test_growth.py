@@ -1,4 +1,4 @@
-"""Trismegistus in the harness: what it sees of an account and a battle, and which tools do what it says."""
+"""Trismegistus in Python, which the app is compared with: what it sees of an account and a battle, and what its answer means."""
 from __future__ import annotations
 
 import json
@@ -9,11 +9,10 @@ import numpy as np
 import pytest
 
 from trismegistus import trismegistus_v2 as tm
-from harness import growth, tools
+from harness import growth
 from harness.materials import ITEM_KEYS, LORE, ascension_cost, skill_cost
 from harness.party_plan import member, total_cost
-from test_harness import needs_faces
-from test_harness_tools import box, data, error
+from fake_screens import needs_faces
 
 HARD, EASY = "camelot_gawain", "1000001/1"
 EURYALE, MEDEA = 15, 31
@@ -158,7 +157,7 @@ def test_the_cost_of_a_party_counts(account, rated):
 def test_an_easy_battle_is_fought(account):
     strong = [servant(name, 90, 90, (10, 10, 10)) for name in ("Gilgamesh", "Jeanne d'Arc", "Nikola Tesla")]
     step = growth.next_step(account([*strong, *BEGINNER]), EASY)
-    assert (step.action, step.calls, step.spends) == ("FIGHT", (("advance_story", {}),), ("ap",)) and step.win > 0.9
+    assert step.action == "FIGHT" and step.servant is None and step.win > 0.9
 
 
 EVERYTHING = [{"key": key, "count": 99} for key in ITEM_KEYS.values() if key != LORE]
@@ -168,77 +167,18 @@ def step_for(account, action, items=EVERYTHING, **known):
     return growth.as_step(growth.outlook(account(_items=items), HARD, **known), action)
 
 
-def test_every_action_has_its_tools(account, rated):
-    level = step_for(account, tm.ACTION_LEVEL_BASE + [c.can_level_now for c in seen(account()).candidates].index(True))
-    assert [name for name, _ in level.calls] == ["open_screen", "enhance_servant_embers"]
-    assert level.calls[0][1]["screen"] == "servant_level" and level.spends == ("embers", "qp")
-    slot = [c.servant_id for c in seen(account()).candidates].index("Euryale")
-    ascend = step_for(account, tm.ACTION_LEVEL_BASE + slot)
-    card = {"servant": "Euryale", "level": 30}
-    assert ascend.ascend and ascend.calls == (("ascend_servant", card),) and ascend.spends == ("materials", "qp")
-    skill = step_for(account, tm.ACTION_SKILL_BASE + slot)
-    assert skill.skill == 1 and skill.calls == (("raise_skill", card | {"skill": 1}),) and skill.spends == ("materials", "qp")
-    for action, kind in ((tm.ACTION_FARM_EMBER, "embers"), (tm.ACTION_FARM_QP, "qp"), (tm.ACTION_FARM_MAT, "training")):
+def test_what_the_answer_means(account, rated):
+    candidates = seen(account()).candidates
+    first = [c.can_level_now for c in candidates].index(True)
+    level = step_for(account, tm.ACTION_LEVEL_BASE + first)
+    assert (level.action, level.servant, level.ascend) == ("LEVEL_UP", candidates[first].servant_id, False) and level.skill is None
+    slot = [c.servant_id for c in candidates].index("Euryale")
+    ascend, skill = (step_for(account, base + slot) for base in (tm.ACTION_LEVEL_BASE, tm.ACTION_SKILL_BASE))
+    assert (ascend.action, ascend.servant, ascend.level, ascend.ascend) == ("LEVEL_UP", "Euryale", 30, True)
+    assert (skill.action, skill.servant, skill.level, skill.skill) == ("SKILL_UP", "Euryale", 30, 1) and not skill.ascend
+    for action, name in ((tm.ACTION_FARM_EMBER, "FARM_EMBER"), (tm.ACTION_FARM_QP, "FARM_QP"), (tm.ACTION_FARM_MAT, "FARM_MAT")):
         farm = step_for(account, action, ())
-        assert [name for name, _ in farm.calls] == ["open_daily_quest", "run_farm"] and farm.calls[0][1]["kind"] == kind
-        assert farm.spends == ("ap",) and bool(farm.classes) == (kind == "training")
-    assert json.loads(json.dumps(skill.to_json()))["calls"][0]["tool"] == "raise_skill"
-
-
-def test_every_call_is_a_tool_with_these_arguments(account, rated):
-    schemas = {t["name"]: t["inputSchema"] for t in tools.TOOL_SCHEMAS}
-    for action in range(tm.ACTION_RANKUP_BASE):
-        if 0 < action < tm.ACTION_FARM_EMBER and (action - 1) % 12 >= len(BEGINNER):
-            continue
-        for name, arguments in step_for(account, action, () if action == tm.ACTION_FARM_MAT else EVERYTHING).calls:
-            assert tools._problem(schemas[name], arguments, name) is None
-
-
-# -- the tool ----------------------------------------------------------------------------------------
-@pytest.fixture
-def told(monkeypatch, rated):
-    """Makes the tool say this, and notes the tools that it uses."""
-    def tell(account, action, answers=(), **over):
-        t, calls, left = box(**over), [], list(answers)
-        real = t.call
-        step = step_for(account, action, () if action == tm.ACTION_FARM_MAT else EVERYTHING)
-        monkeypatch.setattr(tools, "next_step", lambda *args, **known: step)
-        monkeypatch.setattr(t, "_roster_file", lambda path=None: account())
-
-        def call(name, arguments=None):
-            if name == "next_growth_step":
-                return real(name, arguments)
-            calls.append((name, arguments))
-            return left.pop(0) if left else {"ok": True}
-
-        monkeypatch.setattr(t, "call", call)
-        return t, calls, step
-
-    return tell
-
-
-def test_the_tool_only_acts_when_asked(account, told):
-    t, calls, step = told(account, tm.ACTION_FARM_EMBER)
-    assert data(t.next_growth_step(HARD))["action"] == "FARM_EMBER" and not calls
-    assert len(data(t.next_growth_step(HARD, run=True))["results"]) == 2
-    assert calls == [("open_daily_quest", {"kind": "embers", "level": 10, "or_easier": True}), ("run_farm", {"runs": 1})]
-    t.dry_run = True
-    assert "results" not in data(t.next_growth_step(HARD, run=True)) and len(calls) == 2
-
-
-def test_nothing_is_spent_that_the_config_does_not_allow(account, told):
-    slot = [c.can_level_now for c in seen(account()).candidates].index(True)
-    t, calls, _ = told(account, tm.ACTION_LEVEL_BASE + slot, policy={"spend": ["ap"]})
-    assert "embers" in error(t.next_growth_step(HARD, run=True)) and not calls
-
-
-def test_a_servant_who_changes_nothing_is_not_raised(account, told, monkeypatch):
-    slot = [c.can_level_now for c in seen(account()).candidates].index(True)
-    t, calls, step = told(account, tm.ACTION_LEVEL_BASE + slot)
-    assert step.helps and data(t.next_growth_step(HARD, run=True)) and len(calls) == 2
-    monkeypatch.setattr(growth, "MIN_GAIN", step.gain + 0.01)
-    t, calls, step = told(account, tm.ACTION_LEVEL_BASE + slot)
-    assert not step.helps and "hardly" in error(t.next_growth_step(HARD, run=True)) and not calls
+        assert (farm.action, farm.servant, farm.gain) == (name, None, 0) and bool(farm.classes) == (name == "FARM_MAT")
 
 
 def test_farming_helps_only_what_is_missing(account, rated):
@@ -249,6 +189,17 @@ def test_farming_helps_only_what_is_missing(account, rated):
             assert growth.as_step(replace(look, state=replace(look.state, **{name: short})), action).helps is short
 
 
+@pytest.mark.parametrize("action, gain", [(tm.ACTION_LEVEL_BASE, "delta_win_level"), (tm.ACTION_SKILL_BASE, "delta_win_skill")])
+def test_raising_somebody_helps_only_from_the_least_gain_on(account, action, gain):
+    look = growth.outlook(account(), HARD)
+    first, *others = look.state.candidates
+    for value, helps in ((growth.MIN_GAIN, True), (np.nextafter(growth.MIN_GAIN, 0), False), (0.0, False)):
+        # What the other way of raising would bring says nothing about this one
+        who = replace(first, **{"delta_win_level": float(not helps), "delta_win_skill": float(not helps), gain: value})
+        step = growth.as_step(replace(look, state=replace(look.state, candidates=(who, *others))), action)
+        assert step.servant == first.servant_id and (step.gain, step.helps) == (value, helps)
+
+
 def test_daily_quests_are_as_hard_as_the_party_is_strong(account):
     state = seen(account())
     for level, quest in ((1, 5), (9, 5), (10, 10), (59, 40), (60, 60), (79, 60), (120, 80)):
@@ -256,35 +207,6 @@ def test_daily_quests_are_as_hard_as_the_party_is_strong(account):
         assert growth.farm_level(replace(state, candidates=party)) == quest
         bench = tuple(replace(c, level=1 if i < 3 else 90, in_current_party=i < 3) for i, c in enumerate(state.candidates))
         assert growth.farm_level(replace(state, candidates=bench)) == 5
-
-
-def test_summons_are_offered_but_not_told(account, told):
-    t, _, _ = told(account, tm.ACTION_FIGHT)
-    (offer,) = data(t.next_growth_step(HARD))["summons"]  # without quartz, which is off by default
-    assert offer["action"] == "SUMMON_FP" and [c["tool"] for c in offer["calls"]] == ["open_summon", "roll_fp_summon"]
-    assert [s.action for s in growth.summons(["friend_points", "saint_quartz_summons"])] == ["SUMMON_FP", "SUMMON_SQ"]
-    assert {tool for s in growth.SUMMONS for tool, _ in s.calls} <= {tool["name"] for tool in tools.tool_definitions()}
-    t, _, _ = told(account, tm.ACTION_FIGHT, policy={"spend": ["ap"]})
-    assert data(t.next_growth_step(HARD))["summons"] == []
-
-
-def test_another_training_ground_if_one_is_closed(account, told):
-    closed = {"ok": False, "error": "There is no such daily quest today: training saber"}
-    t, calls, step = told(account, tm.ACTION_FARM_MAT, [closed])
-    assert len(step.classes) > 1 and len(data(t.next_growth_step(HARD, run=True))["results"]) == 2
-    assert [a.get("class_name") for _, a in calls] == [*step.classes[:2], None]
-    t, calls, _ = told(account, tm.ACTION_FARM_MAT, [{"ok": False, "error": "The game is gone"}])
-    assert len(data(t.next_growth_step(HARD, run=True))["results"]) == 1 and len(calls) == 1
-
-
-def test_apples_that_a_run_may_eat(account):
-    path = account()
-    def apples(**farm):
-        return box(farm=farm, policy={"spend": ["ap"], "keep_apples": {"gold": 10}})._usable_apples(path)
-
-    assert apples() == apples(refill_apple="gold") == 0  # farm.max_refills is 0
-    assert apples(refill_apple="gold", max_refills=1) == 1 and apples(refill_apple="gold", max_refills=9) == 2
-    assert apples(refill_apple="silver", max_refills=9) == 0
 
 
 def test_banners_are_rated_by_who_would_help(account):

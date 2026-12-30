@@ -1,6 +1,4 @@
 """Who fights in a party, and what that costs: numbers only, without the game.
-
-`party_setup` puts such a party in. This is separate from it because the tables for the app and the choice of a party need it too.
 """
 from __future__ import annotations
 

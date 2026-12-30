@@ -1,11 +1,11 @@
-"""Picking the support of a story quest: reading the list, the choice, and planning the battle with that servant."""
+"""The support list of a story quest: who is in it, and who is better."""
 from __future__ import annotations
 
 import cv2
 import numpy as np
 import pytest
 
-from harness import navigator, support_pick
+from harness import support_pick
 from harness.face_cache import Face
 from harness.geometry import Point
 from harness.geometry import Geometry
@@ -16,7 +16,7 @@ from harness.party_reader import (
 from harness.support_pick import ENOUGH, Support, good_tabs, read_supports
 from harness.vision import Frame
 from samples import draw_costs, sample_picture
-from test_harness import FakeWorld, PartyWorld, navigate, needs_faces, party_nav
+from fake_screens import needs_faces
 
 SIZES = [(1280, 720), (1920, 1080)]
 ROWS = {"good": 280, "bad": 580, "both": 580}  # height on the screen that each sample was cut from
@@ -95,6 +95,13 @@ def test_a_servant_without_data_is_not_known(monkeypatch):
     assert support_pick._has_data(70) and not support_pick._has_data(9999)
 
 
+def test_a_support_with_an_unreadable_level_is_left_out(monkeypatch):
+    monkeypatch.setattr(support_pick, "_matcher", lambda: None)
+    read = support_pick._level
+    monkeypatch.setattr(support_pick, "_level", lambda gray, tile, guest: None if guest else read(gray, tile, guest))
+    assert [s.level for s in read_supports(*support_screen((1920, 1080), "good"))] == [120]
+
+
 def test_nothing_is_read_from_another_screen():
     assert read_supports(*screen((1280, 720), [])) == []
 
@@ -111,88 +118,6 @@ def test_strength_puts_level_first_then_stars_then_class():
     # Without knowing who it is, the battle cannot be planned. Among each other, the level still counts.
     unknown = [Support(Point(0, 0), level, True, False).strength for level in (120, 90)]
     assert strength(100, 3) > unknown[0] > unknown[1] > strength(18, 5, up=True)
-
-
-class Lists:
-    """What `read_supports` would see in a FakeWorld: {tab: [supports in the first view, after scrolling once, ...]}."""
-
-    def __init__(self, monkeypatch, world, lists, good=("archer",)):
-        self.world, self.lists = world, lists
-        monkeypatch.setattr(navigator, "read_supports", self.read)
-        monkeypatch.setattr(navigator, "good_tabs", lambda frame, loc: list(good))
-
-    def read(self, frame, loc):
-        views = self.lists.get(self.world.tab, [])
-        depth = (self.world.scroll + 30) // 530  # how far a swipe goes
-        rows = views[depth] if depth < len(views) else []
-        # The world takes a tap at this place of its row as a choice.
-        places = {i: Point(loc.support_list.x + 130, y + 70) for i, y in self.world._rows()}
-        return [Support(places[i], level, up, False, face, *guest) for i, level, up, face, *guest in rows]
-
-
-def story(monkeypatch, lists, good=("archer",), rows=(0, 1, 2), **over):
-    world = FakeWorld(lists=[rows], after=["withdraw"])
-    Lists(monkeypatch, world, lists, good)
-    nav = navigate(world, "story", **over)
-    assert nav.run().outcome == "defeated"
-    return [entry for entry in world.log if entry != "battle"]
-
-
-def test_a_strong_support_is_better_than_the_guest_on_top(monkeypatch):
-    guest = (0, 18, False, servant(3))
-    assert story(monkeypatch, {"all": [[guest, (1, 90, False, servant())]]}, good=()) == ["all:1"]
-    # A good class is looked at first, also further down
-    lists = {"all": [[guest, (1, 60, False, servant())]], "archer": [[(1, 60, True, servant(3))], [(2, 100, True, servant())]]}
-    assert story(monkeypatch, lists) == ["scroll", "archer:2"]
-
-
-def test_it_goes_back_to_the_best_one_if_nobody_is_strong(monkeypatch):
-    lists = {"all": [[(0, 18, False, servant(3))], [(1, 30, False, servant(3))]],
-             "archer": [[(1, 40, True, servant(4))], [(2, 20, True, servant(3))]]}
-    # The third time the list has not moved, so that was the end
-    assert story(monkeypatch, lists) == ["scroll"] * 3 * 2 + ["archer:1"]
-    lists["archer"][1] = [(2, 50, True, servant(4))]
-    assert story(monkeypatch, lists) == ["scroll"] * (3 * 2 + 1) + ["archer:2"]
-
-
-def test_it_scrolls_down_four_times(monkeypatch):
-    weak = [[(n, 40, True, servant(4))] for n in range(9)]
-    strong = {n: [*weak[:n], [(n + 2, 90, True, servant())]] for n in (4, 5)}
-    assert story(monkeypatch, {"all": weak[:1], "archer": strong[4]}, rows=range(12)) == ["scroll"] * 4 + ["archer:6"]
-    assert "archer:7" not in story(monkeypatch, {"all": weak[:1], "archer": strong[5]}, rows=range(12))
-
-
-def test_views_with_only_guests_of_the_story_do_not_count(monkeypatch):
-    guest, strong = [(n, 20, True, servant(3), True) for n in range(9)], (8, 90, True, servant())
-    assert story(monkeypatch, {"all": [guest[:1]], "archer": [guest[:2], guest[2:3], *[[(4, 40, True, servant())]] * 4, [strong]]},
-                 rows=range(12)) == ["scroll"] * 6 + ["archer:8"]
-    # If there is nobody else, it does not go on for ever
-    only = [[g] for g in guest]
-    assert story(monkeypatch, {"all": only, "archer": only}, rows=range(12)).count("scroll") == 7 * 2
-
-
-def test_the_first_support_is_taken_if_nothing_is_readable(monkeypatch):
-    assert story(monkeypatch, {}) == ["all:0"]
-
-
-def test_farming_and_wanted_supports_are_as_before(monkeypatch, tmp_path):
-    monkeypatch.setattr(navigator, "read_supports", lambda *a: pytest.fail("only for story quests without a wish"))
-    world = FakeWorld(lists=[(0, 1, 2)])
-    navigate(world).run()
-    assert world.log[0] == "all:0"
-
-
-# -- the battle is planned with this servant ---------------------------------------------------
-@pytest.mark.parametrize("face,party,ces", [(servant(number=15), "15", ""), (None, "koyan", "kaleidoscope")])
-def test_the_picked_support_replaces_the_configured_one(monkeypatch, face, party, ces):
-    world = PartyWorld(lists=[(0, 1, 2)], after=["withdraw"])  # the ribbon is on slot 3
-    Lists(monkeypatch, world, {"all": [[(1, 100, True, face)]]}, good=())
-    nav = party_nav(world, "story", ces=["", "", "kaleidoscope", "", "", ""])
-    assert nav.run().outcome == "defeated"
-    assert next(entry for entry in world.log if entry != "scroll") == "all:1"
-    assert nav.cfg.party == ["arcueid", "koyan", party, "mash", "arash", "waver"] and nav.cfg.ces[2] == ces
-    if face:  # its levels come from the party screen, although reading the party is off
-        assert nav.cfg.np_levels[2] == 2 and nav.cfg.skill_levels[2] == [10, 10, 10] and nav.cfg.append2[2] == 0
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -223,14 +148,3 @@ def test_the_cards_stand_higher_on_a_long_screen():
     draw_costs(image, loc, [0, 1, 2, 5])
     frame = Frame(image, "Kr")
     assert party_places(frame, loc) == [0, 1, 2, 5] and party_support_slot(frame, loc) == 2
-
-
-def test_levels_after_an_empty_place_belong_to_the_next_servant(monkeypatch):
-    world = PartyWorld(after=["withdraw"], support=5)
-    monkeypatch.setattr(navigator, "party_places", lambda frame, loc: [0, 1, 2, 5])
-    nav = party_nav(world, "farm", party=["arcueid", "koyan", "mash", "arash"], read_party_on_confirm=True)
-    nav.run()
-    assert nav.cfg.np_levels[:4] == [2, 1, 2, 1] and nav.cfg.skill_levels[3] == [1, 1, 3]
-    assert nav._support_slot(Frame(PartyWorld(mode="party", support=5).screenshot(), "Kr")) == 3
-    monkeypatch.setattr(navigator, "party_places", lambda frame, loc: list(range(6)))
-    assert nav._support_slot(Frame(PartyWorld(mode="party", support=1).screenshot(), "Kr")) == 1

@@ -1,6 +1,10 @@
 """The checks that look for what the app and its models do wrong (harness/checks)."""
 from __future__ import annotations
 
+import ast
+import re
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -51,8 +55,42 @@ def test_who_was_raised_has_to_fight():
     left_out = ("0:01 Raised No.12: level 1 -> 20", *QUIET[1:])
     assert kinds(log("0:00 Next battle: x (1/1)", *left_out)) == ["키우고 안 씀"]
     assert kinds(log("0:00 Next battle: x (1/1)", "0:01 Raised No.47: level 1 -> 20", *QUIET[1:])) == []
-    # Embers for the next level are no story battle
-    assert kinds(log("0:01 Raised No.12: level 1 -> 20", "0:02 Daily quest: Embers Lv.10", *QUIET[1:])) == []
+    # Embers for the next level and the quests of the missions are no story battles
+    for quest in ("Daily quest: Embers Lv.10", "Quest to farm: 후유키 X-A"):
+        assert kinds(log("0:01 Raised No.12: level 1 -> 20", f"0:02 {quest}", *QUIET[1:])) == []
+
+
+def looked_for() -> set[str]:
+    """Every text and pattern that the checks compare a line of the log with"""
+    found = {pattern.pattern for pattern, _ in run_log._TROUBLE} | {run_log.RUN_BEGINS}
+    for module in (run_log, play):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            of_a_line = []
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in ("startswith", "removeprefix", "match", "search", "compile"):
+                    of_a_line = node.args[:1]
+            elif isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.In, ast.NotIn)) and "text" in ast.unparse(node.comparators[0]):
+                of_a_line = [node.left]
+            elif isinstance(node, ast.FunctionDef) and node.name == "_step":
+                of_a_line = [row.elts[0] for loop in ast.walk(node) if isinstance(loop, ast.For) for row in loop.iter.elts]
+            found |= {c.value for part in of_a_line for c in ast.walk(part) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+    return found
+
+
+def test_the_app_still_says_what_is_looked_for():
+    """A line that is worded anew in Kotlin would otherwise switch a check off, and nobody would see it."""
+    android = Path(__file__).parents[1] / "android"
+    files = [*android.glob("*/src/main/**/*.kt"), *android.glob("*/src/main/res/values*/*.xml")]
+    lines = [line for file in files for line in file.read_text(encoding="utf-8").splitlines()]
+    said = "\n".join(line for line in lines if not line.lstrip().startswith(("*", "/*", "//")))
+    of_android = {"FATAL EXCEPTION", "java", "kotlin"}  # what it writes when a program crashes
+
+    words = {word.strip(" ,:") for text in looked_for() for option in re.sub(r"\[(?:\\.|[^\]])*\]|\\.|\{\d\}", "\0", text).split("|")
+             for word in re.split(r"\0|[()+*?^$.]|: ", option)}
+    words = {word for word in words if len(word) > 1 and re.match(r"\w", word)} - of_android
+    assert {"Quest to farm", "Can't get past", "Nobody is raised", "번 자리에 남음", "방금 키운", "바꿈"} <= words
+    assert {word for word in words if word not in said} == set()
 
 
 def test_trouble_silence_and_the_same_again():

@@ -40,12 +40,13 @@ def write(image, x, y, text, place):
 
 def draw(tiles, *, top=286.0, pitch=sl.PITCH_X, width=1920, layout=sl.SPIRIT_LIST, dark=False):
     """`tiles`: rows of (number of the servant, level text, metal, and the skill levels if the layout has them).
-    `dark`: they have nothing left to enhance."""
+    `dark`: they have nothing left to enhance. A set: only these, counted from the first tile."""
     size = round(1080 / layout.zoom), round(width / layout.zoom)
     image = np.full((*size, 3), (120, 90, 40), np.uint8)
     for r, row in enumerate(tiles):
         for c, (number, text, metal, *skills) in enumerate(row):
             x, y = round(size[1] / 2 + layout.left / layout.zoom + pitch * c), round(top + sl.PITCH_Y * r)
+            is_dark = dark if isinstance(dark, bool) else r * layout.columns + c in dark
             face = cv2.resize(portrait(number), None, fx=sl.FACE_SCALE, fy=sl.FACE_SCALE, interpolation=cv2.INTER_CUBIC)
             fx, fy = round(x + sl.FACE_AT[0]), round(y + sl.FACE_AT[1])
             image[fy : fy + 176, fx : fx + 176] = face[:176, :176]
@@ -55,11 +56,11 @@ def draw(tiles, *, top=286.0, pitch=sl.PITCH_X, width=1920, layout=sl.SPIRIT_LIS
                 for start, sign in (0, 1), (1, -1):
                     image[y + 181 + start : y + 198 : 2, x + 4 : x + 180] = np.clip(
                         np.array(color) * (1 + sign * 0.6 * noise / max(color)), 0, 255)
-            if dark:
+            if is_dark:
                 image[y : y + sl.TILE_H, x - 4 : x + 184] = image[y : y + sl.TILE_H, x - 4 : x + 184] * 0.41
                 image[y + 72 : y + 120, x + 40 : x + 130] = (170, 170, 170)  # "Skill Lv.MAX", in two lines
             write(image, x, y, text, sl.LEVEL_PLACE)
-            if skills and not dark:
+            if skills and not is_dark:
                 image[y + layout.covered[0] : y + layout.covered[1], x + 40 : x + 150] = (0, 200, 250)  # "can be enhanced"
             if skills:
                 write(image, x, y, skills[0], sl.SKILL_PLACE)
@@ -86,6 +87,17 @@ def test_who_has_nothing_left_to_enhance(matcher, layout):
     assert [t.face and t.face.collection_no for t in tiles[:layout.columns]] == list(range(2, 2 + layout.columns))
 
 
+@pytest.mark.parametrize("layout", [sl.SKILL_LIST, sl.APPEND_LIST])
+@pytest.mark.parametrize("dark", [set(range(99)), set(range(7)), set(range(99)) - {8}], ids=["all", "the first ones", "all but one"])
+def test_dark_and_bright_cards_stand_in_one_list(layout, dark):
+    """A strong account begins with dark ones, and once nothing was found."""
+    text = "/".join(["10"] * layout.skills)
+    page = [[(n % 12 + 1, "90/90", "gold", text) for n in range(layout.columns)] for _ in range(2)]
+    tiles = sl.find_tiles(sl.tile_view(draw(page, layout=layout, top=230, dark=dark), layout), layout)
+    assert len(tiles) == 2 * layout.columns
+    assert [(t.metal, t.dark) for t in tiles] == [("gold", i in dark) for i in range(len(tiles))]
+
+
 def test_cards_that_have_nothing_left_to_enhance_are_dark():
     """A real scan stopped at a row where three of five servants had all skills at 10."""
     page = [[(n, "90/90", "gold", "10/10/10") for n in range(2 + 5 * r, 7 + 5 * r)] for r in range(2)]
@@ -106,6 +118,23 @@ def test_skill_levels_in_the_list_to_enhance_skills(matcher):
         (2, 80, (1, 1, 3)), (3, 80, (10, 10, 10)), (4, 80, (1, 0, 0)), (5, 80, (2, 10, 0)), (6, 80, (7, 8, 9))]
     assert "10/10/10" in sl.format_page(tiles) and "1/-/-" in sl.format_page(tiles)
     assert sl.read_page(image, matcher) == []  # five in a row are not the other list
+
+
+def test_cards_that_cannot_be_chosen_are_found_in_every_row(matcher):
+    """Members of the party, and other cards of the same servants, have a grey strip."""
+    to_choose = sl.Layout(6, 1.3418, 141 - 960, (270, 1080), covered=(114, 140), party=True)
+    members = {0, 1, 3, 4, 7}
+    image = draw([[(6 * r + c + 1, "90/90", "gold") for c in range(6)] for r in range(2)], layout=to_choose, top=215)
+    small = sl.tile_view(image, to_choose)
+    for place in members:
+        x, y = sl._column_x(small, place % 6, to_choose), round(215 + sl.PITCH_Y * (place // 6))
+        small[y + 181 : y + 198, x + 4 : x + 180] = 60
+    image = cv2.resize(small, (1920, 1080), interpolation=cv2.INTER_CUBIC)
+    tiles = sl.read_page(image, matcher, layout=to_choose)
+    assert [t.row * 6 + t.column for t in tiles] == list(range(12))
+    assert {t.row * 6 + t.column for t in tiles if t.in_party} == members
+    assert [t.face and t.face.collection_no for t in tiles] == list(range(1, 13))
+    assert not any(t.in_party for t in sl.read_page(image, matcher, layout=replace(to_choose, party=False)))
 
 
 def test_wide_screen(matcher):

@@ -20,8 +20,7 @@ start() {  # port, -m module, args...
 }
 
 start 8765 -m server.bridge_server --model models/fgo_sim_token_v1_best.onnx --to-the-end --record-dir traces_live
-start 8767 -m server.live_viewer --dir debug_run2
-start 8768 -m server.dashboard --bridge-url http://127.0.0.1:8765 --watch-dir debug_run2
+start 8768 -m server.dashboard --bridge-url http://127.0.0.1:8765
 
 sleep 2
 open http://127.0.0.1:8768

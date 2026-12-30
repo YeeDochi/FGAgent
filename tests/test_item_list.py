@@ -6,7 +6,7 @@ import pytest
 from harness import item_list
 from harness.account_scan import ScanError
 from harness.battle_ocr import read_count
-from harness.item_list import Item, join, merge_resources, read_items, scan_items
+from harness.item_list import Item, join, merge_resources, read_items, same_picture
 from harness.vision import ASSETS
 
 PITCH = 216
@@ -33,59 +33,22 @@ def write_number(image, text, x, y):
         place += 1
 
 
-class ListPhone:
-    """The list of items. `moves`: how far each swipe gets, in rows; afterwards as far as it should. Like the game, it takes no
-    swipe that does not begin on a card."""
-
-    def __init__(self, bag=BAG, moves=(), unknown=(), bar=True, y=0, bar_works=True, short=0):
-        self.bar_works, self.dragged, self.short = bar_works, 0, short  # `short`: pixels that the bar stays away from its end
-        self.bag, self.moves, self.unknown, self.y, self.swipes, self.bar = bag, list(moves), unknown, y, 0, bar
-        self.longest = max(0, PITCH * ((len(bag) + 1) // 2) - 900)
-
-    def handle(self):
-        return round(849 * 900 / (900 + self.longest))
-
-    def screenshot(self):
-        image = np.full((1080 + 2 * PITCH, 1920, 3), (150, 110, 60), np.uint8)
-        for n, (key, count) in enumerate(self.bag):
-            x, y = item_list.COLUMNS[n % 2], 178 + PITCH * (n // 2) - self.y
-            if not 0 <= y < 1080:
-                continue
-            picture = cv2.resize(np.random.default_rng(n).integers(0, 255, (6, 6, 3), np.uint8), (156, 156))
-            if key not in self.unknown:
-                picture = cv2.resize(asset(f"items/{key}.png"), None, fx=1.86, fy=1.86, interpolation=cv2.INTER_CUBIC)
-            h, w = picture.shape[:2]
-            top, left = y + 88 - h // 2, x + 86 - w // 2
-            image[top : top + h, left : left + w] = picture
-            label = asset("account/item_label.png", 0)
-            image[y + 84 : y + 84 + label.shape[0], x + 208 : x + 208 + label.shape[1]] = label[:, :, None]
-            write_number(image, f"{count:,}", x + 551, y + 137)
-        image[:140] = 200
-        if self.bar:
-            first, last = item_list.LIST.bar_y
-            size = self.handle()
-            top = first + round((last - self.short - first - size) * (self.y / self.longest if self.longest else 0))
-            image[first : last, 1866:1890] = 40
-            image[top : top + size, 1866:1890] = 230
-        return image[:1080]
-
-    def swipe(self, x1, y1, x2, y2, ms):
-        self.swipes += 1
-        if x1 > 1860:
-            self.dragged += 1
-            if self.bar_works:
-                size = self.handle()
-                self.y = min(max(0, self.y + round((y2 - y1) * self.longest / (849 - size))), self.longest)
-            return
-        tops = [(item_list.COLUMNS[n % 2], 178 + PITCH * (n // 2) - self.y) for n in range(len(self.bag))]
-        if not any(x <= x1 <= x + 640 and y <= y1 <= y + item_list.CARD_H for x, y in tops):
-            return
-        rows = self.moves.pop(0) if self.moves else 2
-        self.y = min(max(0, self.y + round(rows * PITCH) * (1 if y1 > y2 else -1)), self.longest)
-
-
-def scan(phone):
-    return [(i.key, i.count) for i in scan_items(phone, lambda s: None)]
+def page(bag=BAG[:8], unknown=()):
+    """The list of items at its top, as far as it can be seen"""
+    image = np.full((1080 + 2 * PITCH, 1920, 3), (150, 110, 60), np.uint8)
+    for n, (key, count) in enumerate(bag):
+        x, y = item_list.COLUMNS[n % 2], 178 + PITCH * (n // 2)
+        picture = cv2.resize(np.random.default_rng(list(key.encode())).integers(0, 255, (6, 6, 3), np.uint8), (156, 156))
+        if key not in unknown:
+            picture = cv2.resize(asset(f"items/{key}.png"), None, fx=1.86, fy=1.86, interpolation=cv2.INTER_CUBIC)
+        h, w = picture.shape[:2]
+        top, left = y + 88 - h // 2, x + 86 - w // 2
+        image[top : top + h, left : left + w] = picture
+        label = asset("account/item_label.png", 0)
+        image[y + 84 : y + 84 + label.shape[0], x + 208 : x + 208 + label.shape[1]] = label[:, :, None]
+        write_number(image, f"{count:,}", x + 551, y + 137)
+    image[:140] = 200
+    return image[:1080]
 
 
 @pytest.mark.parametrize("n", [0, 7, 10, 999, 1000, 23456, 149872840])
@@ -103,75 +66,20 @@ def test_a_number_that_is_not_certain_is_not_read():
     assert read_count(image[:, :, 0], 370, 30) is None
 
 
-def test_all_items_are_read_even_if_a_swipe_is_ignored():
-    assert scan(ListPhone()) == BAG
-    assert scan(ListPhone(moves=[0, 1.4, 0, 0.6])) == BAG
-    assert scan(ListPhone(moves=[1.4, 0, 0, 0, 1])) == BAG  # the scroll bar shows that this is not the end
-    assert scan(ListPhone(BAG[:3])) == BAG[:3]
-    assert scan(ListPhone(y=500, moves=[0, 0, 1])) == BAG  # it was not at the top
-    assert scan(ListPhone(bar=False, moves=[0, 1.4])) == BAG and scan(ListPhone(BAG[:3], bar=False)) == BAG[:3]
-    with pytest.raises(ScanError, match="not its end"):
-        scan(ListPhone(moves=[1] + [0] * 9, bar_works=False))
-
-
-@pytest.mark.parametrize("y", [0, 500])
-def test_the_scroll_bar_helps_if_the_game_takes_no_swipes_any_more(y):
-    phone = ListPhone(moves=[1, *[0] * 90], y=y)
-    assert scan(phone) == BAG and phone.dragged
-    phone = ListPhone(y=y)
-    assert scan(phone) == BAG and not phone.dragged
-
-
-def test_it_goes_back_if_it_came_too_far():
-    assert scan(ListPhone(moves=[4])) == BAG and scan(ListPhone(moves=[1, 4, 1, 3.9])) == BAG
-
-
-def test_the_end_is_found_if_the_scroll_bar_ends_higher():
-    for moves in (), (2, *[0] * 50):  # the game may also take no more swipes there
-        phone = ListPhone(short=25, moves=moves)
-        assert scan(phone) == BAG and phone.swipes < 20
-
-
-def test_a_page_without_a_scroll_bar_is_the_whole_list():
-    phone = ListPhone(BAG[:6], bar=False)
-    assert scan(phone) == BAG[:6] and phone.swipes < 6
-    with pytest.raises(ScanError, match="not its end"):  # nobody knows whether this one goes on
-        scan(ListPhone(bar=False, moves=(2, *[0] * 50)))
-
-
-def test_a_list_that_moves_late_is_not_swiped_again():
-    """The game hung: at first it looks as if the swipe did nothing."""
-    waits = []
-    phone = ListPhone()
-    show, swipe, late = phone.screenshot, phone.swipe, []
-    phone.swipe = lambda *a: late.append(a)
-
-    def sleep(seconds):
-        waits.append(seconds)
-        if seconds == item_list.LATE_S and late:
-            swipe(*late.pop())
-
-    phone.screenshot = show
-    assert [(i.key, i.count) for i in scan_items(phone, sleep)] == BAG and not late
-    assert not phone.dragged and phone.swipes == waits.count(item_list.LATE_S)
-
-
-def test_nothing_is_skipped_silently():
-    with pytest.raises(ScanError, match="skipped"):
-        scan(ListPhone(BAG * 2, moves=[4] * 90))
+def test_a_page_is_read():
+    for first in (0, 7):
+        bag = BAG[first : first + 8]
+        assert [(i.key, i.count) for i in read_items(page(bag))] == bag
 
 
 def test_an_item_without_a_picture_is_counted():
-    items = scan_items(ListPhone(unknown=("grail",)), lambda s: None)
-    assert [(i.key, i.count) for i in items] == [("" if k == "grail" else k, n) for k, n in BAG]
+    assert [(i.key, i.count) for i in read_items(page(BAG[6:12], unknown=("grail",)))] == [
+        ("" if k == "grail" else k, n) for k, n in BAG[6:12]]
 
 
-def test_no_list_and_an_unreadable_number_are_refused():
-    phone = ListPhone()
-    phone.bag = []
-    with pytest.raises(ScanError, match="not there"):
-        scan(phone)
-    image = ListPhone().screenshot()
+def test_no_list_and_an_unreadable_number():
+    assert read_items(page([])) == []
+    image = page()
     image[178 + 125 : 178 + 135, 700:900] = 60
     with pytest.raises(ScanError, match="성정편 cannot be read"):
         read_items(image)
@@ -186,6 +94,21 @@ def test_pages_that_contradict_each_other_are_refused():
     assert join([a, b], [b, c]) == [a, b, c] and join([a, b], [a, b]) == [a, b]
     with pytest.raises(ScanError, match="two ways: 2 and 5"):
         join([a, b], [item("b", 5), c])
+
+
+def test_pages_with_something_between_them_are_not_joined():
+    a, b, c = (item(k, n) for k, n in (("a", 1), ("b", 2), ("c", 3)))
+    assert join([], [a, b]) == [a, b]
+    assert join([a, b], [c]) is None and join([a, b], []) is None
+
+
+def test_items_without_a_picture_are_known_again_on_the_next_page():
+    bag = BAG[6:14]  # two in a row, so the second page begins with the third
+    first, second = (read_items(page(part, unknown=("grail",))) for part in (bag[:6], bag[2:]))
+    assert "" in [i.key for i in first] and [(i.key, i.count) for i in join(first, second)] == [
+        ("" if k == "grail" else k, n) for k, n in bag]
+    unknown = next(i for i in first if not i.key)
+    assert not any(same_picture(unknown.picture, i.picture) for i in second if i.key)
 
 
 def test_resources_in_the_roster():

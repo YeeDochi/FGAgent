@@ -1,5 +1,4 @@
-"""Draws the summoning circles at the top of the settings (`circle-*.webp` of the app),
-which mesh like the wheels of a clock.
+"""Draws the summoning circles at the top of the settings (`circle-*.webp` of the app), which mesh like the wheels of a clock.
 
     python -m harness.draw_circles
 
@@ -8,6 +7,7 @@ of its own, as the page turns them. Files that differ between the looks end in -
 """
 from __future__ import annotations
 
+import argparse
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -194,7 +194,8 @@ def right() -> Circle:
 CIRCLES = {"great": (great, 200), "heart": (heart, 20), "left": (left, 320), "right": (right, 60)}
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    argparse.ArgumentParser(prog="python -m harness.draw_circles", description=__doc__.splitlines()[0]).parse_args(argv)
     for name, (draw, faint_at) in CIRCLES.items():
         circle = draw()
         for look, light in LIGHTS.items():

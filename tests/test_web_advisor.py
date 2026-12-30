@@ -13,11 +13,11 @@ import pytest
 from server import advisor
 from server.advisor import SAMPLE_STATE, PolicyRunner, build_env_from_state_dict
 from server.bridge_server import DEFAULT_LOOKAHEAD_CANDIDATES, BridgeContext, decide
-from harness.config import parse_config
 from laplace.lookahead import plan_turn_with_lookahead
 from scripts.replay_traces import compare_models_on_traces, print_report
 from server import web_advisor
 from simulator.story_quests import list_story_quests
+from battle_setup import read_setup
 from server.web_advisor import create_server, describe_actions, flatten_actions
 
 # Not the default model: test_recommend_with_lookahead needs a policy that spends more skills than the planner
@@ -70,7 +70,7 @@ def test_index_page(base_url):
         assert r.status == 200 and r.headers["Content-Type"].startswith("text/html")
         page = r.read().decode("utf-8")
     assert "실시간 전황 추천" in page and "실전 로그 뷰어" in page and "Battle advisor" in page
-    assert "덱 편성 (Deck Builder)" in page and "최적 6인 덱 탐색" in page and "harness_config.json 복사" in page
+    assert "덱 편성 (Deck Builder)" in page and "최적 6인 덱 탐색" in page and "battle.json 복사" in page
     assert "수읽기 모드 (Lookahead)" in page and "어펜드 5" in page and "개념예장" in page and "Lookahead mode" in page
     assert "보스 모의전 & 육성 추천" in page and "샘플 뉴비 계정으로 테스트" in page
     assert "http://" not in page and "https://" not in page  # works offline, loads nothing external
@@ -212,12 +212,12 @@ def test_deck_search_custom_waves(base_url, tmp_path, monkeypatch):
         assert all(m["np_level"] == 2 and m["skill_levels"] == [10, 8, 6] for m in members)
         ces = [m["ce"] for m in members if m["ce"]]
         assert len(ces) == len(set(ces)) and set(ces) <= set(request["roster"]["ce_pool"])
-        config = parse_config(d["harness_config"])
-        assert config.party == [m["key"] for m in members] and config.adb_serial == "phone"
+        config = read_setup(d["harness_config"])
+        assert config.party == [m["key"] for m in members] and d["harness_config"]["adb_serial"] == "phone"
         assert all((m["append2_level"], m["append5_level"]) == (10, 6) for m in members)
         assert (config.append2, config.append5) == ([10] * 6, [6] * 6)  # not those of the old party
         assert config.ces == [m["ce"] or "" for m in members]
-        assert [[e.max_hp for e in w] for w in config.waves] == [[15_000] * 3, [60_000]]
+        assert [[e["max_hp"] for e in w] for w in config.waves] == [[15_000] * 3, [60_000]]
     assert json.loads(harness_config.read_text(encoding="utf-8"))["party"] == ["mash"]  # only read, never written
 
     again = call(base_url + "/api/deck-search", request)[1]

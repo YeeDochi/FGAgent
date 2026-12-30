@@ -9,21 +9,36 @@ screen shows (`EnemyConfig.source`), but the model in the app has nobody to ask.
 """
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import lru_cache
 from itertools import count
 from pathlib import Path
 from typing import Any
 
-from .config import EnemyConfig
 from .vision import ASSETS, EnemyGauge
 
 FOLDER = ASSETS / "story"
 SLOTS = 3
+
+
+@dataclass
+class EnemyConfig:
+    """What the files say about one enemy that can be told from the screen, or that the server needs to look up the rest."""
+
+    name: str
+    class_name: str
+    max_hp: int
+    charge_max: int = 3
+    break_bars: list[int] = field(default_factory=list)
+    np_aoe: bool = False
+    # "<quest>#<number>", counted from 0 in the order of simulator.load_quest: the server then knows its ATK, traits, skills
+    # and NP as well
+    source: str = ""
 
 
 def _facts(enemy: EnemyConfig) -> tuple:
@@ -261,6 +276,11 @@ def export(folder: Path = FOLDER) -> int:
     return total
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
+    argparse.ArgumentParser(prog="python -m harness.story_battles", description=__doc__.splitlines()[0]).parse_args(argv)
     print(f"{export()} battles in {FOLDER}")
-    sys.exit(0)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

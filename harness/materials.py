@@ -30,7 +30,7 @@ ITEM_KEYS: dict[int, str] = {base + n: f"{kind}_{name}" for base, kind in _GEMS.
     6548: "demon_lantern", 6549: "amnesty_bell", 6550: "fantasy_scales", 6551: "ceremonial_blade", 6552: "ashes",
     6553: "sunscale", 6554: "obsidian_edge", 6555: "vestige", 6556: "converger", 6557: "flower_of_the_end",
     6558: "golden_cauldron", 6559: "universal_cube", 6560: "moonlight_nucleus", 6999: "lore"}
-LORE = "lore"  # policy.NEVER: the last level of a skill takes it, so nobody gets there by itself
+LORE = "lore"  # never spent: the last level of a skill takes it, so nobody gets there by itself
 
 
 class Cost(NamedTuple):

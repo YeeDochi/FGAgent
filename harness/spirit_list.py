@@ -32,21 +32,16 @@ class Layout:
     zoom: float  # size of the icons compared to the Spirit Origin List with eight in a row, where all else was measured
     left: int  # of the first tile
     view: tuple[int, int]  # rows of the screen that show the list
-    swipe_x: int  # between two tiles, or right of them if the scroll bar is not close: it would be dragged instead
-    bar_x: slice  # inside the groove of the scroll bar
-    bar_y: tuple[int, int]  # upper end of its handle at the top of the list, and lower end of it at the bottom
     covered: tuple[int, int] | None = None  # rows of the tile with text on the portrait
     skills: int = 0  # how many skill levels the tiles show
     party: bool = False  # to choose for a party: tiles that cannot be chosen have no metal
 
 
-SPIRIT_LIST = Layout(8, 1.0, 125 - 960, (262, 1062), 1809 - 960, slice(1850 - 960, 1872 - 960), (267, 1057))
+SPIRIT_LIST = Layout(8, 1.0, 125 - 960, (262, 1062))
 # To choose a servant for skill enhancement, with the largest icons. Shows the skill levels.
-SKILL_LIST = Layout(5, 1.3418, 113 - 960, (292, 1080), 1210 - 960, slice(1509 - 960, 1529 - 960), (312, 1027),
-                    covered=(82, 114), skills=3)
+SKILL_LIST = Layout(5, 1.3418, 113 - 960, (292, 1080), covered=(82, 114), skills=3)
 # The same for append skills
-APPEND_LIST = Layout(6, 1.3418, 141 - 960, (292, 1080), 1520 - 960, slice(1852 - 960, 1872 - 960), (312, 1027),
-                     covered=(82, 114), skills=5)
+APPEND_LIST = Layout(6, 1.3418, 141 - 960, (292, 1080), covered=(82, 114), skills=5)
 
 # The strip under the portrait, left of its longest text "Noble Phantasm UP" and of the PARTY mark: one flat colour (BGR)
 # for each metal
@@ -103,11 +98,6 @@ class Tile:
     class_name: str = ""  # of an ember or Fou, "ALL" = for every class
     in_party: bool = False  # or it is another card of a servant in the party. Neither can be chosen
     dark: bool = False  # see DARK_LIGHT
-
-    @property
-    def is_material(self) -> bool:
-        """These cards cannot be levelled."""
-        return self.max_level == 1
 
 
 # -- where the tiles are -----------------------------------------------------------------------
@@ -425,18 +415,9 @@ def format_page(tiles: list[Tile]) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Show what the roster scanner reads. Never touches the device.")
-    parser.add_argument("image", nargs="?", type=Path, help="screenshot; left out: the screen of the device now")
-    parser.add_argument("--config", default="harness_config.json")
-    args = parser.parse_args()
-    if args.image:
-        image = cv2.imdecode(np.frombuffer(args.image.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
-    else:
-        from .config import load_config
-        from .device import open_device
-
-        cfg = load_config(args.config)
-        image = open_device(cfg.adb_serial, cfg.adb_path).screenshot()
+    parser = argparse.ArgumentParser(description="Show what is read from a screenshot of a list")
+    parser.add_argument("image", type=Path)
+    image = cv2.imdecode(np.frombuffer(parser.parse_args().image.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
     print(format_page(read_page(image)))
 
 

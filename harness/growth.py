@@ -1,12 +1,12 @@
 """Trismegistus' part: fight the next battle now, raise somebody first, or farm for it.
 
 `trismegistus_v2.py` has the model and says what its 242 inputs mean. This fills them in from the roster file and a battle, with
-Sheba (`models/deck_net.onnx`) for the chances to win, and turns the answer into calls of the tools in `tools.py`. Nothing
-here touches the game. The FGAgent app does the same in `fgagent/growth`, and both have to decide the same.
+Sheba (`models/deck_net.onnx`) for the chances to win, and says what the answer means. Nothing here touches the game. The app
+does the same in `fgagent/growth`, and both have to decide the same: `port_growth` writes down what this one decides.
 
 The model also knows quests that make a servant stronger, and summons. The first are never offered to it, because no scan tells
 whether they were cleared. Nor are the second: how many Friend Points there are is not known, and what the player saves
-is only used when nothing else helps (`story_run.py`). Asked like that it cleared 56% of 120 campaigns of `train_v2.py`, which are
+is only used when nothing else helps. Asked like that it cleared 56% of 120 campaigns of `train_v2.py`, which are
 five battles each, and 46% with all that it knows. The first version cleared 18%.
 
 An ascension or a skill is only offered to servants for whom the last scan has found everything that it takes
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -47,7 +47,7 @@ Party = tuple[list[Any], list[str | None]]  # servants as orchestrator.Owned, an
 
 @dataclass(frozen=True)
 class GrowthStep:
-    """What to do next, and with which tools."""
+    """What to do next"""
     action: str  # FIGHT, LEVEL_UP, SKILL_UP, FARM_EMBER, FARM_QP or FARM_MAT
     action_id: int
     servant: str | None  # name in the roster
@@ -56,14 +56,9 @@ class GrowthStep:
     win: float  # what Sheba expects of the best party now, 0..1
     strength: float
     gain: float  # how much more often it wins with that servant raised as far as possible
-    calls: tuple[tuple[str, dict[str, Any]], ...]  # tools in this order
     helps: bool  # False: raising that one hardly changes the battle, or there is enough of what would be farmed
-    spends: tuple[str, ...]  # what the player has to allow in policy.spend
     classes: tuple[str, ...] = ()  # training grounds worth a visit, the best first. Not all are open every day
     skill: int | None = None  # which one to raise, from 1
-
-    def to_json(self) -> dict[str, Any]:
-        return asdict(self) | {"calls": [{"tool": tool, "arguments": arguments} for tool, arguments in self.calls]}
 
 
 @dataclass(frozen=True)
@@ -72,28 +67,6 @@ class Outlook:
     state: Any  # a `trismegistus_v2.GrowthStateV2`
     skills: tuple[int | None, ...] = ()  # of each candidate, the one that helps most of those that can be raised now
     classes: tuple[str, ...] = ()  # training grounds with something that is missing for the party
-
-
-@dataclass(frozen=True)
-class Summon:
-    """Something else that could be done before the next try. It is never offered to Trismegistus, so it never comes from
-    `next_step`: whoever knows more than the model can choose it (`choose` of StoryRun, or an agent with the tools)."""
-    action: str  # SUMMON_FP or SUMMON_SQ
-    calls: tuple[tuple[str, dict[str, Any]], ...]
-    spends: tuple[str, ...]
-
-    def to_json(self) -> dict[str, Any]:
-        return asdict(self) | {"calls": [{"tool": tool, "arguments": arguments} for tool, arguments in self.calls]}
-
-
-# `roll_quartz_summon` also has to be told whose banner it is; `rate_pickups` says who would help
-SUMMONS = (Summon("SUMMON_FP", (("open_summon", {}), ("roll_fp_summon", {"multis": 1})), ("friend_points",)),
-           Summon("SUMMON_SQ", (("open_summon", {}), ("read_pickups", {}), ("roll_quartz_summon", {})), ("saint_quartz_summons",)))
-
-
-def summons(spend: Collection[str]) -> tuple[Summon, ...]:
-    """The ones that the player allows with `policy.spend`."""
-    return tuple(s for s in SUMMONS if set(s.spends) <= set(spend))
 
 
 @lru_cache(maxsize=None)
@@ -343,31 +316,12 @@ def as_step(seen: Outlook, action: int) -> GrowthStep:
     name = told["action"]
     who = state.candidates[told["slot"]] if "slot" in told else None
     ascend = name == "LEVEL_UP" and not who.can_level_now
-    calls: list[tuple[str, dict[str, Any]]] = []
     skill = seen.skills[told["slot"]] if name == "SKILL_UP" else None
-    spends: tuple[str, ...] = ("ap",)
-    if name == "FIGHT":
-        calls = [("advance_story", {})]
-    elif who:
-        card = {"servant": who.servant_id, "level": who.level}
-        if name == "SKILL_UP":
-            calls, spends = [("raise_skill", card | {"skill": skill})], ("materials", "qp")
-        elif ascend:
-            calls, spends = [("ascend_servant", card)], ("materials", "qp")
-        else:
-            calls = [("open_screen", {"screen": "servant_level"} | card), ("enhance_servant_embers", {"rounds": 1})]
-            spends = ("embers", "qp")
-    else:
-        kind = {"FARM_EMBER": "embers", "FARM_QP": "qp", "FARM_MAT": "training"}[name]
-        where: dict[str, Any] = {"kind": kind, "level": farm_level(state), "or_easier": True}
-        if kind == "training" and seen.classes:
-            where["class_name"] = seen.classes[0]
-        calls = [("open_daily_quest", where), ("run_farm", {"runs": 1})]
     gain = 0.0 if not who else who.delta_win_skill if name == "SKILL_UP" else who.delta_win_level
     # The model farms embers for a hard battle even if there are plenty, because nobody it could raise has levels left
     short = {"FARM_EMBER": state.has_ember_shortage, "FARM_QP": state.has_qp_shortage, "FARM_MAT": state.has_mat_shortage and bool(seen.classes)}
     return GrowthStep(
         action=name, action_id=action, servant=who and who.servant_id, level=who and who.level, ascend=ascend, win=state.current_win_rate,
-        strength=state.current_strength, gain=gain, calls=tuple(calls),
-        helps=gain >= MIN_GAIN if who else short.get(name, True), spends=spends,
+        strength=state.current_strength, gain=gain,
+        helps=gain >= MIN_GAIN if who else short.get(name, True),
         classes=seen.classes if name == "FARM_MAT" else (), skill=skill)

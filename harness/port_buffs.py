@@ -10,6 +10,7 @@ The right icon has a score of 0.93 or more on the screen. Icons that look more a
 """
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import shutil
@@ -73,7 +74,8 @@ def icon(picture: np.ndarray) -> np.ndarray:
     return colors
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    argparse.ArgumentParser(prog="python -m harness.port_buffs", description=__doc__.splitlines()[0]).parse_args(argv)
     cache, pictures = DEFAULT_DIR / "buff_icons", OUT / "Kr" / "buffs"
     cache.mkdir(parents=True, exist_ok=True)
     kinds: dict[int, Counter] = defaultdict(Counter)

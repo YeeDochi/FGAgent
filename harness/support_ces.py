@@ -1,4 +1,4 @@
-"""Recognises the craft essences in the support list, for `support.ces` of the config.
+"""Recognises the craft essences in the support list.
 
 FGA compares the strip under a support's portrait with crops that the player makes. The strip shows the same art as the
 square icon of the craft essence, only larger or smaller, so the icons of `face_cache` are enough and nothing has to be

@@ -186,7 +186,7 @@ def raised_left_out(lines: Sequence[Line]) -> Iterable[Finding]:
     waiting: dict[str, Line] = {}
     is_story = True
     for line in lines:
-        if line.text.startswith(("Daily quest", "For the missions", "Next battle", "Next quest", "Story battle")):
+        if line.text.startswith(("Daily quest", "Quest to farm", "Next battle", "Next quest", "Story battle")):
             is_story = line.text.startswith(("Next", "Story"))
         if match := re.match(r"(?:Raised|Ascended) (?:skill \d of )?No\.(\d+)", line.text):
             waiting[match[1]] = line

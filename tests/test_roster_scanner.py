@@ -1,6 +1,5 @@
 import json
 from datetime import datetime
-from types import SimpleNamespace
 
 import pytest
 
@@ -8,8 +7,6 @@ from sheba import deck_builder as db
 from trismegistus import orchestrator as orc
 from server.advisor import DEFAULT_MODEL
 from harness import roster_scanner as rs
-from harness.__main__ import main
-from harness.party_reader import PartySlotRead
 from simulator import SERVANT_POOL
 
 QUEST = "camelot_gawain"
@@ -109,7 +106,6 @@ def test_names_that_several_servants_share():
     for number in ("384", "23", "146", "166", "220"):
         rs.upsert_servant(roster, number, level=50)
     assert len(roster["servants"]) == 5
-    assert "Medusa (No.23)" in rs.format_roster(roster)
 
 
 def test_canonical_names_still_mean_the_same_servant():
@@ -121,80 +117,14 @@ def test_canonical_names_still_mean_the_same_servant():
         assert db._source(name)[1] == number and rs.canonical_name(name) == rs.canonical_name(str(number)) == name, spec
 
 
-# -- shorthand ---------------------------------------------------------------------------------
-@pytest.mark.parametrize("text, expected", [
-    ("arcueid:lv90:np2:s7/10/1:a2=0:a5=1",
-     {"name": "arcueid", "level": 90, "np_level": 2, "skill_levels": [7, 10, 1], "append2": 0, "append5": 1}),
-    ("koyan:lv80:s10/10/10", {"name": "koyan", "level": 80, "skill_levels": [10, 10, 10]}),
-    (" Euryale : NP5 : Lv.70 ", {"name": "Euryale", "np_level": 5, "level": 70}),
-    ("Archetype: Earth:a5=10", {"name": "Archetype: Earth", "append5": 10}),
-    ("Archetype: Earth", {"name": "Archetype: Earth"}),
-    ("23:np5", {"name": "23", "np_level": 5}), ("waver", {"name": "waver"}),
-])
-def test_servant_spec(text, expected):
-    assert rs.parse_servant_spec(text) == expected
-
-
-@pytest.mark.parametrize("text, message", [
-    ("", "no servant name"), (":lv90", "no servant name"), ("lv90:np2", "no servant name"), ("koyan:", "cannot read ''"),
-    ("koyan:lvl80", "'lvl80'"), ("koyan:lvl80:np2", "'lvl80'"), ("koyan:np2:foo", "'foo'"), ("koyan:s10/10", "'s10/10'"),
-    ("koyan:a3=1", "'a3=1'"), ("koyan:lv-1", "'lv-1'"), ("koyan:lv80:lv90", "level is given twice"),
-    ("koyan:lv0", "level must"), ("koyan:lv121", "level must"), ("koyan:np6", "np_level must"),
-    ("koyan:s10/10/11", "skill_levels must"), ("koyan:a2=11", "append2 must"),
-])
-def test_bad_servant_spec(text, message):
-    with pytest.raises(ValueError, match=message):
-        rs.parse_servant_spec(text)
-
-
-# -- party screen and config -------------------------------------------------------------------
-PARTY = ["arcueid", "koyan", "koyan", "mash", "arash", "waver"]
-
-
-def test_sync_skips_the_support_and_what_was_not_read(tmp_path):
-    path = tmp_path / "roster.json"
-    rs.save_roster(path, empty({"name": KOYAN, "level": 80, "np_level": 1, "append2": 10}, ces=["golden_sumo"]))
-    reads = [PartySlotRead(0, (7, 10, 1), 2, 0, 1), PartySlotRead(1, (10, 1, 6), 2), PartySlotRead(2, (10, 10, 10), 5, 10, 10),
-             PartySlotRead(3), PartySlotRead(4, None, 5), PartySlotRead(5, (1, 1, 1), 1)]
-    ces = ["black_grail", "black_grail", "kaleidoscope", "aerial_drive", "golden_sumo", ""]
-    roster = rs.sync_from_party_read(path, PARTY[:5], reads, ces, support_slot=2)
-    assert roster == rs.load_roster(path)
-    assert roster["servants"] == [
-        {"name": KOYAN, "level": 80, "np_level": 2, "append2": 10, "skill_levels": [10, 1, 6]},
-        {"name": "Archetype: EARTH", "np_level": 2, "skill_levels": [7, 10, 1], "append2": 0, "append5": 1},
-        {"name": "Arash", "np_level": 5}]
-    assert roster["ces"] == ["golden_sumo", "black_grail", "black_grail"]  # one entry per copy
-
-    again = rs.sync_from_party_read(path, PARTY[:5], reads, ces, support_slot=2)
-    assert (again["servants"], again["ces"]) == (roster["servants"], roster["ces"])
-
-
-def test_sync_ignores_craft_essences_that_the_simulator_lacks(tmp_path, caplog):
-    roster = rs.sync_from_party_read(tmp_path / "r.json", ["waver"], [PartySlotRead(0, None, 1)], ["excalibur"])
-    assert roster["ces"] == [] and "excalibur" in caplog.text
-
-
-def test_bootstrap_fills_gaps_and_counts_a_servant_once(tmp_path):
-    path = tmp_path / "roster.json"
-    config = SimpleNamespace(party=PARTY, np_levels=[2, 1, 5, 1, 1, 1], append2=[], append5=[1, 0, 10, 0, 0, 0],
-                             ces=["black_grail", "", "kaleidoscope", "", "", ""])
-    rs.save_roster(path, empty({"name": "waver", "np_level": 4, "skill_levels": [1, 2, 3]}))
-    roster = rs.bootstrap_from_config(config, path)
-    by_name = {s["name"]: s for s in roster["servants"]}
-    assert roster == rs.load_roster(path) and len(roster["servants"]) == len(by_name) == 5
-    assert by_name[KOYAN] == {"name": KOYAN, "np_level": 1, "append5": 0} and roster["ces"] == ["black_grail"]
-    assert by_name[rs.canonical_name("waver")] == {
-        "name": rs.canonical_name("waver"), "np_level": 4, "skill_levels": [1, 2, 3], "append5": 0}
-
-
 # -- the programs that read the roster ---------------------------------------------------------
-BOX = ("euryale:lv20:s1/1/1", "mash:lv10:s1/1/1", "cu:lv15:s1/1/1", "Medea:lv1:s1/1/1", "ushi:lv10:s1/1/1", "23:lv5:s1/1/1:a2=1")
+BOX = {"euryale": 20, "mash": 10, "cu": 15, "Medea": 1, "ushi": 10, "23": 5}  # and their levels
 
 
 def saved_box(path):
     roster = empty(ces=["golden_sumo"])
-    for text in BOX:
-        rs.upsert_servant(roster, **rs.parse_servant_spec(text))
+    for name, level in BOX.items():
+        rs.upsert_servant(roster, name, level=level, skill_levels=(1, 1, 1), append2=1 if name == "23" else None)
     rs.save_roster(path, roster)
     return path
 
@@ -221,45 +151,3 @@ def test_deck_builder_cli_takes_a_saved_roster(tmp_path, capsys):
     db.main(["--roster", str(saved_box(tmp_path / "roster.json")), "--quest", QUEST, "--budget", "1", "--eval-episodes", "1",
              "--final-episodes", "1"])
     assert "#1" in capsys.readouterr().out
-
-
-# -- harness roster ----------------------------------------------------------------------------
-def test_cli_add_and_show_need_no_config(tmp_path, capsys):
-    path, base = tmp_path / "roster.json", ["--config", str(tmp_path / "none.json"), "roster", "--file"]
-    assert main([*base, str(path), "--show"]) == 2 and "no roster" in capsys.readouterr().err
-    assert main([*base, str(path), "--add", "euryale:lv70:np5:s10/10/10", "--add", "koyan:a2=0"]) == 0
-    assert main([*base, str(path), "--add", "euryale:np4", "--add", "koyan:oops"]) == 2  # nothing of it is saved
-    assert read_json(path)["servants"] == [
-        {"name": "Euryale", "level": 70, "np_level": 5, "skill_levels": [10, 10, 10]}, {"name": KOYAN, "append2": 0}]
-    capsys.readouterr()
-    assert main([*base, str(path), "--show"]) == 0
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[2].split() == ["Euryale", "archer", "70", "5", "10/10/10", "-", "-"]
-    assert lines[3].split() == [*KOYAN.split(), "assassin", "-", "-", "-", "0", "-"]
-    assert main([*base, str(path)]) == 2 and "--init" in capsys.readouterr().err
-
-
-def test_cli_init(tmp_path, capsys):
-    config = tmp_path / "config.json"
-    data = {"party": PARTY, "waves": [[{"name": "Boss", "class_name": "saber", "max_hp": 1}]]}
-    config.write_text(json.dumps(data), encoding="utf-8")
-    assert main(["--config", str(config), "roster", "--init"]) == 0
-    assert len(read_json(tmp_path / "roster.json")["servants"]) == 5  # next to the config
-    config.write_text(json.dumps(data | {"roster_path": "mine.json"}), encoding="utf-8")
-    assert main(["--config", str(config), "roster", "--init", "--show"]) == 0
-    assert (tmp_path / "mine.json").exists() and KOYAN in capsys.readouterr().out
-    assert main(["--config", str(tmp_path / "none.json"), "roster", "--file", str(tmp_path / "x.json"), "--init"]) == 2
-
-
-@pytest.mark.parametrize("decision", ["FIGHT", "FARM_AND_LEVEL"])
-def test_cli_check_quest(tmp_path, capsys, monkeypatch, decision):
-    path, calls = saved_box(tmp_path / "roster.json"), []
-    rates = {"win_rate": 1.0, "avg_turns": 5.0} if decision == "FIGHT" else {"current_win_rate": 0.0, "current_progress": 0.1}
-
-    def plan(roster, quest, **kw):
-        calls.append((roster, quest, kw))
-        return {"decision": decision, "best_party": [], "upgrade_plan": []} | rates
-
-    monkeypatch.setattr(orc, "plan_quest_attempt", plan)
-    assert main(["roster", "--file", str(path), "--check-quest", QUEST]) == 0
-    assert calls == [(path, QUEST, {"win_threshold": 0.8})] and decision in capsys.readouterr().out

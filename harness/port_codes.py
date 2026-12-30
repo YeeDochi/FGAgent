@@ -7,6 +7,7 @@ details of a servant (`CodeReader.kt`), so they are as large as there, on a scre
 """
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -44,7 +45,8 @@ def icon(picture: np.ndarray) -> np.ndarray:
     return colors
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    argparse.ArgumentParser(prog="python -m harness.port_codes", description=__doc__.splitlines()[0]).parse_args(argv)
     known, cache, pictures = codes(), DEFAULT_DIR / "kr" / "codes", OUT / "Kr" / "command_codes"
     cache.mkdir(parents=True, exist_ok=True)
 
