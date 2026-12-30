@@ -64,6 +64,18 @@ class CardAnswerTest {
         assertThat(after.answers).isEqualTo(mapOf(AccountPart.Servants to mapOf(2 to 3)))
     }
 
+    /** The scan could not read the skills of 3 either, so the page has asked for them. */
+    @Test
+    fun aServantWhoIsKnown() {
+        val old = OwnedServant(3, 90, 100, 1, listOf(1, 1, 1))
+        val skills = UnclearCard(AccountPart.Servants, 3, isKnown = true, level = 90, maxLevel = 100, np = 1)
+        val asked = account.copy(servants = listOf(old), unclear = listOf(servant, skills))
+        val after = CardAnswer(catalog, Json.parseToJsonElement(levels(3)).jsonObject).about(asked, servant)
+
+        assertThat(after.servants).isEqualTo(answer(servant, levels(3)).servants)
+        assertThat(after.unclear).isEmpty()
+    }
+
     @Test
     fun aServantWithoutWhatTheBuildLeavesOut() {
         val values = AccountValue.allBut("appendSkills,skills")
@@ -108,6 +120,17 @@ class CardAnswerTest {
             ),
         )
         assertThat(after.unclear).isEqualTo(account.unclear)
+    }
+
+    /** Otherwise the old values of the question would be filled in over the new ones later. */
+    @Test
+    fun aServantWhoWasAskedAbout() {
+        val skills = UnclearCard(AccountPart.Servants, 3, isKnown = true, level = 80, maxLevel = 80, np = 1)
+        val others = listOf(servant, servant.copy(guess = 3), skills.copy(guess = 2), essence.copy(guess = 3))
+        val after = CardAnswer(catalog, Json.parseToJsonElement(levels(3).dropLast(1) + details()).jsonObject)
+            .correct(Account(servants = listOf(owned), unclear = others + skills))
+
+        assertThat(after.unclear).isEqualTo(others)
     }
 
     @Test

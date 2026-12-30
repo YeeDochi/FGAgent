@@ -12,13 +12,14 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Lets the model play the main story from wherever the game is: it finds the next quest, picks a support, plays the battles and
- * skips the talks, one quest after the other. This is the story mode of `harness/navigator.py` in FGAgent.
+ * skips the talks, one quest after the other.
  *
- * After a battle that was won, it raises servants who are too weak without a friend. After a defeat it withdraws, raises servants or farms for that, and tries again, as far as the player allows. See
- * [StoryComeback].
+ * After a battle that was won, it raises servants who are too weak without a friend. After a defeat it withdraws, raises servants or
+ * farms for that, and tries again, as far as the player allows. See [StoryComeback].
  *
  * It ends when there is something to decide for the player: a battle is too hard, the AP or the space for new cards have run
- * out, or there is no next quest. Apples stay where they are.
+ * out, there is no next quest, or that is after the last chapter that the player wants. For AP it eats as many apples as the
+ * player has allowed for the story, and never uses Saint Quartz.
  */
 @ScriptScope
 class AiStory @Inject constructor(
@@ -28,7 +29,11 @@ class AiStory @Inject constructor(
     private val menu: StoryMenu,
     private val comeback: StoryComeback,
     private val parties: StoryParties,
+    private val help: QuestHelp,
 ) : AiScript(exitManager, api, parts, Screen.entries.toSet()) {
+    /** How many [battles] had begun in the menus the last time */
+    private var menuAt: Int? = null
+
     /** Battles that were won when a quest could be repeated the last time */
     private var repeatable: Int? = null
 
@@ -44,12 +49,20 @@ class AiStory @Inject constructor(
     /** The waves that somebody has written down are those of another quest. */
     override fun firstSetup() = super.firstSetup().copy(waves = emptyList(), field = emptySet())
 
+    override fun maxVisits(screen: Screen) =
+        if (screen == Screen.Menu) maxOf(StoryMenu.LONGEST_WAY, screen.maxVisits) else screen.maxVisits
+
     override fun on(screen: Screen): ExitReason? {
         when (screen) {
-            Screen.OutOfAp -> return ExitReason.OutOfAp
+            // Afterwards the game may be back where the quest was chosen, or go on with it
+            Screen.OutOfAp -> if (!help.eat(prefs.storyApples)) return ExitReason.OutOfAp
+
             Screen.InventoryFull -> return ExitReason.InventoryFull
+
             Screen.Menu -> return onMenu()
+
             Screen.Repeat -> return onRepeat()
+
             else -> pass(screen)
         }
 
@@ -57,6 +70,8 @@ class AiStory @Inject constructor(
     }
 
     private fun onMenu(): ExitReason? {
+        if (menuAt == battles) comeback.onNotBegun()
+        menuAt = battles
         if (comeback.isUnderway) return comeback.prepare()?.let(::reason)
         if (comeback.isGrowing) {
             comeback.grow()
@@ -65,7 +80,11 @@ class AiStory @Inject constructor(
         // On the way to the next quest. After the last battle of a chapter, that is in the next one
         reached = reached?.let(progress::goOn)
 
-        return ExitReason.NoStoryQuest.takeUnless { menu.step() }
+        return when (menu.step()) {
+            StoryMenu.Step.Going -> null
+            StoryMenu.Step.NoQuest -> ExitReason.NoStoryQuest
+            StoryMenu.Step.PastLast -> ExitReason.LastChapterDone(menu.last.orEmpty())
+        }
     }
 
     override fun activity(screen: Screen) = super.activity(screen).let {
@@ -77,6 +96,7 @@ class AiStory @Inject constructor(
         }
     }
 
+    override val apples get() = help.apples
     override val comebacks get() = comeback.report
     override val rewards get() = comeback.rewards
 

@@ -248,7 +248,10 @@ class AccountBook(private val files: File, private val oldSettings: () -> Map<St
         /** What every account has for itself: what may be spent, the party that may be changed, and those that go into battle */
         val KEYS =
             listOf("recommended_party", "story_raises", "story_materials", "story_summons", "story_quartz_summons") +
-                listOf("copper", "bronze", "silver", "gold").map { "free_quest_apples_$it" } +
+                "story_last_chapter" +
+                listOf("story_apples", "free_quest_apples").flatMap { key ->
+                    listOf("copper", "bronze", "silver", "gold").map { "${key}_$it" }
+                } +
                 PARTY_MODES.map(::partyKey)
 
         /** Nobody may see half of it, also not if the app ends right now. */

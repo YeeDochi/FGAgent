@@ -126,8 +126,6 @@ class NetAdviser(
  *
  * It doesn't know about summons either, so they only come when nothing else that is allowed would help: somebody new
  * may, and so may the embers among what is summoned.
- *
- * This is the deciding half of `harness/story_run.py` in FGAgent.
  */
 class GrowthDecider(private val adviser: GrowthAdviser) {
     /** Who was to be raised after a battle that was won. The next question shows what has become of it. */
@@ -335,7 +333,7 @@ class GrowthDecider(private val adviser: GrowthAdviser) {
         /** What comes less often than once in twenty clears is not farmed. */
         const val MIN_DROP = .05
 
-        /** Sheba is too hopeful there, but the only other way is to give up. `harness/story_run.py` has the numbers. */
+        /** Sheba is too hopeful there, but the only other way is to give up. */
         const val RETRY_WIN = 0.5
 
         /** Of the strength. In a battle of three waves, that is 8 turns instead of 12. */

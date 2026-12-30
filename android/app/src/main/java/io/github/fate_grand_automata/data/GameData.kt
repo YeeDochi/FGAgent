@@ -3,9 +3,7 @@ package io.github.fate_grand_automata.data
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.fate_grand_automata.scripts.ai.ServantTables
-import io.github.fate_grand_automata.scripts.ai.laplace.OnnxBattlePolicy
-import io.github.fate_grand_automata.scripts.ai.sheba.DeckNet
-import io.github.fate_grand_automata.scripts.ai.trismegistus.GrowthNet
+import io.github.fate_grand_automata.scripts.ai.checkModels
 import io.github.fate_grand_automata.scripts.fgagent.BattleNames
 import io.github.fate_grand_automata.scripts.fgagent.FaceBook
 import io.github.fate_grand_automata.scripts.fgagent.MissionFiles
@@ -65,7 +63,7 @@ class GameData @Inject constructor(@ApplicationContext context: Context) : GameF
 
     /** Reads all of it once in the way in which it is used. A model that needs other numbers fails here as well. */
     private fun check(files: GameFiles) = with(GameParts(files)) {
-        tables
+        checkModels(tables, files::open)
         faces
         catalog
         craftEssenceFaces
@@ -78,9 +76,6 @@ class GameData @Inject constructor(@ApplicationContext context: Context) : GameF
         sideQuests
         growthCosts
         modelBook
-        openDeckNet().close()
-        openGrowthNet().close()
-        OnnxBattlePolicy.load(null) { files.open(it) }.close()
         check(CHAPTERS.any { storyBattles(it).isNotEmpty() })
     }
 
@@ -114,17 +109,11 @@ class GameParts(private val files: GameFiles) {
 
     val modelBook get() = ModelBook.parse(text("ai/models.json"))
 
-    fun openDeckNet() = DeckNet(files.read(DECK_NET))
-
-    fun openGrowthNet() = GrowthNet(files.read(GROWTH_NET))
-
     /** @param file one of those in [STORY] */
     fun storyBattles(file: String) = StoryBattle.parse(text("$STORY/$file"))
 
     companion object {
         const val STORY = "story"
         const val FACES = "faces/faces.bin"
-        const val DECK_NET = "ai/deck_net.onnx"
-        const val GROWTH_NET = "ai/trismegistus_mlp_v2.onnx"
     }
 }

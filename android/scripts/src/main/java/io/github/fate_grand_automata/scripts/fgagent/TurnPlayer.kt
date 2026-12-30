@@ -14,8 +14,7 @@ import io.github.fate_grand_automata.scripts.models.CommandCard
  *
  * @param isGimmick if the player says so. Battles of the [story] are known.
  *
- * The model decides everything. This class only knows when to look, and what to do if something doesn't work. It does
- * the same as `BattleLoop` in `harness/loop.py` in FGAgent.
+ * The model decides everything. This class only knows when to look, and what to do if something doesn't work.
  */
 class TurnPlayer(
     private val plan: BattlePlan,

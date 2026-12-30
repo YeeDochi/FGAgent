@@ -31,6 +31,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
 import io.github.fate_grand_automata.scripts.fgagent.account.ScanReport
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import io.github.fate_grand_automata.scripts.fgagent.decks.StoryFriend
+import io.github.fate_grand_automata.scripts.fgagent.growth.MissingServants
 import io.github.fate_grand_automata.scripts.prefs.IPreferences
 import io.github.fate_grand_automata.scripts.prefs.PartyPick
 import io.mockk.every
@@ -114,6 +115,7 @@ class StoryPartiesTest {
         shown = mockk { every { read(any()) } answers { inGame } },
         button = button,
         models = CheckedModels(watched),
+        missing = MissingServants(accounts),
     )
     private val notes = QuestNotes(files, decks, parties)
 

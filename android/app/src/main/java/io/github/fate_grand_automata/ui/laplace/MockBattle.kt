@@ -39,9 +39,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * The tab for parties: whom to take to a battle, and whom to raise first. The names are those of `App.mock` in
- * `harness/app.py`, but there the PC plays the battles. Here the party model says what it expects, which the pages have to
- * tell apart: that is `estimate`.
+ * The tab for parties: whom to take to a battle, and whom to raise first. No battle is played for it:
+ * the party model says what it expects, and `estimate` tells the pages so.
  */
 @Singleton
 class MockBattle @Inject constructor(

@@ -44,6 +44,9 @@ internal fun otherServices(enabled: String?, own: String) = enabled.orEmpty().sp
     .map { if (it.startsWith(FGA)) "FGA ($it)" else it }
     .distinct()
 
+/** Whether an FGA beside ours may touch the screen, see [otherServices] */
+internal fun isFgaOn(enabled: String?, own: String) = otherServices(enabled, own).any { it.startsWith("FGA (") }
+
 /** Ours start with it too, but only one of them is ours. */
 private const val FGA = "io.github.fate_grand_automata"
 

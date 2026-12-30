@@ -67,6 +67,9 @@ abstract class AiScript(
         /** No quest of the story is marked as the next one */
         data object NoStoryQuest : ExitReason()
 
+        /** The next quest is after the chapter with which the player wants to stop. @param chapter its name */
+        class LastChapterDone(val chapter: String) : ExitReason()
+
         // After a defeat in the story: nothing that can be done now helps enough, the player has not allowed what would help,
         // embers were used but the level stays the same, or there is no daily quest to farm
         data object TooHard : ExitReason()
@@ -304,6 +307,9 @@ abstract class AiScript(
 
     override fun pausedStatus() = null
 
+    /** See [Screen.maxVisits]. */
+    protected open fun maxVisits(screen: Screen) = screen.maxVisits
+
     private fun play(story: List<StoryBattle>): ExitReason {
         var last: Screen? = null
         var visits = 0
@@ -330,7 +336,7 @@ abstract class AiScript(
             if (screen == Screen.Battle) steps = 0
             // In case its end was not on the screen for long enough
             if (screen in BEFORE_BATTLE) endBattle(isWon = false)
-            if (visits > screen.maxVisits || steps > MAX_STEPS) throw ScreenLostException("Can't get past: $screen")
+            if (visits > maxVisits(screen) || steps > MAX_STEPS) throw ScreenLostException("Can't get past: $screen")
             show(activity(screen))
 
             val reason = beforeTitle { deal(screen, story) }
@@ -594,14 +600,19 @@ abstract class AiScript(
         var before: Screen? = null
         while (start.elapsedNow() < patience) {
             var isLoading = false
-            val screen = useSameSnapIn { currentScreen() ?: null.also { isLoading = parts.loading.isShown() } }
+            var isOffline = false
+            val screen = useSameSnapIn {
+                isOffline = parts.connectionRetry.needsToRetry()
+                currentScreen() ?: null.also { isLoading = parts.loading.isShown() }
+            }
             // For a moment, a Noble Phantasm can look like the button that skips a story
             val isSure = screen != Screen.Story || player == null || before == screen
             before = screen
             when {
-                screen != null && isSure -> return screen
+                // The screen behind the question may still be in view. On that of a defeat other buttons cost something
+                isOffline && screen != Screen.Defeated -> parts.connectionRetry.retry()
 
-                parts.connectionRetry.needsToRetry() -> parts.connectionRetry.retry()
+                screen != null && isSure -> return screen
 
                 // What comes next gets its full time, but this must not last forever either
                 isLoading -> {

@@ -33,8 +33,8 @@ import io.github.lib_automata.dagger.ScriptScope
 import javax.inject.Inject
 
 /**
- * Where [CurrentModels] gets its nets from. They can be replaced without a new app. The caller has to close each of
- * them.
+ * Where [CurrentModels] gets its nets from, see [NetFiles]. They can be replaced without a new app. The caller has to
+ * close each of them.
  */
 interface ModelFiles {
     /** Laplace, for the battles */
@@ -72,7 +72,11 @@ class CurrentModels @Inject constructor(
 
     private val growth = GrowthDecider(NetAdviser(nets, files, decks, ::limit))
 
+    /** The nets for parties and growth are opened again for each question. Here it only shows that they can be used. */
     override fun prepare() {
+        files.tables.checkSize()
+        nets.openDeckNet().close()
+        nets.openGrowthNet().close()
         policy = nets.openPolicy()
     }
 

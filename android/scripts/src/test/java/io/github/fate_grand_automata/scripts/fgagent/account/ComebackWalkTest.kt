@@ -237,12 +237,16 @@ class ComebackWalkTest {
      * @param animation looks after the last button until the result is there, which waits for a tap. `null` without embers
      * @param waits looks before the animation starts
      * @param list instead of the real picture, which shows the top and doesn't move
+     * @param then what is there after the button for the recommended embers, the one that uses them, and the one that raises
+     * @param isRefused whether the question stays after OK
      */
     private class RaisePhone(
         private val takesTaps: Boolean = true,
         private var animation: Int? = null,
         private var waits: Int = 0,
         private val list: MenuScreen? = null,
+        private val then: List<String> = listOf("embers", "servant", "question"),
+        private val isRefused: Boolean = false,
     ) : MenuScreen {
         override val stage = MenuStage(Drawing.WIDTH)
         var at = "menu"
@@ -262,6 +266,12 @@ class ComebackWalkTest {
             }
 
             "result" -> RESULT.also { animation = animation!! - 1 }
+
+            "embers" -> EMBERS
+
+            "question" -> QUESTION
+
+            "notice" -> NOTICE
 
             else -> screens[at] ?: MENU
         }
@@ -285,9 +295,23 @@ class ComebackWalkTest {
                     if (takesTaps) at = "servant"
                 }
 
-                "servant" -> if (Point(x, y) == CHOOSE_SERVANT) at = "list" else buttons += Point(x, y)
+                "servant" -> if (Point(x, y) == CHOOSE_SERVANT) at = "list" else press(x, y)
 
-                else -> buttons += Point(x, y)
+                else -> press(x, y)
+            }
+        }
+
+        private fun press(x: Int, y: Int) {
+            val point = Point(x, y)
+            buttons += point
+            at = when {
+                at == "servant" && point.isNear(RECOMMENDED) -> then[0]
+                at == "embers" && point == USE -> then[1]
+                at == "servant" && point.isNear(ENHANCE) -> then[2]
+                at == "question" && point == RaiseButtons.OK -> if (isRefused) at else "servant"
+                at == "question" && point == RaiseButtons.CANCEL -> "servant"
+                at == "notice" && point == RaiseButtons.CLOSE_NEWS -> "servant"
+                else -> error("$point of $at")
             }
         }
 
@@ -299,7 +323,26 @@ class ComebackWalkTest {
 
         private companion object {
             val CHOOSE_SERVANT = Point(295, 600)
+            val RECOMMENDED = Point(1633, 253)
+            val USE = Point(1260, 947)
+            val ENHANCE = Point(1711, 1003)
             val RESULT = Drawing(intArrayOf(60, 40, 20)).toPicture()
+
+            // Nobody has recorded these, so they only have the words that are looked for
+            val EMBERS = dialog(EXECUTE, USE)
+            val NOTICE = dialog(CLOSE, RaiseButtons.CLOSE_NEWS)
+            val QUESTION = dialog(OK, RaiseButtons.OK) {
+                val title = MenuMark.TitleLevels
+                paste(AccountSamples.pictures("account").getValue(title.file), title.at!!.x, title.at.y)
+            }
+
+            fun dialog(word: Pixels, at: Point, more: Drawing.() -> Unit = {}) = Drawing(intArrayOf(120, 90, 40)).run {
+                paste(word, at.x - word.width * 3 / 4, at.y - word.height * 3 / 4, 1.5)
+                more()
+
+                toPicture()
+            }
+
             val MENU = Drawing(intArrayOf(120, 90, 40)).run {
                 val pictures = AccountSamples.pictures("account")
                 val title = MenuMark.TitleEnhance
@@ -311,13 +354,14 @@ class ComebackWalkTest {
         }
     }
 
-    private fun RaisePhone.raise(servant: Int, level: Int) = RaiseWalk(this, readers, BUTTONS).raise(servant, level)
+    private fun RaisePhone.walk() = RaiseWalk(this, readers, BUTTONS, EXECUTE)
+    private fun RaisePhone.raise(servant: Int, level: Int) = walk().raise(servant, level)
 
     /** The pictures don't change, so the level from before is a lower one here. */
     @Test
     fun `the new level and the QP are seen without reading the account`() {
         val phone = RaisePhone()
-        val walk = RaiseWalk(phone, phone.readers, BUTTONS)
+        val walk = phone.walk()
         assertTrue(walk.raise(47, 15))
         val qp = phone.readers.qp(AccountSamples.picture("levels-02.png"))
 
@@ -333,7 +377,7 @@ class ComebackWalkTest {
         // The first card of the second row
         val (x, y) = phone.cards.single()
         assert(x in 113..360 && y in 580..850) { "$x, $y" }
-        // The recommended embers, OK, Enhance, OK
+        // The recommended embers, to use them, Enhance, OK
         assertEquals(4, phone.buttons.size)
         for ((button, tap) in listOf(
             Point(1633, 253),
@@ -342,6 +386,52 @@ class ComebackWalkTest {
             Point(1264, 881),
         ).zip(phone.buttons)) {
             assertTrue(tap.isNear(button), "$tap instead of $button")
+        }
+    }
+
+    @Test
+    fun `nothing more is tapped if a dialog does not come`() {
+        for ((then, taps) in listOf(
+            listOf("servant", "servant", "question") to 1,
+            listOf("embers", "servant", "servant") to 3,
+        )) {
+            val phone = RaisePhone(then = then)
+
+            assertFalse(phone.raise(47, 15))
+            assertEquals(taps, phone.buttons.size, "${phone.buttons}")
+            assertEquals("servant", phone.at)
+        }
+    }
+
+    @Test
+    fun `nothing is raised if the game says why not`() {
+        val none = RaisePhone(then = listOf("embers", "notice", "question"))
+        assertFalse(none.raise(47, 15))
+        assertEquals(listOf(Point(1260, 947), Point(959, 843)), none.buttons.drop(1))
+        assertEquals("servant", none.at)
+
+        val refused = RaisePhone(isRefused = true)
+        val walk = refused.walk()
+        assertFalse(walk.raise(47, 15))
+        assertFalse(walk.isMissing)
+        assertEquals(listOf(Point(1264, 881), Point(665, 881)), refused.buttons.drop(3))
+        assertEquals("servant", refused.at)
+    }
+
+    @Test
+    fun `another question is not answered`() {
+        for ((then, taps) in listOf(
+            // It has OK, but nobody has asked for that yet
+            listOf("question", "servant", "question") to 1,
+            listOf("embers", "question", "question") to 2,
+            listOf("embers", "embers", "question") to 2,
+            // The game wants to know something else first
+            listOf("embers", "servant", "embers") to 3,
+        )) {
+            val phone = RaisePhone(then = then)
+
+            assertFailsWith<ScreenLostException> { phone.raise(47, 15) }
+            assertEquals(taps, phone.buttons.size, "${phone.buttons}")
         }
     }
 
@@ -368,8 +458,10 @@ class ComebackWalkTest {
     @Test
     fun `nothing is enhanced if the servant is not there`() {
         val phone = RaisePhone(list = CardListPhone(ListLayout.Levels, 4))
+        val walk = phone.walk()
 
-        assertFalse(phone.raise(47, 15))
+        assertFalse(walk.raise(47, 15))
+        assertTrue(walk.isMissing)
         assertEquals(emptyList(), phone.cards + phone.buttons)
     }
 
@@ -377,8 +469,10 @@ class ComebackWalkTest {
     fun `nothing is enhanced if the list was not seen to its end`() {
         for ((servant, level) in listOf(47 to 16, 200 to 1)) {
             val phone = RaisePhone()
+            val walk = phone.walk()
 
-            assertFailsWith<ScreenLostException> { phone.raise(servant, level) }
+            assertFailsWith<ScreenLostException> { walk.raise(servant, level) }
+            assertFalse(walk.isMissing)
             assertEquals(emptyList(), phone.cards + phone.buttons)
         }
     }
@@ -532,7 +626,7 @@ class ComebackWalkTest {
 
         override fun swipe(x: Int, fromY: Int, toY: Int) = Unit
         override fun wait(duration: Duration) = Unit
-        fun walk() = RaiseWalk(this, readers, BUTTONS)
+        fun walk() = RaiseWalk(this, readers, BUTTONS, EXECUTE)
 
         private companion object {
             const val QP = 29_085_090
@@ -748,6 +842,8 @@ class ComebackWalkTest {
 
     private companion object {
         val CLOSE by lazy { BattleSamples.asset("Kr/close.png") }
+        val OK by lazy { BattleSamples.asset("Kr/ok-kr.png") }
+        val EXECUTE by lazy { BattleSamples.asset("Kr/execute.png") }
         val BUTTONS by lazy { RaiseButtons(listOf("ok-kr", "ok").map { BattleSamples.asset("Kr/$it.png") }, CLOSE) }
     }
 }

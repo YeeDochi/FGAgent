@@ -25,6 +25,9 @@ data class StoryBattle(
     /** Where in the story it is */
     @Transient
     val place: Place? = null,
+    /** The number of its chapter at Atlas Academy. Those go up with the story */
+    @Transient
+    val war: Int = 0,
 ) {
     /**
      * @param chapter its name
@@ -78,7 +81,7 @@ data class StoryBattle(
     override fun toString() = "$name ($key)"
 
     @Serializable
-    private class War(val battles: List<StoryBattle>, val name: String = "") {
+    private class War(val battles: List<StoryBattle>, val name: String = "", val war: Int = 0) {
         /** Their numbers are in the order of the story. */
         fun placed(): List<StoryBattle> {
             if (name.isEmpty()) return battles
@@ -86,7 +89,9 @@ data class StoryBattle(
             val before = quests.keys.zip(quests.values.runningFold(0, Int::plus)).toMap()
             val all = quests.values.sum().toDouble()
 
-            return battles.map { it.copy(place = Place(name, (before.getValue(it.quest) + it.phase - 1) / all)) }
+            return battles.map {
+                it.copy(place = Place(name, (before.getValue(it.quest) + it.phase - 1) / all), war = war)
+            }
         }
     }
 
@@ -104,6 +109,22 @@ data class StoryBattle(
         /** @param war one of the files */
         fun parse(war: String): List<StoryBattle> = json.decodeFromString<War>(war).placed()
     }
+}
+
+/** The chapters that have battles, in the order of the story */
+class StoryChapters(battles: List<StoryBattle>) {
+    /** @param war its number, see [StoryBattle.war] */
+    data class Chapter(val war: Int, val name: String)
+
+    val all = battles.mapNotNull { battle -> battle.place?.let { Chapter(battle.war, it.chapter) } }
+        .filter { it.war > 0 }.distinct().sortedBy { it.war }
+
+    /** To choose the last one from. @param last what is chosen now. It can be one that is not known any more */
+    fun choices(last: Int) =
+        if (last == 0 || nameOf(last) != null) all else (all + Chapter(last, "$last")).sortedBy { it.war }
+
+    fun warOf(name: String) = all.find { it.name == name }?.war
+    fun nameOf(war: Int) = all.find { it.war == war }?.name
 }
 
 /** How far the story is from one battle to the next. Until the next quest is read, nothing else tells. */

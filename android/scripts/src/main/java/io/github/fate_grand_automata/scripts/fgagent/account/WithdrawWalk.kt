@@ -14,8 +14,6 @@ import kotlin.time.Duration.Companion.seconds
  * On that screen, other buttons offer to go on for Command Spells or Saint Quartz, and their dialogs have OK where the one to
  * withdraw has it. So OK is only tapped after Withdraw was tapped here, and only while a dialog lies over that button.
  *
- * It is `_withdraw` of `harness/story_run.py` in FGAgent, with the rules of `harness/policy.py`.
- *
  * @param button what the button says, from a screen that is 720 pixels high
  * @param isLeft whether the game is back in its menus
  */

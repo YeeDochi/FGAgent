@@ -25,6 +25,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
+import io.github.fate_grand_automata.R
 import io.github.fate_grand_automata.accessibility.TapperService
 import io.github.fate_grand_automata.runner.ScriptRunnerService
 import io.github.fate_grand_automata.scripts.prefs.wantsMediaProjectionToken
@@ -38,11 +39,20 @@ import io.github.fate_grand_automata.ui.laplace.LaplacePage
 import io.github.fate_grand_automata.ui.laplace.LaplaceWeb
 import io.github.fate_grand_automata.ui.laplace.Phone
 import io.github.fate_grand_automata.ui.laplace.PhoneStep
+import io.github.fate_grand_automata.ui.openLinkIntent
 import io.github.fate_grand_automata.ui.prefs.remember
+import io.github.fate_grand_automata.util.OpenDocTreePersistable
 import rikka.shizuku.Shizuku
 
 /** Screens that the pages of Laplace lead to */
-enum class MainScreenDestination { FgaSettings, FgaScripts, FgaHelp }
+sealed interface MainScreenDestination {
+    data object FgaSettings : MainScreenDestination
+
+    data object FgaScripts : MainScreenDestination
+
+    /** The editor. If there is no script with this ID, it is a new one. */
+    data class FgaScript(val id: String) : MainScreenDestination
+}
 
 /** The app's first screen: the pages of Laplace, with everything that they need from Android. */
 @Composable
@@ -56,6 +66,9 @@ fun MainScreen(vm: MainScreenViewModel = viewModel(), navigate: (MainScreenDesti
     }
     val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.useModel(uri, onDone = page::tell)
+    }
+    val pickFga = rememberLauncherForActivityResult(OpenDocTreePersistable()) { uri ->
+        if (uri != null) vm.laplace.fga.get().import.start(uri, onChange = page::refresh)
     }
 
     val exportAccount =
@@ -125,13 +138,18 @@ fun MainScreen(vm: MainScreenViewModel = viewModel(), navigate: (MainScreenDesti
 
                 LaplaceApi.EXPORT_ACCOUNT -> exportAccount.launch("laplace-account.json")
 
+                LaplaceApi.FGA_IMPORT -> pickFga.launch(Uri.EMPTY)
+
                 LaplaceApi.FGA_SETTINGS -> navigate(MainScreenDestination.FgaSettings)
 
                 LaplaceApi.FGA_SCRIPTS -> navigate(MainScreenDestination.FgaScripts)
 
-                LaplaceApi.FGA_HELP -> navigate(MainScreenDestination.FgaHelp)
+                // Not the help screen of FGA: its donations and its Discord are not ours
+                LaplaceApi.FGA_HELP -> context.openLinkIntent(R.string.link_troubleshoot)
             }
         }
+
+        override fun openScript(id: String) = navigate(MainScreenDestination.FgaScript(id))
     }
 
     OnResume {

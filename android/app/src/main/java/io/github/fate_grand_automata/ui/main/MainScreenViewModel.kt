@@ -17,11 +17,11 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.fate_grand_automata.R
 import io.github.fate_grand_automata.prefs.core.PrefsCore
 import io.github.fate_grand_automata.runner.ScriptRunnerService
+import io.github.fate_grand_automata.scripts.ai.AiModel
 import io.github.fate_grand_automata.scripts.enums.GameServers
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetupException
 import io.github.fate_grand_automata.scripts.prefs.IPreferences
 import io.github.fate_grand_automata.ui.laplace.LaplaceApi
-import io.github.fate_grand_automata.util.AiModel
 import io.github.fate_grand_automata.util.AndroidAccountFiles
 import io.github.fate_grand_automata.util.AndroidAiFiles
 import io.github.fate_grand_automata.util.StorageProvider
@@ -116,11 +116,14 @@ class MainScreenViewModel @Inject constructor(
         viewModelScope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
+                    // Before the file is opened, because that empties it
+                    val account = accounts.export()
+                        ?: return@withContext "저장된 계정을 읽지 못해 내보내지 않았습니다. ‘내 계정’에서 계정을 다시 읽어 주세요"
                     // Without the t, the end of a longer file would stay
                     val stream = resolver.openOutputStream(file, "wt") ?: throw IOException("Can't open $file")
-                    stream.writer().use { it.write(accounts.account().toJson()) }
+                    stream.writer().use { it.write(account) }
+                    "계정을 파일로 저장했습니다"
                 }
-                "계정을 파일로 저장했습니다"
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Timber.w(e, "The account can't be exported")

@@ -13,7 +13,7 @@ import kotlin.time.Duration
 class WidePhoneTest {
     /**
      * @param name which pictures: `wide-<name>-list.png` and so on
-     * @param hasDialog whether the question of the game was recorded. Without it, all buttons of the servant's screen count
+     * @param hasDialog whether the question of the game was recorded. Without it, the dialogs for the embers are drawn
      */
     private class Recording(private val name: String, private val hasDialog: Boolean) : MenuScreen {
         private val pictures = mutableMapOf<String, MenuPicture>()
@@ -26,7 +26,18 @@ class WidePhoneTest {
         override fun look() = when (at) {
             "menu" -> picture("menu")
             "result" -> picture("$name-result-$results")
+            "embers" -> embers
+            "question" -> picture("skill-dialog")
             else -> picture("$name-$at")
+        }
+
+        /** Only the button is like in the game. Nobody has recorded this dialog. */
+        private val embers by lazy {
+            val word = BattleSamples.asset("Kr/execute.png")
+            Drawing(intArrayOf(120, 90, 40), stage).run {
+                on(Side.Middle) { paste(word, 1260 - word.width * 3 / 4, 947 - word.height * 3 / 4, 1.5) }
+                toPicture()
+            }
         }
 
         private fun picture(name: String) = pictures.getOrPut(name) { AccountSamples.picture("wide-$name.png") }
@@ -44,14 +55,19 @@ class WidePhoneTest {
 
                 "servant" -> {
                     buttons += Point(x, y)
-                    if (hasDialog) {
-                        at = "dialog"
-                    } else if (buttons.size == 4) {
-                        at = "result"
+                    at = when {
+                        hasDialog -> "dialog"
+                        buttons.size == 1 -> "embers"
+                        else -> "question"
                     }
                 }
 
-                "dialog" -> {
+                "embers" -> {
+                    buttons += Point(x, y)
+                    at = "servant"
+                }
+
+                "dialog", "question" -> {
                     buttons += Point(x, y)
                     at = "result"
                 }
@@ -74,6 +90,7 @@ class WidePhoneTest {
                 },
                 BattleSamples.asset("Kr/close.png"),
             ),
+            BattleSamples.asset("Kr/execute.png"),
         )
     }
 
@@ -106,9 +123,11 @@ class WidePhoneTest {
 
         assertTrue(phone.walk().raise(47, 27))
         assertTrue(phone.cards.single().isOn(445, 715, 240, 260))
-        val (recommended, _, enhance, ok) = phone.buttons
+        val (recommended, use, enhance, ok) = phone.buttons
         assertTrue(recommended.isOn(1843, 222, 180, 50))
+        assertTrue(use.isOn(1470, 947, 340, 80))
         assertTrue(enhance.isOn(2042, 961, 300, 100))
         assertTrue(ok.isOn(1474, 885, 340, 80))
+        assertEquals(4, phone.buttons.size)
     }
 }

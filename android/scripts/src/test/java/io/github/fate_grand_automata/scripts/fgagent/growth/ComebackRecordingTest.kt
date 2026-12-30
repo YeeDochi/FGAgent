@@ -103,10 +103,16 @@ class ComebackRecordingTest {
         every { anyConstructed<SummonWalk>().open() } answers { story.does("opens the summons") }
         every { anyConstructed<SummonWalk>().leave() } answers { story.does("leaves the summons") }
         every { anyConstructed<SummonWalk>().tens() } answers { story.tens }
-        every { anyConstructed<SummonWalk>().summonTens(any()) } answers { story.summonTens(firstArg()) }
+        every { anyConstructed<SummonWalk>().summonTens(any(), any()) } answers {
+            repeat(firstArg()) { secondArg<() -> Unit>()() }
+            story.summonTens(firstArg())
+        }
         every { anyConstructed<SummonWalk>().quartz() } answers { story.quartz }
         every { anyConstructed<SummonWalk>().pickups() } answers { story.lookAtBanners() }
-        every { anyConstructed<SummonWalk>().summonEleven(any(), any()) } answers { story.summonEleven(firstArg()) }
+        every { anyConstructed<SummonWalk>().summonEleven(any(), any(), any()) } answers {
+            secondArg<() -> Unit>()()
+            story.summonEleven(firstArg())
+        }
     }
 
     @AfterEach
@@ -315,10 +321,18 @@ class ComebackRecordingTest {
                 override fun openSummons(kind: SummonKind) = does("opens the summons for $kind")
                 override fun leaveSummons() = does("leaves the summons")
                 override fun tens() = tens
-                override fun summonTens(times: Int) = this@Scripted.summonTens(times)
+                override fun summonTens(times: Int, onSummon: () -> Unit) {
+                    repeat(times) { onSummon() }
+                    this@Scripted.summonTens(times)
+                }
+
                 override fun quartz() = quartz
                 override fun pickups() = rated.keys.toList() + listOf(emptyList(), listOf(NOBODY))
-                override fun summonEleven(pickup: List<Int>) = this@Scripted.summonEleven(pickup)
+                override fun summonEleven(pickup: List<Int>, onSummon: () -> Unit): Int? {
+                    onSummon()
+
+                    return this@Scripted.summonEleven(pickup)
+                }
 
                 /** Only the real battles have the line about who would not fight. */
                 override fun log(text: String) {
@@ -691,6 +705,7 @@ class ComebackRecordingTest {
                 every { openGrowthNet() } returns growthNet
             }
             val models = CheckedModels(CurrentModels(nets, files, decks, accounts))
+            val missing = MissingServants(accounts)
             val parties = StoryParties(
                 api,
                 hud = mockk(),
@@ -703,6 +718,7 @@ class ComebackRecordingTest {
                 shown = mockk(),
                 button = mockk(),
                 models,
+                missing,
             ).also { it.friends = friends }
 
             StoryComeback(
@@ -716,6 +732,7 @@ class ComebackRecordingTest {
                 help,
                 notes = mockk(relaxUnitFun = true),
                 models,
+                missing,
             )
         }
 

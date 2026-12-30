@@ -46,7 +46,7 @@ class LiveGameTest {
         )
     }
 
-    private fun raiseWalk() = RaiseWalk(phone, AccountSamples.readers, buttons)
+    private fun raiseWalk() = RaiseWalk(phone, AccountSamples.readers, buttons, BattleSamples.asset("Kr/execute.png"))
 
     private fun hasMenu(): Boolean {
         val picture = phone.look().screen

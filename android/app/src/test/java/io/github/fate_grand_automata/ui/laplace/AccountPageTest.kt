@@ -16,7 +16,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 
-/** `app.js` reads the same from here as from `App.account` in `harness/app.py`. */
+/** `app.js` reads these names. */
 class AccountPageTest {
     private val page = AccountPage(
         Catalog(

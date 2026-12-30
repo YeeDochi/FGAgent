@@ -4,6 +4,8 @@
     <string name="safety_command_spell">영주는 쓰지 않습니다. 영주를 쓰기 전에 멈췄습니다.</string>
     <string name="ai_battle_title">AI 전투</string>
     <string name="ai_battle_bad_model">이 파일은 라플라스가 쓸 수 있는 모델이 아닙니다. 전에 쓰던 모델을 그대로 씁니다</string>
+    <string name="ai_battle_broken_model">앱에 든 AI 모델(%1$s)을 쓸 수 없습니다. 앱을 새 버전으로 업데이트해 주세요.</string>
+    <string name="ai_battle_broken_own_model">직접 고른 %1$s 파일을 쓸 수 없습니다. 앱 설정에서 ‘앱에 든 %1$s로 되돌리기’를 누르거나 다른 파일을 골라 주세요.</string>
     <string name="ai_battle_party_too_small">%1$d번 파티의 전열에 내 서번트가 2명이 안 돼서 출격할 수 없습니다. 게임에서 채우거나, 실행 창에서 다른 파티를 고르세요.</string>
     <string name="ai_battle_shown_party_too_small">떠 있는 파티의 전열에 내 서번트가 2명이 안 돼서 출격할 수 없습니다. 게임에서 채우거나, 실행 창에서 다른 파티를 고르세요.</string>
     <string name="ai_battle_sees_party">누가 싸우는지는 게임 화면에서 알아봅니다. 이미 시작한 전투의 파티는 그대로입니다.</string>
@@ -16,6 +18,7 @@
     <string name="ai_story_out_of_ap">다음 퀘스트에 AP가 모자랍니다. 사과는 쓰지 않았습니다.</string>
     <string name="ai_story_inventory_full">보관함이 가득 찼습니다. 게임에서 자리를 만든 뒤 다시 시작하세요.</string>
     <string name="ai_story_no_quest">게임에 다음 스토리 표시(NEXT)가 없습니다. 터미널 화면을 띄우고 다시 시작해 보세요. 거기에도 없으면 지금 나온 스토리는 끝난 것입니다.</string>
+    <string name="ai_story_last_chapter">다음 스토리는 정해 둔 %1$s 다음 장이라 멈췄습니다.</string>
     <string name="ai_story_too_hard">전투에서 졌고, 지금 할 수 있는 강화로는 이기기 어려워 멈췄습니다.</string>
     <string name="ai_story_raising_not_allowed">전투에서 졌습니다. 설정에서 AI가 종화와 QP, 강화 재료를 쓰도록 켜면 서번트를 키워 다시 도전합니다.</string>
     <string name="ai_story_raising_failed">서번트를 강화했는데 그대로라 멈췄습니다.</string>
@@ -27,7 +30,7 @@
     <string name="ai_battle_story">메인 스토리: %1$s</string>
     <string name="ai_battle_bad_story_file">스토리 파일 %1$s을(를) 읽을 수 없습니다. 지우거나 새 파일로 바꿔 주세요.</string>
     <string name="ai_battle_fallback">그중 %1$d턴은 모델이 카드를 고르지 못해 정해진 순서로 골랐습니다.</string>
-    <string name="free_quests_out_of_apples">허용한 사과를 다 먹었고, 다음 퀘스트에 AP가 모자랍니다.</string>
+    <string name="free_quests_out_of_apples">허용한 사과 중 더 먹을 것이 없고, 다음 퀘스트에 AP가 모자랍니다.</string>
     <string name="free_quests_none">첫 클리어 보상이 남은 프리 퀘스트를 더 찾지 못했습니다.</string>
     <string name="free_quests_too_many_defeats">퀘스트에서 3번 연달아 져서 멈췄습니다. 게임에서 파티를 바꾼 뒤 다시 시작하세요.</string>
     <string name="free_quests_apples">먹은 사과 %1$d개</string>
@@ -41,7 +44,7 @@
     <string name="laplace_interludes_about">지금 열려 있는 막간의 이야기와 강화 퀘스트를 차례로 깹니다. 성정석과 스킬·보구 강화가 나옵니다.</string>
     <string name="interludes_none">지금 열려 있는 막간의 이야기와 강화 퀘스트를 모두 깼습니다.</string>
     <string name="interludes_left_out">열려 있는 막간의 이야기와 강화 퀘스트 중 %1$d개만 남았습니다. 졌거나, 고른 파티로는 시작할 수 없었습니다.</string>
-    <string name="laplace_quartz_party">정한 개수만 먹고, 성정석은 AP에 쓰지 않습니다.</string>
+    <string name="laplace_quartz_party">최대 이 개수까지만 먹고, 먹을 때마다 줄어듭니다. 성정석은 AP에 쓰지 않습니다.</string>
     <string name="laplace_daily">일일·주간</string>
     <string name="laplace_daily_about">칼데아 게이트의 요일 퀘스트를 정한 횟수만큼 돌고, 이어서 주간 미션을 채웁니다.</string>
     <string name="laplace_daily_embers">종화</string>
@@ -75,6 +78,10 @@
     <string name="laplace_story">스토리</string>
     <string name="laplace_battle">지금 전투</string>
     <string name="laplace_farm">반복 파밍</string>
+    <string name="laplace_last_chapter">어디까지</string>
+    <string name="laplace_last_chapter_none">끝까지</string>
+    <string name="laplace_last_chapter_note">%1$s까지 깨면 다음 장을 열기 전에 멈춥니다.</string>
+    <string name="laplace_last_chapter_none_note">게임에 열려 있는 스토리를 계속 이어 갑니다.</string>
     <string name="laplace_story_about">다음 스토리를 찾아 전투와 대화를 이어 갑니다.</string>
     <string name="farm_done">이 퀘스트를 %1$d번 깼습니다.</string>
     <string name="farm_not_repeatable">게임이 이 퀘스트를 다시 권하지 않아 멈췄습니다.</string>
@@ -107,6 +114,7 @@
     <string name="laplace_account_choose">어느 계정으로 할까요?</string>
     <string name="laplace_account_servants">%1$s · 서번트 %2$d기</string>
     <string name="laplace_account_unread">%1$s · 아직 읽지 않음</string>
+    <string name="laplace_account_unreadable">%1$s · 저장된 계정을 읽지 못함</string>
     <string name="laplace_account_about">게임의 목록을 넘기면서 보유한 것을 적어 둡니다. 보고 정렬만 하고 아무것도 바꾸지 않습니다. 읽는 동안 화면을 건드리지 마세요.</string>
     <string name="laplace_account_everything">전부: 서번트, 개념예장, 아이템 (3분에 레벨을 올린 서번트 한 명당 약 6초. 멈추면 이어서 읽습니다)</string>
     <string name="laplace_account_changes">새로 생겼거나 성장한 서번트만 (1분 이상)</string>
@@ -170,6 +178,8 @@
     <string name="laplace_summon_about">친구 포인트로 소환을 이어서 합니다. 보관함이 가득 차면 멈추고, 성정석은 쓰지 않습니다.</string>
     <string name="laplace_summon_times">누를 횟수</string>
     <string name="laplace_summon_note">친구 포인트가 넉넉해 100회 소환 버튼이 있으면, 한 번에 100회씩 소환합니다.</string>
+    <string name="summon_no_points">친구 포인트가 10회 소환에 모자라 멈췄습니다. 소환 버튼은 %1$d번 눌렀습니다.</string>
+    <string name="summon_wrong_screen">친구 포인트 소환 화면인지 확실하지 않아 아무것도 소환하지 않았습니다. 게임에서 친구 포인트 소환을 연 뒤 다시 시작하세요.</string>
     <string name="laplace_lottery_about">이벤트 룰렛을 이어서 뽑고, 상자를 비우면 새 상자로 바꿉니다.</string>
     <string name="laplace_presents_about">선물함에서 종화를 정한 만큼 받습니다.</string>
     <string name="laplace_levels">서번트 레벨</string>

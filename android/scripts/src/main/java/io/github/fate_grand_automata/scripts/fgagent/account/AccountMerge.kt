@@ -46,7 +46,7 @@ internal fun agreed(tiles: List<Tile>): Tile? {
 }
 
 /** The same, but what was read in two ways is left open */
-private fun settled(tiles: List<Tile>): Tile {
+internal fun settled(tiles: List<Tile>): Tile {
     agreed(tiles)?.let { return it }
     fun <T : Any> only(value: (Tile) -> T?) = tiles.mapNotNull(value).distinct().singleOrNull()
     val who = only { tile -> tile.card?.let { it to tile.isNpUp } }
@@ -153,14 +153,71 @@ private fun newestOf(account: Account, newest: Cards): List<Int> {
     return (numbers + account.newest.drop(meet.second + numbers.size - meet.first)).take(NEWEST)
 }
 
-/** The cards of a list that can be servants, in its order */
+/**
+ * The cards of a list that can be servants, in its order. Behind the first ember are those at level 1, among more
+ * materials. There the level has to tell that a card that is not certain is no material.
+ */
 private fun servantCards(cards: Cards): List<Tile> {
-    // There is no servant behind the first ember
     val end = cards.entries.filter { (_, tile) -> tile.isMaterial }.minOfOrNull { it.key } ?: Int.MAX_VALUE
 
     return cards.toSortedMap().filter { (place, tile) ->
-        if (tile.card == null) tile.isDoubt && place < end else !tile.isMaterial
+        if (tile.card == null) tile.isDoubt && (place < end || tile.maxLevel != null) else !tile.isMaterial
     }.values.toList()
+}
+
+/** Whether the list has a card that could be a servant or a material */
+private fun hasStray(cards: Cards) = cards.values.count { it.isDoubt } > servantCards(cards).count { it.card == null }
+
+/**
+ * The cards that got their number from what the user has said. Such a card looks like somebody else or has a picture for the
+ * user. So has one that is certain without a readable level, which does no harm here.
+ */
+private fun answered(cards: Cards) =
+    servantCards(cards).filter { it.card != null && (it.card != it.likely || it.look != null) }
+
+/**
+ * Whether a servant of the account may be gone or lower now. The better card could be one that is not certain, so that
+ * takes a reading without any doubt.
+ *
+ * @param lists all that were read and show levels
+ * @param isCertain whether every card that matters was seen, and nobody has to be asked whose it is
+ * @return the answer for a collection number
+ */
+private fun whoMayFall(lists: List<Cards>, isCertain: Boolean): (Int) -> Boolean {
+    val answered = lists.map(::answered)
+    // The user has said that a card like that is somebody else. This time it could be the one whom it looks like.
+    // A card whose level nobody could read is among them too, and may be the best one
+    val lookalikes = answered.flatten().mapNotNull { it.likely?.number }.toSet()
+    // The user has seen one of them. Another one that looks the same may be that of somebody who seems to be gone
+    val isShared = answered.any { cards -> cards.groupBy { it.likely }.any { (_, same) -> same.size > 1 } }
+    val isClear = isCertain && !isShared && lists.none(::hasStray)
+
+    return { number -> isClear && number !in lookalikes }
+}
+
+/** The servants who stay in the account though no card is theirs. @param seen those who have a card */
+private fun Account.unseen(seen: Set<Int>, mayFall: (Int) -> Boolean) =
+    servants.filter { it.number !in seen && !mayFall(it.number) }
+
+/**
+ * What a scan has read of a servant, or [before] if that was better. Every scan has to ask this before it replaces anybody.
+ *
+ * Levels never fall, so a lower card is only another copy, and nothing of it counts. The NP level can be that of any
+ * copy, so it is kept on its own, and so is the number of cards.
+ *
+ * @param mayFall whether the account can be wrong instead, see [whoMayFall]
+ */
+internal fun OwnedServant.notBelow(before: OwnedServant?, mayFall: Boolean = false) = when {
+    before == null || mayFall -> this
+    isLowerCard(before) -> before
+    else -> copy(np = maxOf(np, before.np), cards = maxOf(cards, before.cards))
+}
+
+private fun OwnedServant.isLowerCard(than: OwnedServant): Boolean {
+    if (level != than.level) return level < than.level
+    val (now, then) = listOf(this, than).map { listOf(it.maxLevel) + it.shownSkills + it.appends }
+
+    return now.zip(then).any { (a, b) -> a < b }
 }
 
 /**
@@ -215,17 +272,12 @@ private class ServantCards(lists: List<Cards>) {
         return numbers.toSet()
     }
 
-    /** The cards of a servant in each list, or those that may be cards of that servant */
-    fun of(number: Int, what: Set<Asked>) = sure.indices.map { i ->
-        (if (Asked.Sure in what) sure[i][number].orEmpty() else emptyList()) +
-            (if (Asked.Doubts in what) doubts[i][number].orEmpty() else emptyList())
-    }
+    /**
+     * The cards of a servant in each list, or those that only look like that servant. They are never mixed, because the
+     * others may be somebody else with other levels.
+     */
+    fun of(number: Int, isSure: Boolean) = (if (isSure) sure else doubts).map { it[number].orEmpty() }
 }
-
-private enum class Asked { Sure, Doubts }
-
-/** A servant who is certain has nothing to do with the cards that only look like them. */
-private fun questionAbout(isSettled: Boolean) = if (isSettled) setOf(Asked.Doubts) else Asked.entries.toSet()
 
 /** So many servants may be in one list and not in the other, though nothing was unclear. */
 private const val FEW_OTHERS = 6
@@ -297,8 +349,8 @@ fun Account.with(lists: ServantLists, values: Set<AccountValue> = AccountValue.A
     val wereRead = listOf(null, AccountValue.NpLevels, AccountValue.Skills, AccountValue.AppendSkills)
         .withIndex().filter { (_, value) -> value == null || value in values }.map { it.index }
     val differ = cards.differing(*wereRead.toIntArray())
-    fun read(number: Int, what: Set<Asked>): UnclearCard {
-        val found = cards.of(number, what)
+    fun read(number: Int, isSure: Boolean): UnclearCard {
+        val found = cards.of(number, isSure)
         val (levels, nps, skills, appends) = found
         val best = best(levels) ?: best(skills) ?: best(appends)
         val old = before[number] ?: OwnedServant(number)
@@ -306,7 +358,7 @@ fun Account.with(lists: ServantLists, values: Set<AccountValue> = AccountValue.A
         return UnclearCard(
             AccountPart.Servants,
             number,
-            isKnown = Asked.Sure in what && 2 * cards.sure.count { number in it } > wereRead.size,
+            isKnown = isSure && 2 * cards.sure.count { number in it } > wereRead.size,
             level = best?.level,
             maxLevel = best?.maxLevel,
             np = if (AccountValue.NpLevels in values) highest(nps) else old.np,
@@ -317,19 +369,25 @@ fun Account.with(lists: ServantLists, values: Set<AccountValue> = AccountValue.A
         )
     }
 
+    val mayFall = whoMayFall(
+        listOf(lists.byLevel, lists.byNp, lists.bySkill, lists.byAppend),
+        isCertain = cards.doubtCount == 0,
+    )
     val known = cards.sure.flatMap { it.keys }.distinct()
-    val certain = known.filter { it !in differ }.mapNotNull { read(it, setOf(Asked.Sure)).toServant() }
+    val certain = known.filter { it !in differ }.mapNotNull { read(it, isSure = true).toServant() }
         .map { it.withOpened(before[it.number]).keeping(before[it.number], values) }
+        .map { it.notBelow(before[it.number], mayFall(it.number)) }
     val settled = certain.map { it.number }.toSet()
     val open = known.filter { it !in settled } + (cards.doubtful - known.filter { it !in settled }.toSet())
+    val unseen = unseen(seen = settled + open, mayFall)
 
     return copy(
-        servants = certain + servants.filter { it.number in open && it.number !in settled },
+        servants = certain + servants.filter { it.number in open && it.number !in settled } + unseen,
         materials = countMaterials(lists.byLevel).copy(ceExp = materials.ceExp),
         newest = newestOf(this, lists.newest),
         opened = emptyList(),
         unclear = unclear.filter { it.part != AccountPart.Servants } +
-            open.map { read(it, questionAbout(isSettled = it in settled)) }.checked(),
+            open.map { read(it, isSure = it !in cards.doubtful) }.checked(),
     )
 }
 
@@ -346,6 +404,10 @@ class ServantChanges(val newest: Cards, val bySkill: Cards, val byAppend: Cards,
  * Brings the servants up to date. Embers and other materials stay as they were. What isn't clear about a servant stays as it was
  * too, and goes to [Account.unclear].
  *
+ * Nobody is removed. These are only the tops of the lists, and nothing tells whether all of them were seen. Whoever
+ * is not in the game any more goes with the next scan of all servants, which knows how many cards there are. But a list
+ * begins with the highest level, so without any doubt nothing better is above a card, and a level can be corrected.
+ *
  * @param values what was read. The list for skills is needed for the levels too
  */
 fun Account.with(changes: ServantChanges, values: Set<AccountValue> = AccountValue.ALL): Account {
@@ -360,11 +422,13 @@ fun Account.with(changes: ServantChanges, values: Set<AccountValue> = AccountVal
         )
     }
 
-    fun read(number: Int, what: Set<Asked>): UnclearCard {
-        val found = cards.of(number, what)
+    fun read(number: Int, isSure: Boolean): UnclearCard {
+        val found = cards.of(number, isSure)
         val (newest, developed, appended, raised) = found
-        val before = known[number].takeIf { Asked.Sure in what }
+        val before = known[number].takeIf { isSure }
         val isFirst = developed.isEmpty() && appended.isEmpty()
+        // Whoever it is may have been certain in the other lists, with any level
+        val hasOnlyNp = !isSure && isFirst && newest.isEmpty()
         val best = best(developed) ?: best(appended)
         val old = known[number] ?: OwnedServant(number)
         // All others are at level 1
@@ -373,9 +437,13 @@ fun Account.with(changes: ServantChanges, values: Set<AccountValue> = AccountVal
         return UnclearCard(
             AccountPart.Servants,
             number,
-            isKnown = Asked.Sure in what && cards.sure.any { number in it },
-            level = if (isFirst) before?.level ?: 1 else best?.level,
-            maxLevel = if (isFirst) before?.maxLevel ?: FIRST_MAX_LEVEL[rarity] else best?.maxLevel,
+            isKnown = isSure,
+            level = if (isFirst) before?.level ?: 1.takeIf { !hasOnlyNp } else best?.level,
+            maxLevel = when {
+                hasOnlyNp -> null
+                isFirst -> before?.maxLevel ?: FIRST_MAX_LEVEL[rarity]
+                else -> best?.maxLevel
+            },
             np = if (raised.isEmpty()) before?.np ?: 1 else highest(raised),
             skills = when {
                 AccountValue.Skills !in values -> old.shownSkills
@@ -384,6 +452,7 @@ fun Account.with(changes: ServantChanges, values: Set<AccountValue> = AccountVal
             },
             appends = when {
                 AccountValue.AppendSkills !in values -> old.appends
+                hasOnlyNp -> null
                 isFirst -> before?.appends ?: List(5) { 0 }
                 else -> bestSkills(appended)
             },
@@ -392,23 +461,18 @@ fun Account.with(changes: ServantChanges, values: Set<AccountValue> = AccountVal
         )
     }
 
+    val mayFall = whoMayFall(listOf(changes.bySkill, changes.byAppend, changes.byNp), isCertain = cards.doubtCount == 0)
     val seen = (skills.keys + appends.keys + nps.keys + (new.keys - known.keys)).toList()
-    val updated = seen.filter { it !in differ }.mapNotNull { read(it, setOf(Asked.Sure)).toServant() }
+    val updated = seen.filter { it !in differ }.mapNotNull { read(it, isSure = true).toServant() }
         .map { it.withOpened(known[it.number]).keeping(known[it.number], values) }
+        .map { it.notBelow(known[it.number], mayFall(it.number)) }
         .associateBy { it.number }
     val open = seen.filter { it !in updated } + (cards.doubtful - seen.filter { it !in updated }.toSet())
-    val questions = open.map { read(it, questionAbout(isSettled = it in updated)) }.checked()
+    val questions = open.map { read(it, isSure = it !in cards.doubtful) }.checked()
     val asked = questions.map { it.guess }
-    // Levels never fall, so somebody who was above level 1 and is not there any more is gone
-    val gone = if (cards.doubtCount > 0) {
-        emptySet()
-    } else {
-        known.values.filter { it.level > 1 }.map { it.number }.toSet() - skills.keys - appends.keys
-    }
 
     return copy(
-        servants =
-        servants.filter { it.number !in gone }.map { updated[it.number] ?: it } + (updated - known.keys).values,
+        servants = servants.map { updated[it.number] ?: it } + (updated - known.keys).values,
         newest = newestOf(this, changes.newest),
         unclear = unclear.filter {
             it.part != AccountPart.Servants || (it.guess !in asked && !(it.isKnown && it.guess in updated))
@@ -433,11 +497,17 @@ private fun OwnedServant.withOpened(before: OwnedServant?) =
 /**
  * After the details of all above level 1 were read: the rest of what the lists say about the servants.
  *
+ * It asks two kinds of questions. A card that nobody can attribute is shown with what was read of it, and the user says
+ * which one it is. If something is missing of a servant who is certain, the user fills it in. There is one question for
+ * a servant, and the first kind goes before the other, because the answer can explain both.
+ *
  * @param cards the whole list by level
  * @param byNp the cards above NP level 1
  * @param values what was read
- * @param isWhole whether [cards] are as many as the game has. If not, nobody is gone who wasn't seen
+ * @param isWhole whether [cards] are as many as the game has. If not, or if that can't be read, nobody is gone who
+ * wasn't seen. The same goes for as long as it is open whose card one of them is
  * @param latest the newest servants, if they were read
+ * @param before the servants before anybody was opened. Those of this account are as they were read, even if that is lower
  */
 internal fun Account.withOpened(
     cards: Cards,
@@ -445,44 +515,117 @@ internal fun Account.withOpened(
     values: Set<AccountValue> = AccountValue.ALL,
     isWhole: Boolean = true,
     latest: Cards = emptyMap(),
+    before: List<OwnedServant> = servants,
 ): Account {
     val tiles = servantCards(cards)
     val certain = tiles.filter { it.card != null }.groupBy { it.number }
     val known = servants.associateBy { it.number }
-    val nps = servantCards(byNp).filter { it.card != null }.groupBy { it.number }
-    val asked = unclear.filter { it.part == AccountPart.Servants }.map { it.guess }.toSet()
-    val doubts = tiles.filter { it.card == null && it.number !in certain }.groupBy { it.number }
+    val (sureNps, doubtfulNps) = servantCards(byNp).partition { it.card != null }
+        .let { (sure, doubtful) -> sure.groupBy { it.number } to doubtful.groupBy { it.number } }
+    val doubts = tiles.filter { it.card == null }.groupBy { it.number }
     // Nobody could open a card whose level was never readable
     val missed = certain.filter { (number, copies) -> number !in known && copies.first().level != 1 }
-    val now = certain.mapNotNull { (number, copies) ->
-        val best = copies.first()
-        val count = copies.size
-        // Who could not be read stays as they were, and the user is asked
-        if (best.level != 1) return@mapNotNull known[number]?.copy(cards = count)
-        val np = nps[number]?.let { highest(it) } ?: 1
+    val low = certain.filterValues { it.first().level == 1 }
 
-        val new = known[number]?.takeIf { it.level == 1 }?.copy(np = np, cards = count)
-            ?: OwnedServant(number, 1, best.maxLevel ?: 1, np, cards = count).withSkills(listOf(1, 0, 0))
-        new.keeping(known[number], values)
+    /** Whether the NP cards that look like a servant are not more than all cards of that servant */
+    fun fits(number: Int) = sureNps[number].orEmpty().size + doubtfulNps[number].orEmpty().size <=
+        certain[number].orEmpty().size
+
+    /**
+     * The NP level of a servant, `null` if nobody can tell. Those above level 1 were opened. Whoever else is not in the
+     * list is at 1, but the levels never fall, so one that was higher has to be there. A card that only looks like this
+     * servant can confirm what is known, but not change it.
+     */
+    fun npOf(number: Int): Int? {
+        val before = known[number]?.np ?: 1
+        val sure = sureNps[number].orEmpty()
+        val doubtful = doubtfulNps[number].orEmpty()
+
+        return when {
+            AccountValue.NpLevels !in values || number !in low -> before
+            sure.isEmpty() && doubtful.isEmpty() -> before.takeIf { it == 1 }
+            fits(number) && highest(sure + doubtful) == before -> before
+            else -> highest(sure)
+        }
     }
 
-    val unseen = if (isWhole) emptyList() else servants.filter { it.number !in certain && it.number !in doubts }
+    fun atFirstLevel(number: Int, copies: List<Tile>): OwnedServant? {
+        val np = npOf(number) ?: return null
+        val old = known[number]?.takeIf { it.level == 1 }
+            ?: OwnedServant(number, 1, copies.first().maxLevel ?: return null).withSkills(listOf(1, 0, 0))
+
+        return old.copy(np = np, cards = copies.size).keeping(known[number], values)
+    }
+
+    val read = low.mapNotNull { (number, copies) -> atFirstLevel(number, copies) }.associateBy { it.number }
+    // Who could not be read stays as they were, and the user is asked
+    val now = certain.mapNotNull { (number, copies) -> read[number] ?: known[number]?.copy(cards = copies.size) }
+
+    // Somebody else, whose Noble Phantasm would count as level 1 without a word
+    val strange = doubtfulNps.filterNot { (number, copies) ->
+        fits(number) && highest(copies).let { it != null && it == npOf(number) }
+    }
+    val who = (doubts.keys + strange.keys).map { number ->
+        val copies = doubts[number].orEmpty()
+        val nps = strange[number].orEmpty()
+
+        UnclearCard(
+            AccountPart.Servants,
+            number,
+            level = highest(copies),
+            maxLevel = best(copies)?.maxLevel,
+            np = highest(nps),
+            cards = copies.ifEmpty { nps }.size,
+            look = (copies + nps).firstNotNullOfOrNull { it.look },
+        )
+    }
+    val isCertain = isWhole && doubts.isEmpty() && strange.isEmpty()
+    val mayFall = whoMayFall(listOf(cards, byNp), isCertain)
+    val incomplete = missed.map { (number, copies) ->
+        UnclearCard(
+            AccountPart.Servants,
+            number,
+            isKnown = true,
+            level = highest(copies),
+            maxLevel = best(copies)?.maxLevel,
+            cards = copies.size,
+            look = copies.firstNotNullOfOrNull { it.look },
+        )
+    } + (low - read.keys).filterKeys { (known[it]?.level ?: 1) == 1 || mayFall(it) }.map { (number, copies) ->
+        val old = known[number]?.takeIf { it.level == 1 }
+
+        UnclearCard(
+            AccountPart.Servants,
+            number,
+            isKnown = true,
+            level = 1,
+            maxLevel = old?.maxLevel ?: copies.first().maxLevel,
+            np = npOf(number),
+            skills = old?.shownSkills ?: listOf(1, 0, 0),
+            appends = old?.appends ?: List(5) { 0 },
+            cards = copies.size,
+            look = (sureNps[number].orEmpty() + copies).firstNotNullOfOrNull { it.look },
+        )
+    }
+
+    /**
+     * What is still open from before. What was asked because of the Noble Phantasm or the highest level is known now,
+     * but skills are not read here. Which card it is was asked again if it is still not certain.
+     */
+    fun isOpen(card: UnclearCard) = when {
+        card.guess in doubts || card.guess in strange -> false
+        card.isKnown -> card.guess !in read || card.skills == null || card.appends == null
+        else -> !isWhole && (card.level != null || card.np == null)
+    }
+    val left = unclear.filter { it.part != AccountPart.Servants || isOpen(it) }
+    val asked = (left.filter { it.part == AccountPart.Servants } + who).map { it.guess }.toSet()
+    val saved = before.associateBy { it.number }
 
     return copy(
-        servants = now + doubts.keys.mapNotNull { known[it] } + unseen,
+        servants = (now + unseen(certain.keys, mayFall)).map { it.notBelow(saved[it.number], mayFall(it.number)) },
         newest = if (latest.isEmpty()) newest else newestOf(this, latest),
         opened = emptyList(),
-        unclear = unclear + (doubts + missed).filterKeys { it !in asked }.map { (number, copies) ->
-            UnclearCard(
-                AccountPart.Servants,
-                number,
-                isKnown = number in missed,
-                level = highest(copies),
-                maxLevel = best(copies)?.maxLevel,
-                cards = copies.size,
-                look = copies.firstNotNullOfOrNull { it.look },
-            )
-        }.checked(),
+        unclear = left + (who + incomplete.filter { it.guess !in asked }).checked(),
     )
 }
 

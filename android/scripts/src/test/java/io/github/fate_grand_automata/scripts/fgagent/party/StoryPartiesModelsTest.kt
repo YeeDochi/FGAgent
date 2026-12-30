@@ -26,6 +26,7 @@ import io.github.fate_grand_automata.scripts.fgagent.decks.DeckEnemy
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckQuest
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckStoryBattle
 import io.github.fate_grand_automata.scripts.fgagent.decks.StoryFriend
+import io.github.fate_grand_automata.scripts.fgagent.growth.MissingServants
 import io.github.fate_grand_automata.scripts.prefs.IPreferences
 import io.github.fate_grand_automata.scripts.prefs.PartyPick
 import io.github.lib_automata.Pattern
@@ -98,6 +99,7 @@ class StoryPartiesModelsTest {
         every { setOwnParty(any(), any()) } returns Unit
         every { setStoryParty(any(), any()) } answers { account = account.withStoryParty(firstArg(), secondArg()) }
     }
+    private var missing = MissingServants(accounts)
     private val button = object : RunButton {
         override var status: RunStatus? = RunStatus(RunActivity.Party)
             set(value) {
@@ -129,6 +131,7 @@ class StoryPartiesModelsTest {
         shown = mockk { every { read(any()) } answers { inGame } },
         button = button,
         models = CheckedModels(models),
+        missing = missing,
     )
 
     /** @return who was chosen at the end of the support list */
@@ -144,6 +147,7 @@ class StoryPartiesModelsTest {
         FakeModels(party = { PartyAnswer(FRIEND, members, win) })
 
     private val FakeModels.questions get() = asked.filterIsInstance<PartyQuestion>()
+    private val PartyQuestion.servants get() = account.servants.map { it.number }
 
     private fun assertPartyStays() {
         assertNull(put)
@@ -374,6 +378,148 @@ class StoryPartiesModelsTest {
             assertEquals(new.takeIf { isRight }, put)
             assertEquals(if (isRight) new else before, account.storyParty)
             if (!isRight) assertEquals(PartyNews.Fixed(STORY_PARTY, win = null), news.last())
+        }
+    }
+
+    /** The list of the party screen would be searched in vain, and the party that has lost would go again. */
+    @Test
+    fun `whoever is not in the game is not offered for a party`() {
+        missing.note(OwnedServant(4, LEVEL))
+        // So that it also asks again on the party screen, and once more when the limit is known
+        inGame = shown(members(1, 6))
+        limit = LOW_LIMIT
+        val models = answering(members(1, 5))
+        val parties = parties(models)
+
+        parties.pickFriend()
+        assertFalse(parties.put(canGoBack = true))
+        assertEquals(members(1, 5), put)
+        assertEquals(listOf(before, before, members(1, 6), members(1, 6)), models.questions.map { it.current?.members })
+        for (asked in models.questions) {
+            assertEquals(listOf(1, 2, 3, 5, 6), asked.account.servants.map { it.number })
+        }
+        assertEquals((1..6).toList(), account.servants.map { it.number })
+
+        // Read anew
+        account = account.copy(servants = account.servants.map { it.copy(level = LEVEL + 1) })
+        parties.pickFriend()
+        assertEquals((1..6).toList(), models.questions.last().account.servants.map { it.number })
+    }
+
+    /** The list is not searched for them. Without them in the account, their party would not even be compared with others. */
+    @Test
+    fun `whoever is in the party already may stay`() {
+        val stays = answering(before)
+        parties(stays).run {
+            pickFriend()
+            assertFalse(put(canGoBack = true))
+            for (number in listOf(2, 6)) missing.note(OwnedServant(number, LEVEL))
+            pickFriend()
+            assertEquals(listOf(1, 2, 3, 4, 5), stays.questions.last().servants)
+
+            // Not recognised this time, but nothing says that the party is another one
+            inGame = inGame + (1 to null)
+            assertFalse(put(canGoBack = true))
+            pickFriend()
+            assertEquals(listOf(1, 2, 3, 4, 5), stays.questions.last().servants)
+        }
+        assertNull(put)
+
+        // The same for the party that is really there, and once more when the limit is known
+        inGame = shown(members(1, 6))
+        limit = LOW_LIMIT
+        val changes = answering(members(1, 5))
+        parties(changes).run {
+            pickFriend()
+            assertFalse(put(canGoBack = true))
+        }
+        assertEquals(members(1, 5), put)
+        assertEquals(
+            List(2) { listOf(1, 3, 4, 5) } + List(2) { listOf(1, 3, 4, 5, 6) },
+            changes.questions.map { it.servants },
+        )
+    }
+
+    /** A filter of the list hides them, but nobody has to look for them there. */
+    @Test
+    fun `whoever was put in or left in this run may stay`() {
+        val puts = answering(members(4, 5))
+        parties(puts).run {
+            pickFriend()
+            assertFalse(put(canGoBack = true))
+            missing.note(OwnedServant(4, LEVEL))
+            pickFriend()
+        }
+        assertEquals((1..6).toList(), puts.questions.last().servants)
+
+        // The model leaves the party that is there
+        inGame = shown(members(4, 5))
+        val leaves = FakeModels()
+        parties(leaves).run {
+            pickFriend()
+            assertEquals(listOf(1, 2, 3, 5, 6), leaves.questions.last().servants)
+            assertFalse(put(canGoBack = true))
+            pickFriend()
+        }
+        assertEquals((1..6).toList(), leaves.questions.last().servants)
+    }
+
+    /**
+     * The player has taken them out of the party since the last run, and maybe burned them. If the model could name them again after a
+     * defeat, the list would be searched in vain, and the party that has lost would go every time.
+     */
+    @Test
+    fun `whoever is only in the saved party is not offered after a defeat`() {
+        every { anyConstructed<PartyWalk>().putHere(any(), any(), any()) } answers {
+            val members = thirdArg<(Int) -> List<PartyMember>>()(limit)
+            if (members.any { it.servant == 2 }) throw PartyException(PartyProblem.NotInList, 2)
+            put = members
+
+            PartyCost(0, limit)
+        }
+        // Another party, and one with somebody in the place of No.2 who is not recognised
+        for (there in listOf(shown(members(1, 6)), shown(before) + (1 to null))) {
+            put = null
+            missing = MissingServants(accounts)
+            account = account.withStoryParty(STORY_PARTY, before)
+            inGame = there
+            val models = FakeModels(
+                party = { asked ->
+                    PartyAnswer(FRIEND, if (asked.account.servants.any { it.number == 2 }) before else members(1, 5))
+                },
+            )
+            val parties = parties(models)
+            parties.pickFriend()
+            assertFalse(parties.put(canGoBack = true))
+            assertNull(put)
+            assertEquals(before, account.storyParty)
+
+            parties.onLost(KEY)
+            missing.note(OwnedServant(2, LEVEL))
+            parties.pickFriend()
+            assertEquals(listOf(1, 3, 4, 5, 6), models.questions.last().servants)
+            assertFalse(parties.put(canGoBack = true))
+            assertEquals(members(1, 5), put)
+        }
+    }
+
+    /** Nobody is put in by the answer, and without them there would be none about their own party. */
+    @Test
+    fun `everybody is in the questions about a party that stays`() {
+        for (number in listOf(2, 4)) missing.note(OwnedServant(number, LEVEL))
+        val all = (1..6).toList()
+        val expected = mapOf(
+            PartyPick.Own(STORY_PARTY) to listOf(all, all),
+            PartyPick.Ai to listOf(listOf(1, 3, 5, 6), all, all),
+        )
+        for ((picked, accounts) in expected) {
+            pick = picked
+            val models = FakeModels(lookFor = { throw IllegalArgumentException("Nobody knows") })
+            val parties = parties(models)
+            parties.note(listOf(battle))
+
+            assertNull(assertNotNull(parties.chooser()).tabs(emptyList()))
+            assertEquals(accounts, models.questions.map { it.servants })
         }
     }
 

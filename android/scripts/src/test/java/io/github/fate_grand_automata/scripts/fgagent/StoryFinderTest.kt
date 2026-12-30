@@ -182,6 +182,24 @@ class StoryFinderTest {
     }
 
     @Test
+    fun theChaptersAreInTheOrderOfTheStory() {
+        val chapters = StoryChapters(bundled.shuffled(kotlin.random.Random(1)))
+
+        assertEquals(27, chapters.all.size)
+        assertEquals(listOf("후유키", "오를레앙", "세프템"), chapters.all.take(3).map { it.name })
+        assertEquals("신영장후계전 아키타입 인셉션", chapters.all.last().name)
+        for (chapter in chapters.all) {
+            assertEquals(chapter.war, chapters.warOf(chapter.name))
+            assertEquals(chapter.name, chapters.nameOf(chapter.war))
+        }
+        assertEquals(chapters.all, chapters.choices(0))
+        assertEquals(chapters.all, chapters.choices(101))
+        // It still counts, so it has to be shown
+        assertEquals(StoryChapters.Chapter(312, "312"), (chapters.choices(312) - chapters.all.toSet()).single())
+        assertEquals(null to null, chapters.warOf("Somebody's own") to chapters.nameOf(1))
+    }
+
+    @Test
     fun filesWithoutANameHaveNoPlace() {
         val battle = """{"key":"1/1","name":"Somebody's own","field":[],"waves":[]}"""
 

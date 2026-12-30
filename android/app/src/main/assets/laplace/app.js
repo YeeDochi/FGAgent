@@ -2,7 +2,6 @@
 // of the app. LaplaceApi.kt answers the calls of the screens, and `state.phone` has what only a phone needs: permissions, and
 // the switch for the button over the game.
 //
-// The window on the PC shows these same files. There, harness/app.py answers the calls.
 
 // -- helpers ------------------------------------------------------------------------------------
 const $ = (id) => document.getElementById(id);
@@ -269,6 +268,14 @@ function settingRow(item) {
     return h("div", { class: "row" }, h("span", { class: "what" }, item.label, item.summary && h("small", {}, item.summary), usual), box);
   }
   if (item.kind === "info") return h("div", { class: "row" }, what(item.label, item.summary), h("span", { class: "version" }, item.value));
+  if (item.kind === "text") {
+    const read = async () => {
+      const texts = await Promise.all(item.files.map(async (file) => (await fetch(file)).text()));
+      const title = h("h2", {}, item.label);
+      openSheet(title, title, texts.map((text) => h("pre", { class: "long" }, text)));
+    };
+    return h("div", { class: "row" }, what(item.label, item.summary), h("button", { type: "button", class: "small quiet", onclick: attempt(read) }, item.button));
+  }
   if (item.kind === "action") {
     const act = async () => {
       const answer = await api("action", { key: item.key });
@@ -435,7 +442,6 @@ const VALUES = {
   servants: { level: "레벨", max_level: "최대 레벨", np_level: "보구", skill_levels: "스킬", append_skills: "어펜드 스킬" },
   ces: { limit_breaks: "한계돌파", level: "레벨" },
 };
-const missing = (card) => Object.keys(VALUES[card.part]).filter((k) => card[k] == null);
 /** The highest levels that a servant can have, the first ones by ascension and the others with Grails */
 function highestLevels(rarity) {
   const first = { 5: 50, 4: 40, 3: 30, 1: 20 }[rarity] ?? 25, all = [0, 10, 20, 30, 40].map((n) => first + n);
@@ -443,6 +449,33 @@ function highestLevels(rarity) {
   return all;
 }
 const CE_LEVELS = { 5: [20, 40, 60, 80, 100], 4: [20, 35, 50, 65, 80], 3: [20, 30, 40, 50, 60], 2: [15, 25, 35, 45, 55], 1: [10, 20, 30, 40, 50] };
+
+/**
+ * What the page fills in if the card is `who`: what was read, and otherwise what the account has, or a card that is new.
+ * What it shows is saved just like that, so it is the best that is known of a servant, and not a second card that is weaker.
+ * `lost`: what the user has to look up, because nobody knows it.
+ */
+function filled(card, who, account) {
+  const isCe = card.part === "ces", own = !isCe && account.servants.find((o) => o.collection_no === who.collection_no);
+  // The levels of a servant who was certain are not those of somebody else
+  let read = !isCe && card.known && who.collection_no !== card.guess ? {} : card;
+  const shown = own && { ...own, skill_levels: own.skill_levels.map((n, i) => (own.locked_skills.includes(i + 1) ? 0 : n)) };
+  const other = (account.unclear ?? []).find((o) => o !== card && o.part === card.part && o.known && o.guess === who.collection_no);
+  const usual = isCe ? { limit_breaks: 0, level: 1 } : { level: 1, max_level: highestLevels(who.rarity)[0], np_level: 1, skill_levels: [1, 0, 0], append_skills: [0, 0, 0, 0, 0] };
+  const names = Object.keys(VALUES[card.part]), some = (o) => Object.fromEntries(names.filter((k) => o?.[k] != null).map((k) => [k, o[k]]));
+  const known = { ...usual, ...some(shown), ...some(other) };
+  if (!isCe && !read.known && (own || other)) {
+    const growth = (o) => [o.level, o.max_level, ...o.skill_levels, ...o.append_skills], now = growth({ ...known, ...some(read) });
+    const before = growth(known), i = now.findIndex((n, j) => n !== before[j]);
+    const np_level = read.np_level && Math.max(read.np_level, known.np_level);
+    read = now[i] < before[i] ? { np_level } : { ...read, np_level };
+  }
+  // Of a card that may be anybody's, only a part is on the picture. The account knows the rest, unless the level has changed
+  const isAsked = read.known || other, knowsRest = shown && !isAsked && (read.level ?? shown.level) === shown.level;
+  return { values: Object.fromEntries(names.map((k) => [k, read[k] ?? known[k]])),
+    lost: names.filter((k) => read[k] == null && other?.[k] == null && !knowsRest && !account.left_out?.includes(k)) };
+}
+
 const lookArt = (card) => (card.look ? h("img", { class: "look", src: `api/unclear/${card.look}`, alt: "게임에 나온 카드" })
   : h("span", { class: "look" }, "그림 없음"));
 const guessArt = (card, info = card) => (card.part === "ces" ? art(info, card.limit_breaks == null ? "" : `${card.limit_breaks}돌`)
@@ -451,7 +484,7 @@ const guessArt = (card, info = card) => (card.part === "ces" ? art(info, card.li
 /** What the user says goes to the account, and the next scan knows it. `reload` shows the account again. */
 async function answerCard(card, values, reload) {
   await api("card", { part: card.part, guess: card.guess, ...values });
-  say(values.number == null ? "카드를 뺐습니다" : "저장했습니다. 다음에 읽을 때는 알아봅니다");
+  say(values.number == null ? "카드를 뺐습니다" : card.known ? "저장했습니다" : "저장했습니다. 다음에 읽을 때는 알아봅니다");
   const at = scrollY;
   await reload();
   scrollTo(0, at);
@@ -461,14 +494,15 @@ function unclearCards(account, reload) {
   const cards = account.unclear ?? [];
   if (!cards.length) return null;
   const row = (card) => {
-    const lost = missing(card), who = card.part === "ces" ? "예장" : "서번트";
+    const { values, lost } = card.guess ? filled(card, card, account) : { lost: [] }, who = card.part === "ces" ? "예장" : "서번트";
     const fix = (label, look) => h("button", { type: "button", class: look, onclick: attempt(() => cardSheet(card, account, reload)) }, label);
     const about = !card.guess ? `어떤 ${who}인지 모르겠습니다` : [!card.known && `이 ${who}가 맞나요?`.replace("예장가", "예장이"),
+      !card.known && card.level == null && card.np_level && `보구 ${card.np_level}인 카드입니다.`,
       lost.length && `못 읽은 것: ${lost.filter((k) => k !== "max_level" || !lost.includes("level")).map((k) => VALUES[card.part][k]).join(", ")}`].filter(Boolean).join(" ");
     return h("li", {}, lookArt(card), h("div", {}, h("strong", {}, card.guess ? card.name : "모르는 카드"),
       h("small", {}, about),
       h("div", { class: "pair" }, card.guess && !lost.length
-        ? [h("button", { type: "button", class: "small", onclick: attempt(() => answerCard(card, { number: card.guess, ...card }, reload)) }, "맞아요"), fix("고치기", "small quiet")]
+        ? [h("button", { type: "button", class: "small", onclick: attempt(() => answerCard(card, { ...values, number: card.guess }, reload)) }, "맞아요"), fix("고치기", "small quiet")]
         : fix(card.guess ? "채우기" : "고르기", "small"))),
     card.guess ? guessArt(card) : null);
   };
@@ -529,17 +563,10 @@ function correctSheet(s, account, reload) {
 
 /** To say which card it is and what it has. What was read is filled in already. */
 async function cardSheet(card, account, reload) {
-  const isCe = card.part === "ces", title = h("h2", {}), body = h("div"), lost = missing(card);
-  let chosen = card.guess ? card : null, values = {};
+  const isCe = card.part === "ces", title = h("h2", {}), body = h("div");
+  let chosen = card.guess ? card : null, values = {}, lost = [];
 
-  /** What was read, and otherwise what the account had, or a card that is new */
-  function start() {
-    const own = account[card.part].find((o) => o.collection_no === chosen.collection_no);
-    const shown = own && !isCe && { ...own, skill_levels: own.skill_levels.map((n, i) => (own.locked_skills.includes(i + 1) ? 0 : n)) };
-    const other = (account.unclear ?? []).find((o) => o !== card && o.part === card.part && o.known && o.guess === chosen.collection_no);
-    const usual = isCe ? { limit_breaks: 0, level: 1 } : { level: 1, max_level: highestLevels(chosen.rarity)[0], np_level: 1, skill_levels: [1, 0, 0], append_skills: [0, 0, 0, 0, 0] };
-    values = Object.fromEntries(Object.keys(VALUES[card.part]).map((k) => [k, card[k] ?? other?.[k] ?? shown?.[k] ?? usual[k]]));
-  }
+  function start() { ({ values, lost } = filled(card, chosen, account)); }
 
   const leaveOut = () => h("button", { type: "button", class: "small quiet", onclick: attempt(() => answerCard(card, { number: null }, reload)) }, "이 카드 빼기");
 
@@ -610,7 +637,7 @@ async function accountsSheet() {
   openSheet(title, title, h("p", { class: "hint" }, "앱에 저장한 정보만 바뀝니다. 게임의 계정은 게임에서 직접 바꾸세요"),
     h("ul", { class: "accounts" }, accounts.map((a) => h("li", {},
       h("button", { type: "button", class: "row", "aria-pressed": String(a.id === chosen), onclick: choose(a) }, h("i", { "aria-hidden": "true" }),
-        what(a.name, a.read ? `서번트 ${number(a.servants)}기, ${day(a.read * 1000)}에 읽음` : "아직 읽지 않았습니다")),
+        what(a.name, a.read ? `서번트 ${number(a.servants)}기, ${day(a.read * 1000)}에 읽음` : a.unreadable ? "저장된 계정을 읽지 못했습니다" : "아직 읽지 않았습니다")),
       h("button", { type: "button", class: "small quiet", "aria-label": `${a.name} 관리`, onclick: () => manageSheet(a) }, "관리")))),
     h("div", { class: "pair" }, h("button", { type: "button", class: "small", onclick: () => nameSheet("새 계정", "", "만들기", async (name) => {
       await api("accounts/add", { name });
@@ -664,8 +691,10 @@ async function accountScreen(view) {
   const scan = phone ? phoneRows(state, open, account.updatable) : await scanRow(account.updatable ? UPDATE_HELP : SCAN_HELP, open, account.updatable);
   const top = (text) => (phone ? accountTitle(state.phone.account, text) : top_("내 계정", text));
   if (!account.exists) {
-    fill(view, top(phone ? "아직 읽지 않았습니다" : undefined), scan.dock, group(null, scan.news, scan.steps, h("div", { class: "empty" }, h("strong", {}, "아직 읽어 온 계정이 없습니다"),
-      h("p", {}, "모의전과 덱 추천에 쓸 서번트와 예장을 게임에서 읽어 옵니다.")), scan.row));
+    const [title, text] = account.unreadable ? ["저장된 계정을 읽지 못했습니다", "라플라스가 최신 버전이 아니면 먼저 업데이트해 보세요. 그래도 그대로면 아래에서 계정을 다시 읽어 주세요. 읽지 못한 파일은 지우지 않고 앱 안에 따로 남겨 둡니다."]
+      : ["아직 읽어 온 계정이 없습니다", "모의전과 덱 추천에 쓸 서번트와 예장을 게임에서 읽어 옵니다."];
+    fill(view, top(phone ? (account.unreadable ? "저장된 계정을 읽지 못했습니다" : "아직 읽지 않았습니다") : undefined), scan.dock, group(null, scan.news, scan.steps,
+      h("div", { class: "empty", role: account.unreadable && "alert" }, h("strong", {}, title), h("p", {}, text)), scan.row));
     return scan;
   }
   const stacks = new Map();  // the game splits an item by the date it expires
@@ -716,7 +745,8 @@ async function accountScreen(view) {
     top(`${day(account.updated * 1000)}에 읽음`),
     scan.dock,
     unclearCards(account, open),
-    group(null, scan.news, scan.steps,
+    group(null, account.unreadable && h("p", { class: "notice", role: "alert" }, "전에 저장한 계정 파일을 읽지 못해, 지우지 않고 앱 안에 따로 남겨 두었습니다. 지금 보이는 것은 새로 읽은 계정입니다"),
+      scan.news, scan.steps,
       have.length ? h("dl", { class: "stock" }, have.map(([label, n]) => h("div", { class: label === "QP" ? "wide" : label === "마스터 예장" ? "wide words" : "" }, h("dt", {}, label), h("dd", {}, n)))) : null,
       scan.row,
       h("div", { class: "filters" },
@@ -914,7 +944,92 @@ async function mockScreen(view) {
   return { every: () => (state.running || state.put.running ? 2000 : state.put.asked ? 4000 : 0), refresh: async () => { state = await api("mock"); show(); } };
 }
 
-// -- 3. settings --------------------------------------------------------------------------------
+// -- 3. FGA ------------------------------------------------------------------------------------
+/** The functions of FGA itself, and how to bring over what was made in an FGA that is on the phone already. */
+let sought = "", scrolledTo = null; // stay while the screen is drawn again
+
+async function fgaScreen(view) {
+  const state = await api("fga"), { scripts } = state;
+  const act = (key) => attempt(async () => { sheet.close(); await api("action", { key }); });
+  const chip = (label, onclick, isFirst) => h("button", { type: "button", class: isFirst ? "chip first" : "chip", onclick }, label);
+  const row = (s) => h("li", {}, h("button", { type: "button", class: "row script", "data-id": s.id, onclick: attempt(() => api("fga/open", { id: s.id })) },
+    h("span", { class: "what" }, s.server && h("i", {}, s.server), s.name, s.note && h("small", {}, s.note),
+      s.missing && h("small", { class: "notice" }, `서포트 사진 없음: ${s.missing}`),
+      s.spell && h("small", { class: "notice" }, "영주를 쓰는 차례에서 멈춥니다")),
+    s.materials.length > 0 && h("span", { class: "drops" }, s.materials.map((m) => h("img", { src: `api/material/${m.key}.png`, alt: m.name, loading: "lazy", decoding: "async" })))));
+
+  function guide(now) {
+    const title = h("h2", {}, "쓰던 FGA에서 가져오기");
+    const step = (n, label, summary, end) => h("li", { class: "row" }, h("span", { class: "roman", "aria-hidden": "true" }, n), what(label, summary), end);
+    openSheet(title, title, h("ol", { class: "steps" },
+      step(1, "FGA에서 모두 내보내기", "FGA 아래쪽의 ‘오토 스킬’에서 ⋮를 누르고 ‘모두 내보내기’를 고르세요. 폴더는 FGA가 쓰는 폴더로 고르세요"),
+      step(2, "그 폴더를 여기서 고르기", "배틀 스크립트와 서포트 사진(서번트, 예장, 친구)을 한 번에 등록합니다. 이미 있는 것은 그대로 둡니다",
+        h("button", { type: "button", class: "small", disabled: now.busy, onclick: act("fga_import") }, "폴더 고르기")),
+      step(3, "FGA의 접근성 끄기", "두 앱이 함께 켜져 있으면 터치가 서로 취소됩니다", now.fgaOn ? turnOff() : h("span", { class: "done" }, "꺼짐")),
+      step(4, "나머지 설정 맞추기", "FGA가 내보내지 않는 것들입니다. 대기 시간과 화면 인식은 ‘더 보기’의 ‘FGA 설정’에서, 사과는 전투를 시작할 때 고르세요")));
+  }
+  let guided; // what the guide shows
+  const turnOff = () => h("button", { type: "button", class: "small quiet", onclick: attempt(() => api("step", { key: "accessibility" })) }, "끄러 가기");
+
+  function more() {
+    const title = h("h2", {}, "더 보기");
+    const to = (label, summary, key) => h("button", { type: "button", class: "row", onclick: act(key) }, what(label, summary));
+    openSheet(title, title, to("FGA 설정", "게임 서버, 화면 인식, 언어, Shizuku", "fga_settings"),
+      to("여러 개 지우기, 내보내기", "FGA의 목록에서 길게 눌러 고릅니다", "fga_scripts"), to("도움말", "FGA 위키의 문제 해결 문서", "fga_help"));
+  }
+
+  const list = h("ul", { class: "scripts" }), none = h("p", { class: "empty", role: "status" });
+  function show() {
+    const wanted = sought.trim().toLowerCase();
+    const found = scripts.filter((s) => `${s.name}\n${s.notes}`.toLowerCase().includes(wanted));
+    list.replaceChildren(...found.map(row));
+    none.hidden = found.length > 0;
+    none.textContent = scripts.length ? "찾는 스크립트가 없습니다" : state.busy ? "" : "아직 없습니다. 새로 만들거나 쓰던 FGA에서 가져오세요";
+  }
+  // Fewer can be seen at a glance
+  const search = scripts.length > 8 && h("input", { type: "search", class: "search", placeholder: "이름, 메모로 찾기", "aria-label": "배틀 스크립트 찾기", value: sought,
+    enterKeyHint: "search", oninput: () => { sought = search.value; show(); }, onkeydown: (e) => { if (e.key === "Enter") search.blur(); } });
+  if (!search) sought = "";
+  show();
+
+  view.replaceChildren(top_("FGA"), group("배틀 스크립트",
+    h("div", { class: "chips" }, chip("새로 만들기", attempt(() => api("fga/new", {})), true), chip("가져오기", () => { guided = state; guide(state); }), chip("더 보기", more)),
+    state.fgaOn && h("div", { class: "row" }, h("span", { class: "what notice" }, "FGA의 접근성이 켜져 있습니다", h("small", {}, "두 앱이 함께 켜져 있으면 터치가 서로 취소됩니다")), turnOff()),
+    state.busy ? h("p", { class: "came", role: "status" }, "가져오는 중입니다") : state.result && h("div", { class: "came" }, h("p", { role: "status" }, state.result),
+      h("button", { type: "button", "aria-label": "가져온 결과 닫기", onclick: attempt(async (e) => { const came = e.currentTarget.parentNode; await api("fga/seen", {}); state.result = null; came.remove(); }) }, "×")),
+    search, list, none));
+  return {
+    // The one that was just edited, which may be far down. Only once
+    shown: () => {
+      if (state.opened === scrolledTo) return;
+      scrolledTo = state.opened;
+      view.querySelector(`[data-id="${CSS.escape(state.opened ?? "")}"]`)?.scrollIntoView({ block: "center" });
+    },
+    every: () => (state.busy ? 800 : 3000),
+    refresh: async () => {
+      const mine = turn, now = await api("fga", {});
+      const isSame = (before, ...names) => names.every((name) => now[name] === before[name]);
+      // Every script of an import would draw all of it again
+      if (mine !== turn || isSame(state, "busy", "fgaOn", "imports", ...(state.busy ? [] : ["mark"]))) return;
+      if (sheet.open) { // it would be closed. The guide can go on, and the rest follows later
+        if (guided && sheet.querySelector(".steps") && !isSame(guided, "busy", "fgaOn")) {
+          const at = sheet.firstChild.scrollTop;
+          guide(guided = now);
+          sheet.firstChild.scrollTop = at;
+        }
+        return;
+      }
+      const at = scrollY, caret = document.activeElement === search ? search.selectionStart : null;
+      await open();
+      if (mine + 1 !== turn) return; // another tab was opened meanwhile
+      scrollTo(0, at);
+      const next = caret !== null && screen.querySelector(".search");
+      if (next) { next.focus({ preventScroll: true }); next.setSelectionRange(caret, caret); }
+    },
+  };
+}
+
+// -- 4. settings --------------------------------------------------------------------------------
 let advancedOpen = false;
 
 function logSheet({ lines }) {
@@ -926,9 +1041,9 @@ function logSheet({ lines }) {
 }
 
 async function settingsScreen(view) {
-  const { groups, locked, about } = await api("settings");
+  const { groups, locked } = await api("settings");
   const at = (place) => groups.filter((g) => g.place === place).map((g) => group(g.title, g.items.map(settingRow)));
-  view.replaceChildren(top_("설정", about),
+  view.replaceChildren(top_("설정"),
     h("div", { class: "columns" }, at("app"),
       h("section", { class: "veil" }, h("h2", { class: "title" }, "항상 막혀 있는 것"), h("p", {}, locked.join(", ")),
         h("p", { class: "hint" }, "어떤 설정으로도 풀 수 없습니다. 필요하면 게임에서 직접 하세요"))),
@@ -951,7 +1066,7 @@ const TURNING = {
 const turning = ([name, parts]) => h("div", { class: name, "aria-hidden": "true", style: `--since: -${performance.now() | 0}ms` },
   parts.map((part) => h("i", { class: part })));
 
-const SCREENS = { account: ["내 계정", accountScreen], mock: ["모의전", mockScreen], settings: ["설정", settingsScreen] };
+const SCREENS = { account: ["내 계정", accountScreen], mock: ["모의전", mockScreen], fga: ["FGA", fgaScreen], settings: ["설정", settingsScreen] };
 let turn = 0, current = {}, opened = "";
 
 async function open() {
@@ -977,6 +1092,7 @@ async function open() {
   if (TURNING[view.className]) view.prepend(turning(TURNING[view.className]));
   screen.replaceChildren(view);
   scrollTo(0, 0);
+  live.shown?.();
   const log = view.querySelector(".log");
   if (log) log.scrollTop = log.scrollHeight;
   (async () => {

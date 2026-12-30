@@ -15,11 +15,12 @@ import io.github.fate_grand_automata.scripts.fgagent.account.Side
 import io.github.fate_grand_automata.scripts.fgagent.account.WithdrawWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.pixels
 import io.github.fate_grand_automata.scripts.fgagent.account.tap
+import io.github.fate_grand_automata.scripts.prefs.IAppleAllowance
 import io.github.lib_automata.dagger.ScriptScope
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 
-/** What every run through quests outside the main story needs: apples, the way back after a defeat, and the rewards in the end */
+/** What runs through quests need besides the battles: apples, the way back after a defeat, and the rewards in the end */
 @ScriptScope
 class QuestHelp @Inject constructor(
     api: IFgoAutomataApi,
@@ -45,13 +46,16 @@ class QuestHelp @Inject constructor(
     /** After a defeat, to the menus */
     fun withdraw() = withdrawal.leave()
 
-    /** @return `false` if nothing more may be eaten, or if the account has none of it */
-    fun eat(): Boolean {
-        val allowed = AppleWalk.KINDS.filter { prefs.freeQuestApples[it] > 0 }
+    /**
+     * @param allowance how many may still be eaten. The story has its own
+     * @return `false` if nothing more may be eaten, or if the account has none of it
+     */
+    fun eat(allowance: IAppleAllowance = prefs.freeQuestApples): Boolean {
+        val allowed = AppleWalk.KINDS.filter { allowance[it] > 0 }
         val eaten = refill.eat(allowed) ?: return false
         apples++
-        prefs.freeQuestApples[eaten]--
-        log("Ate one apple: $eaten. ${allowed.joinToString { "$it ${prefs.freeQuestApples[it]}" }} may still be eaten")
+        allowance[eaten]--
+        log("Ate one apple: $eaten. ${allowed.joinToString { "$it ${allowance[it]}" }} may still be eaten")
 
         return true
     }

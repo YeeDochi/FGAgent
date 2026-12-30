@@ -58,8 +58,6 @@ data class SeenHand(val cards: List<Card>) {
     /**
      * The next cards for when the model can't be asked: NPs, then like FGA does by default: weak before neutral before
      * resisting enemies, then Buster, Arts, Quick. Stunned ones come last.
-     *
-     * This is `choose_cards` in `harness/fallback.py` in FGAgent.
      */
     fun byPriority(readyNps: Set<CommandCard.NP>): List<CommandCard> {
         val faces = CommandCard.Face.list.withIndex().sortedWith(

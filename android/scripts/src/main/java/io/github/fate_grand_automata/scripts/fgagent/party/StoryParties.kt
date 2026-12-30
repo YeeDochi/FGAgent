@@ -29,6 +29,7 @@ import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckQuest
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckStoryBattle
 import io.github.fate_grand_automata.scripts.fgagent.decks.StoryFriend
+import io.github.fate_grand_automata.scripts.fgagent.growth.MissingServants
 import io.github.fate_grand_automata.scripts.modules.BattleHudReader
 import io.github.fate_grand_automata.scripts.prefs.PartyPick
 import io.github.lib_automata.Location
@@ -45,9 +46,6 @@ import kotlin.time.Duration.Companion.seconds
  * That is for [PartyPick.Ai]. With the others the party stays as it is, and only the friend is chosen for it. So it is with a battle
  * that nothing is known about: then the party goes that was put in last. The support list comes before the party, so a party that
  * nobody has seen yet is looked at first, see [isUnseen]. Who can go to a battle with rules is up to the game.
- *
- * This is a port of `_note_quest`, `_plan_party` and `_put_party` in `harness/navigator.py` in FGAgent, which always lets the
- * party model choose.
  */
 @ScriptScope
 class StoryParties @Inject constructor(
@@ -62,6 +60,7 @@ class StoryParties @Inject constructor(
     private val shown: ShownPartyReader,
     private val button: RunButton,
     private val models: CheckedModels,
+    private val missing: MissingServants,
 ) : IFgoAutomataApi by api {
     private val quests by lazy { QuestRowReader(files.questLetters, files.storyBattles) }
     private val costs by lazy { PartyCosts(accounts.catalog) }
@@ -80,6 +79,7 @@ class StoryParties @Inject constructor(
             val picture = hud.screenshot()
 
             PartyCheck.Seen(shown.read(picture), finder.partyScreen.supportPlace(picture, centerX = picture.width))
+                .also { lastLook = it }
         },
         wait = { 1.seconds.wait() },
         ::log,
@@ -132,6 +132,15 @@ class StoryParties @Inject constructor(
 
     /** What was seen of the parties in this run, by their number. `null` stands for the one that the game shows. */
     private val seen = mutableMapOf<Int?, SeenParty>()
+
+    /** What the [check] has seen last. It doesn't say itself who was recognised if the party is the expected one. */
+    private var lastLook: PartyCheck.Seen? = null
+
+    /**
+     * The own servants who are in the recommended party, by collection number: this run has recognised them there or put them in.
+     * Who was put in by an earlier run may be gone from the game by now, so the saved party doesn't count.
+     */
+    private var inRecommended = emptySet<Int>()
 
     /**
      * Whether the [models] have left a party that somebody else has put there. Then that one goes, and not the one
@@ -274,8 +283,14 @@ class StoryParties @Inject constructor(
     /** What to ask, each simpler than the one before: the next one is only for when that has no answer. */
     private fun questions(target: Target?) = sequence {
         val account = accounts.account()
-        fun about(target: Target, party: SeenParty?, mayChange: Boolean) =
-            PartyQuestion(account, target.quest, party, mayChange, wasLost(target.battle.key))
+        fun about(target: Target, party: SeenParty?, mayChange: Boolean) = PartyQuestion(
+            // Only somebody new has to be in the list of the game
+            if (mayChange) accountToChange() else account,
+            target.quest,
+            party,
+            mayChange,
+            wasLost(target.battle.key),
+        )
 
         if (target != null && (target.isFixed || isChosen)) {
             val current = if (isLeft && !target.isFixed) {
@@ -297,6 +312,12 @@ class StoryParties @Inject constructor(
         }
         yield(PartyQuestion(account, battle = null, party ?: lastFront(), mayChange = false, wasLost = false))
     }
+
+    /**
+     * Without those whom the list of the game does not show. Whoever is in the party already is not looked for there, so they
+     * may stay. Without them the model could not compare the party of now with others.
+     */
+    private fun accountToChange() = missing.present(besides = inRecommended)
 
     /** Who was in front in the last battle, or else who was put in last. `null` if nobody knows either */
     private fun lastFront(): SeenParty? {
@@ -459,6 +480,7 @@ class StoryParties @Inject constructor(
         // Somebody who isn't recognised this time is no news
         val isSame = before != null &&
             (now == null || now == before || (!now.isComplete && members.containsAll(now.members)))
+        if (number == prefs.recommendedParty) noteRecognised(isSame)
         val party = if (isSame) before else now ?: SeenParty.UNKNOWN
         leave(party, number)
         if (isSame) {
@@ -475,6 +497,17 @@ class StoryParties @Inject constructor(
         if (canGoBack) choice = null
 
         return canGoBack
+    }
+
+    /**
+     * After the [check] has looked at the recommended party
+     *
+     * @param isSame whether it is the expected one. Then whoever isn't recognised this time is still there
+     */
+    private fun noteRecognised(isSame: Boolean) {
+        val (party, support) = lastLook?.run { party to (support ?: return) } ?: return
+        val there = (party - support).values.mapNotNull { it?.servant }.toSet()
+        inRecommended = if (isSame) inRecommended + there else there
     }
 
     /** This party goes. @throws PartyTooSmallException if it can't start a quest */
@@ -510,6 +543,7 @@ class StoryParties @Inject constructor(
             val account = accounts.account()
             val known = account.storyParty
             val there = check.insteadOf(plan.members, known)
+            noteRecognised(isSame = there == null)
             if (there == null) {
                 log("Party $party is the right one already")
                 hasPut(plan.members)
@@ -520,7 +554,8 @@ class StoryParties @Inject constructor(
                 ?.let { there.party.changedFrom(known, it, account) }
             if (changed != null && (changed.isNotEmpty() || plan.keeps(question))) {
                 log("Somebody has changed party $party, so that one counts as the party of now")
-                question = question.copy(account = account, current = changed.asSeen())
+                val current = changed.asSeen()
+                question = question.copy(account = accountToChange(), current = current)
                 val new = tryFor(chosen.title) { models.party(question, costs) }
                 if (new != null) {
                     // The others are about the friend
@@ -544,6 +579,7 @@ class StoryParties @Inject constructor(
             log("Putting the chosen party into party $party: ${plan.members.joinToString { "No.${it.servant}" }}")
             var put = plan.members
             walk.putHere(party, known) { limit -> members(question, plan, limit).also { put = it } }
+            inRecommended = put.map { it.servant }.toSet()
             hasPut(put)
         } catch (e: PartyException) {
             keep(before ?: party, e)
@@ -608,7 +644,7 @@ class StoryParties @Inject constructor(
         if (limit == accounts.account().partyLimit) return plan.members
         accounts.setPartyLimit(limit)
         val new = try {
-            models.party(question.copy(account = accounts.account()), costs)
+            models.party(question.copy(account = accountToChange()), costs)
         } catch (_: NoAnswerException) {
             null
         }

@@ -59,8 +59,26 @@ class LaplacePage {
     /** Shows [text] for a moment, and everything else anew. */
     fun tell(text: String) = run("laplaceTells?.(${JsonPrimitive(text)})")
 
-    /** Opens the tab with the account anew. */
-    fun showAccount() = run("laplaceShows?.('account')")
+    /** Whether the pages can be told something. After a new start they first have to load. */
+    private var isReady = false
+    private var wantsAccount = false
+
+    /** Opens the tab with the account anew, or as soon as the pages are there. */
+    fun showAccount() {
+        if (isReady) run("laplaceShows?.('account')") else wantsAccount = true
+    }
+
+    internal fun onLoading() {
+        isReady = false
+    }
+
+    /** The pages have asked for something, so all of their code is there. */
+    internal fun onAsked() {
+        if (isReady) return
+        isReady = true
+        if (wantsAccount) showAccount()
+        wantsAccount = false
+    }
 
     internal fun moveEdges(to: List<Float>) {
         edges = to
@@ -122,6 +140,7 @@ fun LaplaceWeb(page: LaplacePage, phone: Phone, api: LaplaceApi, onLeave: () -> 
                     bridge = Bridge(page, scope) { path, body -> api.answer(path, body, currentPhone) },
                 ).also {
                     page.web = it
+                    page.onLoading()
                     it.loadUrl("$HOME#$tab")
                 }
             },
@@ -177,6 +196,7 @@ private class Bridge(
     @JavascriptInterface
     fun call(id: Int, path: String, body: String?) {
         scope.launch {
+            page.onAsked()
             val answer = answer(path, body?.let { Json.parseToJsonElement(it) as? JsonObject })
             page.web?.evaluateJavascript("laplaceAnswers($id, $answer)", null)
         }
@@ -233,6 +253,7 @@ private class PagesClient(
         "html" -> "text/html"
         "css" -> "text/css"
         "js" -> "text/javascript"
+        "txt" -> "text/plain"
         "png" -> "image/png"
         "webp" -> "image/webp"
         "bmp" -> "image/bmp"

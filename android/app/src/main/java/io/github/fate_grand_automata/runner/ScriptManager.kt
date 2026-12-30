@@ -270,6 +270,8 @@ class ScriptManager @Inject constructor(
                 val msg = when (val reason = e.reason) {
                     AutoFriendGacha.ExitReason.InventoryFull -> context.getString(R.string.inventory_full)
                     is AutoFriendGacha.ExitReason.Limit -> context.getString(R.string.times_rolled, reason.count)
+                    is AutoFriendGacha.ExitReason.NoPoints -> context.getString(R.string.summon_no_points, reason.count)
+                    AutoFriendGacha.ExitReason.WrongScreen -> context.getString(R.string.summon_wrong_screen)
                 }
 
                 messages.notify(msg)
@@ -493,6 +495,9 @@ class ScriptManager @Inject constructor(
             AiScript.ExitReason.InventoryFull -> context.getString(R.string.ai_story_inventory_full)
 
             AiScript.ExitReason.NoStoryQuest -> context.getString(R.string.ai_story_no_quest)
+
+            is AiScript.ExitReason.LastChapterDone ->
+                context.getString(R.string.ai_story_last_chapter, reason.chapter)
 
             AiScript.ExitReason.TooHard -> context.getString(R.string.ai_story_too_hard)
 

@@ -85,7 +85,7 @@ open class ScreenParityTest {
         assertEquals(BattleSamples.all.joinToString("\n") { it.battle }, turns.joinToString("\n"))
     }
 
-    /** As `turn` in `harness/port_samples.py` in FGAgent writes it */
+    /** As the recorded turns are written */
     private fun AiBattleState.toText(): String {
         val parts = listOf("turn $turn wave $wave/$waves target $target stars ${hand.sumOf { it.stars }}") +
             front.filterNotNull().map { "${it.hp} ${it.np.roundToInt()}% ${it.cooldowns}" } +

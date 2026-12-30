@@ -29,7 +29,7 @@ enum class SummonKind(
 }
 
 /**
- * Reads the screens for summons. This is a port of the first half of `harness/summons.py` in FGAgent.
+ * Reads the screens for summons.
  *
  * @param menus for the word in front of the price
  * @param cardDigits "0" to "9" as they are written on the cards of servants who are picked up
@@ -63,6 +63,9 @@ class SummonReader(
 
         return number(picture, x + kind.price.x, y + kind.price.y, PRICE_SIZE)
     }
+
+    /** Whether the banner for Friend Points has a button for a hundred at once. What that costs is in the dialog. */
+    fun offersHundred(picture: MenuPicture) = icon.isIn(picture, HUNDRED_X, PRICE_Y)
 
     private fun number(picture: MenuPicture, x: Int, y: Int, size: Double) = OFFS.firstNotNullOfOrNull {
         items.count(picture, x + it / size, y, size)
@@ -183,6 +186,9 @@ class SummonReader(
         val FP_ICON_Y = 34..93
         const val MIN_FP_LIT = 0.15
         val PRICE_X = 731..911
+
+        /** The icons in front of the prices of one, ten and a hundred were found at 460, 820 and 1180. */
+        val HUNDRED_X = 1091..1271
         val PRICE_Y = 841..978
         const val MIN_ICON = 0.70
 
@@ -233,7 +239,7 @@ class SummonReader(
  * much there is and how much will be left, and on the counter afterwards. If one of them isn't as expected, nothing more is
  * tapped. "Summon again" on the result is never used: after the ten free ones of the day it means a hundred, for 20,000.
  *
- * This is a port of `harness/summons.py` in FGAgent.
+ * Every `onSummon` is called once OK was tapped, because nothing can take a summon back then, whatever the screen shows next.
  *
  * @param hasMenu whether the MENU button is there
  */
@@ -274,17 +280,50 @@ class SummonWalk(
     }
 
     /** How many times ten can be summoned from the Friend Point banner, with the free ones of the day */
-    fun tens(): Int {
-        val points = steady { reader.counter(it, SummonKind.FriendPoints) } ?: return 0
+    fun tens() = points() / SummonKind.FriendPoints.cost + if (isFree()) 1 else 0
 
-        return points / SummonKind.FriendPoints.cost + if (isFree()) 1 else 0
-    }
+    /** Not being able to read them is not the same as having none: then something else would be used up instead. */
+    private fun points() = steady { reader.counter(it, SummonKind.FriendPoints) }
+        ?: throw ScreenLostException("The number of Friend Points can't be read. Nothing more is tapped")
 
     /** Starts on the Friend Point banner. */
-    fun summonTens(times: Int) = repeat(times) { n ->
+    fun summonTens(times: Int, onSummon: () -> Unit = {}) = repeat(times) { n ->
         if (n > 0) act(CLOSE)
         waitUntil("This is not the Friend Point banner") { isOn(it, SummonKind.FriendPoints) }
-        summon(TEN, SummonKind.FriendPoints, if (isFree()) 0 else SummonKind.FriendPoints.cost)
+        summon(TEN, SummonKind.FriendPoints, if (isFree()) 0 else SummonKind.FriendPoints.cost, onSummon)
+    }
+
+    /** Whether this is the Friend Point banner or the result of such a summon, for certain. Taps nothing there. */
+    fun isOnFriendPoints() = steady { picture ->
+        reader.screen(picture, SummonKind.FriendPoints).takeIf {
+            it != SummonReader.Screen.Dialog && reader.counter(picture, SummonKind.FriendPoints) != null
+        }
+    } != null
+
+    /**
+     * Summons once from where [isOnFriendPoints] is true, and ends on the result: the free ones of the day, or a hundred if
+     * the banner has a button for that and there are enough points, or ten.
+     *
+     * @param lookOut called while the dialog is waited for. It may throw to end it, and nothing more is tapped then
+     * @return whether there were enough points
+     */
+    fun summonMost(lookOut: () -> Unit, onSummon: () -> Unit): Boolean {
+        if (steady { reader.screen(it, SummonKind.FriendPoints) } == SummonReader.Screen.Result) act(CLOSE)
+        waitUntil("This is not the Friend Point banner") { isOn(it, SummonKind.FriendPoints) }
+        val ten = SummonKind.FriendPoints.cost
+        val points = points()
+        when {
+            isFree() -> summon(TEN, SummonKind.FriendPoints, 0, onSummon, lookOut)
+
+            points >= ten * TENS_IN_HUNDRED && reader.offersHundred(shot()) ->
+                summon(HUNDRED, SummonKind.FriendPoints, ten * TENS_IN_HUNDRED, onSummon, lookOut)
+
+            points >= ten -> summon(TEN, SummonKind.FriendPoints, ten, onSummon, lookOut)
+
+            else -> return false
+        }
+
+        return true
     }
 
     private fun isFree() = reader.price(shot(), SummonKind.FriendPoints) == 0
@@ -312,7 +351,7 @@ class SummonWalk(
      * @param isAllowed asked again right before the last tap, as the way to the banner takes a while
      * @return how much quartz is left
      */
-    fun summonEleven(pickup: List<Int>, isAllowed: () -> Boolean): Int? {
+    fun summonEleven(pickup: List<Int>, onSummon: () -> Unit = {}, isAllowed: () -> Boolean): Int? {
         require(pickup.isNotEmpty()) { "Whose banner it is has to be said" }
         waitUntil("This is not the Friend Point banner") { isOn(it, SummonKind.FriendPoints) }
         repeat(MAX_BANNERS) {
@@ -322,7 +361,7 @@ class SummonWalk(
             }
             if (pickup() == pickup) {
                 waitUntil("The banner did not come back") { isOn(it, SummonKind.SaintQuartz) }
-                summon(ELEVEN, SummonKind.SaintQuartz, SummonKind.SaintQuartz.cost, isAllowed)
+                summon(ELEVEN, SummonKind.SaintQuartz, SummonKind.SaintQuartz.cost, onSummon, isAllowed = isAllowed)
 
                 return quartz()
             }
@@ -346,11 +385,19 @@ class SummonWalk(
     }
 
     /** From the banner to the result */
-    private fun summon(button: Point, kind: SummonKind, cost: Int, isAllowed: () -> Boolean = { true }) {
+    private fun summon(
+        button: Point,
+        kind: SummonKind,
+        cost: Int,
+        onSummon: () -> Unit,
+        lookOut: () -> Unit = {},
+        isAllowed: () -> Boolean = { true },
+    ) {
         val had = steady { reader.counter(it, kind) }
         if (had == null || had < cost) throw ScreenLostException("$cost of $kind are needed, and there are $had")
         act(button)
         waitUntil("The summon was not offered: a full inventory?") {
+            lookOut()
             reader.screen(it, SummonKind.FriendPoints) == SummonReader.Screen.Dialog
         }
         try {
@@ -362,10 +409,14 @@ class SummonWalk(
             act(CANCEL)
             throw e
         }
-        act(OK)
+        screen.tap(OK)
+        onSummon()
+        screen.wait(AFTER_ACT)
         // The old screen stays visible for a moment
         repeat(MIN_SKIPS) { act(SKIP, AFTER_SKIP) }
-        if (!(MIN_SKIPS until MAX_SKIPS).any {
+        // A hundred may show ten times as many cards
+        val maxSkips = MAX_SKIPS * (cost / kind.cost).coerceAtLeast(1)
+        if (!(MIN_SKIPS until maxSkips).any {
                 (reader.screen(shot(), kind) == SummonReader.Screen.Result).also { isDone ->
                     if (!isDone) act(SKIP, AFTER_SKIP)
                 }
@@ -435,6 +486,10 @@ class SummonWalk(
 
         /** Between one and a hundred, or the free ten of the day, which stand alone at the same place */
         val TEN = Point(960, 780)
+
+        /** As far from it as their prices are from each other */
+        val HUNDRED = Point(1320, 780)
+        const val TENS_IN_HUNDRED = 10
 
         /** To the left of it are one for paid quartz and one for a ticket. */
         val ELEVEN = Point(1318, 828)

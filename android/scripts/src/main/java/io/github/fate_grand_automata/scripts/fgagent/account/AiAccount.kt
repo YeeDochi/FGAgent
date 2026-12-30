@@ -19,8 +19,9 @@ import javax.inject.Inject
 /**
  * Reads what the player has from the lists of the game: servants, Craft Essences and items. See [AccountWalk] for the way.
  *
- * Each part is saved as soon as it is complete. If something in it can't be read for certain, nothing of it is saved. If a scan of
- * everything is stopped, the next one goes on with the list that was open, see [ScanMemory].
+ * Each part is saved as soon as it is complete. If something in it can't be read for certain, it doesn't count as read. Only a
+ * scan that opens every servant saves each of them on the way. If a scan of everything is stopped, the next one goes on with
+ * the list that was open, see [ScanMemory].
  */
 @ScriptScope
 class AiAccount @Inject constructor(

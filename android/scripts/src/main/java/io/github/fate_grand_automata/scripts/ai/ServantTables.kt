@@ -1,7 +1,5 @@
 package io.github.fate_grand_automata.scripts.ai
 
-import io.github.fate_grand_automata.scripts.ai.laplace.ActionMask56
-import io.github.fate_grand_automata.scripts.ai.laplace.ObsBuilder338
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -16,8 +14,8 @@ import java.text.Normalizer
  */
 @Serializable
 class ServantTables(
-    @SerialName("obs_dim") private val obsDim: Int,
-    @SerialName("num_actions") private val numActions: Int,
+    @SerialName("obs_dim") val obsDim: Int,
+    @SerialName("num_actions") val numActions: Int,
     @SerialName("max_turns") val maxTurns: Int,
     @SerialName("max_waves") val maxWaves: Int,
     @SerialName("class_affinity") private val classAffinity: Map<String, Map<String, Double>>,
@@ -27,12 +25,6 @@ class ServantTables(
     private val aliases: Map<String, Int>,
     val servants: List<ServantInfo>,
 ) {
-    init {
-        require(obsDim == ObsBuilder338.SIZE && numActions == ActionMask56.SIZE) {
-            "The tables are for a model with $obsDim inputs and $numActions actions"
-        }
-    }
-
     @Transient
     private val classNames = classAffinity.keys.associateBy { it.lowercase() }
 

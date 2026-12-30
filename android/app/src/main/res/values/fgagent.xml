@@ -4,6 +4,8 @@
     <string name="safety_command_spell">Command Spells are never used. The run stopped before using one.</string>
     <string name="ai_battle_title">AI battle</string>
     <string name="ai_battle_bad_model">This file is no model that Laplace can use. It keeps the one that it had.</string>
+    <string name="ai_battle_broken_model">The AI model of the app (%1$s) cannot be used. Please update the app.</string>
+    <string name="ai_battle_broken_own_model">Your own file for %1$s cannot be used. Go back to the one of the app in the settings, or choose another file.</string>
     <string name="ai_battle_party_too_small">Party %1$d can\'t start a quest, as it has less than two of your servants in front. Fill it in the game, or pick another party in the run dialog.</string>
     <string name="ai_battle_shown_party_too_small">The party shown can\'t start a quest, as it has less than two of your servants in front. Fill it in the game, or pick another party in the run dialog.</string>
     <string name="ai_battle_sees_party">Laplace sees on the screen who fights. The party of a battle that has begun stays.</string>
@@ -16,6 +18,7 @@
     <string name="ai_story_out_of_ap">Not enough AP for the next quest. No apple was used.</string>
     <string name="ai_story_inventory_full">There is no space for new cards. Make some space in the game, then start again.</string>
     <string name="ai_story_no_quest">The game marks no quest as the next one. Open the Terminal and start again. If there is nothing there either, this is the end of the story for now.</string>
+    <string name="ai_story_last_chapter">The next quest comes after %1$s, the last chapter that you have chosen.</string>
     <string name="ai_story_too_hard">Defeated, and nothing that can be done now makes this battle easy enough.</string>
     <string name="ai_story_raising_not_allowed">Defeated. If you allow the AI to use embers, QP and materials in the settings, it raises servants and tries again.</string>
     <string name="ai_story_raising_failed">Stopped, because a servant was enhanced but nothing has changed.</string>
@@ -27,7 +30,7 @@
     <string name="ai_battle_story">Main story: %1$s</string>
     <string name="ai_battle_bad_story_file">The story file %1$s cannot be read. Remove it or replace it.</string>
     <string name="ai_battle_fallback">In %1$d of these turns the model could not pick the cards, so they were picked by priority.</string>
-    <string name="free_quests_out_of_apples">The allowed apples are used up, and there is too little AP for the next quest.</string>
+    <string name="free_quests_out_of_apples">None of the allowed apples is left to eat, and there is too little AP for the next quest.</string>
     <string name="free_quests_none">No other free quest with a first clear reward was found.</string>
     <string name="free_quests_too_many_defeats">Stopped after losing 3 quests in a row. Change the party in the game and start again.</string>
     <string name="free_quests_apples">Apples used: %1$d</string>
@@ -41,7 +44,7 @@
     <string name="laplace_interludes_about">Clears the interludes and Rank Up Quests that are open now, one after the other, for Saint Quartz and better skills and Noble Phantasms.</string>
     <string name="interludes_none">All interludes and Rank Up Quests that are open now are cleared.</string>
     <string name="interludes_left_out">Of the interludes and Rank Up Quests that are open, only %1$d are left. They were lost, or can\'t be started with this party.</string>
-    <string name="laplace_quartz_party">Only this many are used, and never Saint Quartz for AP.</string>
+    <string name="laplace_quartz_party">At most this many are used, and never Saint Quartz for AP.</string>
     <string name="laplace_daily">Daily and weekly</string>
     <string name="laplace_daily_about">Clears daily quests of the Chaldea Gate as often as you set, and then fills the weekly missions.</string>
     <string name="laplace_daily_embers">Embers</string>
@@ -75,6 +78,10 @@
     <string name="laplace_story">Story</string>
     <string name="laplace_battle">This battle</string>
     <string name="laplace_farm">Farming</string>
+    <string name="laplace_last_chapter">Up to</string>
+    <string name="laplace_last_chapter_none">No end</string>
+    <string name="laplace_last_chapter_note">Stops when %1$s is done, before the next chapter is opened.</string>
+    <string name="laplace_last_chapter_none_note">Goes on as far as the game lets it.</string>
     <string name="laplace_story_about">Finds the next part of the story and goes on through its battles and talks.</string>
     <string name="farm_done">Cleared this quest %1$d times.</string>
     <string name="farm_not_repeatable">Stopped, because the game does not offer this quest again.</string>
@@ -107,6 +114,7 @@
     <string name="laplace_account_choose">Which account?</string>
     <string name="laplace_account_servants">%1$s · %2$d servants</string>
     <string name="laplace_account_unread">%1$s · not read yet</string>
+    <string name="laplace_account_unreadable">%1$s · the saved account can\'t be read</string>
     <string name="laplace_account_about">Goes through the lists of the game and notes what you have. It only looks and sorts, and changes nothing. Please do not touch the screen meanwhile.</string>
     <string name="laplace_account_everything">Everything: servants, Craft Essences and items (3 minutes, and 6 seconds for each servant above level 1. Goes on where it was stopped)</string>
     <string name="laplace_account_changes">Only servants that are new or were raised (1 minute or more)</string>
@@ -170,6 +178,8 @@
     <string name="laplace_summon_about">Goes on summoning with Friend Points. It stops when your storage is full, and never uses Saint Quartz.</string>
     <string name="laplace_summon_times">How often to press the button</string>
     <string name="laplace_summon_note">With enough Friend Points for the button with 100 summons, that is the one that is pressed.</string>
+    <string name="summon_no_points">Stopped, because there are not enough Friend Points for 10 summons. The button was pressed %1$d time(s).</string>
+    <string name="summon_wrong_screen">Nothing was summoned, because this is not clearly the screen for Friend Point summons. Open it in the game, then start again.</string>
     <string name="laplace_lottery_about">Goes on drawing from the lottery of an event, and takes a new box when one is empty.</string>
     <string name="laplace_presents_about">Takes as many embers out of the present box as you say.</string>
     <string name="laplace_levels">Servant level</string>

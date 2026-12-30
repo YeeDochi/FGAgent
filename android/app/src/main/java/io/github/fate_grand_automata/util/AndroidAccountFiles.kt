@@ -72,6 +72,12 @@ class AndroidAccountFiles @Inject constructor(
 
     val exists get() = file.isFile
 
+    /** Folders of the accounts of which the pages have said that they can't be read */
+    private val told = mutableSetOf<File>()
+
+    /** Is there as long as they still have to. It is a file, because the app may end before anybody opens them. */
+    private fun untold(folder: File) = File(folder, "unreadable.untold")
+
     fun ask(scan: AccountScan) {
         this.scan = scan
         isAsked = true
@@ -86,6 +92,27 @@ class AndroidAccountFiles @Inject constructor(
         Timber.w(e, "The account is from another version of the app")
         null
     }
+
+    /** Something is there, but this version of the app doesn't understand it. Another one may. */
+    private fun isUnreadable(file: File) = file.isFile && parse(file) == null
+
+    /**
+     * Whether the pages have to say that the file of the account can't be read: as long as it is like that, and once if
+     * a new one came in its place before anybody looked.
+     */
+    @Synchronized
+    fun tellsUnreadable(): Boolean {
+        val folder = book.folder
+        val isLate = untold(folder).delete()
+        if (!isUnreadable(file)) return isLate
+        told += folder
+
+        return true
+    }
+
+    /** The account for a file of the user. `null` if there is none that can be read */
+    @Synchronized
+    fun export() = parse(file)?.toJson()
 
     @Synchronized
     override fun save(account: Account) {
@@ -135,36 +162,37 @@ class AndroidAccountFiles @Inject constructor(
     @Synchronized
     override fun setPartyLimit(limit: Int) {
         val account = account()
-        if (account.partyLimit != limit) write(account.copy(partyLimit = limit))
+        // Neither this nor the small things below are worth a new file in the place of one that can't be read
+        if (account.partyLimit != limit && !isUnreadable(file)) write(account.copy(partyLimit = limit))
     }
 
     @Synchronized
     override fun setStoryParty(number: Int, members: List<PartyMember>) {
-        val account = account()
         // Without a file, there is no account that they could be from
+        val account = parse(file) ?: return
         val new = account.withStoryParty(number, members)
-        if (exists && new != account) write(new)
+        if (new != account) write(new)
     }
 
     @Synchronized
     override fun setOwnParty(number: Int, party: SeenParty) {
-        val account = account()
-        if (exists && account.ownParties[number] != party) {
+        val account = parse(file) ?: return
+        if (account.ownParties[number] != party) {
             write(account.copy(ownParties = account.ownParties + (number to party)))
         }
     }
 
     @Synchronized
     override fun setMysticCodes(keys: List<String>) {
-        val account = account()
-        if (exists && account.mysticCodes != keys) write(account.copy(mysticCodes = keys))
+        val account = parse(file) ?: return
+        if (account.mysticCodes != keys) write(account.copy(mysticCodes = keys))
     }
 
     @Synchronized
     override fun setChapterDone(chapter: String, number: String) {
-        val account = account()
         // Without a file, there is no account that it could be of
-        if (exists && account.doneChapters[chapter] != number) {
+        val account = parse(file) ?: return
+        if (account.doneChapters[chapter] != number) {
             write(account.copy(doneChapters = account.doneChapters + (chapter to number)))
         }
     }
@@ -172,14 +200,44 @@ class AndroidAccountFiles @Inject constructor(
     private fun write(account: Account, file: File = this.file) {
         // Nobody may see half of it, also not if the app ends right now
         val part = File(file.parentFile, "account.part")
-        part.writeText(account.toJson())
+        part.outputStream().use {
+            it.write(account.toJson().toByteArray())
+            // Otherwise an empty file could have the name already when the phone loses its power
+            it.fd.sync()
+        }
+        if (isUnreadable(file)) keepAside(file)
         if (!part.renameTo(file)) throw IOException("Can't save the account")
+    }
+
+    /** Beside the new one and those that were kept before, because another version of the app may be able to read it */
+    private fun keepAside(file: File) {
+        val folder = file.parentFile!!
+        val kept = generateSequence(1) { it + 1 }.map { File(folder, "account.unreadable-$it.json") }
+            .first { !it.exists() }
+        if (!file.renameTo(kept)) throw IOException("Can't keep the account that can't be read")
+        Timber.w("The account that can't be read is in ${kept.name} now")
+        if (told.remove(folder)) return
+        try {
+            untold(folder).createNewFile()
+        } catch (e: IOException) {
+            // The new account still has to be saved
+            Timber.w(e, "Nobody will hear of ${kept.name}")
+        }
     }
 
     // -- several accounts -------------------------------------------------------------------------
 
-    /** @param readAt when it was read last, in seconds. `null` if never */
-    data class Entry(val id: Int, val name: String, val servants: Int, val readAt: Long?)
+    /**
+     * @param readAt when it was read last, in seconds. `null` if never
+     * @param isUnreadable whether there is a file that this version of the app can't read
+     */
+    data class Entry(
+        val id: Int,
+        val name: String,
+        val servants: Int,
+        val readAt: Long?,
+        val isUnreadable: Boolean = false,
+    )
 
     val chosen get() = book.chosen
     val hasOthers get() = book.accounts.size > 1
@@ -193,8 +251,15 @@ class AndroidAccountFiles @Inject constructor(
             val file = File(book.folder(id), FILE)
             val state = listOf(file.lastModified(), file.length())
             val (_, entry) = counts[id]?.takeIf { it.first == state } ?: run {
-                val account = parse(file) ?: Account()
-                state to Entry(id, name, account.servants.size, account.readAt.values.maxOrNull())
+                val known = parse(file)
+                val account = known ?: Account()
+                state to Entry(
+                    id,
+                    name,
+                    account.servants.size,
+                    account.readAt.values.maxOrNull(),
+                    isUnreadable = known == null && file.isFile,
+                )
             }.also { counts[id] = it }
 
             entry.copy(name = name)

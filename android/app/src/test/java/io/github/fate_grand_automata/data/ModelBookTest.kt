@@ -4,7 +4,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
-import io.github.fate_grand_automata.scripts.ai.laplace.OnnxBattlePolicy
+import io.github.fate_grand_automata.scripts.ai.NetFiles
 import java.io.File
 import kotlin.test.Test
 
@@ -15,9 +15,9 @@ class ModelBookTest {
     @Test
     fun theModelsOfTheAppHaveNames() {
         val files = mapOf(
-            OnnxBattlePolicy.BUNDLED_MODEL to "라플라스",
-            GameParts.DECK_NET to "시바",
-            GameParts.GROWTH_NET to "트리스메기스투스",
+            NetFiles.BATTLE to "라플라스",
+            NetFiles.PARTIES to "시바",
+            NetFiles.GROWTH to "트리스메기스투스",
         )
 
         for ((file, name) in files) {

@@ -19,6 +19,10 @@ import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneSt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -41,7 +45,6 @@ import io.github.fate_grand_automata.ui.battle_config_list.NoConfigOpen
 import io.github.fate_grand_automata.ui.card_priority.CardPriorityScreen
 import io.github.fate_grand_automata.ui.card_priority.CardPriorityViewModel
 import io.github.fate_grand_automata.ui.fine_tune.FineTuneScreen
-import io.github.fate_grand_automata.ui.help.HelpScreen
 import io.github.fate_grand_automata.ui.pref_support.PreferredSupportScreen
 import io.github.fate_grand_automata.ui.pref_support.PreferredSupportViewModel
 import io.github.fate_grand_automata.ui.pref_support.SupportViewModel
@@ -74,11 +77,29 @@ fun FgaApp(vm: MainScreenViewModel, supportVm: SupportViewModel) {
     val context = LocalContext.current
     val backStack = rememberNavBackStack(Route.Home)
 
+    // Waits for the folder that the user has to choose first. Without a script it's the list of them
+    var wantedScript by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun openWanted() {
+        val id = wantedScript
+
+        if (id == null) {
+            backStack.add(Route.BattleConfigList)
+        } else {
+            backStack.openBattleConfig(id)
+        }
+    }
+
     val pickFolderForBattleConfigs = rememberLauncherForActivityResult(OpenDocTreePersistable()) {
         if (it != null) {
             vm.storageProvider.setRoot(it)
-            backStack.add(Route.BattleConfigList)
+            openWanted()
         }
+    }
+
+    fun openScripts(id: String?) {
+        wantedScript = id
+        if (vm.ensureRootDir(context) { pickFolderForBattleConfigs.launch(Uri.EMPTY) }) openWanted()
     }
 
     LaunchedEffect(vm.isAccountAsked) {
@@ -102,13 +123,8 @@ fun FgaApp(vm: MainScreenViewModel, supportVm: SupportViewModel) {
                 navigate = {
                     when (it) {
                         MainScreenDestination.FgaSettings -> backStack.add(Route.Settings)
-
-                        MainScreenDestination.FgaHelp -> backStack.add(Route.Help)
-
-                        MainScreenDestination.FgaScripts ->
-                            if (vm.ensureRootDir(context) { pickFolderForBattleConfigs.launch(Uri.EMPTY) }) {
-                                backStack.add(Route.BattleConfigList)
-                            }
+                        MainScreenDestination.FgaScripts -> openScripts(null)
+                        is MainScreenDestination.FgaScript -> openScripts(it.id)
                     }
                 },
                 modifier = Modifier
@@ -190,11 +206,6 @@ private fun FgaNavDisplay(
                     )
                 }
             }
-            entry<Route.Help> {
-                InsideSystemBars {
-                    HelpScreen()
-                }
-            }
             entry<Route.FineTune> {
                 InsideSystemBars {
                     FineTuneScreen(
@@ -203,8 +214,17 @@ private fun FgaNavDisplay(
                 }
             }
             entry<Route.BattleConfigItem>(
-                metadata = ListDetailSceneStrategy.detailPane(),
+                // Opened from the pages of Laplace, there is no list to stand beside
+                metadata = if (Route.BattleConfigList in backStack) {
+                    ListDetailSceneStrategy.detailPane()
+                } else {
+                    emptyMap()
+                },
             ) { key ->
+                /* A new one enters the list here. Also when Android has ended the activity meanwhile, which
+                 * deletes a config without a name, while the editor comes back. */
+                LaunchedEffect(key.id) { vm.prefs.addBattleConfig(key.id) }
+
                 InsideSystemBars {
                     val id = key.id
 
@@ -291,9 +311,12 @@ private fun NavBackStack<NavKey>.openBattleConfig(id: String) {
     add(Route.BattleConfigItem(id))
 }
 
-/** Removes everything above the list, such as the config open beside it on large screens. */
+/**
+ * Removes everything above the list, such as the config open beside it on large screens. The first
+ * screen has a list of its own.
+ */
 private fun NavBackStack<NavKey>.closeBattleConfig() {
-    val listIndex = indexOfLast { it is Route.BattleConfigList }
-    check(listIndex >= 0) { "Route.BattleConfigList not found on the back stack" }
+    val listIndex = indexOfLast { it is Route.BattleConfigList || it is Route.Home }
+    check(listIndex >= 0) { "No list of battle configs on the back stack" }
     subList(listIndex + 1, size).clear()
 }

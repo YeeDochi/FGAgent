@@ -75,7 +75,7 @@ class TurnPlayerTest {
     private fun modelsWith(policy: PolicyInference): Models {
         val files = mockk<AiFiles> { every { tables } returns TurnPlayerTest.tables }
 
-        val nets = mockk<ModelFiles> { every { openPolicy() } returns policy }
+        val nets = mockk<ModelFiles>(relaxed = true) { every { openPolicy() } returns policy }
 
         return CurrentModels(nets, files, decks = mockk(), accounts = mockk()).apply { prepare() }
     }

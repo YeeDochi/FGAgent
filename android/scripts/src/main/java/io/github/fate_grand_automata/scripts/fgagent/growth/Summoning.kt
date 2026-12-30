@@ -8,9 +8,14 @@ interface SummonGame {
     fun openSummons(kind: SummonKind)
     fun leaveSummons()
 
-    /** How many times ten can be summoned with Friend Points, with the free ones of the day */
+    /**
+     * How many times ten can be summoned with Friend Points, with the free ones of the day. It throws if that can't be read,
+     * because "none" would lead on to Saint Quartz.
+     */
     fun tens(): Int
-    fun summonTens(times: Int)
+
+    /** @param onSummon called for each ten as soon as they are paid, whatever happens afterwards */
+    fun summonTens(times: Int, onSummon: () -> Unit)
 
     /** `null` if it can't be read */
     fun quartz(): Int?
@@ -18,8 +23,8 @@ interface SummonGame {
     /** Collection numbers of those whom each banner picks up */
     fun pickups(): List<List<Int>>
 
-    /** Where these are picked up. @return how much quartz is left */
-    fun summonEleven(pickup: List<Int>): Int?
+    /** Where these are picked up. @param onSummon as in [summonTens]. @return how much quartz is left */
+    fun summonEleven(pickup: List<Int>, onSummon: () -> Unit): Int?
 
     fun log(text: String)
 }
@@ -45,31 +50,26 @@ internal class Summoning(private val allowed: List<SummonKind>, private val game
     fun next(battle: String) = allowed.firstOrNull { it !in outOf }.takeIf { (times[battle] ?: 0) < MAX_TIMES }
 
     /**
-     * From the Terminal and back.
+     * From the Terminal and back. What was paid is in [tens] and [elevens], also if this is interrupted.
      *
      * @param choose one of the banners that were read, `null` if none is worth Saint Quartz
-     * @return whether anything was summoned
      */
-    fun summon(kind: SummonKind, battle: String, choose: (List<List<Int>>) -> List<Int>?): Boolean {
+    fun summon(kind: SummonKind, battle: String, choose: (List<List<Int>>) -> List<Int>?) {
         times[battle] = (times[battle] ?: 0) + 1
         game.openSummons(kind)
-        val isDone = if (kind == SummonKind.FriendPoints) summonTens() else summonEleven(choose)
+        if (kind == SummonKind.FriendPoints) summonTens() else summonEleven(choose)
         game.leaveSummons()
-
-        return isDone
     }
 
-    private fun summonTens(): Boolean {
+    private fun summonTens() {
         val times = minOf(game.tens(), TENS)
-        if (times < TENS) outOf += SummonKind.FriendPoints
         game.log("Before the next try: $times times ten summons with Friend Points")
-        if (times > 0) game.summonTens(times)
-        tens += times
-
-        return times > 0
+        if (times > 0) game.summonTens(times) { tens++ }
+        // Not before they are used up: the game may go to its title in between, and the run goes on after that
+        if (times < TENS) outOf += SummonKind.FriendPoints
     }
 
-    private fun summonEleven(choose: (List<List<Int>>) -> List<Int>?): Boolean {
+    private fun summonEleven(choose: (List<List<Int>>) -> List<Int>?) {
         val has = game.quartz()
         val isEnough = has != null && has >= ELEVEN_COST
         val best = if (isEnough) {
@@ -81,15 +81,12 @@ internal class Summoning(private val allowed: List<SummonKind>, private val game
             val why = if (isEnough) "nobody who is picked up would help" else "${ELEVEN_COST} are needed"
             game.log("No summon with Saint Quartz: there are $has, and $why")
             outOf += SummonKind.SaintQuartz
-            return false
+            return
         }
 
         game.log("Before the next try: eleven summons with Saint Quartz, where No.${best.joinToString()} is picked up")
-        val left = game.summonEleven(best)
-        elevens++
+        val left = game.summonEleven(best) { elevens++ }
         if (left == null || left < ELEVEN_COST) outOf += SummonKind.SaintQuartz
-
-        return true
     }
 
     private companion object {

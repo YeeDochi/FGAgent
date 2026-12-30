@@ -712,6 +712,11 @@ class OriginListReader(
 internal const val PITCH_X = 209.6
 internal const val PITCH_Y = 223.6
 
-/** With all cores, because a phone needs seconds for a page otherwise */
+/**
+ * With all cores, because a phone needs seconds for a page otherwise.
+ *
+ * What [transform] throws arrives here as it was. The stream would wrap it on some versions of Java, and then nobody would know a
+ * [ScanException] any more.
+ */
 internal fun <T, R> List<T>.mapAtOnce(transform: (T) -> R): List<R> =
-    parallelStream().map { transform(it) }.collect(Collectors.toList())
+    parallelStream().map { runCatching { transform(it) } }.collect(Collectors.toList()).map { it.getOrThrow() }

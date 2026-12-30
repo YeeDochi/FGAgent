@@ -63,6 +63,12 @@ interface IPreferences {
     /** The same with Saint Quartz, which is used for nothing else */
     val storyQuartzSummons: Boolean
 
+    /** The number of the chapter after which the story stops, see `StoryBattle.war`. 0 = it goes on as far as it can */
+    var storyLastChapter: Int
+
+    /** How many apples may still be eaten in a run through the story, also for daily quests that it needs */
+    val storyApples: IAppleAllowance
+
     /** How many apples may still be eaten to clear free quests and daily ones */
     val freeQuestApples: IAppleAllowance
 

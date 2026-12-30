@@ -250,7 +250,7 @@ enum class MenuWord(
 }
 
 /**
- * Looks for a [MenuMark] on the screen. This is a port of `find` in `harness/account_walk.py` in FGAgent.
+ * Looks for a [MenuMark] on the screen.
  *
  * @param pictures the samples by the names of their files
  */

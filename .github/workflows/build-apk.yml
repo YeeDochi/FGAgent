@@ -33,8 +33,9 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
-      - name: Run parity tests (Deck & Growth)
-        run: ./gradlew :scripts:test --tests "*DeckParityTest" --tests "*GrowthParityTest" --no-daemon
+      # Those that need screenshots of a real account are skipped, as these are not in git
+      - name: Run all tests
+        run: ./gradlew :scripts:test :app:testCiUnitTest :prefs:testCiUnitTest --continue --no-daemon
 
       - name: Assemble Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon

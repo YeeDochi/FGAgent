@@ -54,7 +54,7 @@ class BoundaryTest {
         val MODELS = setOf(
             "ai.onnxruntime",
             "scripts.ai.laplace", "scripts.ai.sheba", "scripts.ai.trismegistus",
-            "Models", "CurrentModels", "ModelFiles",
+            "Models", "CurrentModels", "ModelFiles", "NetFiles",
             "openPolicy", "openDeckNet", "openGrowthNet",
         )
 
@@ -63,30 +63,16 @@ class BoundaryTest {
             "/scripts/ai/sheba/",
             "/scripts/ai/trismegistus/",
             "/scripts/ai/CurrentModels.kt",
+            "/scripts/ai/NetFiles.kt",
             "/scripts/contract/",
         )
 
         /** Those who still know the models of today. They change together with [Models]. */
         val ALLOWED = mapOf(
-            // Checks that the tables fit the battle model
-            "ServantTables.kt" to setOf("scripts.ai.laplace"),
             "ScriptsModule.kt" to setOf("Models", "CurrentModels"),
             "AppBindsModule.kt" to setOf("ModelFiles"),
-            "AndroidAiFiles.kt" to setOf(
-                "ModelFiles",
-                "scripts.ai.laplace",
-                "scripts.ai.sheba",
-                "openPolicy",
-                "openDeckNet",
-                "openGrowthNet",
-            ),
-            "GameData.kt" to setOf(
-                "scripts.ai.laplace",
-                "scripts.ai.sheba",
-                "scripts.ai.trismegistus",
-                "openDeckNet",
-                "openGrowthNet",
-            ),
+            // Knows where the files of the user are, but not what is in them
+            "AndroidAiFiles.kt" to setOf("ModelFiles", "NetFiles"),
             "MockBattle.kt" to setOf("scripts.ai.sheba", "scripts.ai.trismegistus", "openDeckNet", "openGrowthNet"),
         )
     }

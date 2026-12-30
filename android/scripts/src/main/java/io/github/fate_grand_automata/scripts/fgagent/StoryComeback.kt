@@ -28,6 +28,7 @@ import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import io.github.fate_grand_automata.scripts.fgagent.growth.Comeback
 import io.github.fate_grand_automata.scripts.fgagent.growth.ComebackGame
 import io.github.fate_grand_automata.scripts.fgagent.growth.ComebackRules
+import io.github.fate_grand_automata.scripts.fgagent.growth.MissingServants
 import io.github.fate_grand_automata.scripts.fgagent.growth.Raising
 import io.github.fate_grand_automata.scripts.fgagent.growth.ascensionsDone
 import io.github.fate_grand_automata.scripts.fgagent.growth.naturalLevelOf
@@ -52,6 +53,7 @@ class StoryComeback @Inject constructor(
     private val help: QuestHelp,
     private val notes: QuestNotes,
     private val models: CheckedModels,
+    private val missing: MissingServants,
 ) : IFgoAutomataApi by api,
     ComebackGame {
     private val comeback by lazy { Comeback(rules(), this) }
@@ -137,6 +139,9 @@ class StoryComeback @Inject constructor(
         toStory()
     }
 
+    /** See [Comeback.onNotBegun]. */
+    fun onNotBegun() = comeback.onNotBegun()
+
     /** See [Comeback.prepare]. */
     fun prepare() = comeback.prepare()
 
@@ -155,6 +160,14 @@ class StoryComeback @Inject constructor(
 
     // -- the game ---------------------------------------------------------------------------------
 
+    /** To be called before the account is read again, as that may correct it */
+    private fun noteMissing(walk: RaiseWalk, servant: Int) {
+        if (!walk.isMissing) return
+        val owned = owned(servant) ?: return
+        missing.note(owned)
+        log("No.$servant Lv.${owned.level} is not in the list of the game, so this run goes on without")
+    }
+
     override fun withdraw() = withdrawal.leave()
 
     /** All of these are looked for again before anything is done with them. */
@@ -172,7 +185,8 @@ class StoryComeback @Inject constructor(
         banners: List<List<Int>>?,
     ) = models.next(
         NextQuestion(
-            accounts.account(),
+            // Nobody is raised by the answer about banners, and Saint Quartz must not go for somebody who is only hidden
+            if (banners == null) missing.present() else accounts.account(),
             decks.deckStories.run { quest(requireNotNull(battle(battle))) },
             wonIn,
             losses,
@@ -188,7 +202,7 @@ class StoryComeback @Inject constructor(
     /** Before the battle is tried, see [Raising] */
     fun ask(battle: String, ahead: Ahead) = models.next(
         NextQuestion(
-            accounts.account(),
+            missing.present(),
             decks.deckStories.run { quest(requireNotNull(battle(battle))) },
             wonIn = null,
             losses = 0,
@@ -206,6 +220,7 @@ class StoryComeback @Inject constructor(
         toMenus()
         val walk = raiseWalk()
         val isDone = walk.raise(servant, level)
+        noteMissing(walk, servant)
         val now = if (isDone) raised(walk, servant, level) else null
         if (now != null) {
             accounts.save(accounts.account().withLevelRaised(servant, now.first, now.second))
@@ -232,7 +247,10 @@ class StoryComeback @Inject constructor(
         val now = owned(servant)?.skills?.get(skill - 1) ?: return false
         val cost = decks.growthCosts.skill(servant, now) ?: return false
         toMenus()
-        if (!raiseWalk().raiseSkill(servant, level, skill, cost)) return false
+        val walk = raiseWalk()
+        val isDone = walk.raiseSkill(servant, level, skill, cost)
+        noteMissing(walk, servant)
+        if (!isDone) return false
         log("Raised skill $skill of No.$servant: $now -> ${now + 1}")
         accounts.save(accounts.account().withSkillRaised(servant, skill, cost))
 
@@ -244,7 +262,10 @@ class StoryComeback @Inject constructor(
         val cap = owned(servant)?.maxLevel ?: return false
         val cost = decks.growthCosts.ascension(servant, ascensionsDone(natural, cap)) ?: return false
         toMenus()
-        if (!raiseWalk().ascend(servant, level, cost)) return false
+        val walk = raiseWalk()
+        val isDone = walk.ascend(servant, level, cost)
+        noteMissing(walk, servant)
+        if (!isDone) return false
         log("Ascended No.$servant")
         accounts.save(accounts.account().withAscension(servant, natural, cost))
 
@@ -257,6 +278,7 @@ class StoryComeback @Inject constructor(
         screen,
         scanner.readers,
         RaiseButtons(listOf(Images.OkKR, Images.Ok).map { images[it].pixels() }, images[Images.Close].pixels()),
+        images[Images.Execute].pixels(),
     )
 
     override fun readChanges() {
@@ -292,14 +314,14 @@ class StoryComeback @Inject constructor(
 
     override fun leaveSummons() = summons.leave()
     override fun tens() = summons.tens()
-    override fun summonTens(times: Int) = summons.summonTens(times)
+    override fun summonTens(times: Int, onSummon: () -> Unit) = summons.summonTens(times, onSummon)
     override fun quartz() = summons.quartz()
     override fun pickups() = summons.pickups()
 
-    override fun summonEleven(pickup: List<Int>): Int? {
+    override fun summonEleven(pickup: List<Int>, onSummon: () -> Unit): Int? {
         check(prefs.storyQuartzSummons) { "The player has not allowed to use Saint Quartz" }
 
-        return summons.summonEleven(pickup) { prefs.storyQuartzSummons }
+        return summons.summonEleven(pickup, onSummon) { prefs.storyQuartzSummons }
     }
 
     override fun toStory() {

@@ -48,8 +48,7 @@ data class SkillChoice(val kind: Kind, val option: Int = 0) {
 
     companion object {
         /**
-         * By collection number and skill (0-based). The same as `BUILTIN` in `harness/choices.py` in FGAgent. If the card
-         * type of an NP changes, it is Arts.
+         * By collection number and skill (0-based). If the card type of an NP changes, it is Arts.
          */
         private val known = mapOf(
             (11 to 2) to SkillChoice(Kind.np2), // Emiya: Arts, Buster

@@ -121,6 +121,16 @@ p.hint + p.hint { margin-top: 6px; }
 .done { color: var(--good); font-weight: 700; }
 .news { margin-bottom: 10px; padding-inline: 12px; border-radius: 4px; background: var(--raised); flex-wrap: wrap; }
 .news progress { flex-basis: 100%; height: 5px; accent-color: var(--blue); }
+.steps { list-style: none; margin: 0; padding: 0; }
+.came { display: flex; gap: 4px; margin: 10px 0 0; padding: 8px 12px; border-radius: 4px; background: var(--raised); font-size: 14px; line-height: 1.5; }
+.came p { flex: 1; } .came button { flex: none; width: 44px; height: 44px; margin: -8px -12px -8px 0; font-size: 22px; line-height: 1; color: var(--muted); }
+.scripts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); column-gap: 24px; }
+.scripts li { display: flex; border-top: 1px solid var(--line); min-width: 0; }
+.script .what { overflow-wrap: anywhere; } .script small { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .script small.notice { color: var(--bad); }
+.script i { margin-right: 6px; padding: 1px 6px; border: 1px solid var(--line); font-size: 12px; font-style: normal; color: var(--blue); white-space: nowrap; }
+.script::after { content: ""; flex: none; width: 8px; height: 8px; margin: 0 4px 0 -2px; border: solid var(--muted); border-width: 2px 2px 0 0; rotate: 45deg; }
+.drops { flex: none; display: flex; gap: 3px; } .drops img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
+.steps .roman { flex: none; width: 20px; align-self: flex-start; font-size: 18px; line-height: 1.25; text-align: center; color: var(--blue); }
 button.row:active, label.row:active { background: var(--raised); }
 
 /* -- what few people need, folded away -- */
@@ -169,7 +179,7 @@ button.row:active, label.row:active { background: var(--raised); }
 .pair > * { flex: 1 1 auto; white-space: nowrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; border-width: 0 14px; border-image: url(hex-steel.svg) 0 26 fill / 0 15px; color: var(--ink); font-size: 14px; }
-.chip[aria-pressed="true"], .chip[aria-checked="true"] { border-image-source: url(hex-blue.svg); color: #fff; }
+.chip[aria-pressed="true"], .chip[aria-checked="true"], .chip.first { border-image-source: url(hex-blue.svg); color: #fff; }
 .chip:active { transform: scale(.97); }
 .apple { width: 18px; height: 18px; }
 .kinds { display: flex; gap: 6px; border-bottom: 2px solid #0f50ae; }
@@ -185,6 +195,7 @@ button.row:active, label.row:active { background: var(--raised); }
 .log { margin: 0; padding: 6px 0 12px; max-height: 60dvh; overflow: auto; overscroll-behavior: contain; font-size: 13px; line-height: 1.6; list-style: none; }
 .log li.end { color: var(--muted); }
 .log li.bad { color: var(--bad); }
+.long { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font: 12px/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice { color: var(--bad); font-weight: 600; }
 .empty { padding: 26px 12px; text-align: center; color: var(--muted); }
 .empty strong { display: block; color: var(--ink); font: 700 18px/1.4 var(--serif); margin-bottom: 4px; }
@@ -261,7 +272,7 @@ button.card:active { transform: scale(.96); }
 .m3 { --frame: url(card-silver.svg); --trim: url(card-trim-silver.svg); --rim: linear-gradient(120deg, #fff, #a9bbca 35%, #eaf1f6 60%, #73889b); }
 .m2, .m1, .m0 { --frame: url(card-bronze.svg); --trim: url(card-trim-bronze.svg); --rim: linear-gradient(120deg, #ebd8c8, #a98770 40%, #dcc3b1 60%, #77594a); }
 
-dialog .pair { margin-top: 18px; }
+dialog .pair { margin-top: 18px; } dialog button.row { outline-offset: -3px; }
 dl.facts { display: grid; grid-template-columns: auto 1fr; margin: 0; }
 dl.facts > * { padding: 7px 0; border-top: 1px solid var(--line); }
 dl.facts dt { color: var(--muted); padding-right: 20px; } dl.facts dd { margin: 0; font-weight: 700; text-align: right; }
@@ -333,6 +344,8 @@ dialog > div { padding: 8px; max-height: calc(100dvh - 60px - var(--top) - var(-
   main { padding-inline: 14px; overflow-x: visible; }
   .under-lens::before, .lens { right: -44px; } .under-circles::before { right: -32px; } .circles { right: -17px; }
 }
+/* Four tabs beside the bars of the system */
+@media (min-width: 560px) and (max-height: 380px) { .tabs { gap: 0; } .tabs a { height: 72px; } }
 @media (min-width: 560px) { .deck { grid-template-columns: 1fr 1fr; gap: 20px; max-width: 760px; margin-inline: auto; } }
 /* With more room, groups fill columns like FGA in landscape */
 @media (min-width: 820px) {

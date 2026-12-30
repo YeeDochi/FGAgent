@@ -18,8 +18,6 @@ import kotlin.time.Duration.Companion.seconds
  * and has a strip with small pictures of all below, where a tap brings another one. The one that is there when the screen is closed
  * is worn: there is no button for it.
  *
- * This is a port of `EquipmentWalk` in `harness/equipment_walk.py` in FGAgent.
- *
  * @param button the middle of the button of the party screen that opens it. `null` if it isn't there
  */
 class EquipmentWalk(

@@ -24,8 +24,8 @@ class BattleView(
 /**
  * One battle: what the screen shows, plus what has to be remembered because it isn't shown.
  *
- * Whatever can't be read keeps its last value or gets a guess, because the model has no "unknown". This is a port of
- * `BattleState` in `harness/state.py` in FGAgent, and both have to assume the same. The buffs of skills are not in here:
+ * Whatever can't be read keeps its last value or gets a guess, because the model has no "unknown". The buffs of
+ * skills are not in here:
  * [io.github.fate_grand_automata.scripts.ai.SimpleBuffTracker] adds them, and [BuffWatch] those on the screen.
  *
  * All positions are 0-based. A "member" is a position in [BattlePlan.members].

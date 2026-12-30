@@ -36,6 +36,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.ScanReport
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import io.github.fate_grand_automata.scripts.fgagent.decks.StoryFriend
+import io.github.fate_grand_automata.scripts.fgagent.growth.MissingServants
 import io.github.fate_grand_automata.scripts.prefs.IPreferences
 import io.github.fate_grand_automata.scripts.prefs.PartyPick
 import io.github.lib_automata.Location
@@ -215,6 +216,7 @@ class StoryPartiesRecordingTest {
             models = CheckedModels(
                 CurrentModels(nets = mockk { every { openDeckNet() } returns net }, files, decks, accounts),
             ),
+            missing = MissingServants(accounts),
         )
         val notes = QuestNotes(files, decks, parties)
 

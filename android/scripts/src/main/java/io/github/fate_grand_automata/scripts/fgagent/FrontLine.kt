@@ -14,8 +14,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Finds out who stands where, by comparing the servants with how they looked before.
  *
- * A "member" is the position of a servant in the party, 0-based. This is a port of `check_slot` in `harness/state.py` in
- * FGAgent. FGA's `ServantTracker` does about the same, but it depends on settings that only make sense for a fixed skill
+ * A "member" is the position of a servant in the party, 0-based. FGA's `ServantTracker` does about the same, but it depends on settings that only make sense for a fixed skill
  * script, and gives up on a slot when it doesn't recognize somebody.
  */
 @ScriptScope

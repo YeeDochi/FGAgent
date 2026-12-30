@@ -17,10 +17,12 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
-/** The account as the pages show it. The names are those of `App.account` in `harness/app.py`. */
+/** The account as the pages show it. `app.js` knows the names. */
 class AccountPage(private val catalog: Catalog, private val values: Set<AccountValue> = AccountValue.ALL) {
-    fun toJson(account: Account): JsonObject = buildJsonObject {
+    /** @param isUnreadable whether the page has to say that there is a file of the account that can't be read */
+    fun toJson(account: Account, isUnreadable: Boolean = false): JsonObject = buildJsonObject {
         put("exists", account.readAt.isNotEmpty())
+        put("unreadable", isUnreadable)
         putJsonArray("servants") {
             for (servant in account.servants) {
                 addJsonObject {

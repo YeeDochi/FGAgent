@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.prefs
 
+import io.github.fate_grand_automata.prefs.core.AccountPref
 import io.github.fate_grand_automata.prefs.core.CompletedRunsHolder
 import io.github.fate_grand_automata.prefs.core.PrefsCore
 import io.github.fate_grand_automata.prefs.core.map
@@ -116,11 +117,15 @@ class PreferencesImpl @Inject constructor(val prefs: PrefsCore, private val comp
     override val storySummons by prefs.storySummons
     override val storyQuartzSummons by prefs.storyQuartzSummons
 
-    override val freeQuestApples = object : IAppleAllowance {
-        override fun get(kind: RefillResourceEnum) = prefs.freeQuestApples[kind]?.get() ?: 0
+    override var storyLastChapter by prefs.storyLastChapter
+    override val storyApples: IAppleAllowance = Allowance(prefs.storyApples)
+    override val freeQuestApples: IAppleAllowance = Allowance(prefs.freeQuestApples)
+
+    private class Allowance(private val counts: Map<RefillResourceEnum, AccountPref<Int>>) : IAppleAllowance {
+        override fun get(kind: RefillResourceEnum) = counts[kind]?.get() ?: 0
 
         override fun set(kind: RefillResourceEnum, count: Int) {
-            prefs.freeQuestApples[kind]?.set(count.coerceAtLeast(0))
+            counts[kind]?.set(count.coerceAtLeast(0))
         }
     }
 

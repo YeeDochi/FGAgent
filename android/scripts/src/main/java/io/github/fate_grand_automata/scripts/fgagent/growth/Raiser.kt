@@ -11,7 +11,7 @@ interface RaiseGame {
     /**
      * Uses embers and QP, and reads what has changed of the account.
      *
-     * @return `false` if there is no such card in the game, so that nothing was used
+     * @return `false` if there is no such card in the game, or it does not raise it now. Nothing was used then
      */
     fun raise(servant: Int, level: Int): Boolean
 
@@ -49,15 +49,18 @@ internal class Raiser(private val game: RaiseGame) {
         /** Nothing was used. The account was read again, so another answer may help. */
         Outdated,
 
-        /** The same as the last time, and reading the account did not help */
+        /** Somebody for whom the account was read already since the last one was raised, and that did not help */
         Failed,
     }
 
     /** For the report */
     val raised = mutableListOf<Int>()
 
-    /** Who should have been raised the last time, but was not */
-    private var stuck: Int? = null
+    /**
+     * Who should have been raised since somebody was the last time, but was not. If only the last one counted, a model that
+     * names two of them in turn would go on forever.
+     */
+    private val stuck = mutableSetOf<Int>()
 
     /** @param step one that raises somebody */
     fun raise(step: NextStep): Result {
@@ -83,12 +86,13 @@ internal class Raiser(private val game: RaiseGame) {
         val before = game.level(servant)
         val isDone = game.raise(servant, before)
         val after = game.level(servant)
-        if (!isDone && after != before) {
+        // It can only rise, so this has an end
+        if (!isDone && after > before) {
             game.log("No.$servant was at level $after already, not $before")
             return Result.Outdated
         }
         if (after <= before) {
-            game.log("No.$servant was to be raised, but is still at level $before")
+            game.log("No.$servant was to be raised, but is still at level $after")
             // There may be fewer embers than was thought
             return failed(servant, game::readEmbers)
         }
@@ -98,16 +102,15 @@ internal class Raiser(private val game: RaiseGame) {
     }
 
     private fun done(servant: Int): Result {
-        stuck = null
+        stuck.clear()
         raised += servant
 
         return Result.Raised
     }
 
-    /** What is known of the account may be out of date. The second time in a row it is something else. */
+    /** What is known of the account may be out of date. The second time for the same servant it is something else. */
     private fun failed(servant: Int, read: () -> Unit): Result {
-        if (stuck == servant) return Result.Failed
-        stuck = servant
+        if (!stuck.add(servant)) return Result.Failed
         read()
 
         return Result.Outdated

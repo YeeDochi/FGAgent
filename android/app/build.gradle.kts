@@ -199,6 +199,10 @@ dependencies {
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
 
+    // ModelBookTest reads the models of the app, EndTextsTest the texts
+    inputs.dir("src/main/assets/ai").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("src/main/res").withPathSensitivity(PathSensitivity.RELATIVE)
+
     val supportAssets = layout.projectDirectory.dir("src/main/assets/Support")
 
     /*

@@ -8,8 +8,6 @@ import kotlin.time.Duration.Companion.milliseconds
  * Reads one page of a list after the other. What isn't certain is looked at again right away, because light that moves over a
  * card or a phone that is behind with drawing is gone a moment later. Otherwise a single card could spoil minutes of work.
  *
- * This is a port of `PageReader` in `harness/account_walk.py` in FGAgent.
- *
  * @param isDated for a list that shows dates instead of levels
  * @param servantsOnly the materials behind the servants don't matter. Not every order of the list shows their level.
  * @param servants how many there are before the first material, if somebody knows that

@@ -7,6 +7,7 @@ import io.github.fate_grand_automata.scripts.contract.NextAnswer
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
 import io.github.fate_grand_automata.scripts.contract.NextStep
 import io.github.fate_grand_automata.scripts.contract.NoAnswerException
+import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest.Kind
@@ -29,12 +30,24 @@ class ComebackModelsTest {
         val log = mutableListOf<String>()
         private var level = 20
         var growth = 5
-        var tens = 0
+
+        /** `null` if it can't be read */
+        var tens: Int? = 0
+
+        /** Whether the game shows something unknown after a summon was paid */
+        var losesResult = false
         var quartz = 900
         var banners = listOf(listOf(316, 335), emptyList(), listOf(415))
 
+        /** The game goes to its title once while this is done */
+        var titleAt: String? = null
+
         private fun did(what: String) {
             done += what
+            if (what == titleAt) {
+                titleAt = null
+                throw ScreenLostException("The game went to its title")
+            }
         }
 
         override fun ask(
@@ -70,17 +83,26 @@ class ComebackModelsTest {
         override fun toStory() = did("story")
         override fun openSummons(kind: SummonKind) = did("summons $kind")
         override fun leaveSummons() = did("leave")
-        override fun tens() = tens
-        override fun summonTens(times: Int) {
+        override fun tens() = tens ?: throw ScreenLostException("The number of Friend Points can't be read")
+        override fun summonTens(times: Int, onSummon: () -> Unit) {
             did("tens $times")
-            tens -= times
+            repeat(times) {
+                tens = tens!! - 1
+                paid(onSummon)
+            }
+        }
+
+        private fun paid(onSummon: () -> Unit) {
+            onSummon()
+            if (losesResult) throw ScreenLostException("The result of the summon did not appear")
         }
 
         override fun quartz() = quartz
         override fun pickups() = banners
-        override fun summonEleven(pickup: List<Int>): Int {
+        override fun summonEleven(pickup: List<Int>, onSummon: () -> Unit): Int {
             did("eleven $pickup")
             quartz -= 30
+            paid(onSummon)
 
             return quartz
         }
@@ -146,6 +168,103 @@ class ComebackModelsTest {
             listOf("tens 5", "tens 2", "eleven [316, 335]"),
             game.done.filter { it.startsWith("tens") || it.startsWith("eleven") },
         )
+    }
+
+    @Test
+    fun `friend points that can't be read do not lead to quartz`() {
+        val game = Game(summoner).apply { tens = null }
+
+        assertFailsWith<ScreenLostException> { game.play(everything) }
+        assertEquals(listOf("withdraw", "summons FriendPoints"), game.done)
+        assertEquals(900, game.quartz)
+    }
+
+    @Test
+    fun `a summon counts once it is paid, also if its result is never seen`() {
+        for ((rules, counts) in listOf(everything to listOf(1, 0), onlyQuartz to listOf(0, 1))) {
+            val game = Game(summoner).apply {
+                tens = 3
+                losesResult = true
+            }
+            val comeback = Comeback(rules, game).apply { onDefeat(BATTLE) }
+
+            assertFailsWith<ScreenLostException> { comeback.prepare() }
+            assertEquals(counts, listOf(comeback.summons, comeback.quartzSummons))
+        }
+    }
+
+    /** As when the game goes to its title, where the run begins again */
+    @Test
+    fun `the rest of the friend points is used before quartz after an interruption`() {
+        val game = Game(summoner).apply {
+            tens = 3
+            losesResult = true
+        }
+        val comeback = Comeback(everything, game).apply { onDefeat(BATTLE) }
+        assertFailsWith<ScreenLostException> { comeback.prepare() }
+        game.losesResult = false
+
+        assertEquals(End.TooHard, comeback.prepare())
+        assertEquals(
+            listOf("tens 3", "tens 2", "eleven [316, 335]"),
+            game.done.filter { it.startsWith("tens") || it.startsWith("eleven") },
+        )
+        assertEquals(listOf(3, 1), listOf(comeback.summons, comeback.quartzSummons))
+    }
+
+    /** Its servants are there already, though nothing is left for another one. The next answer may be about anything. */
+    @Test
+    fun `what was summoned before an interruption is read before the next question`() {
+        for (rules in listOf(everything.copy(summons = listOf(SummonKind.FriendPoints)), onlyQuartz)) {
+            for (isOver in listOf(true, false)) {
+                lateinit var game: Game
+                val models = FakeModels(
+                    next = {
+                        if (it.summon == null || (isOver && !game.losesResult)) {
+                            NextStep.Fight
+                        } else {
+                            NextStep.Summon(it.banners?.first())
+                        }
+                    },
+                )
+                game = Game(models).apply {
+                    tens = 1
+                    quartz = 30
+                    losesResult = true
+                }
+                val comeback = Comeback(rules, game).apply { onDefeat(BATTLE) }
+                assertFailsWith<ScreenLostException> { comeback.prepare() }
+                game.losesResult = false
+                game.done.clear()
+                val asked = models.questions.size
+
+                assertNull(comeback.prepare())
+                assertEquals(listOf("changes", "embers"), game.done.take(2), "$rules")
+                assertEquals(1, game.done.count { it == "changes" }, "${game.done}")
+                // Somebody new makes it another try
+                assertEquals(0, models.questions[asked].losses)
+            }
+        }
+    }
+
+    @Test
+    fun `reading what was summoned is done again if it is interrupted`() {
+        for (at in listOf("leave", "changes", "embers")) {
+            val game = Game(summoner).apply {
+                tens = 1
+                titleAt = at
+            }
+            val comeback = Comeback(everything.copy(summons = listOf(SummonKind.FriendPoints)), game)
+            comeback.onDefeat(BATTLE)
+            assertFailsWith<ScreenLostException> { comeback.prepare() }
+            assertEquals(at, game.done.last())
+            game.done.clear()
+
+            assertEquals(End.TooHard, comeback.prepare())
+            // Nothing is left for another one, and it was read
+            assertEquals(listOf("changes", "embers"), game.done.take(2), at)
+            assertEquals(1, game.done.count { it == "changes" }, "$at: ${game.done}")
+        }
     }
 
     @Test

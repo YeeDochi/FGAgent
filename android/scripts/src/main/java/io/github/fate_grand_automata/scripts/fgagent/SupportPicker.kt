@@ -45,8 +45,7 @@ internal val Support.friend get() = servant?.let { StoryFriend(it.collectionNo, 
 /**
  * Finds the support for a story battle: the one that [chooser] wants, or without it the one who is the most likely to win.
  *
- * It looks through all and the tabs of two classes, until somebody is good enough. This is a port of `_pick_story_support` in
- * `harness/navigator.py` in FGAgent.
+ * It looks through all and the tabs of two classes, until somebody is good enough.
  */
 class SupportPicker(private val list: SupportList, private val chooser: FriendChooser? = null) {
     private class Found(val support: Support, val tab: SupportClass, val depth: Int)

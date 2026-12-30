@@ -35,12 +35,14 @@ import androidx.compose.ui.unit.sp
 import io.github.fate_grand_automata.BuildConfig
 import io.github.fate_grand_automata.R
 import io.github.fate_grand_automata.data.GameDataUpdates
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.RefillResourceEnum
 import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.BattlePlan
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetupException
 import io.github.fate_grand_automata.scripts.fgagent.ModelVersions
+import io.github.fate_grand_automata.scripts.fgagent.StoryChapters
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScan
 import io.github.fate_grand_automata.scripts.fgagent.account.AppleWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest
@@ -177,7 +179,7 @@ fun LaplaceLauncher(
                     run == LaplaceRun.Story -> if (problem ==
                         null
                     ) {
-                        StoryFacts(prefs, accountFiles)
+                        StoryFacts(prefs, accountFiles, aiFiles)
                         Versions(aiFiles)
                     } else {
                         Problem(problem)
@@ -254,7 +256,9 @@ fun LaplaceLauncher(
 }
 
 @Composable
-private fun AndroidAccountFiles.Entry.text() = if (readAt == null) {
+private fun AndroidAccountFiles.Entry.text() = if (isUnreadable) {
+    stringResource(R.string.laplace_account_unreadable, name)
+} else if (readAt == null) {
     stringResource(R.string.laplace_account_unread, name)
 } else {
     stringResource(R.string.laplace_account_servants, name, servants)
@@ -377,10 +381,13 @@ private fun Versions(files: AiFiles) {
 
 /** What the settings of the app say about a run through the story */
 @Composable
-private fun StoryFacts(prefs: IPreferences, accountFiles: AndroidAccountFiles) {
+private fun StoryFacts(prefs: IPreferences, accountFiles: AndroidAccountFiles, aiFiles: AiFiles) {
     val defeats = remember { prefs.storyMaxDefeats }
 
     PartyChoice(prefs, accountFiles, ScriptModeEnum.AiStory)
+    // Only the Korean names and banners are known
+    if (prefs.gameServer is GameServer.Kr) LastChapter(prefs, aiFiles)
+    Apples(prefs.storyApples)
     var raises by remember { mutableStateOf(prefs.storyRaises) }
     Toggle(stringResource(R.string.laplace_raises), raises) {
         raises = it
@@ -407,6 +414,49 @@ private fun StoryFacts(prefs: IPreferences, accountFiles: AndroidAccountFiles) {
         ),
     )
 }
+
+/** After which chapter the story stops. Kept at once, so that the run finds it. */
+@Composable
+private fun LastChapter(prefs: IPreferences, files: AiFiles) {
+    var last by remember { mutableIntStateOf(prefs.storyLastChapter) }
+    // The player can have files of their own that can't be read. A run says the same
+    var problem by remember { mutableStateOf<String?>(null) }
+    // All battles are read for it
+    val known by produceState<StoryChapters?>(null) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                StoryChapters(files.storyBattles)
+            } catch (e: BattleSetupException) {
+                problem = e.message
+                StoryChapters(emptyList())
+            }
+        }
+    }
+    val chapters = known?.choices(last)
+    val noEnd = stringResource(R.string.laplace_last_chapter_none)
+    val names = listOf(noEnd) + chapters.orEmpty().map { it.shortName }
+
+    Counter(
+        stringResource(R.string.laplace_last_chapter),
+        chapters.orEmpty().indexOfFirst { it.war == last } + 1,
+        names.indices,
+        { if (chapters == null) "…" else names[it] },
+    ) {
+        last = chapters.orEmpty().getOrNull(it - 1)?.war ?: 0
+        prefs.storyLastChapter = last
+    }
+    problem?.let { Problem(it) }
+    if (chapters != null) {
+        Note(
+            chapters.find { it.war == last }?.let { stringResource(R.string.laplace_last_chapter_note, it.name) }
+                ?: stringResource(R.string.laplace_last_chapter_none_note),
+        )
+    }
+}
+
+/** Some names are too long to stand beside a label on a narrow phone. Then the last part is what players call it, e.g. 페이퍼 문. */
+private val StoryChapters.Chapter.shortName
+    get() = if (name.length > LONGEST_NAME) name.substringAfter(' ') else name
 
 /** How often to play the quest that is open. Once every time the sheet opens, so that nothing is farmed by accident. */
 @Composable
@@ -543,4 +593,5 @@ private fun ColumnScope.FarmPlate(content: @Composable ColumnScope.() -> Unit) {
 }
 
 private const val MAX_APPLES = 999
+private const val LONGEST_NAME = 10
 private const val MAX_TIMES = 99

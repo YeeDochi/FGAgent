@@ -121,8 +121,6 @@ class AccountReaders(
  * The way never comes near the buttons that enhance, sell or burn something: it only opens lists, sorts them, scrolls and
  * closes them.
  *
- * This is a port of `harness/account_walk.py` in FGAgent.
- *
  * @param saved the account that will be updated
  * @param report hears what is being read now
  * @param memory has the lists of servants that were read by a scan that was stopped
@@ -291,7 +289,8 @@ open class AccountWalk(
     }
 
     /**
-     * Sorts the open list while [read] goes through it, and puts it back afterwards.
+     * Sorts the open list while [read] goes through it, and puts it back afterwards. That is also done if the list is that of
+     * another account, because the player goes on with it. After any other error nobody knows what a tap would hit.
      *
      * @param first what the list has to begin with. `null` if that doesn't matter, because all of it is read
      */
@@ -304,11 +303,18 @@ open class AccountWalk(
     ): T {
         val before = sort(title, Sorting(key), places)
         val isTurned = first != null && direct(first)
-        val result = read()
-        if (isTurned) tap(DIRECTION)
-        if (before != Sorting(key)) sort(title, before, places)
+        fun putBack() {
+            if (isTurned) tap(DIRECTION)
+            if (before != Sorting(key)) sort(title, before, places)
+        }
+        val result = try {
+            read()
+        } catch (e: OtherAccountException) {
+            putBack()
+            throw e
+        }
 
-        return result
+        return result.also { putBack() }
     }
 
     // -- the lists --------------------------------------------------------------------------------
@@ -358,16 +364,26 @@ open class AccountWalk(
         return reader.pages
     }
 
-    /** With what the user said about unclear cards after the last scans */
+    /**
+     * With what the user said about unclear cards after the last scans. The user has seen one card. If the servant would get more
+     * cards than that, and one that is not certain has levels, it may be somebody else's, so the user is asked again.
+     */
     private fun Cards.answered(part: AccountPart = AccountPart.Servants): Cards {
+        val all = mapValues { (_, tile) -> tile.answered(part) }
+        if (part != AccountPart.Servants) return all
+        val shared = keys.filter { !getValue(it).isMaterial }.groupBy({ all.getValue(it).card?.number }, ::getValue)
+            .filterValues { same -> same.size > 1 && same.any { it.isDoubt && (it.level ?: 1) > 1 } }.keys
+
+        return mapValues { (place, tile) -> all.getValue(place).takeIf { it.card?.number !in shared } ?: tile }
+    }
+
+    /** [Tile.likely] still says whom it looks like. */
+    private fun Tile.answered(part: AccountPart = AccountPart.Servants): Tile {
         val answers = saved.answers[part] ?: return this
         val known = if (part == AccountPart.Servants) readers.catalog.servants else readers.catalog.craftEssences
+        val answer = if (isDoubt) known[answers[likely?.number]] else null
 
-        return mapValues { (_, tile) ->
-            val answer = if (tile.isDoubt) known[answers[tile.likely?.number]] else null
-
-            if (answer == null) tile else tile.copy(card = answer, likely = answer)
-        }
+        return if (answer == null) this else copy(card = answer)
     }
 
     /**
@@ -446,7 +462,7 @@ open class AccountWalk(
 
     /**
      * The servants that came since the last time, and all that are above level 1. The lists begin with them, so most of each
-     * list isn't looked at.
+     * list isn't looked at. So whoever is missing stays in the account, and is only named in the log.
      */
     fun changes(): Account {
         openSkills()
@@ -464,6 +480,12 @@ open class AccountWalk(
             openServantTab()
             report.begin("서번트 보구 단계")
             top(TitleOrigins, BY_NP, ListLayout.Origins)
+        }
+        val seen = (numbersOf(bySkill) + numbersOf(byAppend)).toSet()
+        val missing = saved.servants.filter { it.level > 1 && it.number !in seen }
+        if (missing.isNotEmpty()) {
+            val names = missing.joinToString { "${readers.catalog.servants[it.number] ?: "No.${it.number}"}" }
+            report.note("목록에서 못 본 서번트는 그대로 둡니다. 게임에서 없앴다면 전부 다시 읽을 때 빠집니다: $names")
         }
 
         return saved.with(ServantChanges(newest, bySkill, byAppend, byNp), values)
@@ -576,15 +598,21 @@ open class AccountWalk(
      */
     fun details(withCopies: Boolean = false, save: (Account) -> Unit): Account {
         val opened = saved.opened.toMutableSet()
-        val servants = saved.servants.associateByTo(mutableMapOf()) { it.number }
+        val old = saved.servants.associateBy { it.number }
+        // As they were read, even if that is lower than before
+        val servants = old.toMutableMap()
         // Servants of whom something was not certain, for the user to look at
         val open = mutableMapOf<Int, UnclearCard>()
         val seen = mutableSetOf<Int>()
         // Two pages have some rows in common
         val places = mutableSetOf<Int>()
         val copies = mutableMapOf<Int, List<OwnedServant>>()
-        val pages = mutableListOf<ListPage>()
-        fun account() = saved.copy(
+        // Of cards that only the user has recognized, by their places. The next page may still show for certain who it is
+        val guesses = mutableMapOf<Int, ServantSheet>()
+        val early = EarlyReading { readers.lists.read(it, ListLayout.Origins) }
+        val look = { picture: MenuPicture, tile: Tile -> readers.lists.look(picture, ListLayout.Origins, tile) }
+        val reader = PageReader(screen, ListLayout.Origins, uncover = ::uncover, look = look, read = early::of)
+        fun account(servants: Map<Int, OwnedServant>, opened: Collection<Int>) = saved.copy(
             servants = servants.values.toList(),
             opened = opened.toList(),
             unclear = saved.unclear.filter {
@@ -592,25 +620,39 @@ open class AccountWalk(
             } + open.values,
         )
 
+        /** Which cards are not certain is only known at the end. Until then nobody gets lower, and is opened again the next time. */
+        fun saveSoFar() {
+            val best = servants.mapValues { (number, servant) -> servant.notBelow(old[number]) }
+            save(account(best, opened.filter { best[it] == servants[it] }))
+        }
+
         openServantTab()
         originsSorted(BY_LEVEL, SortedByLevel) {
             report.begin("서번트 상세 화면")
-            val early = EarlyReading { readers.lists.read(it, ListLayout.Origins) }
             ListScroller(screen, readers.lists, ListLayout.Origins, ::uncover, early::begin).forEachPage {
                     firstRow,
                     picture,
                 ->
-                val tiles = early.of(picture)
-                if (pages.isEmpty()) checkFirst(tiles)
-                pages += ListPage(firstRow, tiles)
+                val from = reader.pages.size
+                reader.add(firstRow, picture)
+                val tiles = reader.pages.drop(from).flatMap { it.tiles }.groupBy { it.row to it.column }
+                    .values.map(::settled)
+                if (from == 0) checkFirst(tiles.map { it.answered() })
                 val share = ListLayout.Origins.shareSeen(picture)
                 val waiting = ArrayDeque<() -> Unit>()
                 for (tile in tiles) {
-                    val number = tile.card?.number?.takeIf { !tile.isMaterial } ?: continue
+                    val number = tile.answered().card?.number?.takeIf { !tile.isMaterial } ?: continue
                     val (level, maxLevel) = (tile.level ?: continue) to (tile.maxLevel ?: continue)
-                    if (level == 1 ||
-                        !places.add((firstRow + tile.row) * ListLayout.Origins.columns + tile.column)
-                    ) {
+                    val place = (firstRow + tile.row) * ListLayout.Origins.columns + tile.column
+                    if (level == 1 || !places.add(place)) continue
+                    if (tile.isDoubt) {
+                        val reading = photograph(tile)
+                        waiting += {
+                            val sheet = reading.get()
+                            val isRead = sheet.servant(number, level, maxLevel, null, values) != null
+                            guesses[place] = if (isRead) sheet else open(tile)
+                        }
+                        if (waiting.size > 1) waiting.removeFirst()()
                         continue
                     }
                     // The first card of a servant is the best one
@@ -623,7 +665,7 @@ open class AccountWalk(
                             if (copy == null) report.note("No.$number Lv.$level: 다른 장을 읽지 못했습니다")
                             copies[number] = copies[number].orEmpty() + listOfNotNull(copy)
                             servants[number]?.let { servants[number] = it.copy(others = copies.getValue(number)) }
-                            save(account())
+                            saveSoFar()
                             report.read(share, places.size, open.size)
                         }
                         if (waiting.size > 1) waiting.removeFirst()()
@@ -645,7 +687,7 @@ open class AccountWalk(
                                 servant.copy(cards = before?.cards ?: 1, others = before?.others.orEmpty())
                             opened += number
                         }
-                        save(account())
+                        saveSoFar()
                         report.read(share, seen.size, open.size)
                     }
                     // This one is read while the next one is open
@@ -660,9 +702,34 @@ open class AccountWalk(
             }
             report.end()
         }
-        val cards = collect(pages, ListLayout.Origins).answered()
+        val cards = collect(reader.pages, ListLayout.Origins).answered()
+        for ((place, sheet) in guesses) {
+            val tile = cards[place] ?: continue
+            val number = tile.card?.number ?: continue
+            val (level, maxLevel) = (tile.level ?: continue) to (tile.maxLevel ?: continue)
+            val before = servants[number]
+            // The next page has shown for certain that this servant has two cards, or a better one is known. The best one counts,
+            // as levels never fall
+            val other = before?.takeIf { (number in seen && number !in open) || it.level > level }
+            if ((open[number]?.level ?: 0) >= level) continue
+            val servant = sheet.servant(number, level, maxLevel, before, values)
+            if (servant == null) {
+                if (other == null || other.level < level) open[number] = sheet.unclear(number, level, maxLevel)
+                continue
+            }
+            val all = (listOfNotNull(other, servant) + copies[number].orEmpty()).sortedByDescending { it.level }
+            if (withCopies) copies[number] = all.drop(1).map { it.copy(cards = 1, others = emptyList()) }
+            val others = copies[number] ?: before?.others.orEmpty()
+            servants[number] = all[0].copy(cards = before?.cards ?: 1, others = others)
+            seen += number
+            if (all[0] === servant) {
+                open -= number
+                opened += number
+            }
+            saveSoFar()
+        }
         // The number on the tab is only seen while the list is open
-        val isWhole = isWhole(cards.size, SERVANT_TAB) != false
+        val isWhole = isWhole(cards.size, SERVANT_TAB)
         val byNp = ifRead(AccountValue.NpLevels) {
             report.begin("레벨 1 서번트의 보구 단계")
             top(TitleOrigins, BY_NP, ListLayout.Origins)
@@ -673,8 +740,8 @@ open class AccountWalk(
         val newest = newest(emptyList(), NEWEST)
         toMenu(TitleEnhance, ENHANCE)
 
-        return account().withOpened(cards, byNp, values, isWhole, newest).let {
-            if (isWhole) it.withMaterials(cards) else it
+        return account(servants, opened).withOpened(cards, byNp, values, isWhole == true, newest, saved.servants).let {
+            if (isWhole != false) it.withMaterials(cards) else it
         }
     }
 

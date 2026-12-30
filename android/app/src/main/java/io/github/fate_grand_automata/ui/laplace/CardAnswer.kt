@@ -51,14 +51,22 @@ internal class CardAnswer(
         }
     }
 
-    /** What only the game knows stays as it was: how many cards there are, the other ones, and the command codes. */
+    /**
+     * What only the game knows stays as it was: how many cards there are, the other ones, and the command codes. The user has
+     * seen all the rest, so the page doesn't ask any more for what the scan could not read of this servant.
+     */
     fun correct(account: Account): Account {
         val before = account.servants.find { it.number == (said["number"] as? JsonPrimitive)?.intOrNull }
             ?: throw LaplaceException("지금 계정에 없는 서번트입니다. 화면을 다시 열어 주세요")
         val now = servant(before.number, before.cards).keeping(before, values)
             .copy(details = details(before.details), others = before.others)
 
-        return account.copy(servants = account.servants.map { if (it.number == now.number) now else it })
+        return account.copy(
+            servants = account.servants.map { if (it.number == now.number) now else it },
+            unclear = account.unclear.filterNot {
+                it.part == AccountPart.Servants && it.isKnown && it.guess == now.number
+            },
+        )
     }
 
     private fun details(before: ServantDetails?): ServantDetails? {

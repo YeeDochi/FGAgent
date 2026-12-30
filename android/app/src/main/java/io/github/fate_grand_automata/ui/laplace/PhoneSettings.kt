@@ -26,7 +26,7 @@ sealed interface ChangeableSetting : PhoneSetting {
     fun change(value: JsonElement?)
 }
 
-/** A whole number, with the words of `harness/app.py` */
+/** A whole number */
 class NumberSetting(
     override val key: String,
     private val label: String,
@@ -52,7 +52,7 @@ class NumberSetting(
     }
 }
 
-/** On or off, with the words of `harness/app.py` */
+/** On or off */
 class SwitchSetting(
     override val key: String,
     private val label: String,
@@ -72,6 +72,24 @@ class SwitchSetting(
         val new = (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
             ?: throw LaplaceException("$label: 쓸 수 없는 값입니다")
         write(new)
+    }
+}
+
+/** Opens long texts. @param files in `assets/laplace` */
+class TextSetting(
+    override val key: String,
+    private val label: String,
+    private val summary: String,
+    private val button: String,
+    val files: List<String>,
+) : PhoneSetting {
+    override fun toJson() = buildJsonObject {
+        put("key", key)
+        put("kind", "text")
+        put("label", label)
+        put("summary", summary)
+        put("button", button)
+        putJsonArray("files") { files.forEach { add(JsonPrimitive(it)) } }
     }
 }
 
@@ -110,7 +128,7 @@ class ActionSetting(
 }
 
 /**
- * One of FGA's delays, with the limits of FGA's Fine-tune and the words of `harness/app.py`.
+ * One of FGA's delays, with the limits of FGA's Fine-tune.
  *
  * @param scale how many of what is stored make one of what is shown
  */

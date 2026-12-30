@@ -13,8 +13,8 @@ import kotlin.math.abs
 /**
  * Finds the next quest of the main story on the Terminal, the map of a chapter and the quest list of a place.
  *
- * The game itself marks it everywhere with the same golden NEXT, which stands above the banner, the place or the quest. This
- * is a port of `harness/story_menu.py` in FGAgent. All screens are the game area at 720p.
+ * The game itself marks it everywhere with the same golden NEXT, which stands above the banner, the place or the quest. All
+ * screens are the game area at 720p.
  *
  * @param next the mark. Black pixels don't count.
  * @param closeList what the button at the top left says on a quest list
@@ -36,9 +36,12 @@ class StoryMenuReader(next: Pixels, closeList: Pixels, toTerminal: Pixels) {
     private class Place(val x: Int, val y: Int, val score: Double)
 
     /** Where to tap for the next quest in script coordinates, or `null` if there is no mark in view */
-    fun nextQuest(screen: Pixels): Location? {
+    fun nextQuest(screen: Pixels) = nextQuests(screen).firstOrNull()
+
+    /** The same for every mark, the clearest one first. More than one chapter can have one. */
+    fun nextQuests(screen: Pixels): List<Location> {
         val gray = GrayImage.of(screen)
-        if (gray.width < mark.width || gray.height < mark.height) return null
+        if (gray.width < mark.width || gray.height < mark.height) return emptyList()
 
         // First a rough look at every second pixel, then a close one around the best places
         val rows = IntStream.rangeClosed(0, (gray.height - mark.height) / STEP).parallel().mapToObj { row ->
@@ -58,9 +61,9 @@ class StoryMenuReader(next: Pixels, closeList: Pixels, toTerminal: Pixels) {
         // Behind the quest list, the map with its own mark is still visible, but dark
         val found = best.mapNotNull { whole.findIn(gray, it.x - STEP..it.x + STEP, it.y - STEP..it.y + STEP) }
             .filter { it.score >= MIN_SCORE && brightnessAt(gray, it.x, it.y) >= MIN_BRIGHT * brightness }
-            .maxByOrNull { it.score }
+            .sortedByDescending { it.score }
 
-        return found?.let {
+        return found.map {
             Location(
                 ((it.x + mark.width / 2.0) / SCRIPT_TO_IMAGE).round(),
                 ((it.y + mark.height / 2.0) / SCRIPT_TO_IMAGE).round() + BELOW,

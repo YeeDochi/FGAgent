@@ -68,7 +68,7 @@ class FenceEyes @Inject constructor(
  * window for AP not the row of Saint Quartz. All other screens are not restricted, and whoever taps still has to know what is
  * there.
  *
- * It is `GuardedDevice` of `harness/policy.py` in FGAgent, but doesn't care which apples are eaten.
+ * It doesn't care which apples are eaten: whoever chooses one looks at its name.
  */
 @ScriptScope
 class TapFence @Inject constructor(

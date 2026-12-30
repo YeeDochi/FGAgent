@@ -98,7 +98,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * What Laplace can be asked to do. The names and texts are those of `harness/overlay.py`.
+ * What Laplace can be asked to do.
  *
  * @param isTool whether that is only for one screen of the game, see [ScreenTool]
  */

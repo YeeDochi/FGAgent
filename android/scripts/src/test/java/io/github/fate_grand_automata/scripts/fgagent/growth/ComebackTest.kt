@@ -148,8 +148,9 @@ class ComebackTest {
 
         override fun tens() = tens
 
-        override fun summonTens(times: Int) {
+        override fun summonTens(times: Int, onSummon: () -> Unit) {
             done += "tens $times"
+            repeat(times) { onSummon() }
             tens -= times
         }
 
@@ -157,8 +158,9 @@ class ComebackTest {
         override fun pickups() = rated.keys.toList() + listOf(emptyList())
         override fun ratePickups(question: NextQuestion, banners: List<List<Int>>) = rated.filterKeys { it in banners }
 
-        override fun summonEleven(pickup: List<Int>): Int? {
+        override fun summonEleven(pickup: List<Int>, onSummon: () -> Unit): Int? {
             done += "eleven $pickup"
+            onSummon()
             quartz = quartz!! - 30
 
             return quartz
@@ -227,6 +229,20 @@ class ComebackTest {
         assertFalse(comeback.isUnderway)
         assertEquals(listOf("embers", "raise 7 20", "story"), game.done.drop(2))
         assertEquals(1, comeback.farmed)
+    }
+
+    /** Otherwise it would count as farmed, although it was never played. */
+    @Test
+    fun `a daily quest is opened again after an apple`() {
+        val game = Game(embers)
+        val comeback = comeback(game).apply { lose() }
+        // More often than there are steps
+        repeat(50) {
+            assertNull(comeback.prepare())
+            comeback.onNotBegun()
+        }
+        assertEquals(setOf("open Embers 25"), game.done.drop(1).toSet())
+        assertEquals(0, comeback.farmed)
     }
 
     @Test

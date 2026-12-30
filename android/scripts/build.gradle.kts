@@ -40,9 +40,14 @@ java {
 
 tasks.test {
     useJUnitPlatform()
+    // Tests keep pictures and mocks until their process ends. With all of them in one, the memory ran out.
+    forkEvery = 1
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
     // BoundaryTest reads them
     inputs.dir("../app/src/main/java").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir("../prefs/src/main/java").withPathSensitivity(PathSensitivity.RELATIVE)
+    // Many tests read the pictures, models and data of the app
+    inputs.dir("../app/src/main/assets").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // Unit tests run on the Gradle toolchain JVM (21) and never reach Android, so they may target a

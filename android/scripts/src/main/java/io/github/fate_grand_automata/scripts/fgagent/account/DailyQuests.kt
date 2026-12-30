@@ -36,8 +36,6 @@ data class DailyQuest(val kind: Kind, val level: Int?, val y: Int, val className
  * Reads the list of daily quests. The banner tells the kind by its colour, the class by its icon and the difficulty by the
  * recommended level, so the titles, which change with every campaign, don't matter.
  *
- * This is a port of `read_quests` in `harness/daily_quests.py` in FGAgent.
- *
  * @param pictures of the levels, "level_5" and so on, and of the classes, "class_saber" and so on
  */
 class DailyQuestReader(pictures: Map<String, Pixels>) {
@@ -146,8 +144,6 @@ class DailyQuestReader(pictures: Map<String, Pixels>) {
 
 /**
  * Finds a quest in the daily quests of the Chaldea Gate and opens it. That costs nothing: AP is spent when it starts.
- *
- * This is a port of `DailyWalk` in `harness/daily_quests.py` in FGAgent.
  *
  * @param isOpen whether the support screen is there, or the list that comes instead if there is too little AP
  */

@@ -17,8 +17,6 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * The end is where the bar says so, or where the list comes back to when it was pushed up a little and swiped down again.
  *
- * This is a port of `harness/list_scroll.py` in FGAgent.
- *
  * @param onLook gets each picture that may be the next page, before it is certain that the list stands still
  */
 class ListScroller(

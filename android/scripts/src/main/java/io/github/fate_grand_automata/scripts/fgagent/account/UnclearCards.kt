@@ -54,24 +54,24 @@ private fun Account.answered(card: UnclearCard, number: Int): Account {
     )
 }
 
-/** The user says that [card] is [servant]. The next scan will know it. */
+/**
+ * The user says that [card] is this servant. The next scan will know it.
+ *
+ * @param servant with the levels that the user saw on the page and has changed or left as they are, so they always count. If the
+ * account knows better ones than the card shows, the page fills in those.
+ */
 fun Account.with(card: UnclearCard, servant: OwnedServant): Account {
     val before = servants.firstOrNull { it.number == servant.number }
-    val now = if (before == null || card.isKnown) {
-        servant
-    } else {
-        // There may be two cards of this servant
-        maxOf(before, servant, compareBy({ it.level }, { it.maxLevel }))
-            .copy(np = maxOf(before.np, servant.np), cards = maxOf(before.cards, servant.cards))
-    }
-
-    return answered(card, servant.number).copy(
-        servants = if (before == null) {
-            servants + now
-        } else {
-            servants.map { if (it === before) now.copy(details = before.details) else it }
-        },
+        ?: return answered(card, servant.number).copy(servants = servants + servant)
+    // Otherwise it was counted for the one whom it looked like
+    val isCounted = card.isKnown && card.guess == servant.number
+    val now = servant.copy(
+        cards = if (isCounted) servant.cards else maxOf(before.cards, servant.cards),
+        details = before.details,
+        others = before.others,
     )
+
+    return answered(card, servant.number).copy(servants = servants.map { if (it === before) now else it })
 }
 
 /** The user says that [card] is this Craft Essence, with these [limitBreaks] and this [level]. */

@@ -54,7 +54,7 @@ interface ComebackGame :
  * Goes on with the story after a lost battle: withdraws, asks a model what to do, and raises or farms until it says to
  * fight. The party model then chooses the friend and the party anew, so a servant who was raised can take part.
  *
- * It never revives the party. This is `harness/story_run.py` in FGAgent.
+ * It never revives the party.
  *
  * The daily quests are played by the script, like every battle. So [prepare] can end with one of them open, and has to be
  * called again when that battle is over.
@@ -93,6 +93,9 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
 
     /** What is being played instead of the story */
     private var farm: DailyQuest? = null
+
+    /** How many of [summons] and [quartzSummons] the account knows of */
+    private var summonsRead = 0
 
     /** Servants raised and quests farmed since the defeat */
     private var steps = 0
@@ -151,10 +154,21 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
     }
 
     /**
+     * The daily quest that was opened has not begun, and the game is back in the menus: after an apple was eaten for it, or because the
+     * game went to its title. So [prepare] has to open it again. That is no further step.
+     */
+    fun onNotBegun() {
+        if (farm == null) return
+        farm = null
+        steps--
+    }
+
+    /**
      * Gets ready for the next try, from a screen of the menus. Afterwards either the story goes on, or a daily quest is open.
      */
     fun prepare(): End? {
         val battle = battle ?: return null
+        readSummoned(battle)
         farm?.let(::onFarmed)
         while (steps < MAX_STEPS) {
             steps++
@@ -243,19 +257,28 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
         return null
     }
 
-    /** Who comes can be raised, or be in the party of the next try. */
     private fun summon(battle: String) {
         val kind = checkNotNull(summoning.next(battle)) { "Nothing may be summoned" }
-        val isDone = summoning.summon(kind, battle) { banners ->
+        summoning.summon(kind, battle) { banners ->
             // Any other step means that none of them is worth it
             val answer = ask(battle, rules.mayRaise, rules.mayUseMaterials, summon = kind, banners = banners)
 
             (answer.step as? NextStep.Summon)?.also { logStep(answer) }?.banner
         }
-        if (!isDone) return
+        readSummoned(battle)
+    }
+
+    /**
+     * Who comes can be raised, or be in the party of the next try. The game may go to its title after a summon was paid, or while
+     * this reads. Then [prepare] does it before anybody is asked again.
+     */
+    private fun readSummoned(battle: String) {
+        val paid = summons + quartzSummons
+        if (paid == summonsRead) return
         game.readChanges()
         game.readEmbers()
         losses[battle] = 0
+        summonsRead = paid
     }
 
     private fun raise(battle: String, step: NextStep): End? {

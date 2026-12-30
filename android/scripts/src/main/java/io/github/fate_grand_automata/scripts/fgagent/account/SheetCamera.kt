@@ -1,9 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
-import java.util.concurrent.Callable
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.ForkJoinPool
-import java.util.concurrent.Future
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
@@ -22,20 +18,16 @@ internal class SheetCamera(
     private val values: Set<AccountValue>,
 ) {
     /** What is still being read. */
-    class Reading(private val sheet: Future<ServantSheet>) {
+    class Reading(private val sheet: Later<ServantSheet>) {
         /** Waits for it. Something is missing in it if a page was skipped or not clear. */
-        fun get(): ServantSheet = try {
-            sheet.get()
-        } catch (e: ExecutionException) {
-            throw e.cause ?: e
-        }
+        fun get(): ServantSheet = sheet.value()
     }
 
     /** From the top of the details, which must be open, to the command cards */
     fun shoot(): Reading {
         val top = still(null)
-        val head = later { details.head(top) }
-        val pages = mutableListOf<Future<Seen>>()
+        val head = Later { details.head(top) }
+        val pages = mutableListOf<Later<Seen>>()
         val before = top.bar()
         // The box moves as far as the finger, which tells how far it goes for each pixel of the bar
         val x = screen.stage.x(IN_BOX)
@@ -67,15 +59,15 @@ internal class SheetCamera(
     /** @param isEnd nothing further down is needed */
     private class Seen(val picture: MenuPicture, val page: DetailReader.Page, val cards: Point?, val isEnd: Boolean)
 
-    private fun MenuPicture.read() = later {
+    private fun MenuPicture.read() = Later {
         val cards = codes().find(this)
         val page = details.page(this)
 
         Seen(this, page, cards, isEnd = cards != null || (AccountValue.CommandCodes !in values && page.np != null))
     }
 
-    private fun reading(head: Future<DetailReader.Head?>, pages: List<Future<Seen>>) = Reading(
-        later {
+    private fun reading(head: Later<DetailReader.Head?>, pages: List<Later<Seen>>) = Reading(
+        Later {
             val sheet = ServantSheet()
             sheet.head = head.value()
             for (page in pages) {
@@ -133,14 +125,6 @@ internal class SheetCamera(
         val middle = BAR.x + stage.shift(Side.Right)
 
         return barHandle(middle - BAR_WIDTH / 2..middle + BAR_WIDTH / 2, BAR_ROWS)
-    }
-
-    private fun <T> later(read: () -> T): Future<T> = ForkJoinPool.commonPool().submit(Callable { read() })
-
-    private fun <T> Future<T>.value(): T = try {
-        get()
-    } catch (e: ExecutionException) {
-        throw e.cause ?: e
     }
 
     private companion object {

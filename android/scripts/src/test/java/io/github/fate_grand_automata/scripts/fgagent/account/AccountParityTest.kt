@@ -149,10 +149,13 @@ object AccountSamples {
         assets("Kr/command_codes").listFiles()!!.associate { it.nameWithoutExtension to BattleSamples.load(it) }
     }
 
+    /** The portraits of the servants */
+    val faces by lazy { book("faces") }
+
     val readers by lazy {
         AccountReaders.of(
             catalog,
-            servants = book("faces"),
+            servants = faces,
             craftEssences = book("ces"),
             materials = book("materials"),
             pictures = ::pictures,

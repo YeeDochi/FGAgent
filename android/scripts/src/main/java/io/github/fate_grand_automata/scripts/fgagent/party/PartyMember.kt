@@ -28,7 +28,7 @@ class PartyCosts(private val catalog: Catalog) {
         /** Costs nothing */
         const val MASH = 1
 
-        /** By rarity, as in `harness/party_setup.py` */
+        /** By rarity */
         val SERVANT_COST = mapOf(0 to 4, 1 to 3, 2 to 4, 3 to 7, 4 to 12, 5 to 16)
         val CE_COST = mapOf(1 to 1, 2 to 3, 3 to 5, 4 to 9, 5 to 12)
     }

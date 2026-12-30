@@ -25,7 +25,7 @@ import kotlin.time.TimeSource
  * Taps skills and answers what they ask.
  *
  * Unlike FGA's `Caster`, it checks what the game made of it, because a model can't go on with a wrong idea of the battle.
- * This is a port of `Executor` in `harness/executor.py` in FGAgent. Command Spells are not in here, and never will be.
+ * Command Spells are not in here, and never will be.
  */
 @ScriptScope
 class SkillCaster @Inject constructor(
@@ -42,8 +42,11 @@ class SkillCaster @Inject constructor(
         Buttons,
     }
 
-    /** `null` until the first skill has shown whether the game asks before using one */
-    private var asksToConfirm: Boolean? = null
+    /**
+     * Whether the game has asked before using a skill. That it did not ask once is not remembered: the question may only have
+     * been late.
+     */
+    private var asksToConfirm = false
 
     fun isIdle() = images[Images.BattleScreen] in locations.battle.screenCheckRegion
 
@@ -109,11 +112,10 @@ class SkillCaster @Inject constructor(
     }
 
     private fun confirm() {
-        val asks = asksToConfirm
-            ?: locations.battle.skillUseRegion.exists(images[Images.SkillUse], 500.milliseconds)
-                .also { asksToConfirm = it }
+        asksToConfirm = asksToConfirm ||
+            locations.battle.skillUseRegion.exists(images[Images.SkillUse], 500.milliseconds)
 
-        if (asks) locations.battle.skillOkClick.click()
+        if (asksToConfirm) locations.battle.skillOkClick.click()
     }
 
     private fun dialog(): Dialog? {

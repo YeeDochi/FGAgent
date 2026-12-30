@@ -5,7 +5,6 @@ import io.github.fate_grand_automata.scripts.fgagent.growth.GrowthCost
 import io.github.fate_grand_automata.scripts.fgagent.growth.LORE
 import io.github.fate_grand_automata.scripts.hud.round
 import io.github.lib_automata.Pixels
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Pictures of FGA for the buttons of dialogs
@@ -23,7 +22,7 @@ class RaiseButtons(ok: List<Pixels>, close: Pixels) {
     internal fun isNews(picture: MenuPicture) = close.isIn(picture, CLOSE_X, CLOSE_Y)
 
     internal companion object {
-        private const val MIN_SCORE = 0.8
+        const val MIN_SCORE = 0.8
         val OK = Point(1264, 881)
         val CANCEL = Point(665, 881)
         val CLOSE_NEWS = Point(959, 843)
@@ -38,33 +37,58 @@ class RaiseButtons(ok: List<Pixels>, close: Pixels) {
  * Raises a servant: its level with the embers that the game recommends, a skill, or the highest level with an ascension. This
  * uses up what the account has, so nobody may call it unless the player has allowed that.
  *
- * It is `ScreenWalk` in `harness/screens.py`, `enhance_servant_auto_embers` in `harness/menus.py` and `harness/raising.py` in
- * FGAgent.
+ * @param useRecommended the picture of FGA for the button in the dialog about the recommended embers
  */
-class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons: RaiseButtons) :
-    AccountWalk(screen, readers, Account(), ScanReport()) {
+class RaiseWalk(
+    screen: MenuScreen,
+    readers: AccountReaders,
+    private val buttons: RaiseButtons,
+    useRecommended: Pixels,
+) : AccountWalk(screen, readers, Account(), ScanReport()) {
     override val closesDialogs = false
+
+    /** Whether nothing was done the last time because the whole list has no such card. A filter of the game may hide it. */
+    var isMissing = false
+        private set
 
     /**
      * Once, with up to 20 embers. Which ones may be used is what was last set in the dialog of the game.
      *
      * @param servant the collection number, and [level] = which of its cards
-     * @return whether that card is in the list. Otherwise the account has changed since it was read, or a filter hides it.
+     * @return whether it was done. If not, nothing was used. Either that card is not in the list, because the account has
+     * changed since it was read or a filter hides it, or the game did not ask what it should, for example without embers
      */
     fun raise(servant: Int, level: Int): Boolean {
         if (!open(MenuMark.EntryLevels, MenuMark.TitleLevels, ListLayout.Levels, servant, level)) return false
-        tapFound(seen("The button for the recommended embers", enhance::recommended))
-        screen.wait(AFTER_BUTTON)
-        tap(USE_RECOMMENDED)
-        screen.wait(AFTER_BUTTON)
-        tapFound(seen("The button that raises", enhance::button))
-        screen.wait(AFTER_BUTTON)
-        tap(RaiseButtons.OK)
-        screen.wait(AFTER_BUTTON)
-        leaveResult(MenuMark.TitleLevels, buttons)
+        val isDone = putInEmbers() && confirm(MenuMark.TitleLevels)
+        if (!isDone) leaveNotice()
 
-        return true
+        return isDone
     }
+
+    /** @return `false` if the game asks something else than usual, or says that there are none */
+    private fun putInEmbers(): Boolean {
+        tapFound(seen("The button for the recommended embers", enhance::recommended))
+        steady { picture -> isOffering(picture).takeIf { it } } ?: return false
+        tap(USE_RECOMMENDED)
+
+        return look { picture -> isUncovered(picture).takeIf { it } } != null
+    }
+
+    /** Back to the servant, if there is only a window in the way that says why nothing was done. */
+    private fun leaveNotice() {
+        look { picture ->
+            if (buttons.isNews(picture)) tap(RaiseButtons.CLOSE_NEWS)
+
+            isUncovered(picture).takeIf { it }
+        } ?: throw ScreenLostException("An unknown question covers the servant. Nothing more is tapped")
+    }
+
+    private fun isOffering(picture: MenuPicture) = recommendedEmbers.isIn(picture, USE_X, USE_Y)
+
+    /** The last question hides the button for the recommended embers on both shapes of screen. The others may be smaller. */
+    private fun isUncovered(picture: MenuPicture) = enhance.recommended(picture) != null &&
+        !isOffering(picture) && !buttons.isAsking(picture) && !buttons.isNews(picture)
 
     /**
      * Right after [raise], from the screen where it ends. That takes seconds, and to read the account again takes two minutes.
@@ -122,6 +146,7 @@ class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons
     }
 
     private val enhance = readers.enhance
+    private val recommendedEmbers = FgaPicture(useRecommended, RaiseButtons.MIN_SCORE)
 
     /** The skill whose icon has a blue edge, from 1. The game chooses the first one by itself. */
     private fun chosen(picture: MenuPicture, skills: List<Point>) = skills.indices.filter { i ->
@@ -134,22 +159,27 @@ class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons
     private fun pay(title: MenuMark, cost: GrowthCost): Boolean {
         steady { picture -> readers.neededQp(picture)?.takeIf { it == cost.qp } } ?: return false
         val before = qp()
+
+        return confirm(title) && before - qp() == cost.qp
+    }
+
+    /** @return `false` if nothing was used, because the game did not ask or did not take the answer */
+    private fun confirm(title: MenuMark): Boolean {
         tapFound(seen("The button that raises", enhance::button))
         // Otherwise something is missing
         if (!isSoonAsked(buttons)) return false
         tap(RaiseButtons.OK)
         leaveResult(title, buttons)
         // The title stays in view above it
-        if (buttons.isAsking(shot())) {
-            tap(RaiseButtons.CANCEL)
-            return false
-        }
+        if (!buttons.isAsking(shot())) return true
+        tap(RaiseButtons.CANCEL)
 
-        return before - qp() == cost.qp
+        return false
     }
 
     /** @return whether this card is on the screen that raises it now */
     private fun open(entry: MenuMark, title: MenuMark, layout: ListLayout, servant: Int, level: Int): Boolean {
+        isMissing = false
         // Always through the menu: a list to choose from has the title of its screen
         toMenu(MenuMark.TitleEnhance, ENHANCE)
         openEntry(entry)
@@ -159,10 +189,13 @@ class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons
     }
 
     private fun choose(title: MenuMark, layout: ListLayout, servant: Int, level: Int): Boolean {
+        var isSeen = false
         var isFound = false
         ListScroller(screen, readers.lists, layout, ::uncover).forEachPage { _, picture ->
-            val card = readers.lists.read(picture, layout)
-                .firstOrNull { it.card?.number == servant && !it.isMaterial && !it.isDark && it.level == level }
+            val cards = readers.lists.read(picture, layout)
+                .filter { it.card?.number == servant && !it.isMaterial && it.level == level }
+            if (cards.isNotEmpty()) isSeen = true
+            val card = cards.firstOrNull { !it.isDark }
             if (card != null) {
                 screen.tap(
                     ((card.x + CARD_WIDTH / 2.0) * layout.zoom).round(),
@@ -173,6 +206,7 @@ class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons
 
             !isFound
         }
+        isMissing = !isSeen
         if (isFound) waitForServant(title, layout)
 
         return isFound
@@ -202,8 +236,9 @@ class RaiseWalk(screen: MenuScreen, readers: AccountReaders, private val buttons
         /** In the dialog about the recommended embers, which stands in the middle of every screen */
         val USE_RECOMMENDED = Point(1260, 947)
 
-        /** After that of [tap] */
-        val AFTER_BUTTON = 700.milliseconds
+        /** Where FGA looks for the word on it. The other dialogs here have their buttons further up. */
+        val USE_X = 1147..1372
+        val USE_Y = 903..989
         const val MAX_CHOICES = 3
 
         /** From the middle of an icon to its edge, and the saturation there: 130 if it is chosen, others up to 22 */

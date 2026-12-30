@@ -6,10 +6,10 @@ import io.github.fate_grand_automata.data.GameDataOffer
 import io.github.fate_grand_automata.data.GameDataUpdates
 import io.github.fate_grand_automata.prefs.core.PrefsCore
 import io.github.fate_grand_automata.runner.OverlayButton
+import io.github.fate_grand_automata.scripts.ai.AiModel
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetupException
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScan
 import io.github.fate_grand_automata.scripts.fgagent.account.offers
-import io.github.fate_grand_automata.util.AiModel
 import io.github.fate_grand_automata.util.AndroidAccountFiles
 import io.github.fate_grand_automata.util.AndroidAiFiles
 import io.github.fate_grand_automata.util.RunLog
@@ -25,7 +25,9 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import timber.log.Timber
 import java.io.IOException
+import java.util.UUID
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -50,11 +52,13 @@ interface Phone {
     fun stop()
     fun doStep(key: String)
     fun doAction(key: String)
+
+    /** Opens the editor of FGA. @param id of a new one if there is no such script */
+    fun openScript(id: String)
 }
 
 /**
- * Answers the pages in `assets/laplace`, which `harness/app.py` shows on the PC too. The same questions get
- * answers of the same form. In `state`, `phone` has what only the app needs.
+ * Answers the pages in `assets/laplace`.
  */
 @Singleton
 class LaplaceApi @Inject constructor(
@@ -65,6 +69,7 @@ class LaplaceApi @Inject constructor(
     private val button: OverlayButton,
     private val data: GameData,
     private val updates: GameDataUpdates,
+    val fga: Provider<FgaScripts>,
 ) {
     private val accountPage by data.made { AccountPage(accounts.catalog, accounts.values) }
 
@@ -99,6 +104,7 @@ class LaplaceApi @Inject constructor(
         return when (kind) {
             "face" -> accounts.portrait(name)
             "item" -> accounts.item(name)
+            "material" -> fga.get().material(name)
             else -> accounts.look(name)
         }
     }
@@ -121,7 +127,7 @@ class LaplaceApi @Inject constructor(
 
             "action" -> return doAction(body.text("key"), phone)
 
-            "account" -> return accountPage.toJson(accounts.account())
+            "account" -> return accountPage.toJson(accounts.account(), accounts.tellsUnreadable())
 
             "accounts" -> return accountList()
 
@@ -157,6 +163,28 @@ class LaplaceApi @Inject constructor(
             "settings" -> {
                 (body?.get("changes") as? JsonObject)?.let(::change)
                 return settings(onMain { phone.settings })
+            }
+
+            "fga" -> return fga.get().toJson(isBrief = body != null)
+
+            "fga/seen" -> {
+                fga.get().import.forgetResult()
+                return DONE
+            }
+
+            "fga/open" -> {
+                val id = body.text("id")
+                if (!fga.get().has(id)) throw LaplaceException("이미 지운 스크립트입니다")
+                fga.get().onOpen(id)
+                onMain { phone.openScript(id) }
+                return DONE
+            }
+
+            "fga/new" -> {
+                val id = UUID.randomUUID().toString()
+                fga.get().onOpen(id)
+                onMain { phone.openScript(id) }
+                return DONE
             }
 
             "mock" -> {
@@ -206,6 +234,7 @@ class LaplaceApi @Inject constructor(
                     put("name", it.name)
                     put("servants", it.servants)
                     put("read", it.readAt)
+                    put("unreadable", it.isUnreadable)
                 }
             }
         }
@@ -230,7 +259,7 @@ class LaplaceApi @Inject constructor(
 
     private suspend fun <T> onMain(block: () -> T) = withContext(Dispatchers.Main) { block() }
 
-    /** With the names of `App.state` in `harness/app.py` */
+    /** `app.js` knows the names. */
     private fun state(phone: Phone) = buildJsonObject {
         put("running", false)
         put("mode", "")
@@ -325,7 +354,6 @@ class LaplaceApi @Inject constructor(
     }
 
     private fun settings(ofPhone: List<PhoneSetting>) = buildJsonObject {
-        put("about", "바꾸면 바로 저장되고, 다음 실행부터 적용됩니다")
         putJsonArray("groups") { groups(ofPhone).forEach { add(it.toJson()) } }
         putJsonArray("locked") { LOCKED.forEach { add(JsonPrimitive(it)) } }
     }
@@ -338,6 +366,7 @@ class LaplaceApi @Inject constructor(
             InfoSetting("version_laplace", "라플라스", "전투", it.laplace),
             InfoSetting("version_sheba", "시바", "파티 편성", it.sheba),
             InfoSetting("version_trismegistus", "트리스메기스투스", "키우고 모을 것", it.trismegistus),
+            LICENSES,
         )
     }
 
@@ -390,15 +419,6 @@ class LaplaceApi @Inject constructor(
             ofPhone,
         ).takeIf { it.items.isNotEmpty() },
         SettingGroup("딜레이", "advanced", delaySettings(prefs)),
-        SettingGroup(
-            "FGA 기능",
-            "advanced",
-            listOf(
-                ActionSetting(FGA_SETTINGS, "FGA 설정", "게임 서버, 화면 인식, 언어, Shizuku 같은 세부 설정", "열기"),
-                ActionSetting(FGA_SCRIPTS, "FGA 배틀 스크립트", "AI 대신 정해 둔 순서로 스킬을 쓰는 반복 전투", "열기"),
-                ActionSetting(FGA_HELP, "FGA 도움말", "", "열기"),
-            ),
-        ),
     )
 
     private fun change(changes: JsonObject) {
@@ -420,12 +440,22 @@ class LaplaceApi @Inject constructor(
         const val BUNDLED_DECK_MODEL = "deck_model_reset"
         const val CHECK_DATA = "check_data"
         const val EXPORT_ACCOUNT = "export_account"
+        const val FGA_IMPORT = "fga_import"
         const val FGA_SETTINGS = "fga_settings"
         const val FGA_SCRIPTS = "fga_scripts"
         const val FGA_HELP = "fga_help"
 
-        /** As in `harness/app.py`. `SafetyRules` and the scripts see to it. */
-        val LOCKED = listOf("소환이 아닌 곳에 성정석 쓰기", "과금", "서번트·예장 매각", "성배", "전승결정", "컨티뉴")
+        /** Their licences want to be in every copy of the app. */
+        internal val LICENSES = TextSetting(
+            "licenses",
+            "라이선스",
+            "FGA(Fate/Grand Automata)를 바탕으로 만들었습니다",
+            "보기",
+            listOf("fga.txt", "fonts.txt"),
+        )
+
+        /** `SafetyRules` and the scripts see to it. */
+        val LOCKED = listOf("소환이 아닌 곳에 성정석 쓰기", "과금", "서번트·예장 매각", "성배", "전승결정", "영주", "컨티뉴")
 
         /** 2026122701 is the first one of 27 December 2026 */
         private fun versionText(version: Int) = if (version == 0) {
@@ -435,7 +465,7 @@ class LaplaceApi @Inject constructor(
         }
 
         private val DONE = buildJsonObject { put("done", true) }
-        private val PICTURE = Regex("""(face|item|unclear)/([\w-]+)\.(?:webp|png|bmp)""")
+        private val PICTURE = Regex("""(face|item|unclear|material)/([\w-]+)\.(?:webp|png|bmp)""")
 
         private fun error(text: String?) = buildJsonObject { put("error", text ?: "알 수 없는 문제입니다") }
 

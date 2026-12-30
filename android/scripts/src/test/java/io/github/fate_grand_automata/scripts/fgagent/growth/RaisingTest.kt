@@ -13,7 +13,9 @@ import io.github.fate_grand_automata.scripts.ai.trismegistus.GrowthState
 import io.github.fate_grand_automata.scripts.contract.Ahead
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.contract.FakeModels
+import io.github.fate_grand_automata.scripts.contract.NextAnswer
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
+import io.github.fate_grand_automata.scripts.contract.NextStep
 import io.github.fate_grand_automata.scripts.fgagent.FarmQuest
 import io.github.fate_grand_automata.scripts.fgagent.QuestAtlas
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
@@ -180,6 +182,62 @@ class RaisingTest {
 
         assertFalse(Raising(game).openNext())
         assertEquals(listOf("account", "ascend 7", "items", "ascend 7"), game.done)
+    }
+
+    /** @param steps what a model says in turn, whatever comes of it. @param refused whom the game does not raise */
+    private class Stubborn(private val game: Game, private val refused: Set<Int>, private vararg val steps: NextStep) :
+        RaisingGame by game {
+        private var asked = 0
+
+        override fun ask(battle: String, ahead: Ahead): NextAnswer {
+            check(asked < 5 * steps.size) { "This does not end: ${game.done}" }
+
+            return NextAnswer(steps[asked++ % steps.size])
+        }
+
+        override fun ascend(servant: Int, level: Int): Boolean {
+            game.done += "ascend $servant"
+
+            return servant !in refused
+        }
+    }
+
+    @Test
+    fun `it ends if the game raises none of two servants who are named in turn`() {
+        val game = Game(nothing)
+        val raising = Raising(Stubborn(game, setOf(7, 8), NextStep.Ascend(7), NextStep.Ascend(8)))
+
+        assertFalse(raising.openNext())
+        assertTrue(raising.isOver)
+        assertEquals(listOf("account", "ascend 7", "items", "ascend 8", "items", "ascend 7"), game.done)
+    }
+
+    @Test
+    fun `it ends if nothing can be farmed in between either`() {
+        val game = Game(nothing).apply { closed = setOf("Embers", "near") }
+        val steps = arrayOf(
+            NextStep.Ascend(7),
+            NextStep.Farm(Kind.Embers, 25),
+            NextStep.Ascend(8),
+            NextStep.Collect(game.all.first(), 1),
+        )
+
+        assertFalse(Raising(Stubborn(game, setOf(7, 8), *steps)).openNext())
+        assertEquals(
+            listOf("account", "ascend 7", "items", "Embers 25", "ascend 8", "items", "open near", "ascend 7"),
+            game.done,
+        )
+    }
+
+    @Test
+    fun `whoever failed is tried anew once somebody else was raised`() {
+        val game = Game(nothing)
+        val steps = arrayOf(NextStep.Ascend(7), NextStep.Ascend(8), NextStep.Ascend(7), NextStep.Ascend(7))
+        val raising = Raising(Stubborn(game, setOf(7), *steps))
+
+        assertFalse(raising.openNext())
+        assertEquals(1, raising.raised)
+        assertEquals(listOf("account", "ascend 7", "items", "ascend 8", "ascend 7", "items", "ascend 7"), game.done)
     }
 
     // -- with the real models, costs and quests ------------------------------------------------------

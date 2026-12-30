@@ -96,9 +96,15 @@ class PrefsCore @Inject constructor(
     val storySummons = accounts.bool("story_summons")
     val storyQuartzSummons = accounts.bool("story_quartz_summons")
 
-    /** How many apples may still be eaten to clear free quests and daily ones, by their kind. Every account has its own. */
-    val freeQuestApples = (RefillResourceEnum.entries - RefillResourceEnum.SQ).associateWith {
-        accounts.int("free_quest_apples_${it.name.lowercase()}")
+    /** The number of the last chapter to play, 0 = no end. Every account is at another place. */
+    val storyLastChapter = accounts.int("story_last_chapter")
+
+    /** How many apples may still be eaten, by their kind: in the story, and to clear free quests and daily ones. Every account has its own. */
+    val storyApples = accounts.apples("story_apples")
+    val freeQuestApples = accounts.apples("free_quest_apples")
+
+    private fun AccountBook.apples(key: String) = (RefillResourceEnum.entries - RefillResourceEnum.SQ).associateWith {
+        int("${key}_${it.name.lowercase()}")
     }
 
     /** How often to clear each kind of daily quests, and the recommended level of the hardest one to try */

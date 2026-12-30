@@ -3,7 +3,7 @@ package io.github.fate_grand_automata.scripts.safety
 import io.github.fate_grand_automata.scripts.enums.RefillResourceEnum
 
 /**
- * What FGAgent never does. No setting turns these off. The Python harness has the same rules in `harness/policy.py`.
+ * What FGAgent never does. No setting turns these off.
  *
  * Command Spells are the second rule: `Caster.castCommandSpell` always refuses.
  *

@@ -48,8 +48,6 @@ class PartyException(val problem: PartyProblem, val number: Int? = null) : Excep
  * taken back, and it is if anything looks different from what was expected. OK is only ever tapped while Cancel is there:
  * before a battle, the button that starts it is in the same place.
  *
- * This is a port of `harness/party_setup.py` in FGAgent.
- *
  * @param say how far it is
  */
 class PartyWalk(

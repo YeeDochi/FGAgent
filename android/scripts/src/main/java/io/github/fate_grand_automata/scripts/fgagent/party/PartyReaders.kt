@@ -95,7 +95,7 @@ internal class LiveBattlePartyReader(buttons: List<Pixels>, private val reader: 
     }
 }
 
-/** Reads "TOTAL COST: 44 / 58" above the lists. A port of `read_total_cost` in `harness/party_setup.py` in FGAgent. */
+/** Reads "TOTAL COST: 44 / 58" above the lists. */
 internal class PartyCostReader(digits: Map<String, Pixels>) {
     private val digits = Glyphs(List(10) { GrayImage.of(digits.getValue(it.toString())) })
 

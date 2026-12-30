@@ -50,8 +50,10 @@ class SummonWalkTest {
      * @param fullAfter how many summons the inventory has room for
      * @param animation taps until the result
      * @param lingers how many of them the old screen stays in view
+     * @param showsPoints whether the number of Friend Points can be read
+     * @param hasHundred whether there is a button for a hundred with enough points for it, as in the real game
      */
-    private class SummonPhone(
+    internal class SummonPhone(
         var at: String = "banner",
         val banners: List<List<Int>> = PICKUPS,
         var points: Int = 44_210,
@@ -63,6 +65,8 @@ class SummonWalkTest {
         private val animation: Int = 15,
         private val lingers: Int = 0,
         private val hasFriendPoints: Boolean = true,
+        private val showsPoints: Boolean = true,
+        private val hasHundred: Boolean = true,
         private var deaf: Int = 0,
         width: Int = Drawing.WIDTH,
     ) : MenuScreen {
@@ -96,6 +100,10 @@ class SummonWalkTest {
         } else {
             2000
         }
+
+        /** What the button that was tapped takes */
+        var price = 0
+        private val offersHundred get() = hasHundred && isOnPoints && !isFree && points >= 20_000
         private val shown get() = if (at == "animation" && animation - tapsLeft < lingers) "banner" else at
         val hasMenu get() = shown in listOf("banner", "terminal") && !hasBar
 
@@ -103,7 +111,7 @@ class SummonWalkTest {
         private var last: Pair<Any, MenuPicture>? = null
 
         override fun look(): MenuPicture {
-            val key = listOf(shown, banner, points, quartz, isFree, hasBar)
+            val key = listOf(shown, banner, points, quartz, isFree, hasBar, price)
 
             return (last?.takeIf { it.first == key } ?: (key to draw())).also { last = it }.second
         }
@@ -120,12 +128,13 @@ class SummonWalkTest {
             if (shown in listOf("banner", "result", "page")) {
                 fill(1148..1207, 34..93, *if (isOnPoints) GREEN else DARK)
                 fill(480..529, 40..94, *if (isOnPoints) DARK else RAINBOW)
-                number(points, SummonKind.FriendPoints.counter, 1.33)
+                if (showsPoints) number(points, SummonKind.FriendPoints.counter, 1.33)
                 number(quartz, SummonKind.SaintQuartz.counter, 1.33)
             }
             when (shown) {
                 "banner" -> if (isOnPoints) {
                     paste(FRIEND_POINTS, 820 - 12, 865 - up - 12, 1.5)
+                    if (offersHundred) paste(FRIEND_POINTS, 1180 - 12, 865 - up - 12, 1.5)
                     number(cost, Point(1090, 868 - up), if (isFree) 0.98 else 0.8)
                 } else if (banners[banner].isNotEmpty()) {
                     // One for paid quartz, one, and eleven
@@ -139,7 +148,7 @@ class SummonWalkTest {
 
                 "dialog" -> {
                     fill(1100..1410, 840..885, 230)
-                    val asks = offers ?: cost
+                    val asks = offers ?: price
                     val had = if (isOnPoints) points else quartz
                     if (asks > 0) {
                         for ((value, y) in listOf(had to 450, had - asks to 499)) {
@@ -194,8 +203,9 @@ class SummonWalkTest {
                         at =
                             "page"
 
-                    if (isOnPoints) isAt(960, 780) else isAt(1318, 828) ->
-                        at = if (rolls.size >= fullAfter) "full" else "dialog"
+                    offersHundred && isAt(1320, 780) -> open(20_000)
+
+                    if (isOnPoints) isAt(960, 780) else isAt(1318, 828) -> open(cost)
                 }
 
                 at == "page" -> if (isAt(960, 857)) at = "banner"
@@ -216,8 +226,13 @@ class SummonWalkTest {
             banner = Math.floorMod(banner + by, banners.size + if (hasFriendPoints) 1 else 0)
         }
 
+        private fun open(price: Int) {
+            this.price = price
+            at = if (rolls.size >= fullAfter) "full" else "dialog"
+        }
+
         private fun roll() {
-            val taken = takes ?: cost
+            val taken = takes ?: price
             rolls += (if (isOnPoints) emptyList() else banners[banner]) to taken
             if (isOnPoints) {
                 points -= taken
@@ -251,14 +266,18 @@ class SummonWalkTest {
     @Test
     fun `what a dialog says`() {
         val points = SummonKind.FriendPoints
-        val dialog = SummonPhone("dialog").look()
+        fun dialog(price: Int, phone: SummonPhone = SummonPhone("dialog")) = phone.apply { this.price = price }.look()
+        val dialog = dialog(2_000)
 
         assertTrue(READER.says(dialog, points, 44_210, 42_210) && READER.says(dialog, points, 44_210))
         assertFalse(READER.says(dialog, points, 44_210, 24_210) || READER.says(dialog, points, 42_210, 44_210))
-        assertFalse(READER.says(SummonPhone("dialog", isFree = true).look(), points, 44_210))
+        assertFalse(READER.says(dialog(0), points, 44_210))
+        val hundred = dialog(20_000)
+        assertTrue(READER.says(hundred, points, 44_210, 24_210))
+        assertFalse(READER.says(hundred, points, 44_210, 42_210))
 
         // Its text is smaller
-        val quartz = SummonPhone("dialog", quartz = 56).apply { banner = 0 }.look()
+        val quartz = dialog(30, SummonPhone("dialog", quartz = 56).apply { banner = 0 })
         assertTrue(READER.says(quartz, SummonKind.SaintQuartz, 56, 26))
         assertFalse(READER.says(quartz, SummonKind.SaintQuartz, 56, 25) || READER.says(quartz, points, 56, 26))
     }
@@ -284,6 +303,17 @@ class SummonWalkTest {
         assertEquals(listOf(0, 2000, 2000), phone.rolls.map { it.second })
         assertEquals(listOf(40_210, 93), listOf(phone.points, phone.quartz))
         assertEquals("result", phone.at)
+    }
+
+    /** Nobody may take that for "none left", because Saint Quartz comes next. */
+    @Test
+    fun `points that can't be read are not the same as none`() {
+        val phone = SummonPhone(showsPoints = false)
+
+        assertFailsWith<ScreenLostException> { phone.walk().tens() }
+        assertFailsWith<ScreenLostException> { phone.walk().summonTens(1) }
+        assertEquals(emptyList(), phone.taps)
+        assertEquals(0, SummonPhone(points = 0).walk().tens())
     }
 
     /** As after the free summon of the day, where the game goes on with a hundred for 20,000 points */
@@ -343,6 +373,52 @@ class SummonWalkTest {
 
         assertFailsWith<ScreenLostException> { phone.walk().summonTens(2) }
         assertEquals(1, phone.rolls.size)
+    }
+
+    @Test
+    fun `a summon counts once OK was tapped`() {
+        for ((phone, times) in listOf(
+            SummonPhone() to 2,
+            SummonPhone(animation = 10_000) to 1,
+            SummonPhone(takes = 20_000) to 1,
+            SummonPhone(offers = 20_000) to 0,
+            SummonPhone(fullAfter = 0) to 0,
+        )) {
+            var count = 0
+            runCatching { phone.walk().summonTens(2) { count++ } }
+
+            assertEquals(times, count)
+            assertEquals(times, phone.rolls.size)
+        }
+        var elevens = 0
+        val phone = SummonPhone(animation = 10_000)
+        assertFailsWith<ScreenLostException> { phone.walk().summonEleven(PICKUPS[0], { elevens++ }) { true } }
+        assertEquals(1, elevens)
+    }
+
+    // -- as many as possible ----------------------------------------------------------------------
+
+    /** The first one has the free ten, and the last one takes quartz. */
+    @Test
+    fun `whether real banners offer a hundred`() {
+        val pictures = listOf("00", "01", "17", "05").map { AccountSamples.picture("summons-$it.png") }
+
+        assertEquals(listOf(false, true, true, false), pictures.map(READER::offersHundred))
+    }
+
+    @Test
+    fun `where summons with Friend Points can go on`() {
+        for (width in listOf(1920, 2340)) {
+            assertTrue(SummonPhone(width = width).walk().isOnFriendPoints())
+            assertTrue(SummonPhone("result", width = width).walk().isOnFriendPoints())
+        }
+        val others = listOf("banner", "result", "page", "dialog").map { SummonPhone(it).apply { banner = 0 } } +
+            listOf("dialog", "full", "animation", "terminal").map { SummonPhone(it) } +
+            SummonPhone(showsPoints = false)
+        for (phone in others) {
+            assertFalse(phone.walk().isOnFriendPoints(), phone.at)
+            assertEquals(emptyList(), phone.taps, phone.at)
+        }
     }
 
     // -- long screens -----------------------------------------------------------------------------

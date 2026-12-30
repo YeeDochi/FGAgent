@@ -65,6 +65,16 @@ class AnswerTest {
         )
     }
 
+    @Test
+    fun `an FGA beside ours is told from other apps and from ours`() {
+        val own = "io.github.fate_grand_automata.test"
+        val ours = "$own/io.github.fate_grand_automata.accessibility.TapperService"
+
+        assertEquals(false, isFgaOn(null, own))
+        assertEquals(false, isFgaOn("$ours:other/.A", own))
+        assertEquals(true, isFgaOn("$ours:io.github.fate_grand_automata/.accessibility.TapperService", own))
+    }
+
     private val clock = TestTimeSource()
     private val refusals = Refusals(clock)
 
