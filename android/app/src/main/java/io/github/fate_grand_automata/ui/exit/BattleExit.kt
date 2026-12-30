@@ -95,7 +95,7 @@ private fun AutoBattle.ExitReason.text(): String = when (this) {
 
     AutoBattle.ExitReason.StopAfterThisRun -> stringResource(R.string.stop_after_this_run)
 
-    AutoBattle.ExitReason.CommandSpellForbidden -> stringResource(R.string.safety_command_spell)
+    AutoBattle.ExitReason.OutOfCommandSpells -> stringResource(id = R.string.p_stop_on_out_of_command_spell)
 }
 
 @Composable

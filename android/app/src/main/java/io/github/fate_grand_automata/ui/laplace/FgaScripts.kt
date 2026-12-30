@@ -31,8 +31,6 @@ data class ListedScript(
     val notes: String,
     val server: GameServer?,
     val materials: List<MaterialEnum>,
-    /** Laplace ends the run there */
-    val usesCommandSpell: Boolean,
 ) {
     /** The first line of the notes that says something */
     val note get() = notes.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
@@ -54,7 +52,6 @@ data class ListedScript(
                 notes = (saved["autoskill_notes"] as? String).orEmpty(),
                 server = script.server,
                 materials = script.materials.toList(),
-                usesCommandSpell = FgaFolder.usesCommandSpell(script.skillCommand),
             )
         }
 
@@ -127,7 +124,6 @@ class FgaScripts @Inject constructor(
             put("notes", script.notes)
             put("server", script.server?.takeIf { showsServer }?.let { context.getString(it.simpleStringRes) })
             put("missing", missing.joinToString(", "))
-            put("spell", script.usesCommandSpell)
             putJsonArray("materials") {
                 script.materials.take(MATERIALS).forEach {
                     addJsonObject {

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The texts of FGAgent. Those of FGA are in localized.xml. -->
 <resources>
-    <string name="safety_command_spell">Command Spells are never used. The run stopped before using one.</string>
     <string name="ai_battle_title">AI battle</string>
     <string name="ai_battle_bad_model">This file is no model that Laplace can use. It keeps the one that it had.</string>
     <string name="ai_battle_broken_model">The AI model of the app (%1$s) cannot be used. Please update the app.</string>
@@ -98,6 +97,8 @@
     <string name="rehearsal_no_battle">There is nothing to rehearse on this screen. No skill was used and nothing was attacked. Start again when it is your turn in a battle.</string>
     <string name="rehearsal_skill">%1$s: skill %2$d</string>
     <string name="rehearsal_master_skill">Master skill %1$d</string>
+    <string name="rehearsal_spell_np">Command Spell: 100% NP</string>
+    <string name="rehearsal_spell_hp">Command Spell: all HP</string>
     <string name="rehearsal_order">Order Change: %2$s for %1$s</string>
     <string name="rehearsal_target">Target enemy %1$d from the left</string>
     <string name="rehearsal_np">NP</string>

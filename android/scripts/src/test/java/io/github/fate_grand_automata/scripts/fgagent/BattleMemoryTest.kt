@@ -81,6 +81,19 @@ class BattleMemoryTest {
     }
 
     @Test
+    fun `a Command Spell that was used does not come back`() {
+        val memory = memory()
+        fun left(read: Int?) = memory.turn(facts = BattleFacts(commandSpells = read)).commandSpells
+        assertEquals(3, left(3))
+        memory.commandSpellUsed()
+
+        // The strokes may still be lit, or something covers them
+        assertEquals(listOf(2, 0, 2, 1), listOf(3, null, 2, 1).map(::left))
+        memory.turnOffCommandSpells()
+        assertEquals(0, left(1))
+    }
+
+    @Test
     fun `what can't be true is not taken over`() {
         val memory = memory()
         memory.turn()
@@ -100,6 +113,36 @@ class BattleMemoryTest {
         val state = memory(listed).turn(facts = facts)
 
         assertEquals(listOf("beastI", "unknown", "rider"), state.enemies.map { it!!.className })
+    }
+
+    @Test
+    fun `an enemy in the place of a fallen one has a class of its own`() {
+        val memory = memory(listOf(BattleSetup.Enemy(className = "saber", maxHp = 500, maxCharge = 3)))
+        fun see(hp: Int?, level: Int?, name: String?) = memory.turn(
+            facts = BattleFacts(enemyLevels = listOf(level, null, null), enemyClasses = listOf(name, null, null)),
+        ) {
+            copy(enemyHp = listOf(hp, 900, null), enemies = listOf(hp, 900, null).map(::gauge))
+        }.enemies.map { it!!.className to it.level }.first()
+
+        assertEquals("saber" to 10, see(500, 10, "rider"))
+        see(null, null, null)
+        // For a moment something had covered it
+        assertEquals("saber" to 10, see(500, null, null))
+        see(0, null, null)
+        assertEquals("lancer" to 20, see(700, 20, "lancer"))
+    }
+
+    @Test
+    fun `of an enemy that nobody listed only the screen knows the class`() {
+        val memory = memory(listOf(BattleSetup.Enemy(className = "saber", maxHp = 30_000)))
+        assertEquals(listOf("saber", "unknown", "rider"), memory.turn(facts = facts).enemies.map { it!!.className })
+
+        // The next wave isn't listed, so what is known of the first one is only a guess
+        val next = memory.turn(
+            wave = BattleHud.Wave(2, 2),
+            facts = facts.copy(enemyClasses = listOf("archer", null, null)),
+        )
+        assertEquals("archer", next.enemies.first()!!.className)
     }
 
     @Test

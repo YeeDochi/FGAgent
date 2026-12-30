@@ -15,6 +15,8 @@ import io.github.fate_grand_automata.scripts.ai.legalActions
  * - 53..55: NP
  *
  * Skills that don't ask for an ally only use the action of the first one.
+ *
+ * Command Spells are not among them, so this model never uses one.
  */
 object ActionMask56 {
     const val SIZE = 56
@@ -27,13 +29,15 @@ object ActionMask56 {
 
     fun build(state: AiBattleState): BooleanArray {
         val mask = BooleanArray(SIZE)
-        state.legalActions().forEach { mask[it.index] = true }
+        state.legalActions().filter(::knows).forEach { mask[it.index] = true }
 
         // The model always needs something to pick
         if (mask.none { it }) mask[CARDS] = true
 
         return mask
     }
+
+    fun knows(action: AiAction) = action !is AiAction.CommandSpell
 
     fun decode(index: Int): AiAction = when (index) {
         in SERVANT_SKILLS until MASTER_SKILLS -> AiAction.ServantSkill(index / 9, index % 9 / 3, index % 3)
@@ -52,6 +56,7 @@ internal val AiAction.index
         is AiAction.ServantSkill -> ActionMask56.SERVANT_SKILLS + servantIdx * 9 + skillIdx * 3 + allyTargetIdx
         is AiAction.MasterSkill -> ActionMask56.MASTER_SKILLS + skillIdx * 3 + allyTargetIdx
         is AiAction.OrderChange -> ActionMask56.ORDER_CHANGES + frontIdx * 3 + backIdx
+        is AiAction.CommandSpell -> throw IllegalArgumentException("There is no number for $this")
         is AiAction.SetTarget -> ActionMask56.TARGETS + enemyIdx
         is AiAction.CommandCard -> ActionMask56.CARDS + handIdx
         is AiAction.NoblePhantasm -> ActionMask56.NPS + servantIdx

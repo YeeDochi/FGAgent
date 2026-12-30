@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
+import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.ai.ScreenChange
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import io.github.fate_grand_automata.scripts.models.CommandCard
@@ -13,6 +14,7 @@ sealed interface RehearsedStep {
     /** @param skill 0-based, like in all of these */
     data class Skill(val who: Who, val skill: Int, val target: Who?) : RehearsedStep
     data class MasterSkill(val skill: Int, val target: Who?) : RehearsedStep
+    data class CommandSpell(val spell: AiAction.Spell, val target: Who) : RehearsedStep
     data class OrderChange(val leaves: Who, val enters: Who) : RehearsedStep
 
     /** @param slot of the enemy on the screen */
@@ -119,6 +121,12 @@ class Rehearsal(private val real: BattleGame, private val plan: BattlePlan) : Ba
 
     override fun useMasterSkill(skill: Int, target: Int?): Boolean {
         done += RehearsedStep.MasterSkill(skill, target?.let(::inFront))
+
+        return true
+    }
+
+    override fun useCommandSpell(spell: AiAction.Spell, target: Int): Boolean {
+        done += RehearsedStep.CommandSpell(spell, inFront(target))
 
         return true
     }

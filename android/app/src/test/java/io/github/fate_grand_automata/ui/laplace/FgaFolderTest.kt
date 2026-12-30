@@ -156,14 +156,6 @@ class FgaFolderTest {
 
     // -- what the user is told
     @Test
-    fun `Command Spells are found in any wave`() {
-        assertThat(FgaFolder.usesCommandSpell("a1,4,#,o2,5")).isTrue()
-        assertThat(FgaFolder.usesCommandSpell("a1b,4,#,5")).isFalse()
-        assertThat(FgaFolder.usesCommandSpell("")).isFalse()
-        assertThat(FgaFolder.usesCommandSpell("not a command!")).isFalse()
-    }
-
-    @Test
     fun `the user is told what is missing in the folder`() {
         val none = Scripts(0, 0, 0)
         fun report(scripts: Scripts, pictures: Pictures?, isShared: Boolean = false) =

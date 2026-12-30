@@ -17,6 +17,7 @@ import io.github.fate_grand_automata.scripts.contract.FakeModels
 import io.github.fate_grand_automata.scripts.contract.Models
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import io.github.fate_grand_automata.scripts.fgagent.FakeBattle.Companion.hand
+import io.github.fate_grand_automata.scripts.hud.BattleFacts
 import io.github.fate_grand_automata.scripts.hud.BattleHud
 import io.github.fate_grand_automata.scripts.hud.BuffIcon
 import io.github.fate_grand_automata.scripts.hud.SeenBuff
@@ -101,6 +102,36 @@ class TurnPlayerTest {
         assertFalse(script.masks[2][MASTER])
         assertFalse(script.masks[3].sliceArray(TARGETS until CARDS).any { it })
         assertTrue(script.masks.drop(4).all { mask -> mask.take(CARDS).none { it } })
+    }
+
+    @Test
+    fun `a run that comes later counts only its own turns`() {
+        battle.facts = BattleFacts(turn = 60)
+        val player = player(FakeModels()).apply { playTurn() }
+
+        assertEquals(60 to 1, player.turn to player.played)
+    }
+
+    /** Whatever the screen says, a battle has only three of them. */
+    private fun spellsOf(play: TurnPlayer.() -> Unit): List<String> {
+        battle.facts = BattleFacts(commandSpells = 3)
+        val models = FakeModels(
+            act = { _, legal -> legal.firstOrNull { it is AiAction.CommandSpell } ?: legal.last() },
+        )
+        player(models).play()
+
+        return battle.done.filter { it.startsWith("spell") }
+    }
+
+    @Test
+    fun `each Command Spell is used once`() =
+        assertEquals(List(3) { "spell NobleGauge on 1" }, spellsOf { repeat(2) { playTurn() } })
+
+    @Test
+    fun `a quest that refuses one gets no other`() {
+        battle.areSpellsRefused = true
+
+        assertEquals(listOf("spell NobleGauge on 1"), spellsOf { repeat(2) { playTurn() } })
     }
 
     @Test

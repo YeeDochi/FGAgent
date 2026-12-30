@@ -2,6 +2,7 @@ package io.github.fate_grand_automata.scripts.ai
 
 import io.github.fate_grand_automata.scripts.ai.SkillBuffEffect.Target
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
+import io.github.fate_grand_automata.scripts.fgagent.NobleGauge
 
 /**
  * What the game shows of a buff. How strong it is doesn't show.
@@ -140,7 +141,7 @@ class SimpleBuffTracker {
                 )
             }
 
-            is AiAction.SetTarget -> {}
+            is AiAction.CommandSpell, is AiAction.SetTarget -> {}
         }
     }
 
@@ -292,6 +293,10 @@ class SimpleBuffTracker {
      */
     fun shownAtOnce(action: AiAction, state: AiBattleState, choice: Int = 0): ScreenChange {
         follow(state)
+        if (action is AiAction.CommandSpell) {
+            val np = if (action.spell == AiAction.Spell.NobleGauge) NobleGauge.FULL.toDouble() else 0.0
+            return ScreenChange(state.front.indices.map { if (it == action.allyIdx) np else 0.0 }, stars = 0)
+        }
         val user = (action as? AiAction.ServantSkill)?.servantIdx
         val (skill, picked) = when (action) {
             is AiAction.ServantSkill ->

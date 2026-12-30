@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
+import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.fgagent.BattlePhone.At
 import io.github.fate_grand_automata.scripts.fgagent.BattlePhone.Question
 import io.mockk.unmockkAll
@@ -195,6 +196,34 @@ class SkillCasterTest {
         assertFalse(phone.game.useMasterSkill(0, target = null))
         assertEquals(listOf("cancel"), phone.done)
         assertEquals(At.Battle, phone.at)
+    }
+
+    @Test
+    fun `a Command Spell is used on the ally`() = BattlePhone.SIZES.forEach { size ->
+        for ((i, spell) in AiAction.Spell.entries.withIndex()) {
+            val phone = BattlePhone(size).start().apply { questions = listOf(Question.ThreePortraits) }
+
+            assertTrue(phone.game.useCommandSpell(spell, target = 1))
+            assertEquals(listOf("answer 2", "spell ${i + 1}"), phone.done)
+            assertEquals(1, phone.okTaps)
+            assertEquals(At.Battle, phone.at)
+        }
+    }
+
+    @Test
+    fun `Command Spells that a quest does not allow are left alone`() {
+        val forbidden = phone { areSpellsForbidden = true }
+        assertFalse(forbidden.game.useCommandSpell(AiAction.Spell.NobleGauge, target = 0))
+        assertEquals(emptyList(), forbidden.done)
+
+        val ignored = phone { isSpellIgnored = true }
+        assertFalse(ignored.game.useCommandSpell(AiAction.Spell.FullHp, target = 0))
+        assertEquals(listOf("close spells"), ignored.done)
+
+        for (phone in listOf(forbidden, ignored)) {
+            assertEquals(0, phone.okTaps)
+            assertEquals(At.Battle, phone.at)
+        }
     }
 
     @Test

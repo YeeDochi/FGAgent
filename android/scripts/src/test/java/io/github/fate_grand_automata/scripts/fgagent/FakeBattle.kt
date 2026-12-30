@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
+import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.ai.BuffKind
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import io.github.fate_grand_automata.scripts.hud.BattleFacts
@@ -134,6 +135,14 @@ class FakeBattle(size: Int = 6) : BattleGame {
         done += "master ${skill + 1}" + (target?.let { " on ${it + 1}" } ?: "")
 
         return !areMasterSkillsRefused
+    }
+
+    var areSpellsRefused = false
+
+    override fun useCommandSpell(spell: AiAction.Spell, target: Int): Boolean {
+        done += "spell $spell on ${target + 1}"
+
+        return !areSpellsRefused
     }
 
     override fun changeOrder(slot: Int, back: Int): Boolean {

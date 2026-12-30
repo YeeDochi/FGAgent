@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.ai
 
+import io.github.fate_grand_automata.scripts.ai.laplace.ActionMask56
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -197,6 +198,34 @@ class LegalActionsTest {
     }
 
     @Test
+    fun `Command Spells for allies who miss something`() {
+        val hurt = front(ally(np = 100.0), ally(hp = 9_999, np = 50.0), ally(hp = 0)).copy(commandSpells = 1)
+
+        assertLegal(
+            hurt.copy(front = listOf(ally(np = 99.0), ally(hp = 9_999, np = 100.0), ally(hp = 0))),
+            AiAction.CommandSpell(AiAction.Spell.NobleGauge, 0),
+            AiAction.CommandSpell(AiAction.Spell.FullHp, 1),
+            AiAction.NoblePhantasm(1),
+        )
+        assertTrue(hurt.copy(commandSpells = 0).legalActions().none { it is AiAction.CommandSpell })
+        assertTrue(hurt.copy(selected = listOf(Card.Face.A)).legalActions().none { it is AiAction.CommandSpell })
+    }
+
+    @Test
+    fun `the model of today does not know Command Spells`() {
+        val state = front(ally(np = 50.0)).copy(commandSpells = 3, hand = cards())
+
+        assertTrue(state.legalActions().any { it is AiAction.CommandSpell })
+        assertEquals(
+            (0..4).toList(),
+            ActionMask56.build(state).indices.filter { ActionMask56.build(state)[it] }.map {
+                it -
+                    ActionMask56.CARDS
+            },
+        )
+    }
+
+    @Test
     fun `another enemy can be the target once in a turn`() {
         val state = battle.copy(enemies = List(3) { enemy() }, target = 1)
 
@@ -282,7 +311,11 @@ class LegalActionsTest {
     fun `only some skills ask for an ally`() {
         val state = front(ally(plain, forAlly), null, ally())
             .copy(mysticCode = MysticCodeInfo("Code", listOf(forAlly, plain, orderChange)))
-        val asking = listOf(AiAction.ServantSkill(0, 1, 2), AiAction.MasterSkill(0, 2))
+        val asking = listOf(
+            AiAction.ServantSkill(0, 1, 2),
+            AiAction.MasterSkill(0, 2),
+            AiAction.CommandSpell(AiAction.Spell.FullHp, 1),
+        )
         val others = listOf(
             AiAction.ServantSkill(0, 0, 0),
             AiAction.ServantSkill(1, 0, 0),

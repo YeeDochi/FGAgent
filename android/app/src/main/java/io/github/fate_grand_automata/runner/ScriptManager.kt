@@ -18,6 +18,7 @@ import io.github.fate_grand_automata.di.script.ScriptComponentBuilder
 import io.github.fate_grand_automata.di.script.ScriptEntryPoint
 import io.github.fate_grand_automata.di.service.ServiceCoroutineScope
 import io.github.fate_grand_automata.prefs.core.PrefsCore
+import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.entrypoints.AutoBattle
 import io.github.fate_grand_automata.scripts.entrypoints.AutoCraftEssence
 import io.github.fate_grand_automata.scripts.entrypoints.AutoFriendGacha
@@ -595,6 +596,11 @@ class ScriptManager @Inject constructor(
                 is RehearsedStep.MasterSkill ->
                     context.getString(R.string.rehearsal_master_skill, step.skill + 1) + on(step.target)
 
+                is RehearsedStep.CommandSpell -> when (step.spell) {
+                    AiAction.Spell.NobleGauge -> R.string.rehearsal_spell_np
+                    AiAction.Spell.FullHp -> R.string.rehearsal_spell_hp
+                }.let(context::getString) + on(step.target)
+
                 is RehearsedStep.OrderChange ->
                     context.getString(R.string.rehearsal_order, name(step.leaves), name(step.enters))
 
@@ -603,7 +609,7 @@ class ScriptManager @Inject constructor(
                 is RehearsedStep.Attack -> step.cards.joinToString(", ", transform = ::text)
             }
         }
-        val isUnsure = reason.steps.any { it is RehearsedStep.Skill || it is RehearsedStep.MasterSkill }
+        val isUnsure = reason.steps.any { it !is RehearsedStep.Target && it !is RehearsedStep.Attack }
         val note = when {
             reason.steps.lastOrNull() is RehearsedStep.OrderChange -> context.getString(R.string.rehearsal_until_order)
             isUnsure -> context.getString(R.string.rehearsal_unsure)

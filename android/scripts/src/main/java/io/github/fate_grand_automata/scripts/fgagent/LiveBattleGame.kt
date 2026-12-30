@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.enums.CardAffinityEnum
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import io.github.fate_grand_automata.scripts.fgagent.account.pixels
@@ -391,6 +392,8 @@ class LiveBattleGame @Inject constructor(
     }
 
     override fun useMasterSkill(skill: Int, target: Int?) = caster.useMasterSkill(Skill.Master.list[skill], target)
+
+    override fun useCommandSpell(spell: AiAction.Spell, target: Int) = caster.useCommandSpell(spell, target)
 
     override fun changeOrder(slot: Int, back: Int): Boolean {
         val field = FieldSlot.list[slot]

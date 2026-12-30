@@ -32,7 +32,12 @@ class TurnPlayer(
     /** What is known about the hand of this turn */
     private var hand: SeenHand? = null
 
+    /** Of the whole battle, also if it was begun by somebody else */
     val turn get() = memory.turn
+
+    /** Of these, those that were played here */
+    var played = 0
+        private set
     val maxTurns get() = plan.setup.maxTurns
 
     /** `null` if this is no battle of the main story, or if it isn't known which one */
@@ -45,6 +50,7 @@ class TurnPlayer(
 
     fun playTurn() {
         hand = null
+        played++
         memory.beginTurn(game.look().hud.wave, game.isSameWave())
         memory.follow(game.members())
 
@@ -86,6 +92,8 @@ class TurnPlayer(
                 is AiAction.MasterSkill -> use(action, asksForAlly, answer.note)
 
                 is AiAction.OrderChange -> use(action, answer.note)
+
+                is AiAction.CommandSpell -> use(action, answer.note)
 
                 is AiAction.SetTarget -> use(action, answer.note).also { isTargetPicked = true }
             }
@@ -178,6 +186,19 @@ class TurnPlayer(
         memory.orderChanged(action.frontIdx, action.backIdx)
         memory.follow(game.members())
         hand = null
+
+        return true
+    }
+
+    private fun use(action: AiAction.CommandSpell, note: String): Boolean {
+        log("Command Spell: ${action.spell}${action.allyIdx.toText()} $note")
+
+        if (!game.useCommandSpell(action.spell, action.allyIdx)) {
+            log("It had no effect, so Command Spells are off for this battle")
+            memory.turnOffCommandSpells()
+            return false
+        }
+        memory.commandSpellUsed()
 
         return true
     }

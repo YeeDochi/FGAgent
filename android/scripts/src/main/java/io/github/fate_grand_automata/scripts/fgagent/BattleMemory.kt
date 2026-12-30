@@ -13,6 +13,7 @@ import io.github.fate_grand_automata.scripts.hud.GrayImage
 import io.github.fate_grand_automata.scripts.hud.MatchTemplate
 import io.github.fate_grand_automata.scripts.hud.mean
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Everything that was read from one screenshot of the battle screen. */
@@ -59,6 +60,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     private var foes = Foes(emptyList())
     private var enemiesLeft: Int? = null
     private var commandSpells: Int? = null
+    private var spellsAtMost = Int.MAX_VALUE
 
     /** What the story database knows about this wave */
     var found: StoryFinder.Found? = null
@@ -86,7 +88,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         if (now != wave) {
             wave = now
             found = null
-            foes = Foes(plan.setup.waves.getOrNull(now.coerceAtMost(plan.setup.waves.size) - 1).orEmpty())
+            val listed = plan.setup.waves
+            foes = Foes(listed.getOrNull(now.coerceAtMost(listed.size) - 1).orEmpty(), isGuess = now > listed.size)
         }
 
         if (turn > 1) {
@@ -118,7 +121,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         }
         // A run can start in the middle of a battle, but it never counts too many
         view.facts.turn?.takeIf { it > turn }?.let { turn = it }
-        commandSpells = view.facts.commandSpells
+        // They only become fewer in a battle, so one that was used does not come back because its strokes were still lit
+        commandSpells = view.facts.commandSpells?.let { min(it, spellsAtMost) }?.also { spellsAtMost = it }
         stars = view.hud.stars
         cardStars = view.cardStars
         // After the first turn, enemies are hurt and look like those of no battle
@@ -146,6 +150,15 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         val cooldown =
             plan.mysticCode?.skills?.getOrNull(skill)?.cooldown(MASTER_SKILL_LEVEL) ?: UNKNOWN_MASTER_COOLDOWN
         masterCooldowns = masterCooldowns.mapIndexed { i, it -> if (i == skill) cooldown else it }
+    }
+
+    fun commandSpellUsed() {
+        spellsAtMost = max((commandSpells ?: 0) - 1, 0)
+    }
+
+    /** For the rest of the battle. Some quests forbid them. */
+    fun turnOffCommandSpells() {
+        spellsAtMost = 0
     }
 
     /** For the rest of the battle. Some quests come with their own Mystic Code. */
@@ -333,6 +346,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         private var guessedHp: Int?,
         /** Turns after the start of the wave, for those of the reserve */
         enteredAt: Int = 0,
+        /** Whether [listed] is only what the wave before had */
+        private var isGuess: Boolean = false,
     ) {
         var hp: Int? = null
         var isAlive = true
@@ -369,6 +384,12 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         }
 
         fun seeHp(hp: Int) {
+            // Nobody stands up with other HP, so this is somebody else in the same place
+            if (wasSeen && !isAlive && hp > 0 && hp != this.hp) {
+                level = null
+                className = null
+                isGuess = true
+            }
             // The first look at the HP is the best guess of the maximum
             if (listed == null && !wasSeen && hp > 0) guessedHp = hp
             this.hp = hp
@@ -388,7 +409,11 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         }
 
         /** Bosses with a class of their own have the icon of another one, so what is listed counts more. */
-        private fun classShown() = listed?.className?.ifBlank { null } ?: className ?: spec.className
+        private fun classShown(): String {
+            val listed = listed?.className.orEmpty()
+
+            return if (isGuess) className ?: listed else listed.ifBlank { className.orEmpty() }
+        }
 
         fun state(turn: Int): EnemyState {
             val (bar, breakBars) = bars()
@@ -426,8 +451,11 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         listed: List<BattleSetup.Enemy>,
         slots: List<Int>? = null,
         reserve: List<BattleSetup.Enemy> = emptyList(),
+        isGuess: Boolean = false,
     ) {
-        val list = listed.mapIndexed { i, enemy -> Foe(enemy, slots?.get(i) ?: i, enemy, null) }.toMutableList()
+        val list = listed.mapIndexed { i, enemy ->
+            Foe(enemy, slots?.get(i) ?: i, enemy, null, isGuess = isGuess)
+        }.toMutableList()
         private val reserve = reserve.toMutableList()
 
         /** Positions in [list] where somebody from the reserve has taken the place of another one */
@@ -450,10 +478,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
             matchSlots(present, hud.enemyHp)
             letReserveIn(hud.enemyHp)
 
-            for (foe in list) {
-                foe.see(hud.enemies[foe.slot], turn)
-                foe.see(facts.enemyLevels[foe.slot], facts.enemyClasses[foe.slot])
-            }
+            for (foe in list) foe.see(hud.enemies[foe.slot], turn)
             list.withIndex().filter { (_, foe) -> hud.enemies[foe.slot].targeted }.singleOrNull()?.let {
                 target =
                     it.index
@@ -474,6 +499,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
                     }
                 }
             }
+            for (foe in list) foe.see(facts.enemyLevels[foe.slot], facts.enemyClasses[foe.slot])
             if (list.getOrNull(target)?.isAlive != true) target = max(list.indexOfFirst { it.isAlive }, 0)
         }
 
@@ -500,11 +526,11 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
             }
         }
 
-        /** All that can be said about an enemy that isn't listed: it may be like the first one of the wave. */
+        /** All that can be said about an enemy that isn't listed: it may be like the first one of the wave, but of any class. */
         private fun guess(): BattleSetup.Enemy {
             val first = list.firstOrNull()?.spec ?: return BattleSetup.Enemy(maxHp = UNKNOWN_HP)
 
-            return BattleSetup.Enemy(className = first.className, maxHp = first.maxHp).run {
+            return BattleSetup.Enemy(maxHp = first.maxHp).run {
                 if (first.maxCharge > 0) copy(maxCharge = first.maxCharge) else this
             }
         }

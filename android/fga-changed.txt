@@ -14,7 +14,6 @@ changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptRunnerMessa
 changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptRunnerOverlay.kt
 changed app/src/main/java/io/github/fate_grand_automata/shizuku/ShizukuGestures.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/Theme.kt
-changed app/src/main/java/io/github/fate_grand_automata/ui/exit/BattleExit.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/launcher/BattleLauncher.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/launcher/ScriptLauncherResponse.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/main/FgaApp.kt
@@ -41,7 +40,6 @@ changed prefs/src/main/java/io/github/fate_grand_automata/prefs/PreferencesImpl.
 changed prefs/src/main/java/io/github/fate_grand_automata/prefs/core/PrefsCore.kt
 changed scripts/build.gradle.kts
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/Images.kt
-changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoBattle.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoDetect.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoFriendGacha.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoServantLevel.kt
@@ -53,8 +51,6 @@ changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/Lo
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/ServantLevelLocations.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/SkillLocations.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/SupportScreenLocations.kt
-changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/AutoSkill.kt
-changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Caster.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/EnhancementScreen.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/SkillLevelReader.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Withdraw.kt
@@ -110,6 +106,5 @@ knows scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/Au
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoFriendGacha.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoSkillUpgrade.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/Locations.kt
-knows scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Caster.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Withdraw.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/prefs/IPreferences.kt

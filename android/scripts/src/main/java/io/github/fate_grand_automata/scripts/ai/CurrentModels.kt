@@ -82,7 +82,9 @@ class CurrentModels @Inject constructor(
 
     override fun act(state: AiBattleState, legal: List<AiAction>): BattleAnswer {
         val excluded = BooleanArray(ActionMask56.SIZE) { true }
-        legal.forEach { excluded[it.index] = false }
+        val known = legal.filter(ActionMask56::knows)
+        require(known.isNotEmpty()) { "The model knows none of these actions" }
+        known.forEach { excluded[it.index] = false }
         val decision = battle.decide(state, excluded)
 
         return BattleAnswer(

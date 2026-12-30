@@ -62,9 +62,14 @@ class AiDecisionLoop(
             markUsed(used, action)
             when (action) {
                 is AiAction.SetTarget -> targetSwitched = true
+
                 is AiAction.CommandCard -> selected += CommandCard.Face.list[action.handIdx]
+
                 is AiAction.NoblePhantasm -> selected += CommandCard.NP.list[action.servantIdx]
-                is AiAction.ServantSkill, is AiAction.MasterSkill, is AiAction.OrderChange -> {}
+
+                is AiAction.ServantSkill, is AiAction.MasterSkill, is AiAction.OrderChange,
+                is AiAction.CommandSpell,
+                -> {}
             }
 
             if (selected.size == CARDS_PER_TURN) {
@@ -109,7 +114,7 @@ class AiDecisionLoop(
                 AiAction.ServantSkill(action.frontIdx, 0, 0).index.let { used.fill(false, it, it + 9) }
             }
 
-            is AiAction.SetTarget, is AiAction.CommandCard, is AiAction.NoblePhantasm -> {}
+            is AiAction.CommandSpell, is AiAction.SetTarget, is AiAction.CommandCard, is AiAction.NoblePhantasm -> {}
         }
     }
 

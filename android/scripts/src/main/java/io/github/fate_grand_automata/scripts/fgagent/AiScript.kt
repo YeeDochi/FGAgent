@@ -460,7 +460,7 @@ abstract class AiScript(
 
     private fun playTurn(story: List<StoryBattle>): ExitReason? {
         val player = player ?: newPlayer(story)
-        if (player.turn >= player.maxTurns) return ExitReason.TooManyTurns
+        if (player.played >= player.maxTurns) return ExitReason.TooManyTurns
 
         prefs.waitBeforeTurn.wait()
         player.playTurn()
@@ -511,7 +511,7 @@ abstract class AiScript(
     /** Whatever comes next is another battle. */
     protected fun endBattle(isWon: Boolean) {
         val player = player ?: return
-        totals.turns += player.turn
+        totals.turns += player.played
         totals.fallbackTurns += player.fallbackTurns
         this.player = null
         setup = null

@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.ui.laplace
 
 import io.github.fate_grand_automata.prefs.BattleConfigFile
-import io.github.fate_grand_automata.scripts.models.AutoSkillAction
-import io.github.fate_grand_automata.scripts.models.AutoSkillCommand
 import timber.log.Timber
 
 /** A file or folder. @param entries what is in a folder */
@@ -138,14 +136,6 @@ object FgaFolder {
             else -> entry.entries().filterNot { it.isFolder }.map { "${entry.name}/${it.name}" to it }
         }
     }.filterNot { (name, _) -> "nomedia" in name.lowercase() }
-
-    /** Laplace never uses Command Spells, so the run stops there. What can't be read is told by FGA itself. */
-    fun usesCommandSpell(command: String) = try {
-        AutoSkillCommand.parse(command).stages.flatten().flatten().any { it is AutoSkillAction.CommandSpell }
-    } catch (e: Exception) {
-        Timber.d(e, "Not a skill command: $command")
-        false
-    }
 
     /**
      * What to tell the user.

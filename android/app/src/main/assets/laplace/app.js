@@ -954,8 +954,7 @@ async function fgaScreen(view) {
   const chip = (label, onclick, isFirst) => h("button", { type: "button", class: isFirst ? "chip first" : "chip", onclick }, label);
   const row = (s) => h("li", {}, h("button", { type: "button", class: "row script", "data-id": s.id, onclick: attempt(() => api("fga/open", { id: s.id })) },
     h("span", { class: "what" }, s.server && h("i", {}, s.server), s.name, s.note && h("small", {}, s.note),
-      s.missing && h("small", { class: "notice" }, `서포트 사진 없음: ${s.missing}`),
-      s.spell && h("small", { class: "notice" }, "영주를 쓰는 차례에서 멈춥니다")),
+      s.missing && h("small", { class: "notice" }, `서포트 사진 없음: ${s.missing}`)),
     s.materials.length > 0 && h("span", { class: "drops" }, s.materials.map((m) => h("img", { src: `api/material/${m.key}.png`, alt: m.name, loading: "lazy", decoding: "async" })))));
 
   function guide(now) {

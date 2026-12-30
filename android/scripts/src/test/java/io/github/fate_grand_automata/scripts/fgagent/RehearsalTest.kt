@@ -117,6 +117,19 @@ class RehearsalTest {
     }
 
     @Test
+    fun `uses up no Command Spell, but counts it`() {
+        battle.allyNp = listOf(0, 60, 99)
+        battle.facts = BattleFacts(commandSpells = 1)
+        val models = Wants(AiAction.CommandSpell(AiAction.Spell.NobleGauge, 1))
+        val steps = assertIs<ExitReason.Rehearsed>(rehearse(models)).steps
+
+        assertEquals(RehearsedStep.CommandSpell(AiAction.Spell.NobleGauge, who(PARTY[1])), steps[0])
+        assertEquals(listOf(1, 0), models.states.take(2).map { it.commandSpells })
+        assertEquals(listOf(0.0, 100.0, 99.0), models.states[1].front.map { it!!.np })
+        assertEquals(listOf("open", "close"), battle.done)
+    }
+
+    @Test
     fun `fills the gauge as the game does`() {
         assertEquals(100, NobleGauge.filled(99.0, NobleGauge.most(npLevel = 1)))
         assertEquals(100, NobleGauge.filled(130.0, NobleGauge.most(npLevel = 1)))

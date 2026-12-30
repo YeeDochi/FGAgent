@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
+import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.ai.BuffKind
 import io.github.fate_grand_automata.scripts.ai.ScreenChange
 import io.github.fate_grand_automata.scripts.hud.BuffIcon
@@ -67,6 +68,9 @@ interface BattleGame {
 
     /** @return `false` if [slot] still shows the same servant afterwards */
     fun changeOrder(slot: Int, back: Int): Boolean
+
+    /** @return `false` if the game didn't let us, and then none was used */
+    fun useCommandSpell(spell: AiAction.Spell, target: Int): Boolean
 
     fun pickTarget(slot: Int)
 

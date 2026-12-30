@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.hud.BattleHudLayout
 import io.github.fate_grand_automata.scripts.hud.GrayImage
 import io.github.fate_grand_automata.scripts.hud.mean
@@ -23,7 +24,6 @@ import kotlin.time.TimeSource
  * Taps skills and answers what they ask.
  *
  * Unlike FGA's `Caster`, it checks what the game made of it, because a model can't go on with a wrong idea of the battle.
- * Command Spells are not in here, and never will be.
  */
 @ScriptScope
 class SkillCaster @Inject constructor(
@@ -64,6 +64,46 @@ class SkillCaster @Inject constructor(
         if (!isUsed) backToBattle()
 
         return isUsed
+    }
+
+    /** @param target slot of the ally. @return `false` if it could not be used, and then none is gone */
+    fun useCommandSpell(spell: AiAction.Spell, target: Int): Boolean {
+        val label = locations.battle.master.commandSpellSearchRegion.find(images[Images.CommandSpell]) ?: return false
+        Location(label.region.x, SPELL_ICON_Y).click()
+
+        // The list and the window for the ally have the same close button. In between the game asks whether to use it, always
+        val isAsked = waitForDialog(Dialog.Portraits) && run {
+            POLL.wait()
+            when (spell) {
+                AiAction.Spell.NobleGauge -> locations.battle.master.locate(Skill.CommandSpell.NpCharge)
+                AiAction.Spell.FullHp -> FULL_HP.xFromCenter()
+            }.click()
+
+            locations.battle.master.cancelCommandSpellRegion.exists(images[Images.Cancel], 2.seconds)
+        }
+        if (!isAsked) {
+            backToBattle()
+            return false
+        }
+        locations.battle.skillOkClick.click()
+        locations.battle.master.cancelCommandSpellRegion.waitVanish(images[Images.Cancel], 2.seconds)
+
+        val isUsed = try {
+            waitForDialog(Dialog.Portraits) && answer(portrait(target))
+        } catch (_: ScreenLostException) {
+            false
+        }
+        if (!isUsed) backToBattle()
+
+        return isUsed
+    }
+
+    private fun answer(ally: ServantTarget): Boolean {
+        val portrait = locations.battle.locate(ally)
+        prefs.skillDelay.wait()
+        portrait?.click()
+
+        return finish(portrait)
     }
 
     /** @return `false` if [slot] still shows the same servant afterwards */
@@ -152,6 +192,12 @@ class SkillCaster @Inject constructor(
                 answer?.click()
             }
         }
+
+        return finish(answer)
+    }
+
+    /** Once everything was answered. @param answer what to tap if a dialog with portraits stays open */
+    private fun finish(answer: Location?): Boolean {
         // Closes the notice about a cooldown, and speeds up the animation
         locations.battle.extraInfoWindowCloseClick.click()
 
@@ -275,6 +321,12 @@ class SkillCaster @Inject constructor(
 
         /** Between the two places where the close button can be */
         const val CLOSE_BUTTON_LIMIT = 331
+
+        /** The label is below the icon, which opens the list */
+        const val SPELL_ICON_Y = 150
+
+        /** The second one of the list, below that for NP */
+        val FULL_HP = Location(0, 1020)
 
         /** Lies on the first option, no matter if there are two or three */
         val FIRST_BUTTON = Location(-150, 880)

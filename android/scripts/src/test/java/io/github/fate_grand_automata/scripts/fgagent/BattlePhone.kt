@@ -39,7 +39,7 @@ internal class BattlePhone(
     private val party: List<String> = listOf("Mash", "Cu", "Emiya", "Medea", "Medusa", "Heracles"),
     reads: BattleReads = BattleReads(),
 ) : HarnessApi {
-    enum class At { Battle, Confirm, Question, Master, Swap, Details, Cards, Notice, Lost }
+    enum class At { Battle, Confirm, Question, Master, Spells, SpellConfirm, Swap, Details, Cards, Notice, Lost }
 
     /** What a skill can ask. @param options where they are, from the middle of the screen */
     enum class Question(val hasPortraits: Boolean, vararg val options: IntRange) {
@@ -85,6 +85,10 @@ internal class BattlePhone(
 
     /** Where a master skill leads instead of doing what it should */
     var masterLeadsTo: At? = null
+
+    /** Where the list of Command Spells does not open, or asks for nothing */
+    var areSpellsForbidden = false
+    var isSpellIgnored = false
 
     /** How long the old servant is still in the picture after an Order Change */
     var isSlowFor = Duration.ZERO
@@ -166,6 +170,11 @@ internal class BattlePhone(
         every { locations.battle.master.locate(any<Skill.Master>()) } answers {
             master.locate(firstArg<Skill.Master>())
         }
+        every { locations.battle.master.commandSpellSearchRegion } returns master.commandSpellSearchRegion
+        every { locations.battle.master.cancelCommandSpellRegion } returns master.cancelCommandSpellRegion
+        every { locations.battle.master.locate(any<Skill.CommandSpell>()) } answers {
+            master.locate(firstArg<Skill.CommandSpell>())
+        }
     }
 
     private val line = FrontLine(this)
@@ -204,6 +213,11 @@ internal class BattlePhone(
 
         At.Confirm -> battle() + Drawn(Images.SkillUse, fromMiddle(0, 362))
 
+        At.Spells -> battle() + Drawn(Marks.DialogClose, spellsClose)
+
+        At.SpellConfirm -> battle() + Drawn(Marks.DialogClose, spellsClose) +
+            Drawn(Images.Cancel, fromMiddle(-141, 860))
+
         // The Attack button can be seen behind it
         At.Question -> battle() + Drawn(Marks.DialogClose, closeButton())
 
@@ -226,7 +240,8 @@ internal class BattlePhone(
                 Drawn(Images.ServantCheckSupport, servantChangeSupportCheckRegion(slot).center)
                     .takeIf { member == support },
             )
-        } + Drawn(Images.BattleScreen, screenCheckRegion.center) + Drawn(Images.BattleMenu, Location(end - 298, 400))
+        } + Drawn(Images.BattleScreen, screenCheckRegion.center) + Drawn(Images.BattleMenu, Location(end - 298, 400)) +
+            Drawn(Images.CommandSpell, spellLabel)
     }
 
     private fun cards(): List<Drawn> {
@@ -260,6 +275,10 @@ internal class BattlePhone(
     private fun face(slot: Int) = "Face of ${front[slot]?.let { looks[it] }}"
     private fun fromMiddle(x: Int, y: Int) = Location(middle + x, y)
     private fun closeButton() = if (asked.first().hasPortraits) fromMiddle(916, 302) else fromMiddle(938, 360)
+    private val spellsClose = fromMiddle(928, 300)
+
+    /** Below the icon, on both shapes of screens */
+    private val spellLabel = locations.battle.master.commandSpellSearchRegion.center
     private val speedButton = places.speedRegion.center
 
     // What a tap does
@@ -292,6 +311,22 @@ internal class BattlePhone(
                     asked.removeFirst()
                     ask()
                 }
+            }
+
+            At.Spells -> {
+                val spell = listOf(586..854, 890..1154).indexOfFirst { x in -790..780 && place.y in it }
+                if (hits(spellsClose)) {
+                    done += "close spells"
+                    screen = At.Battle
+                } else if (spell >= 0 && !isSpellIgnored) {
+                    goOn = { ask("spell ${spell + 1}") }
+                    screen = At.SpellConfirm
+                }
+            }
+
+            At.SpellConfirm -> if (hits(fromMiddle(400, 850))) {
+                okTaps++
+                goOn()
             }
 
             At.Master -> Skill.Master.list.forEachIndexed { i, skill ->
@@ -333,6 +368,8 @@ internal class BattlePhone(
             }
 
             hits(Location(end - 298, 640)) -> screen = At.Master
+
+            hits(Location(spellLabel.x, 150)) -> if (!areSpellsForbidden) screen = At.Spells
 
             else -> for (slot in FieldSlot.list) {
                 slot.skills().forEachIndexed { i, skill ->

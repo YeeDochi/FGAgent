@@ -11,7 +11,6 @@ import io.github.fate_grand_automata.scripts.models.FieldSlot
 import io.github.fate_grand_automata.scripts.models.ServantTarget
 import io.github.fate_grand_automata.scripts.models.Skill
 import io.github.fate_grand_automata.scripts.models.battle.BattleState
-import io.github.fate_grand_automata.scripts.safety.SafetyRules
 import io.github.lib_automata.Location
 import io.github.lib_automata.dagger.ScriptScope
 import javax.inject.Inject
@@ -47,6 +46,11 @@ class Caster @Inject constructor(
         return locations.battle.screenCheckRegion.exists(img, timeout)
     }
 
+    private fun confirmCommandSpell(): Boolean = locations.battle.master.cancelCommandSpellRegion.exists(
+        images[Images.Cancel],
+        timeout = 2.seconds,
+    )
+
     private fun confirmSkillUse() {
         if (skillConfirmation == null) {
             skillConfirmation = locations.battle.skillUseRegion.exists(images[Images.SkillUse], 0.5.seconds)
@@ -62,10 +66,24 @@ class Caster @Inject constructor(
         when (skill) {
             is Skill.Master -> locations.battle.master.locate(skill)
             is Skill.Servant -> locations.battle.locate(skill)
-            is Skill.CommandSpell -> SafetyRules.forbidden("using a Command Spell")
+            is Skill.CommandSpell -> locations.battle.master.locate(skill)
         }.click()
 
-        confirmSkillUse()
+        if (skill is Skill.CommandSpell) {
+            // has an extra confirmation window
+
+            0.5.seconds.wait()
+            val isCommandSpellExist = confirmCommandSpell()
+            if (isCommandSpellExist) {
+                locations.battle.skillOkClick.click()
+            } else {
+                throw AutoBattle.BattleExitException(AutoBattle.ExitReason.OutOfCommandSpells)
+            }
+
+            0.5.seconds.wait()
+        } else {
+            confirmSkillUse()
+        }
 
         targets.forEach { target ->
             prefs.skillDelay.wait()
@@ -152,8 +170,24 @@ class Caster @Inject constructor(
         locations.battle.locate(actualTarget)?.click()
     }
 
-    /** Command Spells are never used, see [SafetyRules]. Stops the run before anything is tapped. */
-    fun castCommandSpell(): Nothing = throw AutoBattle.BattleExitException(AutoBattle.ExitReason.CommandSpellForbidden)
+    private fun openCommandSpellMenu() {
+        val commandSpellMatch = locations.battle.master.commandSpellSearchRegion.find(
+            images[Images.CommandSpell],
+        )
+        if (commandSpellMatch != null) {
+            Location(commandSpellMatch.region.x, 150).click()
+        } else {
+            throw AutoBattle.BattleExitException(AutoBattle.ExitReason.OutOfCommandSpells)
+        }
+
+        0.5.seconds.wait()
+    }
+
+    fun castCommandSpell(skill: Skill.CommandSpell, target: ServantTarget?) {
+        openCommandSpellMenu()
+
+        castSkill(skill, target)
+    }
 
     private fun openMasterSkillMenu() {
         locations.battle.master.masterSkillOpenClick.click()

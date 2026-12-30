@@ -48,7 +48,6 @@ class ListedScriptTest {
         assertThat(listed.note).isEqualTo("흑성배")
         // The search looks through all of them
         assertThat(listed.notes).isEqualTo(notes)
-        assertThat(listed.usesCommandSpell).isFalse()
     }
 
     @Test
@@ -57,13 +56,8 @@ class ListedScriptTest {
     }
 
     @Test
-    fun `a script with Command Spells is marked`() {
-        assertThat(ListedScript.of(script("autoskill_cmd" to "a1,4,#,o2,5"))!!.usesCommandSpell).isTrue()
-    }
-
-    @Test
     fun `scripts are in the order of FGA's list`() {
-        fun listed(name: String, server: GameServer?) = ListedScript(name, name, "", server, emptyList(), false)
+        fun listed(name: String, server: GameServer?) = ListedScript(name, name, "", server, emptyList())
         val scripts = listOf(
             listed("b", GameServer.Kr),
             listed("a", GameServer.Kr),

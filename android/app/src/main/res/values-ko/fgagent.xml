@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The texts of FGAgent. Those of FGA are in localized.xml. -->
 <resources>
-    <string name="safety_command_spell">영주는 쓰지 않습니다. 영주를 쓰기 전에 멈췄습니다.</string>
     <string name="ai_battle_title">AI 전투</string>
     <string name="ai_battle_bad_model">이 파일은 라플라스가 쓸 수 있는 모델이 아닙니다. 전에 쓰던 모델을 그대로 씁니다</string>
     <string name="ai_battle_broken_model">앱에 든 AI 모델(%1$s)을 쓸 수 없습니다. 앱을 새 버전으로 업데이트해 주세요.</string>
@@ -98,6 +97,8 @@
     <string name="rehearsal_no_battle">연습 실행을 할 수 없는 화면입니다. 스킬도 공격도 하지 않았습니다. 전투에서 내 차례일 때 다시 시작하세요.</string>
     <string name="rehearsal_skill">%1$s 스킬 %2$d</string>
     <string name="rehearsal_master_skill">마스터 스킬 %1$d</string>
+    <string name="rehearsal_spell_np">영주: 보구 해방</string>
+    <string name="rehearsal_spell_hp">영주: 영기 수복</string>
     <string name="rehearsal_order">오더 체인지: %1$s 대신 %2$s</string>
     <string name="rehearsal_target">왼쪽에서 %1$d번째 적을 노림</string>
     <string name="rehearsal_np">보구</string>
