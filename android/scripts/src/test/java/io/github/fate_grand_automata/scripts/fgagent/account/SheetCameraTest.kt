@@ -18,6 +18,9 @@ class SheetCameraTest {
      */
     private class Phone(val width: Int, classSkills: Int, below: Int, val hasBar: Boolean = true) : MenuScreen {
         private val right = MenuStage(width).shift(Side.Right)
+
+        /** As measured at 2340x1080: only the bar is as far from the end of the screen as at 16:9. */
+        private val box = if (width > 1920) 251 else 0
         private val appends = 1650 + 206 * classSkills
         private val np = appends + 80 + 206 * 5 + 200
         private val cards = np + 700
@@ -32,7 +35,11 @@ class SheetCameraTest {
             for ((i, level) in APPENDS.withIndex()) skill(i + 1, appends + 80 + 206 * i, level, isOwn = false)
             put(BattleSamples.asset("Kr/account/detail_np_level.png"), 1146.0, np.toDouble())
             put(DetailCanvas.digits.getValue("level_4"), 1373.0, np + 3.0)
+            // What the Noble Phantasm does, its speed, and the pictures of the cards
+            for (y in np + 60 until np + 240 step 30) fill(1140..1700, y..y + 12, 220, 220, 220)
+            fill(820..1760, np + 420..np + 500, 40, 90, 200)
             put(BattleSamples.asset("Kr/account/detail_cards.png"), 776.0, cards.toDouble())
+            for (i in 0..4) fill(815 + 207 * i..953 + 207 * i, cards + 79..cards + 264, 40, 40, 170)
             code(AccountSamples.codes.getValue("24"), 950 + 207 * 2, cards + 85)
         }.picture.screen
 
@@ -51,7 +58,7 @@ class SheetCameraTest {
                 for (x in 700 until 1860) {
                     val row = y + top
                     if (row >= sheet.height) continue
-                    for (c in 0..2) data[(y * width + x + right) * 3 + c] = sheet[x, row, c].toByte()
+                    for (c in 0..2) data[(y * width + x + box) * 3 + c] = sheet[x, row, c].toByte()
                 }
             }
             if (hasBar) {

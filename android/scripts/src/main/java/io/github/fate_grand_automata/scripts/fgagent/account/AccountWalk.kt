@@ -290,7 +290,7 @@ open class AccountWalk(
 
     /**
      * Sorts the open list while [read] goes through it, and puts it back afterwards. That is also done if the list is that of
-     * another account, because the player goes on with it. After any other error nobody knows what a tap would hit.
+     * another account, because the player goes on with it, and if the lists are read instead. After any other error nobody knows what a tap would hit.
      *
      * @param first what the list has to begin with. `null` if that doesn't matter, because all of it is read
      */
@@ -310,6 +310,9 @@ open class AccountWalk(
         val result = try {
             read()
         } catch (e: OtherAccountException) {
+            putBack()
+            throw e
+        } catch (e: DetailsUnreadableException) {
             putBack()
             throw e
         }
@@ -595,6 +598,7 @@ open class AccountWalk(
      *
      * @param withCopies opens every card above level 1, and not only the first one of each servant, which is the best
      * @param save gets the account after every servant. The next time goes on after the servants of [Account.opened]
+     * @throws DetailsUnreadableException if not even one of the first few can be read
      */
     fun details(withCopies: Boolean = false, save: (Account) -> Unit): Account {
         val opened = saved.opened.toMutableSet()
@@ -604,6 +608,7 @@ open class AccountWalk(
         // Servants of whom something was not certain, for the user to look at
         val open = mutableMapOf<Int, UnclearCard>()
         val seen = mutableSetOf<Int>()
+        var hasRead = false
         // Two pages have some rows in common
         val places = mutableSetOf<Int>()
         val copies = mutableMapOf<Int, List<OwnedServant>>()
@@ -679,13 +684,19 @@ open class AccountWalk(
                             // Slower, but it looks twice at everything
                             ?: open(tile).let { sheet ->
                                 sheet.servant(number, level, maxLevel, before, values).also {
-                                    if (it == null) open[number] = sheet.unclear(number, level, maxLevel)
+                                    if (it == null) {
+                                        open[number] = sheet.unclear(number, level, maxLevel)
+                                            .copy(look = look(picture, tile))
+                                    }
                                 }
                             }
                         if (servant != null) {
                             servants[number] =
                                 servant.copy(cards = before?.cards ?: 1, others = before?.others.orEmpty())
                             opened += number
+                            hasRead = true
+                        } else if (!hasRead && open.size == HOPELESS) {
+                            throw DetailsUnreadableException("상세 화면에서 ${open.size}명을 모두 읽지 못했습니다")
                         }
                         saveSoFar()
                         report.read(share, seen.size, open.size)
@@ -879,6 +890,9 @@ open class AccountWalk(
         private val DETAIL_ROWS = 380..1040
         private const val DETAIL_SWIPES = 4
         private const val SHEET_PAGES = 13
+
+        /** One alone may have something new. Three in a row at the start have only the screen in common. */
+        private const val HOPELESS = 3
         private val DETAIL_WAIT = 200.milliseconds
 
         /** Where the plus is, on a screen without a servant */

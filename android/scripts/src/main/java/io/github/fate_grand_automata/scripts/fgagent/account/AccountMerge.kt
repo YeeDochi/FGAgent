@@ -8,6 +8,9 @@ open class ScanException(message: String) : Exception(message)
 /** The game shows another account than the saved one. The two would be mixed up. */
 class OtherAccountException : ScanException("The game shows another account than the saved one")
 
+/** The details of no servant so far could be read, so those of the others can't be either. The lists still can. */
+class DetailsUnreadableException(message: String) : ScanException(message)
+
 /** Place in the list, from 0, -> card */
 typealias Cards = Map<Int, Tile>
 

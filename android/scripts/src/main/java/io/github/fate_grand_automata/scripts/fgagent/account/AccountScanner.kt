@@ -83,10 +83,13 @@ class AccountScanner @Inject constructor(
         }
 
         if (files.values.needDetails) {
-            read(AccountPart.Servants, { details(withCopies, files::save) }, memory)
-        } else {
-            read(AccountPart.Servants, AccountWalk::servants, memory)
+            try {
+                return read(AccountPart.Servants, { details(withCopies, files::save) }, memory)
+            } catch (e: DetailsUnreadableException) {
+                say("${e.message}. 그래서 목록으로 읽습니다. 강화 퀘스트, 포우, 각인은 그대로 둡니다")
+            }
         }
+        read(AccountPart.Servants, AccountWalk::servants, memory)
     }
 
     /** Which Mystic Codes the account has. Those that the model doesn't know are only in the log. */

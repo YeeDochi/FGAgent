@@ -7,6 +7,14 @@ import io.github.fate_grand_automata.scripts.hud.round
 import io.github.lib_automata.Pixels
 
 /**
+ * Where [columns] of the box with the details of a servant can be on this screen, which are those of 16:9. On a longer screen
+ * only the right end of the box goes with that of the screen: at 2340x1080 its text stands 251 further to the right, which is
+ * between the middle and the right end.
+ */
+internal fun MenuPicture.inBox(columns: IntRange) =
+    columns.first + stage.shift(Side.Middle)..columns.last + stage.shift(Side.Right)
+
+/**
  * Reads the details of a servant, which a tap on a card in the Spirit Origin List opens.
  *
  * All places are measured from words beside them, as in [EnhancePlaces].
@@ -115,12 +123,11 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
     data class Page(val skills: List<Skill>, val appendsFrom: Int?, val np: Int?)
 
     fun page(picture: MenuPicture): Page {
-        val right = picture.stage.shift(Side.Right)
-        val np = menus.find(picture, MenuWord.DetailNpLevel, VIEW, NP_LEVEL_X.first + right..NP_LEVEL_X.last + right)
+        val np = menus.find(picture, MenuWord.DetailNpLevel, VIEW, picture.inBox(NP_LEVEL_X))
 
         return Page(
             skills(picture),
-            menus.find(picture, MenuWord.DetailAppends, VIEW, APPENDS_X.first + right..APPENDS_X.last + right)?.y,
+            menus.find(picture, MenuWord.DetailAppends, VIEW, picture.inBox(APPENDS_X))?.y,
             np?.let { best(levels.take(MOST_NP), picture.around(levels[0], it.x + NP_DIGIT_X, it.y + NP_DIGIT_Y)) }
                 ?.let { it + 1 },
         )
@@ -136,8 +143,9 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
 
     /** For each upgrade there is a red triangle behind the name. Those in the text below it say which effects are new. */
     private fun skills(picture: MenuPicture): List<Skill> {
-        val left = LABEL_X.first + picture.stage.shift(Side.Right)
-        val column = picture.crop(left, VIEW.first, LABEL_X.count(), VIEW.count())
+        val columns = picture.inBox(LABEL_X)
+        val left = columns.first
+        val column = picture.crop(left, VIEW.first, columns.count(), VIEW.count())
         val template = MatchTemplate(label)
 
         return column.findTops(label, MIN_LABEL, LABEL_GAP).sorted().mapNotNull { top ->
@@ -237,7 +245,7 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
         /** What scrolls */
         val VIEW = 275..1070
 
-        /** Where the labels are, on a screen of 16:9. The box goes with its right end. */
+        /** Where the labels are, on a screen of 16:9 */
         val LABEL_X = 730..940
 
         // Blue ones scored 0.97 or more, green ones 0.83

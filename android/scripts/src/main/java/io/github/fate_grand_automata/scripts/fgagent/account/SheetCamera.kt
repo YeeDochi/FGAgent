@@ -102,12 +102,11 @@ internal class SheetCamera(
 
     /** Only the box, because the picture beside it glitters */
     private fun MenuPicture.isLike(other: MenuPicture): Boolean {
-        val shift = stage.shift(Side.Right)
         var different = 0
         var all = 0
         for (y in BOX_Y step GRID) {
-            for (x in BOX_X step GRID) {
-                val (column, row) = ((x + shift) * scale).toInt() to (y * scale).toInt()
+            for (x in inBox(BOX_X) step GRID) {
+                val (column, row) = (x * scale).toInt() to (y * scale).toInt()
                 all++
                 if ((0..2).any {
                         abs(screen[column, row, it] - other.screen[column, row, it]) > SAME_COLOR

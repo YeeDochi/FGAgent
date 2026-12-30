@@ -188,4 +188,21 @@ class DetailReaderTest {
         assertEquals(listOf(122, 24, 0, 40, 15), codes.read(canvas.picture, title))
         assertNull(codes.find(DetailCanvas().picture))
     }
+
+    /** The box begins further to the left there than its right end tells. These are real screens, from its top to its cards. */
+    @Test
+    fun `a servant is read on a longer screen`() {
+        val sheet = ServantSheet()
+        for (i in 0..6) {
+            val picture = AccountSamples.picture("wide-details-0$i.png")
+            assertEquals(2340, picture.stage.width)
+            sheet.head = sheet.head ?: DetailCanvas.reader.head(picture)
+            sheet.add(DetailCanvas.reader.page(picture))
+        }
+        val servant = assertNotNull(sheet.servant(47, 70, 70))
+
+        assertEquals(1, servant.np)
+        assertEquals(listOf(2, 1, 2), servant.skills)
+        assertEquals(List(5) { 0 }, servant.appends)
+    }
 }

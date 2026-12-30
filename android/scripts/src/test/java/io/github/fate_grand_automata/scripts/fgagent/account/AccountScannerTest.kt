@@ -106,6 +106,20 @@ class AccountScannerTest {
         assertEquals(3, account.servants.size)
     }
 
+    /** Otherwise everybody would be opened twice, for nothing. */
+    @Test
+    fun `if nobody's details can be read, the lists are read instead`() {
+        val phone = AccountPhone(servants)
+        scanner(phone, setOf(AccountValue.RankUps)).readServants()
+
+        assertEquals(mapOf(5 to 90, 77 to 60, 2 to 40), account.servants.associate { it.number to it.level })
+        assertEquals(emptyList(), account.unclear)
+        assertEquals(setOf(AccountPart.Servants), account.readAt.keys)
+        // Nobody knows about the upgrades, so the details are tried again the next time
+        assertTrue(account.servants.all { AccountValue.RankUps !in (it.details?.unread ?: emptySet()) })
+        assertNull(button.scan)
+    }
+
     @Test
     fun `nothing is saved while the game shows another account`() {
         account = Account(
