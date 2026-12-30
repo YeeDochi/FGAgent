@@ -12,6 +12,7 @@ import dagger.hilt.android.scopes.ServiceScoped
 import io.github.fate_grand_automata.R
 import io.github.fate_grand_automata.accessibility.TapperService
 import io.github.fate_grand_automata.data.GameDataUpdates
+import io.github.fate_grand_automata.di.laplace.LaplaceEntryPoint
 import io.github.fate_grand_automata.di.script.ScriptComponent
 import io.github.fate_grand_automata.di.script.ScriptComponentBuilder
 import io.github.fate_grand_automata.di.script.ScriptEntryPoint
@@ -737,43 +738,44 @@ class ScriptManager @Inject constructor(
         return listOf(problem, context.getString(R.string.party_unchanged)).joinToString("\n")
     }
 
-    private fun getEntryPoint(entryPoint: ScriptEntryPoint): EntryPoint = when (preferences.scriptMode) {
-        ScriptModeEnum.Battle -> entryPoint.battle()
+    private fun getEntryPoint(entryPoint: ScriptEntryPoint, laplace: LaplaceEntryPoint): EntryPoint =
+        when (preferences.scriptMode) {
+            ScriptModeEnum.Battle -> entryPoint.battle()
 
-        ScriptModeEnum.AiBattle -> if (preferences.battleTimes == 1 || preferences.isRehearsal) {
-            entryPoint.aiBattle()
-        } else {
-            entryPoint.aiFarm()
+            ScriptModeEnum.AiBattle -> if (preferences.battleTimes == 1 || preferences.isRehearsal) {
+                laplace.aiBattle()
+            } else {
+                laplace.aiFarm()
+            }
+
+            ScriptModeEnum.AiStory -> laplace.aiStory()
+
+            ScriptModeEnum.AiFreeQuests -> laplace.aiFreeQuests()
+
+            ScriptModeEnum.AiRaise -> laplace.aiRaise()
+
+            ScriptModeEnum.AiInterludes -> laplace.aiInterludes()
+
+            ScriptModeEnum.AiDaily -> laplace.aiDaily()
+
+            ScriptModeEnum.AiAccount -> laplace.aiAccount()
+
+            ScriptModeEnum.AiParty -> laplace.aiParty()
+
+            ScriptModeEnum.FP -> entryPoint.fp()
+
+            ScriptModeEnum.Lottery -> entryPoint.lottery()
+
+            ScriptModeEnum.PresentBox -> entryPoint.giftBox()
+
+            ScriptModeEnum.SupportImageMaker -> entryPoint.supportImageMaker()
+
+            ScriptModeEnum.ServantLevel -> entryPoint.servantLevel()
+
+            ScriptModeEnum.Skill -> entryPoint.skill()
+
+            ScriptModeEnum.CraftEssence -> laplace.craftEssence()
         }
-
-        ScriptModeEnum.AiStory -> entryPoint.aiStory()
-
-        ScriptModeEnum.AiFreeQuests -> entryPoint.aiFreeQuests()
-
-        ScriptModeEnum.AiRaise -> entryPoint.aiRaise()
-
-        ScriptModeEnum.AiInterludes -> entryPoint.aiInterludes()
-
-        ScriptModeEnum.AiDaily -> entryPoint.aiDaily()
-
-        ScriptModeEnum.AiAccount -> entryPoint.aiAccount()
-
-        ScriptModeEnum.AiParty -> entryPoint.aiParty()
-
-        ScriptModeEnum.FP -> entryPoint.fp()
-
-        ScriptModeEnum.Lottery -> entryPoint.lottery()
-
-        ScriptModeEnum.PresentBox -> entryPoint.giftBox()
-
-        ScriptModeEnum.SupportImageMaker -> entryPoint.supportImageMaker()
-
-        ScriptModeEnum.ServantLevel -> entryPoint.servantLevel()
-
-        ScriptModeEnum.Skill -> entryPoint.skill()
-
-        ScriptModeEnum.CraftEssence -> entryPoint.craftEssence()
-    }
 
     enum class PauseAction {
         Pause,
@@ -920,6 +922,7 @@ class ScriptManager @Inject constructor(
             .build()
 
         val hiltEntryPoint = EntryPoints.get(scriptComponent, ScriptEntryPoint::class.java)
+        val laplace = EntryPoints.get(scriptComponent, LaplaceEntryPoint::class.java)
 
         // A fresh ScriptComponent comes with fresh resources; drop the previous ones first
         releaseRunResources()
@@ -958,8 +961,8 @@ class ScriptManager @Inject constructor(
             delay(500.milliseconds)
             runEntryPoint(
                 screenshotService = screenshotService,
-                entryPointProvider = { getEntryPoint(hiltEntryPoint) },
-                lostScreen = hiltEntryPoint.lostScreen(),
+                entryPointProvider = { getEntryPoint(hiltEntryPoint, laplace) },
+                lostScreen = laplace.lostScreen(),
             )
         }
 

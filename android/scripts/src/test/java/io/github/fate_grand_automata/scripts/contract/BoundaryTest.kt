@@ -69,8 +69,8 @@ class BoundaryTest {
 
         /** Those who still know the models of today. They change together with [Models]. */
         val ALLOWED = mapOf(
-            "ScriptsModule.kt" to setOf("Models", "CurrentModels"),
-            "AppBindsModule.kt" to setOf("ModelFiles"),
+            "LaplaceScriptModule.kt" to setOf("Models", "CurrentModels"),
+            "LaplaceModule.kt" to setOf("ModelFiles"),
             // Knows where the files of the user are, but not what is in them
             "AndroidAiFiles.kt" to setOf("ModelFiles", "NetFiles"),
             "MockBattle.kt" to setOf("scripts.ai.sheba", "scripts.ai.trismegistus", "openDeckNet", "openGrowthNet"),

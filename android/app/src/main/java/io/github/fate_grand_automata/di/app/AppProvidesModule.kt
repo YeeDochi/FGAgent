@@ -17,10 +17,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import io.github.fate_grand_automata.prefs.core.AccountBook
 import io.github.fate_grand_automata.prefs.core.PrefMaker
 import io.github.fate_grand_automata.scripts.prefs.IPreferences
-import timber.log.Timber
 import javax.inject.Singleton
 
 @Module
@@ -68,11 +66,4 @@ class AppProvidesModule {
             Context.MODE_PRIVATE,
         ),
     )
-
-    @Singleton
-    @Provides
-    fun provideAccountBook(@ApplicationContext context: Context, maker: PrefMaker) =
-        AccountBook(context.filesDir) { maker.prefs.all }.apply {
-            problem?.let { Timber.e(it, "The account stays at its old place") }
-        }
 }

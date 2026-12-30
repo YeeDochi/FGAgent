@@ -4,8 +4,6 @@
 changed app/build.gradle.kts
 changed app/src/main/java/io/github/fate_grand_automata/accessibility/AccessibilityGestures.kt
 changed app/src/main/java/io/github/fate_grand_automata/accessibility/TapperService.kt
-changed app/src/main/java/io/github/fate_grand_automata/di/app/AppBindsModule.kt
-changed app/src/main/java/io/github/fate_grand_automata/di/app/AppProvidesModule.kt
 changed app/src/main/java/io/github/fate_grand_automata/di/script/LibAutomataModule.kt
 changed app/src/main/java/io/github/fate_grand_automata/di/script/ScriptEntryPoint.kt
 changed app/src/main/java/io/github/fate_grand_automata/di/script/ScriptsModule.kt
@@ -99,10 +97,7 @@ gone app/src/main/java/io/github/fate_grand_automata/ui/onboarding/OnboardingVie
 gone scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoCEBomb.kt
 
 knows app/src/main/java/io/github/fate_grand_automata/accessibility/AccessibilityGestures.kt
-knows app/src/main/java/io/github/fate_grand_automata/di/app/AppBindsModule.kt
-knows app/src/main/java/io/github/fate_grand_automata/di/app/AppProvidesModule.kt
 knows app/src/main/java/io/github/fate_grand_automata/di/script/LibAutomataModule.kt
-knows app/src/main/java/io/github/fate_grand_automata/di/script/ScriptEntryPoint.kt
 knows app/src/main/java/io/github/fate_grand_automata/di/script/ScriptsModule.kt
 knows app/src/main/java/io/github/fate_grand_automata/imaging/DroidCvPattern.kt
 knows app/src/main/java/io/github/fate_grand_automata/runner/ScriptLauncherResponseHandler.kt

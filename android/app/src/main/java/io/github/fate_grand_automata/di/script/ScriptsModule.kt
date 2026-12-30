@@ -11,8 +11,6 @@ import io.github.fate_grand_automata.runner.OverlayButton
 import io.github.fate_grand_automata.scripts.FgoAutomataApi
 import io.github.fate_grand_automata.scripts.FgoGameAreaManager
 import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.ai.CurrentModels
-import io.github.fate_grand_automata.scripts.contract.Models
 import io.github.fate_grand_automata.scripts.locations.IScriptAreaTransforms
 import io.github.fate_grand_automata.scripts.locations.ScriptAreaTransforms
 import io.github.fate_grand_automata.scripts.modules.RealSupportScreen
@@ -58,10 +56,6 @@ abstract class ScriptsModule {
     @ScriptScope
     @Binds
     abstract fun supportScreen(screen: RealSupportScreen): SupportScreen
-
-    @ScriptScope
-    @Binds
-    abstract fun models(models: CurrentModels): Models
 
     @ScriptScope
     @Binds
