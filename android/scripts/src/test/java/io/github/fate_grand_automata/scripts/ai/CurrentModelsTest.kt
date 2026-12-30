@@ -6,6 +6,7 @@ import io.github.fate_grand_automata.scripts.ai.trismegistus.NetAdviser
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
 import io.github.fate_grand_automata.scripts.contract.NextStep
 import io.github.fate_grand_automata.scripts.contract.PartyQuestion
+import io.github.fate_grand_automata.scripts.contract.Revival
 import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.StoryBattle
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
@@ -118,6 +119,14 @@ class CurrentModelsTest {
         val over = models.next(next(question.account, wonIn = 3).copy(mayRaise = false))
         assertEquals(NextStep.Fight, over.step)
         assertEquals("", over.note)
+    }
+
+    /** They were never taught that. So the harness withdraws, whatever the player allows. */
+    @Test
+    fun `whether to go on with a lost battle is not known`() {
+        val asked = next(question.account).copy(revival = Revival(left = 3, state = null))
+
+        assertFailsWith<IllegalArgumentException> { models.next(asked) }
     }
 
     /** Those who are there already are worth nothing, and nobody knows the last one. */

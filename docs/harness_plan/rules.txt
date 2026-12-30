@@ -30,7 +30,7 @@ HARNESS, no answer to what next: the run ends with the reason, as an exception o
 
 HARNESS, limits that no answer changes: 3 refused actions per turn, maxDefeats, 12 steps before a try, 3 raises after a win, 3 summons per battle, the same servant fails twice = stop, daily quests only below a level that was lost (it lowers maxLevel by itself).
 
-SAFETY: the contract has no word for purchases, selling or burning servants and Craft Essences, Holy Grails, Crystallized Lore or going on after a defeat, and none may be added.
+SAFETY: the contract has no word for purchases, selling or burning servants and Craft Essences, Holy Grails, Crystallized Lore or going on after a defeat for Saint Quartz or Command Spells, and none may be added. NextStep.Revive uses one Spirit Vein Stone, only in the story and only as many as the player allows (0 by default); ReviveWalk and TapFence both check the words on the button and the amount in the question.
 
 SAFETY: Saint Quartz needs all of these: the player's switch, no Friend Points left to use first if those are allowed, enough quartz read from the screen, a banner that was read from the screen, and the check of the switch right before the tap (StoryComeback.summonEleven). RaiseWalk.checkCost refuses Crystallized Lore on its own.
 

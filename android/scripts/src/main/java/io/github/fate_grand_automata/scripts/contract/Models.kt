@@ -103,6 +103,8 @@ class PartyAnswer(
  * [NextStep.Summon] means that none of them is worth it, and is not carried out. `null` = it is not open
  * @param ahead nothing was lost or won: servants are raised for [battle] before it is tried, with what can be farmed for that. Then
  * [NextStep.Fight] means that nothing more can be done for it
+ * @param revival the screen of the defeat is there, and the battle can go on: every step but [NextStep.Revive] means that it
+ * is not worth it, and is not carried out. `null` = that is not possible, or the player has not allowed it
  */
 data class NextQuestion(
     val account: Account,
@@ -116,7 +118,16 @@ data class NextQuestion(
     val summon: SummonKind? = null,
     val banners: List<List<Int>>? = null,
     val ahead: Ahead? = null,
+    val revival: Revival? = null,
 )
+
+/**
+ * One Spirit Vein Stone brings the whole party back with full HP and NP. The enemies stay as they are.
+ *
+ * @param left how many of them the player still allows in this run, this one included
+ * @param state of the battle, as it was when the last cards were to be chosen. `null` if nobody has seen it
+ */
+data class Revival(val left: Int, val state: AiBattleState?)
 
 /**
  * What can be farmed to raise somebody ahead. What was lost or is not there now is left out.
@@ -158,6 +169,9 @@ sealed interface NextStep {
 
     /** With [NextQuestion.summon]. @param banner one of [NextQuestion.banners], `null` as long as those are */
     data class Summon(val banner: List<Int>? = null) : NextStep
+
+    /** Goes on with the battle that was lost, for one Spirit Vein Stone. Only with [NextQuestion.revival] */
+    data object Revive : NextStep
 
     /** @param isForbidden something would help, but the player has not allowed it */
     data class GiveUp(val isForbidden: Boolean) : NextStep

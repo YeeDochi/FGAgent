@@ -15,6 +15,7 @@ import io.github.fate_grand_automata.scripts.ai.trismegistus.NetAdviser
 import io.github.fate_grand_automata.scripts.contract.BattleAnswer
 import io.github.fate_grand_automata.scripts.contract.FriendSearch
 import io.github.fate_grand_automata.scripts.contract.Models
+import io.github.fate_grand_automata.scripts.contract.NextAnswer
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
 import io.github.fate_grand_automata.scripts.contract.PartyAnswer
 import io.github.fate_grand_automata.scripts.contract.PartyQuestion
@@ -201,7 +202,12 @@ class CurrentModels @Inject constructor(
 
     private fun nameOf(servant: Int) = accounts.catalog.servants[servant]?.name ?: "No.$servant"
 
-    override fun next(question: NextQuestion) = growth.next(question)
+    override fun next(question: NextQuestion): NextAnswer {
+        // Nobody has taught them what one is worth
+        require(question.revival == null) { "The models don't know yet when to go on with a lost battle" }
+
+        return growth.next(question)
+    }
 
     override fun close() {
         policy?.close()

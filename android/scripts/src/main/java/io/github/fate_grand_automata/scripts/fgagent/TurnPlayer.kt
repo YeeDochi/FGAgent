@@ -48,6 +48,16 @@ class TurnPlayer(
     var fallbackTurns = 0
         private set
 
+    /** The battle as it was when the model was asked the last time */
+    var lastState: AiBattleState? = null
+        private set
+
+    /** The party was revived, see [BattleMemory.goesOnFrom]. Their buffs are gone, and those of the enemies are read again. */
+    fun goesOnFrom(before: TurnPlayer) {
+        memory.goesOnFrom(before.memory)
+        storyBattle = before.storyBattle
+    }
+
     fun playTurn() {
         hand = null
         played++
@@ -71,6 +81,7 @@ class TurnPlayer(
             if (!areBuffsKnown) watch.turnBegins(state, memory::slotOfEnemy)
             areBuffsKnown = true
             val withBuffs = buffs.addTo(state)
+            lastState = withBuffs
             log(withBuffs.toText())
             val legal = withBuffs.legalActions()
             if (legal.isEmpty()) return

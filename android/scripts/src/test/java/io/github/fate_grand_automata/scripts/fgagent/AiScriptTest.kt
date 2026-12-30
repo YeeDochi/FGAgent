@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
+import io.github.fate_grand_automata.scripts.ai.AiBattleState
 import io.github.fate_grand_automata.scripts.fgagent.AiScript.ExitReason
 import io.github.fate_grand_automata.scripts.fgagent.AiScript.Screen
 import io.github.fate_grand_automata.scripts.fgagent.FakeRun.At
@@ -45,6 +46,38 @@ class AiScriptTest {
         assertEquals(ExitReason.TooManyTurns, end.reason)
         assertEquals(listOf(3, 3, 0), listOf(game.attacks, end.turns, end.wins))
         assertEquals(emptyList(), game.taps)
+    }
+
+    @Test
+    fun `a battle goes on after the party was revived`() {
+        val game = FakeRun(At.Battle)
+        game.after = { if (it < 3) listOf(At.Defeat) else listOf(At.Results, At.Menu) }
+        val states = mutableListOf<AiBattleState?>()
+        val end = game.end(
+            object : AiScript(mockk(), game.screens, game.parts, Screen.entries.toSet()) {
+                override fun revives(last: AiBattleState?): Boolean {
+                    states += last
+                    game.go(At.Battle)
+
+                    return true
+                }
+
+                override fun on(screen: Screen): ExitReason? {
+                    if (screen == Screen.Menu) return ExitReason.NoStoryQuest
+                    pass(screen)
+
+                    return null
+                }
+            },
+        )
+
+        assertEquals(listOf(3, 1), listOf(end.turns, end.wins))
+        // They are those of one battle
+        assertEquals(listOf(1, 2), states.map { it?.turn })
+        assertContains(game.screens.log, "Won in 3 turns")
+        // Somebody else may be in front now
+        verify(exactly = 3) { game.parts.party.inBattle(any(), any()) }
+        verify(exactly = 3) { game.parts.game.start(any()) }
     }
 
     @Test

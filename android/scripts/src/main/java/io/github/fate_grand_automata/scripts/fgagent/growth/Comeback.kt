@@ -54,7 +54,7 @@ interface ComebackGame :
  * Goes on with the story after a lost battle: withdraws, asks a model what to do, and raises or farms until it says to
  * fight. The party model then chooses the friend and the party anew, so a servant who was raised can take part.
  *
- * It never revives the party.
+ * It never revives the party, see [Revivals].
  *
  * The daily quests are played by the script, like every battle. So [prepare] can end with one of them open, and has to be
  * called again when that battle is over.
@@ -85,7 +85,7 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
     /** Lost tries of each battle */
     private val tries = mutableMapOf<String, Int>()
 
-    /** The same, since somebody was raised */
+    /** Defeats since somebody was raised, also those after which the party was revived */
     private val losses = mutableMapOf<String, Int>()
 
     /** What all of this is for. `null` while the story goes on */
@@ -116,6 +116,18 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
     val summons get() = summoning.tens
     val quartzSummons get() = summoning.elevens
 
+    /** Defeats in this battle since somebody was raised */
+    fun lossesOf(battle: String) = losses[battle] ?: 0
+
+    /** What could be summoned next for this battle, if the player allows any of it */
+    fun nextSummon(battle: String) = summoning.next(battle)
+
+    /** It was lost, but goes on. So that was no try of its own. */
+    fun onRevived(battle: String) {
+        defeats++
+        losses[battle] = lossesOf(battle) + 1
+    }
+
     /**
      * After a defeat, while its screen is still there.
      *
@@ -138,7 +150,7 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
             return End.Stays
         }
         tries[lost] = tried + 1
-        losses[lost] = (losses[lost] ?: 0) + 1
+        losses[lost] = lossesOf(lost) + 1
         game.log("Lost $lost, try ${tried + 1} of ${rules.maxDefeats}")
         // Not before it is clear that this leads on: afterwards the player can't revive the party any more
         val answer = plan(lost)

@@ -7,12 +7,15 @@ import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.contract.FakeModels
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
 import io.github.fate_grand_automata.scripts.contract.NextStep
+import io.github.fate_grand_automata.scripts.contract.Revival
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
 import io.github.fate_grand_automata.scripts.fgagent.account.RaiseWalk
+import io.github.fate_grand_automata.scripts.fgagent.account.ReviveWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.SummonKind
 import io.github.fate_grand_automata.scripts.fgagent.account.TerminalWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.WithdrawWalk
@@ -60,12 +63,23 @@ class StoryRaiseTest {
     private lateinit var missing: MissingServants
     private var isMissing = false
     private val tried = mutableListOf<Int>()
+
+    /** How many Spirit Vein Stones the player allows, whether there is a button for them, and how many were used */
+    private var stones = 0
+    private var isOffered = true
+    private var used = 0
+    private var server: GameServer = GameServer.Kr
     private val log = mutableListOf<String>()
 
     @BeforeEach
     fun replaceScreens() {
         mockkConstructor(*WALKS)
         every { anyConstructed<WithdrawWalk>().leave() } answers { }
+        every { anyConstructed<ReviveWalk>().isOffered() } answers { isOffered }
+        every { anyConstructed<ReviveWalk>().revive(any()) } answers {
+            firstArg<() -> Unit>()()
+            used++
+        }
         every { anyConstructed<TerminalWalk>().open() } answers { }
         every { anyConstructed<RaiseWalk>().raise(any(), any()) } answers { enhance(firstArg()) }
         every { anyConstructed<RaiseWalk>().raiseSkill(any(), any(), any(), any()) } answers { enhance(firstArg()) }
@@ -102,6 +116,14 @@ class StoryRaiseTest {
                 every { storyMaxDefeats } returns 3
                 every { storyRaises } returns true
                 every { storyMaterials } returns true
+                every { storySummons } returns true
+                every { storyRevivals } answers { stones }
+                every { gameServer } answers { server }
+            }
+            every { pictures } returns mockk<Pictures> {
+                every { this@mockk[any()] } answers {
+                    picture.takeIf { server is GameServer.Kr } ?: error("${firstArg<Marks>()} is only known in Korean")
+                }
             }
             every { talk } returns mockk<RunTalk> {
                 every { say(any()) } answers {
@@ -265,6 +287,85 @@ class StoryRaiseTest {
         assertEquals(listOf(FIRST.number, FIRST.number), tried)
     }
 
+    @Test
+    fun `a model is asked whether to go on with a lost battle`() {
+        stones = 3
+        var step: NextStep = NextStep.Revive
+        val models = FakeModels(next = { step })
+        val story = story(models)
+        fun asked() = models.asked.last() as NextQuestion
+
+        assertTrue(story.revives(BATTLE, last = null))
+        assertEquals(BATTLE.key to 1, asked().battle.key to asked().losses)
+        assertEquals(Revival(left = 3, state = null), asked().revival)
+        // What the player allows, so that it can choose what costs less
+        assertEquals(
+            listOf(true, true, true, SummonKind.FriendPoints),
+            asked().run { listOf(wasLost, mayRaise, mayUseMaterials, summon) },
+        )
+
+        // Lost again in the same battle
+        assertTrue(story.revives(BATTLE, last = null))
+        assertEquals(2 to 2, asked().losses to asked().revival!!.left)
+        step = NextStep.Fight
+        assertFalse(story.revives(BATTLE, last = null))
+        assertEquals(3 to 1, asked().losses to asked().revival!!.left)
+        assertEquals(2, used)
+
+        // Now it is a defeat like any other, and this is the first try
+        assertNull(story.onDefeat(BATTLE))
+        assertEquals(3 to null, asked().losses to asked().revival)
+        assertEquals(3 to 2, story.report.defeats to story.report.revivals)
+        assertTrue(log.any { "try 1 of 3" in it }, "$log")
+    }
+
+    @Test
+    fun `nobody is asked where no stone can be used`() {
+        val models = FakeModels(next = { NextStep.Revive })
+        val story = story(models)
+        assertFalse(story.revives(BATTLE, last = null))
+        stones = 1
+        assertFalse(story.revives(BATTLE.copy(key = "no such battle"), last = null))
+        isOffered = false
+        assertFalse(story.revives(BATTLE, last = null))
+        isOffered = true
+        server = GameServer.Jp.Original
+        assertFalse(story.revives(BATTLE, last = null))
+
+        assertEquals(0 to 0, models.asked.size to used)
+    }
+
+    /** Every battle until the next try is a daily quest. */
+    @Test
+    fun `no stone is used in a daily quest`() {
+        stones = 1
+        val models = FakeModels(next = { if (it.revival == null) NextStep.Fight else NextStep.Revive })
+        val story = story(models)
+        assertNull(story.onDefeat(BATTLE))
+        assertTrue(story.isUnderway)
+
+        assertFalse(story.revives(BATTLE, last = null))
+        assertEquals(0, used)
+    }
+
+    @Test
+    fun `a model that knows nothing of stones uses none`() {
+        stones = 1
+        val story = story(FakeModels(next = { throw IllegalArgumentException("Never heard of it") }))
+
+        assertFalse(story.revives(BATTLE, last = null))
+        assertEquals(0, used)
+        assertTrue(log.any { "Never heard of it" in it }, "$log")
+    }
+
+    /** The title of the question is only known in Korean. */
+    @Test
+    fun `the battle can be left on every server`() {
+        server = GameServer.Jp.Original
+
+        assertNull(story(models()).onDefeat(BATTLE))
+    }
+
     private companion object {
         /** The level that everybody gets to here */
         const val RAISED = 25
@@ -272,7 +373,7 @@ class StoryRaiseTest {
         val OTHER = OwnedServant(11, 20, 40)
         val BATTLE = StoryBattle(Decks.stories.wars.first().battles.first().key, "", emptySet(), emptyList())
         val COSTS = GrowthCosts.parse(File("../app/src/main/assets/account/costs.json").readText())
-        val WALKS = arrayOf(WithdrawWalk::class, TerminalWalk::class, RaiseWalk::class)
+        val WALKS = arrayOf(WithdrawWalk::class, ReviveWalk::class, TerminalWalk::class, RaiseWalk::class)
 
         /** Only so that the readers can be made. Nobody looks for it. */
         val PICTURE = AccountSamples.pictures("card_digits").values.first()

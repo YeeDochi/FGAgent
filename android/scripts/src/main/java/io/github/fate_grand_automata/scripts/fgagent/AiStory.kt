@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
+import io.github.fate_grand_automata.scripts.ai.AiBattleState
 import io.github.fate_grand_automata.scripts.fgagent.growth.Comeback
 import io.github.fate_grand_automata.scripts.fgagent.party.StoryParties
 import io.github.lib_automata.ExitManager
@@ -109,6 +110,8 @@ class AiStory @Inject constructor(
         won = storyBattle
         parties.forgetPlace()
     }
+
+    override fun revives(last: AiBattleState?) = comeback.revives(storyBattle, last)
 
     override fun onDefeat() = comeback.onDefeat(storyBattle)?.let(::reason)
 

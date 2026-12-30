@@ -11,7 +11,7 @@
     <string name="ai_battle_no_support">There is no support to pick. Refresh the list or choose another class, then start again.</string>
     <string name="ai_battle_bad_faces">The faces of the servants (%1$s) cannot be read. Remove the file or replace it.</string>
     <string name="ai_battle_won">Won in %1$d turns.</string>
-    <string name="ai_battle_defeated">Defeated. Nothing was used to revive the party. Choose what to do on the game screen.</string>
+    <string name="ai_battle_defeated">Defeated. No Saint Quartz or Command Spells were used to revive the party. Choose what to do on the game screen.</string>
     <string name="ai_battle_too_many_turns">Stopped, because this battle has reached the limit of turns.</string>
     <string name="ai_battle_total">Battles won: %1$d, turns: %2$d</string>
     <string name="ai_story_out_of_ap">Not enough AP for the next quest. No apple was used.</string>
@@ -24,6 +24,7 @@
     <string name="ai_story_no_daily_quest">Stopped, because there is no daily quest for embers, QP or materials.</string>
     <string name="ai_story_comebacks">Lost battles of the story: %1$d, servants raised: %2$d times, daily quests: %3$d</string>
     <string name="ai_story_summons">Summons: %1$d times ten with Friend Points, %2$d times eleven with Saint Quartz</string>
+    <string name="ai_story_revivals">Spirit Vein Stones used to go on: %1$d</string>
     <string name="ai_battle_not_ready">The battle could not start. %1$s</string>
     <string name="ai_battle_screen_lost">Stopped, because the game shows something unexpected. %1$s</string>
     <string name="ai_battle_story">Main story: %1$s</string>
@@ -175,6 +176,8 @@
     <string name="laplace_fact_quartz">Saint Quartz</string>
     <string name="laplace_fact_quartz_used">For rate-up summons</string>
     <string name="laplace_fact_quartz_kept">Not used</string>
+    <string name="laplace_fact_revivals">Spirit Vein Stones</string>
+    <string name="laplace_fact_revivals_most">Up to %1$d in a run</string>
     <string name="laplace_summon">Friend Point summons</string>
     <string name="laplace_summon_about">Goes on summoning with Friend Points. It stops when your storage is full, and never uses Saint Quartz.</string>
     <string name="laplace_summon_times">How often to press the button</string>

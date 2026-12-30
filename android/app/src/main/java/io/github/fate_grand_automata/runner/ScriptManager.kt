@@ -566,6 +566,7 @@ class ScriptManager @Inject constructor(
                     .takeIf { isRaise && defeats == 0 && raises + dailyQuests > 0 },
                 context.getString(R.string.ai_story_summons, summons, quartzSummons)
                     .takeIf { summons + quartzSummons > 0 },
+                context.getString(R.string.ai_story_revivals, revivals).takeIf { revivals > 0 },
             ).joinToString("\n").ifEmpty { null }
         }
 

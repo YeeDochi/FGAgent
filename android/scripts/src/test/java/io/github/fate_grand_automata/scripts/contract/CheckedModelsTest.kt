@@ -335,6 +335,19 @@ class CheckedModelsTest {
         for (step in steps) assertAccepted(step, question)
     }
 
+    @Test
+    fun `the party is only revived where that is offered`() {
+        val question = nextQuestion.copy(revival = Revival(left = 1, state))
+
+        assertAccepted(NextStep.Revive, question)
+        // It means no, and is not carried out
+        for (step in listOf(NextStep.Fight, NextStep.RaiseLevel(7), NextStep.GiveUp(isForbidden = false))) {
+            assertAccepted(step, question)
+        }
+        assertRefused(NextStep.Revive, nextQuestion)
+        assertRefused(NextStep.Revive, nextQuestion.copy(wonIn = 3))
+    }
+
     private fun failing(e: Exception) = CheckedModels(
         FakeModels(act = { _, _ -> throw e }, lookFor = { throw e }, party = { throw e }, next = { throw e }),
     )

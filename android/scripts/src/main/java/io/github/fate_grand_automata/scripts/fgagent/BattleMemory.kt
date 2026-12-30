@@ -45,7 +45,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     private val reserve = (SLOTS until allies.size).toMutableList()
 
     private var masterCooldowns = List(SKILLS) { 0 }
-    private var areMasterSkillsOff = plan.mysticCode == null
+    private var areMasterSkillsRefused = false
+    private val areMasterSkillsOff get() = areMasterSkillsRefused || plan.mysticCode == null
 
     /** 1-based once the first turn has started */
     var turn = 0
@@ -62,6 +63,9 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     private var commandSpells: Int? = null
     private var spellsAtMost = Int.MAX_VALUE
 
+    /** Whether the wave is still that of the battle before the party was revived, see [goesOnFrom] */
+    private var isRevived = false
+
     /** What the story database knows about this wave */
     var found: StoryFinder.Found? = null
         private set
@@ -69,6 +73,25 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     fun memberAt(slot: Int) = front[slot]?.let { plan.members[it] }
 
     val standing get() = front.map { it != null }
+
+    /**
+     * The party was revived, and this is the same battle. Call it before the first turn.
+     *
+     * The enemies are as they were, and so is what the Master has used. The servants are new here: they have full HP and NP, and
+     * their skills are read from the screen.
+     */
+    fun goesOnFrom(before: BattleMemory) {
+        turn = before.turn
+        wave = before.wave
+        waves = before.waves
+        foes = before.foes
+        found = before.found
+        masterCooldowns = before.masterCooldowns
+        // The party may only have been recognised now, and its Mystic Code with it
+        areMasterSkillsRefused = before.areMasterSkillsRefused
+        spellsAtMost = before.spellsAtMost
+        isRevived = true
+    }
 
     /**
      * Call this at the start of each turn, before [follow] and [see].
@@ -83,7 +106,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         turn++
         foes.turn++
 
-        val now = counter?.current ?: if (wave > 0 && isSameWave) wave else wave + 1
+        val now = counter?.current ?: if (wave > 0 && (isSameWave || isRevived)) wave else wave + 1
+        isRevived = false
         waves = counter?.total ?: max(waves, now)
         if (now != wave) {
             wave = now
@@ -163,7 +187,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
 
     /** For the rest of the battle. Some quests come with their own Mystic Code. */
     fun turnOffMasterSkills() {
-        areMasterSkillsOff = true
+        areMasterSkillsRefused = true
         masterCooldowns = List(SKILLS) { NEVER_READY }
     }
 

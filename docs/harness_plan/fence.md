@@ -83,6 +83,8 @@
 |---|---|---|
 | 패배 | `Images.Withdraw`가 `withdrawRegion`(`Locations.kt:109`)에 있고 밝기 0.7 이상 | 찾은 버튼 둘레 400×120만. 누르면 `asked = true` |
 | 철수 확인 창 | 같은 그림이 있고 밝기 0.7 미만, `asked` | `withdrawAcceptClick` 둘레 300×100, `withdrawCloseClick` 둘레 300×120, 찾은 버튼 둘레 400×120 |
+| 패배 (스토리, 영맥석 허락) | 위와 같고 `Marks.ReviveStone`("영맥")이 어둡지 않게 있음 | 찾은 글자 둘레 200×100도. 누르면 `isReviving = true` |
+| 영맥석 확인 창 | `isReviving`이고 `Marks.ReviveQuestion`("영맥석 1개")이 있음 | 확인 (480, 854)와 취소 (-480, 854) 둘레 300×100. 한 번 누르면 `isReviving`을 지우고, 확인이면 개수를 셈 |
 | 다른 창(컨티뉴 등) | 같은 그림이 있고 밝기 0.7 미만, `asked` 아님 | 없음 |
 | 위 두 창에서 통신 오류 | 거절하기 직전에만 `Images.Retry`를 `retryRegion`(`:103`)에서 찾음 | 찾으면 `retryRegion` 가운데 둘레 300×120 |
 | AP 창 | `Images.Stamina`가 `staminaScreenRegion`(`:105`)에 있음 | 성정석 줄만 금지: 아이콘 가운데에서 위아래 140, x는 -700~690 |

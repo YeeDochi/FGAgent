@@ -40,6 +40,7 @@ class AccountSettingsTest {
         assertThat(allowed()).isEmpty()
         assertThat(RefillResourceEnum.entries.filter { scripts.freeQuestApples[it] > 0 }).isEmpty()
         assertThat(RefillResourceEnum.entries.filter { scripts.storyApples[it] > 0 }).isEmpty()
+        assertThat(scripts.storyRevivals).isEqualTo(0)
         assertThat(scripts.storyLastChapter).isEqualTo(0)
     }
 

@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.ai.AiBattleState
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest
@@ -41,7 +42,7 @@ class AiParts @Inject constructor(
  * A run in which the model plays. What this has in common for all of them: it picks supports, starts quests, plays battles and
  * skips talks. What to do on the other screens is up to the subclass.
  *
- * It never revives the party: that costs Command Spells or Saint Quartz.
+ * It never revives the party for Command Spells or Saint Quartz.
  *
  * @param screens those that are looked for. All others are waited for to go away.
  */
@@ -124,6 +125,7 @@ abstract class AiScript(
      * @param raises how often a servant got a higher level, a better skill or an ascension
      * @param summons how many times ten with Friend Points
      * @param quartzSummons how many times eleven with Saint Quartz
+     * @param revivals how many Spirit Vein Stones were used to go on with a battle
      */
     data class Comebacks(
         val defeats: Int = 0,
@@ -131,6 +133,7 @@ abstract class AiScript(
         val dailyQuests: Int = 0,
         val summons: Int = 0,
         val quartzSummons: Int = 0,
+        val revivals: Int = 0,
     )
 
     /**
@@ -216,6 +219,10 @@ abstract class AiScript(
 
     private val totals = Totals()
     private var player: TurnPlayer? = null
+
+    /** Who has played this battle until the party was revived */
+    private var before: TurnPlayer? = null
+    private val isInBattle get() = player != null || before != null
     protected var storyBattle: StoryBattle? = null
         private set
 
@@ -245,6 +252,14 @@ abstract class AiScript(
 
     /** How far the story is, to show it */
     protected open val place: StoryBattle.Place? get() = null
+
+    /**
+     * The party was defeated, and the screen of that is still there.
+     *
+     * @param last what was known of the battle before the end
+     * @return whether it was revived, so that the battle goes on
+     */
+    protected open fun revives(last: AiBattleState?) = false
 
     /** The party was defeated, and the screen of that is still there. @return why the run is over, or `null` to go on */
     protected open fun onDefeat(): ExitReason? = ExitReason.Defeated
@@ -374,7 +389,10 @@ abstract class AiScript(
     private fun deal(screen: Screen, story: List<StoryBattle>): ExitReason? = when (screen) {
         Screen.Battle -> if (isRehearsal) rehearse(story) else playTurn(story)
 
-        Screen.Defeated -> {
+        Screen.Defeated -> if (revives(player?.lastState)) {
+            onRevived()
+            null
+        } else {
             endBattle(isWon = false)
             onDefeat()
         }
@@ -501,6 +519,8 @@ abstract class AiScript(
         val plan = BattlePlan(setup, parts.files.tables)
         val player = TurnPlayer(plan, parts.models, game(plan), story, isGimmick) { log(mark + it) }
         parts.game.start(setup.party)
+        before?.let(player::goesOnFrom)
+        before = null
         this.player = player
         battles++
         starts = 0
@@ -508,11 +528,27 @@ abstract class AiScript(
         return player
     }
 
-    /** Whatever comes next is another battle. */
-    protected fun endBattle(isWon: Boolean) {
+    /** The same battle goes on, but nobody knows who of the party is in front now. So it is looked at like one that was found. */
+    private fun onRevived() {
         val player = player ?: return
+        count(player)
+        before = player
+        this.player = null
+        // The party screen came after the support was chosen
+        if (setup != null) isNewSupport = false
+        setup = null
+    }
+
+    private fun count(player: TurnPlayer) {
         totals.turns += player.played
         totals.fallbackTurns += player.fallbackTurns
+    }
+
+    /** Whatever comes next is another battle. */
+    protected fun endBattle(isWon: Boolean) {
+        before = null
+        val player = player ?: return
+        count(player)
         this.player = null
         setup = null
         isNewSupport = false
@@ -596,7 +632,7 @@ abstract class AiScript(
         var looked = start
         var loadsSince: TimeSource.Monotonic.ValueTimeMark? = null
         var wait = if (isFirst) FIRST_UNKNOWN_FOR else UNKNOWN_FOR
-        var before: Screen? = null
+        var lastSeen: Screen? = null
         while (start.elapsedNow() < patience) {
             var isLoading = false
             var isOffline = false
@@ -605,8 +641,8 @@ abstract class AiScript(
                 currentScreen() ?: null.also { isLoading = parts.loading.isShown() }
             }
             // For a moment, a Noble Phantasm can look like the button that skips a story
-            val isSure = screen != Screen.Story || player == null || before == screen
-            before = screen
+            val isSure = screen != Screen.Story || !isInBattle || lastSeen == screen
+            lastSeen = screen
             when {
                 // The screen behind the question may still be in view. On that of a defeat other buttons cost something
                 isOffline && screen != Screen.Defeated -> parts.connectionRetry.retry()
@@ -626,7 +662,7 @@ abstract class AiScript(
 
                 // Animations and movies take longer than that too, but have no X
                 Screen.Help in screens && looked.elapsedNow() >= wait -> {
-                    if (player != null || !parts.windows.leaveMenu()) parts.windows.close()
+                    if (isInBattle || !parts.windows.leaveMenu()) parts.windows.close()
                     looked = TimeSource.Monotonic.markNow()
                     wait = UNKNOWN_FOR
                 }
@@ -701,7 +737,7 @@ abstract class AiScript(
         Screen.Story -> locations.menuStorySkipRegion.exists(
             images[Images.StorySkip],
             // It is small, so the animations of a battle can look like it. The real one has 0.95.
-            similarity = if (player != null) 0.85 else 0.7,
+            similarity = if (isInBattle) 0.85 else 0.7,
         )
 
         Screen.CraftEssence -> locations.resultCeRewardRegion.exists(images[Images.Bond10Reward], similarity = 0.75)

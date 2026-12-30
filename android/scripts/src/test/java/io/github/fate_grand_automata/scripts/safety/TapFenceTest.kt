@@ -2,7 +2,9 @@ package io.github.fate_grand_automata.scripts.safety
 
 import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
+import io.github.fate_grand_automata.scripts.fgagent.Marks
 import io.github.fate_grand_automata.scripts.fgagent.locations
 import io.github.fate_grand_automata.scripts.fgagent.places
 import io.github.fate_grand_automata.scripts.models.CommandCard
@@ -37,7 +39,7 @@ import kotlin.time.Duration
 class TapFenceTest {
     private class Phone(size: Size = Size(1920, 1080)) {
         val places = locations(size, withBattle = true)
-        val shown = mutableMapOf<Images, Seen>()
+        val shown = mutableMapOf<Enum<*>, Seen>()
         var looks = 0
         var onWait: () -> Unit = {}
         val exitManager = mockk<ExitManager> {
@@ -48,15 +50,17 @@ class TapFenceTest {
             every { look() } answers {
                 looks++
                 val now = shown.toMap()
-                val find = { image: Images, place: Region -> now[image]?.takeIf { it.region in place } }
+                val find = { image: Enum<*>, place: Region -> now[image]?.takeIf { it.region in place } }
                 find
             }
         }
-        val fence = TapFence({ places }, eyes, exitManager)
         val prefs = mockk<IPreferences> {
             every { isRehearsal } returns false
             every { scriptMode } returns ScriptModeEnum.AiBattle
+            every { gameServer } returns GameServer.Kr
+            every { storyRevivals } returns 0
         }
+        val fence = TapFence({ places }, eyes, exitManager, prefs)
         val rehearsal = RehearsalFence(prefs, { places }, { places(size) })
 
         val button = with(places) { Region(-150, 640, 300, 60).xFromCenter() }
@@ -64,7 +68,24 @@ class TapFenceTest {
 
         fun defeat() = show(Images.Withdraw, button, 1.0)
         fun dialog() = show(Images.Withdraw, button, 0.4)
-        fun show(image: Images, at: Region, brightness: Double = 1.0) {
+        val stone = with(places) { Region(-760, 580, 106, 60).xFromCenter() }
+        val revive = middle(480, 854)
+
+        /** In the story, with this many stones that the player allows */
+        fun offersStones(allowed: Int) {
+            every { prefs.scriptMode } returns ScriptModeEnum.AiStory
+            every { prefs.storyRevivals } returns allowed
+            defeat()
+            show(Marks.ReviveStone, stone)
+        }
+
+        fun asksForStone() {
+            dialog()
+            show(Marks.ReviveStone, stone, 0.2)
+            show(Marks.ReviveQuestion, with(places) { Region(-592, 548, 256, 56).xFromCenter() })
+        }
+
+        fun show(image: Enum<*>, at: Region, brightness: Double = 1.0) {
             shown[image] = Seen(at, brightness)
         }
 
@@ -73,6 +94,64 @@ class TapFenceTest {
     }
 
     private val phones get() = listOf(Size(1920, 1080), Size(2340, 1080)).map(::Phone)
+
+    @Test
+    fun `a Spirit Vein Stone may be used as often as the player allows`() = phones.forEach { phone ->
+        repeat(2) {
+            phone.shown.clear()
+            phone.offersStones(allowed = 2)
+            // The same for Command Spells and Saint Quartz
+            phone.refuses(phone.middle(0, 606))
+            phone.refuses(phone.middle(630, 606))
+            phone.fence.check(phone.stone.center)
+            phone.asksForStone()
+            phone.refuses(phone.places.withdrawCloseClick)
+            phone.fence.check(phone.revive)
+            // Once
+            phone.refuses(phone.revive)
+        }
+        phone.shown.clear()
+        phone.offersStones(allowed = 2)
+        phone.refuses(phone.stone.center)
+    }
+
+    @Test
+    fun `no stone is used if the player has not allowed it, or in another run`() = phones.forEach { phone ->
+        phone.offersStones(allowed = 0)
+        phone.refuses(phone.stone.center)
+
+        phone.offersStones(allowed = 1)
+        for (mode in ScriptModeEnum.entries - ScriptModeEnum.AiStory) {
+            every { phone.prefs.scriptMode } returns mode
+            phone.refuses(phone.stone.center)
+        }
+        phone.offersStones(allowed = 1)
+        every { phone.prefs.gameServer } returns GameServer.Jp.Original
+        phone.refuses(phone.stone.center)
+    }
+
+    @Test
+    fun `the question has to name one stone, and to come from the button`() = phones.forEach { phone ->
+        phone.offersStones(allowed = 1)
+        phone.asksForStone()
+        phone.refuses(phone.revive)
+
+        phone.offersStones(allowed = 1)
+        phone.shown -= Marks.ReviveQuestion
+        phone.fence.check(phone.stone.center)
+        phone.asksForStone()
+        phone.shown -= Marks.ReviveQuestion
+        phone.refuses(phone.revive)
+        phone.asksForStone()
+        // The dialog to withdraw has another OK, and nobody asked for it
+        phone.refuses(phone.places.withdrawAcceptClick)
+        // The player has switched it off in the meantime
+        every { phone.prefs.storyRevivals } returns 0
+        phone.refuses(phone.revive)
+        every { phone.prefs.storyRevivals } returns 1
+        phone.fence.check(phone.middle(-480, 854))
+        phone.refuses(phone.revive)
+    }
 
     @Test
     fun `any other screen is not restricted`() = phones.forEach { phone ->
@@ -137,6 +216,36 @@ class TapFenceTest {
         phone.onWait = { phone.dialog() }
 
         phone.fence.check(phone.places.withdrawAcceptClick)
+    }
+
+    /** Whoever taps it again has looked right before the question came up. */
+    @Test
+    fun `the button of the stones may be tapped once more under its question`() {
+        val phone = Phone().apply { offersStones(allowed = 1) }
+        phone.fence.check(phone.stone.center)
+        phone.asksForStone()
+        val question = phone.shown.remove(Marks.ReviveQuestion)!!
+        phone.fence.check(phone.stone.center)
+        phone.shown[Marks.ReviveQuestion] = question
+        phone.fence.check(phone.stone.center)
+        phone.fence.check(phone.revive)
+
+        // Not for another stone, and not if somebody else has opened it
+        phone.refuses(phone.stone.center)
+        Phone().run {
+            offersStones(allowed = 1)
+            asksForStone()
+            refuses(stone.center)
+        }
+    }
+
+    @Test
+    fun `waits for the question about a stone too`() {
+        val phone = Phone().apply { offersStones(allowed = 1) }
+        phone.fence.check(phone.stone.center)
+        phone.onWait = { phone.asksForStone() }
+
+        phone.fence.check(phone.revive)
     }
 
     @Test
@@ -212,7 +321,7 @@ class TapFenceTest {
         every { phone.exitManager.checkExitRequested() } answers { check(!isPaused) { "The tap would wait here" } }
         every { phone.eyes.look() } answers {
             isPaused = true
-            val find = { _: Images, _: Region -> null }
+            val find = { _: Enum<*>, _: Region -> null }
             find
         }
         val gestures = mockk<GestureService> { every { click(any(), any()) } just Runs }
@@ -374,6 +483,7 @@ class TapFenceTest {
             },
             mockk { every { this@mockk[Images.Withdraw, any()] } returns picture },
             mockk { every { prefs.minSimilarity } returns 0.95 },
+            mockk(),
         )
 
         val seen = eyes.look()(Images.Withdraw, Region(100, 200, 400, 400))!!

@@ -63,6 +63,9 @@ interface IPreferences {
     /** The same with Saint Quartz, which is used for nothing else */
     val storyQuartzSummons: Boolean
 
+    /** How many Spirit Vein Stones a run through the story may use to go on with a lost battle. 0 = none */
+    val storyRevivals: Int
+
     /** The number of the chapter after which the story stops, see `StoryBattle.war`. 0 = it goes on as far as it can */
     var storyLastChapter: Int
 

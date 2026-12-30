@@ -86,6 +86,7 @@ class CheckedModels @Inject constructor(private val models: Models) : AutoClosea
     private fun NextQuestion.allows(step: NextStep): Boolean {
         // Anything else is not carried out, and means that nobody there is worth it
         if (banners != null) return step !is NextStep.Summon || step.banner in banners
+        if (revival != null) return true
         fun owned(servant: Int) = account.servants.find { it.number == servant }
         val isLost = wonIn == null
 
@@ -118,6 +119,8 @@ class CheckedModels @Inject constructor(private val models: Models) : AutoClosea
             is NextStep.Summon -> isLost && summon != null && step.banner == null
 
             is NextStep.GiveUp -> isLost
+
+            NextStep.Revive -> false
         }
     }
 

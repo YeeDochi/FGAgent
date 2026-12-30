@@ -62,6 +62,6 @@
 
 ## 5. 지켜야 할 안전·운영 규칙
 
-- **영구 차단:** 성정석 임의 소비(명시적 허락 없는 소환 포함), 상점 구매, 서번트·예장 매각, 성배·전승결정 사용, 전투 패배 시 컨티뉴.
+- **영구 차단:** 성정석 임의 소비(명시적 허락 없는 소환 포함), 상점 구매, 서번트·예장 매각, 성배·전승결정 사용, 전투 패배 시 성정석·영주 컨티뉴. 영맥석 컨티뉴는 사용자가 켠 개수까지만(기본 꺼짐).
 - **git 제외:** 실제 계정 캡처(`harness/assets/samples`, `android/scripts/src/test/resources/{account,menus,battle-hud}`), 개인 파일(`harness_config.json`, `roster.json`, `logs*/`, `*_replay*.html`).
 - **패리티 유지:** `sheba/deck_builder.py`, `sheba/deck_net.py`, `trismegistus/`, `models/deck_net.onnx` 수정 후에는 `python -m harness.port_decks` / `python -m harness.port_growth` 실행 및 `android/` Gradle 패리티 테스트 통과 필수.

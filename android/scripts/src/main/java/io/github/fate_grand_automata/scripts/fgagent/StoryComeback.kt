@@ -1,9 +1,11 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.ai.AiBattleState
 import io.github.fate_grand_automata.scripts.contract.Ahead
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
+import io.github.fate_grand_automata.scripts.contract.Revival
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountPart
@@ -16,6 +18,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark
 import io.github.fate_grand_automata.scripts.fgagent.account.RaiseButtons
 import io.github.fate_grand_automata.scripts.fgagent.account.RaiseWalk
+import io.github.fate_grand_automata.scripts.fgagent.account.ReviveWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.ScanException
 import io.github.fate_grand_automata.scripts.fgagent.account.SummonKind
 import io.github.fate_grand_automata.scripts.fgagent.account.SummonReader
@@ -29,6 +32,8 @@ import io.github.fate_grand_automata.scripts.fgagent.growth.ComebackGame
 import io.github.fate_grand_automata.scripts.fgagent.growth.ComebackRules
 import io.github.fate_grand_automata.scripts.fgagent.growth.MissingServants
 import io.github.fate_grand_automata.scripts.fgagent.growth.Raising
+import io.github.fate_grand_automata.scripts.fgagent.growth.RevivalGame
+import io.github.fate_grand_automata.scripts.fgagent.growth.Revivals
 import io.github.fate_grand_automata.scripts.fgagent.growth.ascensionsDone
 import io.github.fate_grand_automata.scripts.fgagent.growth.naturalLevelOf
 import io.github.fate_grand_automata.scripts.fgagent.growth.withAscension
@@ -54,13 +59,23 @@ class StoryComeback @Inject constructor(
     private val models: CheckedModels,
     private val missing: MissingServants,
 ) : HarnessApi by api,
-    ComebackGame {
+    ComebackGame,
+    RevivalGame {
     private val comeback by lazy { Comeback(rules(), this) }
+    private val revivals = Revivals({ prefs.storyRevivals }, this)
+    private val revival by lazy {
+        val (button, question) = listOf(Marks.ReviveStone, Marks.ReviveQuestion).map { pictures[it].pixels() }
+        ReviveWalk(screen, button, question)
+    }
+
+    /** What the battle looked like before it was lost */
+    private var lastState: AiBattleState? = null
     private val withdrawal by lazy {
         WithdrawWalk(
             screen,
             images[Images.Withdraw].pixels(),
-            pictures[Marks.WithdrawQuestion].takeIf { prefs.gameServer is GameServer.Kr }?.pixels(),
+            // There is no such picture for the others
+            if (prefs.gameServer is GameServer.Kr) pictures[Marks.WithdrawQuestion].pixels() else null,
         ) { useSameSnapIn { isLeft() } }
     }
 
@@ -90,7 +105,9 @@ class StoryComeback @Inject constructor(
     /** Whether the way to the next try is not over yet. Every screen of the menus then belongs to [prepare]. */
     val isUnderway get() = comeback.isUnderway
 
-    val report get() = with(comeback) { AiScript.Comebacks(defeats, raised.size, farmed, summons, quartzSummons) }
+    val report get() = with(comeback) {
+        AiScript.Comebacks(defeats, raised.size, farmed, summons, quartzSummons, revivals.count)
+    }
 
     private fun rules() = ComebackRules(
         prefs.storyMaxDefeats,
@@ -99,6 +116,44 @@ class StoryComeback @Inject constructor(
         summons = listOfNotNull(
             SummonKind.FriendPoints.takeIf { prefs.storySummons },
             SummonKind.SaintQuartz.takeIf { prefs.storyQuartzSummons },
+        ),
+    )
+
+    /**
+     * Whether a battle that was just lost goes on for a Spirit Vein Stone. This also works where nobody may be raised.
+     *
+     * @param seen the battle, by its enemies. @param last what was known of it before the end
+     */
+    fun revives(seen: StoryBattle?, last: AiBattleState?): Boolean {
+        // The stones are only for the story
+        if (isUnderway) return false
+        val battle = (seen ?: parties.started)?.key?.takeIf { decks.deckStories.battle(it) != null } ?: return false
+        lastState = last
+
+        if (!revivals.goesOn(battle)) return false
+        comeback.onRevived(battle)
+        parties.onLost(battle)
+
+        return true
+    }
+
+    // The words are only known in Korean
+    override fun canRevive() = prefs.gameServer is GameServer.Kr && revival.isOffered()
+
+    override fun revive(onPaid: () -> Unit) = revival.revive(onPaid)
+
+    override fun askRevival(battle: String, left: Int) = models.next(
+        NextQuestion(
+            missing.present(),
+            decks.deckStories.run { quest(requireNotNull(battle(battle))) },
+            wonIn = null,
+            losses = comeback.lossesOf(battle) + 1,
+            wasLost = true,
+            parties.friends,
+            prefs.storyRaises,
+            prefs.storyMaterials,
+            comeback.nextSummon(battle),
+            revival = Revival(left, lastState),
         ),
     )
 

@@ -5236,27 +5236,27 @@ goes on
 -- lost 2000301/1
   제1가 푸르가토리오(서) (2000301/1) was lost, and the screen is left to you: this battle only allows certain servants
 ends: Stays
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == an account that was not read
 -- won 1000413/5
 goes on
 -- lost 1000413/5
   그리고, 안개의 저편에서 (1000413/5) was lost, and the screen is left to you: the account was not read yet
 ends: Stays
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == an account that nobody knows
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
 stops: The account has no servant that the simulator knows
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == an account that nobody knows, after a win
 -- won 1000413/5
 stops: The account has no servant that the simulator knows
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == an unknown battle
 -- lost something unknown
 ends: Stays
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == everything that can be summoned
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5288,7 +5288,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 5%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=3, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=3, quartzSummons=2, revivals=0)
 == quartz is switched off just before it is used
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5303,7 +5303,7 @@ opens the summons
 looks at the banners
   Before the next try: eleven summons with Saint Quartz, where No.416, 418 is picked up
 stops: The player has not allowed to use Saint Quartz
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == nobody is left to raise, and [2, 8, 12, 37] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5328,7 +5328,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [51, 52, 59, 60] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5353,7 +5353,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [62, 65, 68, 70] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5378,7 +5378,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [75, 76, 77, 84] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5403,7 +5403,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [85, 86, 88, 90] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5428,7 +5428,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [91, 93, 96, 97] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5453,7 +5453,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [98, 99, 106, 108] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5478,7 +5478,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [112, 113, 114, 118] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5503,7 +5503,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [119, 127, 128, 129] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5528,7 +5528,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [136, 139, 142, 143] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5553,7 +5553,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [144, 150, 153, 154] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5578,7 +5578,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [155, 156, 160, 161] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5603,7 +5603,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [163, 167, 169, 173] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5628,7 +5628,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [175, 179, 189, 195] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5653,7 +5653,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [196, 198, 199, 201] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5678,7 +5678,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [205, 206, 209, 212] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5703,7 +5703,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [213, 215, 216, 220] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5728,7 +5728,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [224, 226, 229, 232] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5753,7 +5753,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [234, 235, 237, 238] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5778,7 +5778,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == nobody is left to raise, and [239, 241, 244, 247] are picked up
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
@@ -5803,7 +5803,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 2%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=2, revivals=0)
 == battle 1 lost
 -- lost 1000211/3
   Lost 1000211/3, try 1 of 2
@@ -5819,16 +5819,16 @@ tries again
 -- won 1000211/3, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 1 won
 -- won 1000006/1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 2 lost
 -- lost 1000312/1
   Lost 1000312/1, try 1 of 1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 2 won
 -- won 1000106/5
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -5836,7 +5836,7 @@ goes on
 -- won 1000309/4, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 97%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 3 lost
 -- lost 1000408/1
   Lost 1000408/1, try 1 of 3
@@ -5849,7 +5849,7 @@ the daily quest is lost
 withdraws
   Before the next try: FARM_QP
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 3 won
 -- won 1000111/3, slowly
 goes on
@@ -5859,7 +5859,7 @@ goes on
 goes on
 -- won 1000110/3, slowly
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 4 lost
 -- lost 1000214/1
   Lost 1000214/1, try 1 of 3
@@ -5871,7 +5871,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 4 won
 -- won 1000407/3
 goes on
@@ -5883,12 +5883,12 @@ tries again
 -- lost 1000302/3
   Lost 1000302/3, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 5 lost
 -- lost 1000403/4
   Lost 1000403/4, try 1 of 1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 5 won
 -- won 1000111/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -5907,7 +5907,7 @@ goes on
 -- won 1000208/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 6 lost
 -- lost 1000212/2
   Lost 1000212/2, try 1 of 1
@@ -5919,7 +5919,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 6 won
 -- won 1000108/3, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -5954,7 +5954,7 @@ tries again
 -- lost 1000306/4
   Lost 1000306/4, and that is enough: 2 of 2 tries were used
 ends: Stays
-Comebacks(defeats=3, raises=2, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=2, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 7 lost
 -- lost 1000112/2
   Lost 1000112/2, try 1 of 2
@@ -5969,7 +5969,7 @@ tries again
 -- lost 1000112/2
   Lost 1000112/2, and that is enough: 2 of 2 tries were used
 ends: Stays
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 7 won
 -- won 1000202/2, slowly
 goes on
@@ -5989,7 +5989,7 @@ reads the servants
 reads Servants
   FARM_QP would help, but the settings do not allow it
 ends: NotAllowed
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=3, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=3, quartzSummons=0, revivals=0)
 == battle 8 lost
 -- lost 1000302/2
   Lost 1000302/2, try 1 of 3
@@ -6025,7 +6025,7 @@ reads the servants
 reads Servants
   FARM_MAT would help, but the settings do not allow it
 ends: NotAllowed
-Comebacks(defeats=2, raises=1, dailyQuests=0, summons=6, quartzSummons=0)
+Comebacks(defeats=2, raises=1, dailyQuests=0, summons=6, quartzSummons=0, revivals=0)
 == battle 8 won
 -- won 1000305/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -6052,7 +6052,7 @@ tries again
 withdraws
   Trying again: expected chance to win 100%
 tries again
-Comebacks(defeats=2, raises=3, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=3, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 9 lost
 -- lost 1000309/2
   Lost 1000309/2, try 1 of 1
@@ -6079,7 +6079,7 @@ goes on
 -- won 1000410/4
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 9 won
 -- won 1000111/1, slowly
 goes on
@@ -6087,7 +6087,7 @@ goes on
 goes on
 -- won 1000305/2, slowly
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 10 lost
 -- lost 1000413/4
   Lost 1000413/4, try 1 of 2
@@ -6118,7 +6118,7 @@ withdraws
   Before the next try: FARM_EMBER
 looks for Embers Lv.5 of any class, and there is none
 ends: NoDailyQuest
-Comebacks(defeats=1, raises=2, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=2, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 10 won
 -- won 1000413/4
   Before the next battle: LEVEL_UP No.249 Lv.65. Without a friend the chance to win is 67%
@@ -6135,18 +6135,18 @@ goes on
 -- won 1000310/4, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 11 lost
 -- lost 1000410/3
   Lost 1000410/3, try 1 of 1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 11 won
 -- won 1000114/3
 goes on
 -- won 1000412/2, slowly
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 12 lost
 -- lost 1000406/4
   Lost 1000406/4, try 1 of 2
@@ -6212,7 +6212,7 @@ reads Items
 reads Servants
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=7, dailyQuests=2, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=7, dailyQuests=2, summons=0, quartzSummons=0, revivals=0)
 == battle 12 won
 -- won 1000402/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -6238,7 +6238,7 @@ tries again
   No.348 would not be in the front line beside a friend, even if raised
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 13 lost
 -- lost 1000310/2
   Lost 1000310/2, try 1 of 2
@@ -6259,7 +6259,7 @@ tries again
 -- lost 1000310/2
   Lost 1000310/2, and that is enough: 2 of 2 tries were used
 ends: Stays
-Comebacks(defeats=3, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 13 won
 -- won 1000010/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -6269,7 +6269,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 14 lost
 -- lost 1000406/4
   Lost 1000406/4, try 1 of 3
@@ -6277,11 +6277,11 @@ withdraws
   Before the next try: FARM_EMBER
 looks for Embers Lv.40 of any class, and there is none
 ends: NoDailyQuest
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 14 won
 -- won 1000215/1, slowly
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 15 lost
 -- lost 1000304/4
   Lost 1000304/4, try 1 of 2
@@ -6295,7 +6295,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 15 won
 -- won 1000304/4, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -6306,7 +6306,7 @@ goes on
 -- won 1000209/1
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 16 lost
 -- lost 1000314/2
   Lost 1000314/2, try 1 of 2
@@ -6327,7 +6327,7 @@ tries again
 -- won 1000314/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 91%
 goes on
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 16 won
 -- won 1000113/4, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -6340,12 +6340,12 @@ tries again
 -- won 1000105/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 17 lost
 -- lost 1000309/4
   Lost 1000309/4, try 1 of 2
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 17 won
 -- won 1000302/2
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 95%
@@ -6355,7 +6355,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 18 lost
 -- lost 1000405/4
   Lost 1000405/4, try 1 of 3
@@ -6389,7 +6389,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 3%
 ends: TooHard
-Comebacks(defeats=1, raises=1, dailyQuests=3, summons=0, quartzSummons=1)
+Comebacks(defeats=1, raises=1, dailyQuests=3, summons=0, quartzSummons=1, revivals=0)
 == battle 18 won
 -- won 1000405/4
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 71%
@@ -6403,7 +6403,7 @@ goes on
 -- won 1000411/4
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 93%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 19 lost
 -- lost 1000408/2
   Lost 1000408/2, try 1 of 1
@@ -6413,7 +6413,7 @@ tries again
 -- lost 1000408/2
   Lost 1000408/2, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 19 won
 -- won 1000210/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -6445,12 +6445,12 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=3, raises=3, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=3, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 20 lost
 -- lost 1000402/5
   Lost 1000402/5, try 1 of 3
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 20 won
 -- won 1000114/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -6460,7 +6460,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 21 lost
 -- lost 1000215/2
   Lost 1000215/2, try 1 of 3
@@ -6472,7 +6472,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 21 won
 -- won 1000215/2, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -6491,7 +6491,7 @@ tries again
 -- lost 1000215/1
   Lost 1000215/1, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 22 lost
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 1
@@ -6514,7 +6514,7 @@ reads the servants
 reads Servants
   Nothing that can be done now helps much: expected chance to win 8%
 ends: TooHard
-Comebacks(defeats=1, raises=1, dailyQuests=1, summons=3, quartzSummons=0)
+Comebacks(defeats=1, raises=1, dailyQuests=1, summons=3, quartzSummons=0, revivals=0)
 == battle 22 won
 -- won 1000009/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -6524,7 +6524,7 @@ goes on
 withdraws
   Trying again: expected chance to win 100%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 23 lost
 -- lost 1000110/4
   Lost 1000110/4, try 1 of 2
@@ -6552,7 +6552,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=2, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=2, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 23 won
 -- won 1000201/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -6560,7 +6560,7 @@ goes on
 -- won 1000110/5, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 100%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 24 lost
 -- lost 1000407/3
   Lost 1000407/3, try 1 of 3
@@ -6596,7 +6596,7 @@ withdraws
   No.249 would not be in the front line beside a friend, even if raised
   Trying again: expected chance to win 98%
 tries again
-Comebacks(defeats=4, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=4, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 24 won
 -- won 1000211/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -6609,7 +6609,7 @@ tries again
 -- won 1000410/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 25 lost
 -- lost 1000413/4
   Lost 1000413/4, try 1 of 3
@@ -6626,16 +6626,16 @@ tries again
 withdraws
   Trying again: expected chance to win 75%
 tries again
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 25 won
 -- won 1000106/4, slowly
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 26 lost
 -- lost 1000413/5
   Lost 1000413/5, try 1 of 3
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 26 won
 -- won 1000213/2
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -6648,7 +6648,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 27 lost
 -- lost 1000303/1
   Lost 1000303/1, try 1 of 3
@@ -6660,7 +6660,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 27 won
 -- won 1000303/1, slowly
 goes on
@@ -6672,7 +6672,7 @@ tries again
 -- lost 1000204/2
   Lost 1000204/2, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 28 lost
 -- lost 1000313/4
   Lost 1000313/4, try 1 of 3
@@ -6685,7 +6685,7 @@ looks at the banners
 leaves the summons
   LEVEL_UP No.355 Lv.25 would help, but the settings do not allow it
 ends: NotAllowed
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 28 won
 -- won 1000313/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 96%
@@ -6695,7 +6695,7 @@ goes on
 withdraws
   Trying again: expected chance to win 100%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 29 lost
 -- lost 1000105/3
   Lost 1000105/3, try 1 of 3
@@ -6713,7 +6713,7 @@ tries again
 withdraws
   Trying again: expected chance to win 100%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 29 won
 -- won 1000010/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -6731,7 +6731,7 @@ tries again
 -- lost 1000411/3
   Lost 1000411/3, and that is enough: 2 of 2 tries were used
 ends: Stays
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 30 lost
 -- lost 1000314/2
   Lost 1000314/2, try 1 of 2
@@ -6741,7 +6741,7 @@ tries again
 -- won 1000402/5
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 93%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 30 won
 -- won 1000207/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -6759,12 +6759,12 @@ goes on
 goes on
 -- lost something unknown
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 31 lost
 -- lost 1000403/3
   Lost 1000403/3, try 1 of 3
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 31 won
 -- won 1000403/3
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -6784,7 +6784,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 32 lost
 -- lost 1000412/3
   Lost 1000412/3, try 1 of 2
@@ -6811,7 +6811,7 @@ tries again
 -- won 1000412/3
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 95%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=2, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=2, summons=0, quartzSummons=0, revivals=0)
 == battle 32 won
 -- won 1000412/3, slowly
   No.9 would not be in the front line beside a friend, even if raised
@@ -6822,7 +6822,7 @@ Comebacks(defeats=1, raises=0, dailyQuests=2, summons=0, quartzSummons=0)
 goes on
 -- lost something unknown
 ends: Stays
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 33 lost
 -- lost 1000308/1
   Lost 1000308/1, try 1 of 2
@@ -6845,7 +6845,7 @@ tries again
 -- won 1000410/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 95%
 goes on
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 33 won
 -- won 1000112/1, slowly
   Before the next battle: LEVEL_UP No.199 Lv.25. Without a friend the chance to win is 99%
@@ -6874,7 +6874,7 @@ raises No.231 Lv.27
   No.231 would not be in the front line beside a friend yet
 goes to the Terminal
 goes on
-Comebacks(defeats=0, raises=6, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=6, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 34 lost
 -- lost 1000408/2
   Lost 1000408/2, try 1 of 3
@@ -6963,7 +6963,7 @@ reads Items
 reads Servants
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=2, raises=6, dailyQuests=3, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=6, dailyQuests=3, summons=0, quartzSummons=0, revivals=0)
 == battle 34 won
 -- won 1000008/3, slowly
 goes on
@@ -6975,7 +6975,7 @@ tries again
 -- lost 1000106/4
   Lost 1000106/4, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 35 lost
 -- lost 1000404/3
   Lost 1000404/3, try 1 of 3
@@ -7001,7 +7001,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=3, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 35 won
 -- won 1000103/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -7024,7 +7024,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 36 lost
 -- lost 1000313/3
   Lost 1000313/3, try 1 of 3
@@ -7040,7 +7040,7 @@ tries again
 -- won 1000313/3
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 94%
 goes on
-Comebacks(defeats=1, raises=1, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=1, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 36 won
 -- won 1000203/3, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -7050,7 +7050,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 37 lost
 -- lost 1000214/1
   Lost 1000214/1, try 1 of 1
@@ -7060,7 +7060,7 @@ tries again
 -- lost 1000214/1
   Lost 1000214/1, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 37 won
 -- won 1000005/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -7068,7 +7068,7 @@ goes on
 -- won 1000404/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 91%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 38 lost
 -- lost 1000312/3
   Lost 1000312/3, try 1 of 2
@@ -7153,7 +7153,7 @@ the daily quest is won
 reads Servants
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=2, raises=6, dailyQuests=3, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=6, dailyQuests=3, summons=0, quartzSummons=0, revivals=0)
 == battle 38 won
 -- won 1000102/2, slowly
   No.72 would not be in the front line beside a friend, even if raised
@@ -7169,12 +7169,12 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 39 lost
 -- lost 1000311/3
   Lost 1000311/3, try 1 of 2
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 39 won
 -- won 1000209/5, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -7195,7 +7195,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 40 lost
 -- lost 1000310/3
   Lost 1000310/3, try 1 of 2
@@ -7210,7 +7210,7 @@ tries again
 -- lost 1000310/3
   Lost 1000310/3, and that is enough: 2 of 2 tries were used
 ends: Stays
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 40 won
 -- won 1000207/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -7223,7 +7223,7 @@ tries again
 -- lost 1000003/1
   Lost 1000003/1, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 41 lost
 -- lost 1000410/4
   Lost 1000410/4, try 1 of 1
@@ -7233,7 +7233,7 @@ tries again
 -- lost 1000410/4
   Lost 1000410/4, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 41 won
 -- won 1000411/3
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -7249,7 +7249,7 @@ goes on
 -- won 1000413/2, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 42 lost
 -- lost 1000408/1
   Lost 1000408/1, try 1 of 1
@@ -7265,7 +7265,7 @@ tries again
 -- lost 1000408/1
   Lost 1000408/1, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 42 won
 -- won 1000005/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -7276,7 +7276,7 @@ goes on
 -- won 1000210/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 43 lost
 -- lost 1000114/4
   Lost 1000114/4, try 1 of 2
@@ -7300,7 +7300,7 @@ goes on
 -- won 1000313/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 43 won
 -- won 1000114/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -7326,7 +7326,7 @@ withdraws
   No.81 would not be in the front line beside a friend, even if raised
   Trying again: expected chance to win 100%
 tries again
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 44 lost
 -- lost 1000410/5
   Lost 1000410/5, try 1 of 2
@@ -7346,7 +7346,7 @@ tries again
 withdraws
   Trying again: expected chance to win 93%
 tries again
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 44 won
 -- won 1000102/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -7360,7 +7360,7 @@ goes on
 -- won 1000409/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 45 lost
 -- lost 1000311/3
   Lost 1000311/3, try 1 of 2
@@ -7376,7 +7376,7 @@ tries again
 withdraws
   Trying again: expected chance to win 97%
 tries again
-Comebacks(defeats=2, raises=1, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=1, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 45 won
 -- won 1000311/3, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 98%
@@ -7389,12 +7389,12 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 46 lost
 -- lost 1000413/1
   Lost 1000413/1, try 1 of 1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 46 won
 -- won 1000413/1
   Before the next battle: LEVEL_UP No.231 Lv.1. Without a friend the chance to win is 16%
@@ -7443,7 +7443,7 @@ raises No.124 Lv.22
   Raised No.124: level 22 -> 27
 goes to the Terminal
 goes on
-Comebacks(defeats=1, raises=9, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=9, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 47 lost
 -- lost 1000209/1
   Lost 1000209/1, try 1 of 3
@@ -7464,7 +7464,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 47 won
 -- won 1000109/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -7492,7 +7492,7 @@ ascends No.117 Lv.40 for 100000 QP
   Trying again: expected chance to win 93%
 goes to the Terminal
 tries again
-Comebacks(defeats=1, raises=3, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=3, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 48 lost
 -- lost 1000311/1
   Lost 1000311/1, try 1 of 1
@@ -7514,11 +7514,11 @@ tries again
 -- lost 1000311/1
   Lost 1000311/1, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 48 won
 -- won 1000106/1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 49 lost
 -- lost 1000310/4
   Lost 1000310/4, try 1 of 2
@@ -7584,7 +7584,7 @@ the daily quest is won
 reads Servants
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=5, dailyQuests=4, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=5, dailyQuests=4, summons=0, quartzSummons=0, revivals=0)
 == battle 49 won
 -- won 1000209/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -7663,7 +7663,7 @@ raises No.357 Lv.29
   Raised No.357: level 29 -> 32
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=5, dailyQuests=3, summons=2, quartzSummons=1)
+Comebacks(defeats=1, raises=5, dailyQuests=3, summons=2, quartzSummons=1, revivals=0)
 == battle 50 lost
 -- lost 1000413/2
   Lost 1000413/2, try 1 of 3
@@ -7680,7 +7680,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 50 won
 -- won 1000005/2, slowly
 goes on
@@ -7698,7 +7698,7 @@ goes on
 withdraws
   Trying again: expected chance to win 100%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 51 lost
 -- lost 1000211/2
   Lost 1000211/2, try 1 of 3
@@ -7713,7 +7713,7 @@ tries again
 -- won 1000211/2
   Nobody is raised now: Trismegistus says LEVEL_UP No.204 Lv.30, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 51 won
 -- won 1000203/3
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -7723,7 +7723,7 @@ goes on
 withdraws
   Trying again: expected chance to win 100%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 52 lost
 -- lost 1000409/1
   Lost 1000409/1, try 1 of 3
@@ -7777,7 +7777,7 @@ raises No.124 Lv.27
   Trying again: expected chance to win 93%
 goes to the Terminal
 tries again
-Comebacks(defeats=3, raises=3, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=3, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 52 won
 -- won 1000110/1, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 100%
@@ -7788,12 +7788,12 @@ goes on
 -- won 1000211/2
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 53 lost
 -- lost 1000410/1
   Lost 1000410/1, try 1 of 1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 53 won
 -- won 1000406/3
   Nobody is raised now: Trismegistus says FARM_MAT, and without a friend the chance to win is 99%
@@ -7804,7 +7804,7 @@ goes on
 -- won 1000209/2
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 100%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 54 lost
 -- lost 1000403/4
   Lost 1000403/4, try 1 of 2
@@ -7840,7 +7840,7 @@ goes on
 withdraws
   Trying again: expected chance to win 95%
 tries again
-Comebacks(defeats=2, raises=6, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=6, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 54 won
 -- won 1000211/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -7856,7 +7856,7 @@ reads Items
   Trying again: expected chance to win 98%
 goes to the Terminal
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 55 lost
 -- lost 1000404/1
   Lost 1000404/1, try 1 of 1
@@ -7872,7 +7872,7 @@ tries again
 -- lost 1000404/1
   Lost 1000404/1, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 55 won
 -- won 1000210/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -7888,7 +7888,7 @@ tries again
 -- won 1000211/3
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 56 lost
 -- lost 1000313/3
   Lost 1000313/3, try 1 of 3
@@ -7905,7 +7905,7 @@ raises No.316 Lv.29
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 98%
 goes to the Terminal
 goes on
-Comebacks(defeats=1, raises=2, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=2, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 56 won
 -- won 1000302/1
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -7916,7 +7916,7 @@ goes on
 -- won 1000413/5, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 8%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 57 lost
 -- lost 1000411/4
   Lost 1000411/4, try 1 of 2
@@ -7977,7 +7977,7 @@ the daily quest is won
 reads Servants
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=10, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=10, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 57 won
 -- won 1000111/4, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -8029,7 +8029,7 @@ tries again
 -- won 1000412/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 93%
 goes on
-Comebacks(defeats=1, raises=9, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=9, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 58 lost
 -- lost 1000304/4
   Lost 1000304/4, try 1 of 1
@@ -8039,7 +8039,7 @@ tries again
 -- lost 1000304/4
   Lost 1000304/4, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 58 won
 -- won 1000304/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -8052,7 +8052,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 59 lost
 -- lost 1000304/2
   Lost 1000304/2, try 1 of 1
@@ -8078,7 +8078,7 @@ raises No.64 Lv.22
   Raising did not work, so this run goes on without it until a battle is lost
 goes to the Terminal
 goes on
-Comebacks(defeats=2, raises=1, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=1, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 59 won
 -- won 1000203/4, slowly
   Before the next battle: LEVEL_UP No.38 Lv.1. Without a friend the chance to win is 100%
@@ -8105,7 +8105,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=1, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=1, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 60 lost
 -- lost 1000314/3
   Lost 1000314/3, try 1 of 2
@@ -8123,7 +8123,7 @@ tries again
 -- won 1000310/5, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 60 won
 -- won 1000314/3
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 82%
@@ -8131,16 +8131,16 @@ goes on
 -- won 1000115/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 61 lost
 -- lost 1000310/4
   Lost 1000310/4, try 1 of 1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 61 won
 -- won 1000215/2, slowly
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 62 lost
 -- lost 1000312/2
   Lost 1000312/2, try 1 of 1
@@ -8149,7 +8149,7 @@ withdraws
 tries again
 -- lost something unknown
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 62 won
 -- won 1000305/1, slowly
   Before the next battle: LEVEL_UP No.321 Lv.25. Without a friend the chance to win is 99%
@@ -8182,7 +8182,7 @@ tries again
 -- won 1000211/4, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=2, raises=2, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=2, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 63 lost
 -- lost 1000313/4
   Lost 1000313/4, try 1 of 1
@@ -8192,7 +8192,7 @@ tries again
 -- lost 1000313/4
   Lost 1000313/4, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 63 won
 -- won 1000311/4, slowly
 goes on
@@ -8210,13 +8210,13 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 64 lost
 -- lost 1000412/1
   Lost 1000412/1, try 1 of 1
   Nothing that can be done now helps much: expected chance to win 35%
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 64 won
 -- won 1000403/2, slowly
   Before the next battle: LEVEL_UP No.64 Lv.1. Without a friend the chance to win is 99%
@@ -8256,7 +8256,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=6, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=6, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 65 lost
 -- lost 1000413/2
   Lost 1000413/2, try 1 of 3
@@ -8289,7 +8289,7 @@ raises No.79 Lv.1
   Trying again: expected chance to win 95%
 goes to the Terminal
 tries again
-Comebacks(defeats=3, raises=1, dailyQuests=2, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=1, dailyQuests=2, summons=0, quartzSummons=0, revivals=0)
 == battle 65 won
 -- won 1000005/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -8303,12 +8303,12 @@ goes on
 -- won 1000215/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 66 lost
 -- lost 1000308/1
   Lost 1000308/1, try 1 of 2
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 66 won
 -- won 1000308/1, slowly
   Before the next battle: LEVEL_UP No.312 Lv.25. Without a friend the chance to win is 62%
@@ -8332,7 +8332,7 @@ reads Servants
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
 goes to the Terminal
 goes on
-Comebacks(defeats=0, raises=3, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=3, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 67 lost
 -- lost 1000402/1
   Lost 1000402/1, try 1 of 3
@@ -8399,7 +8399,7 @@ raises No.49 Lv.40
   Raised No.49: level 40 -> 42
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=2, raises=12, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=12, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 67 won
 -- won 1000108/2, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 100%
@@ -8424,7 +8424,7 @@ reads Items
   Trying again: expected chance to win 99%
 goes to the Terminal
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 68 lost
 -- lost 1000404/2
   Lost 1000404/2, try 1 of 3
@@ -8459,15 +8459,15 @@ raises No.15 Lv.1
   Before the next try: LEVEL_UP No.15 Lv.22
 raises No.15 Lv.22
 stops: The list of servants did not open
-Comebacks(defeats=1, raises=1, dailyQuests=2, summons=6, quartzSummons=0)
+Comebacks(defeats=1, raises=1, dailyQuests=2, summons=6, quartzSummons=0, revivals=0)
 == battle 68 won
 -- won 1000411/2, slowly
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 69 lost
 -- lost something unknown
 ends: Stays
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 69 won
 -- won 1000009/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -8475,7 +8475,7 @@ goes on
 -- won 1000103/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 70 lost
 -- lost 1000105/3
   Lost 1000105/3, try 1 of 2
@@ -8498,7 +8498,7 @@ goes on
 -- won 1000413/4
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 9%
 goes on
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 70 won
 -- won 1000207/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -8508,12 +8508,12 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 71 lost
 -- lost 1000215/1
   Lost 1000215/1, try 1 of 1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 71 won
 -- won 1000402/3
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -8528,12 +8528,12 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 72 lost
 -- lost 1000212/1
   Lost 1000212/1, try 1 of 1
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 72 won
 -- won 1000411/3, slowly
   Before the next battle: LEVEL_UP No.220 Lv.25. Without a friend the chance to win is 99%
@@ -8551,7 +8551,7 @@ goes on
 -- won 1000108/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=2, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=2, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 73 lost
 -- lost 1000215/1
   Lost 1000215/1, try 1 of 2
@@ -8562,14 +8562,14 @@ tries again
 goes on
 -- won 1000311/2
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 73 won
 -- won 1000115/2, slowly
 goes on
 -- lost 1000115/1
   Lost 1000115/1, try 1 of 3
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 74 lost
 -- lost 1000412/4
   Lost 1000412/4, try 1 of 2
@@ -8595,7 +8595,7 @@ opens the summons
 leaves the summons
   LEVEL_UP No.20 Lv.1 would help, but the settings do not allow it
 ends: NotAllowed
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=6, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=6, quartzSummons=0, revivals=0)
 == battle 74 won
 -- won 1000412/4
   Before the next battle: LEVEL_UP No.20 Lv.1. Without a friend the chance to win is 14%
@@ -8619,7 +8619,7 @@ tries again
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=3, raises=1, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=1, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 75 lost
 -- lost 1000310/4
   Lost 1000310/4, try 1 of 2
@@ -8639,7 +8639,7 @@ withdraws
   Before the next try: FARM_EMBER
 looks for Embers Lv.5 of any class, and there is none
 ends: NoDailyQuest
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 75 won
 -- won 1000310/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 97%
@@ -8655,7 +8655,7 @@ tries again
 -- lost 1000003/3
   Lost 1000003/3, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 76 lost
 -- lost 1000309/2
   Lost 1000309/2, try 1 of 2
@@ -8679,7 +8679,7 @@ goes on
 -- won 1000212/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 76 won
 -- won 1000311/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -8692,7 +8692,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 77 lost
 -- lost 1000303/3
   Lost 1000303/3, try 1 of 1
@@ -8706,7 +8706,7 @@ withdraws
   Before the next try: LEVEL_UP No.95 Lv.30
 raises No.95 Lv.30
 stops: The list of servants did not open
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 77 won
 -- won 1000111/3
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -8731,7 +8731,7 @@ tries again
 -- won 1000412/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=3, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=3, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 78 lost
 -- lost 1000314/1
   Lost 1000314/1, try 1 of 1
@@ -8746,7 +8746,7 @@ tries again
 -- lost 1000207/3
   Lost 1000207/3, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 78 won
 -- won 1000314/1
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 98%
@@ -8760,7 +8760,7 @@ goes on
 -- won 1000203/3, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 100%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 79 lost
 -- lost 1000303/3
   Lost 1000303/3, try 1 of 2
@@ -8774,7 +8774,7 @@ reads Items
   Before the next try: LEVEL_UP No.26 Lv.1
 raises No.26 Lv.1
 stops: The list of servants did not open
-Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 79 won
 -- won 1000303/3, slowly
   No.352 would not be in the front line beside a friend, even if raised
@@ -8881,7 +8881,7 @@ raises No.172 Lv.38
   Raised No.172: level 38 -> 40
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=8, dailyQuests=4, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=8, dailyQuests=4, summons=0, quartzSummons=0, revivals=0)
 == battle 80 lost
 -- lost 1000312/3
   Lost 1000312/3, try 1 of 1
@@ -8937,7 +8937,7 @@ reads Items
 reads Servants
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=7, dailyQuests=2, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=7, dailyQuests=2, summons=0, quartzSummons=0, revivals=0)
 == battle 80 won
 -- won 1000409/1, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -8959,7 +8959,7 @@ reads Items
   Trying again: expected chance to win 100%
 goes to the Terminal
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 81 lost
 -- lost 1000310/3
   Lost 1000310/3, try 1 of 2
@@ -9052,7 +9052,7 @@ the daily quest is won
 reads Items
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=3, raises=5, dailyQuests=5, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=5, dailyQuests=5, summons=0, quartzSummons=0, revivals=0)
 == battle 81 won
 -- won 1000004/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -9113,7 +9113,7 @@ raises No.274 Lv.50
   Raised No.274: level 50 -> 51
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=3, raises=11, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=11, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 82 lost
 -- lost 1000305/4
   Lost 1000305/4, try 1 of 2
@@ -9128,7 +9128,7 @@ tries again
 -- lost 1000305/4
   Lost 1000305/4, and that is enough: 2 of 2 tries were used
 ends: Stays
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 82 won
 -- won 1000402/4
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -9152,12 +9152,12 @@ tries again
 -- won 1000413/4, slowly
   Nobody is raised now: Trismegistus says FARM_MAT, and without a friend the chance to win is 71%
 goes on
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 83 lost
 -- lost 1000314/3
   Lost 1000314/3, try 1 of 2
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 83 won
 -- won 1000215/3
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -9172,7 +9172,7 @@ tries again
 withdraws
   Trying again: expected chance to win 93%
 tries again
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 84 lost
 -- lost 1000113/3
   Lost 1000113/3, try 1 of 1
@@ -9182,7 +9182,7 @@ tries again
 -- lost 1000113/3
   Lost 1000113/3, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 84 won
 -- won 1000105/4, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 100%
@@ -9209,7 +9209,7 @@ goes on
 -- won 1000214/2, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 85 lost
 -- lost 1000213/2
   Lost 1000213/2, try 1 of 3
@@ -9238,7 +9238,7 @@ goes on
 withdraws
   Trying again: expected chance to win 99%
 tries again
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 85 won
 -- won 1000211/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -9262,12 +9262,12 @@ raises No.38 Lv.30
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes to the Terminal
 goes on
-Comebacks(defeats=1, raises=2, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=2, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 86 lost
 -- lost 1000404/5
   Lost 1000404/5, try 1 of 3
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 86 won
 -- won 1000107/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -9279,7 +9279,7 @@ withdraws
 tries again
 -- lost something unknown
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 87 lost
 -- lost 1000403/4
   Lost 1000403/4, try 1 of 1
@@ -9335,7 +9335,7 @@ raises skill 1 of No.27 Lv.30 for 50000 QP
   Raised skill 1 of No.27: 1 -> 2
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=12, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=12, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 87 won
 -- won 1000210/1, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 100%
@@ -9372,7 +9372,7 @@ tries again
 -- won 1000104/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 88 lost
 -- lost 1000406/4
   Lost 1000406/4, try 1 of 2
@@ -9425,7 +9425,7 @@ looks for Training Lv.5 rider, and there is none
 looks for Training Lv.5 lancer, and there is none
 looks for Training Lv.5 caster, and there is none
 ends: NoDailyQuest
-Comebacks(defeats=1, raises=7, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=7, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 88 won
 -- won 1000406/4, slowly
   Nobody is raised now: Trismegistus says FARM_EMBER, and without a friend the chance to win is 20%
@@ -9445,7 +9445,7 @@ tries again
 goes on
 -- lost something unknown
 ends: Stays
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 89 lost
 -- lost 1000413/4
   Lost 1000413/4, try 1 of 1
@@ -9491,7 +9491,7 @@ reads Items
 reads Servants
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=11, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=11, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 89 won
 -- won 1000410/1
   Nobody is raised now: Trismegistus says FARM_EMBER, and without a friend the chance to win is 2%
@@ -9504,7 +9504,7 @@ tries again
 -- won 1000107/3
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 90 lost
 -- lost 1000215/2
   Lost 1000215/2, try 1 of 3
@@ -9584,7 +9584,7 @@ the daily quest is lost
 withdraws
   Before the next try: FARM_QP
 ends: TooHard
-Comebacks(defeats=4, raises=8, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=4, raises=8, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 90 won
 -- won 1000111/3, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -9603,7 +9603,7 @@ reads Items
   Trying again: expected chance to win 46%
 goes to the Terminal
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 91 lost
 -- lost 1000412/1
   Lost 1000412/1, try 1 of 3
@@ -9628,14 +9628,14 @@ the daily quest is lost
 withdraws
   Before the next try: FARM_EMBER
 ends: TooHard
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 91 won
 -- won 1000412/1
 goes on
 -- lost 1000404/2
   Lost 1000404/2, try 1 of 2
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 92 lost
 -- lost 1000312/2
   Lost 1000312/2, try 1 of 2
@@ -9650,7 +9650,7 @@ tries again
 -- lost 1000312/2
   Lost 1000312/2, and that is enough: 2 of 2 tries were used
 ends: Stays
-Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=3, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 92 won
 -- won 1000206/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -9663,12 +9663,12 @@ tries again
 -- lost 1000402/4
   Lost 1000402/4, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 93 lost
 -- lost 1000410/3
   Lost 1000410/3, try 1 of 2
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 93 won
 -- won 1000410/3, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
@@ -9676,7 +9676,7 @@ goes on
 -- won 1000405/3, slowly
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 94 lost
 -- lost 1000303/3
   Lost 1000303/3, try 1 of 3
@@ -9747,11 +9747,11 @@ raises skill 1 of No.348 Lv.43 for 400000 QP
   Raised skill 1 of No.348: 4 -> 5
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=2, raises=9, dailyQuests=4, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=9, dailyQuests=4, summons=0, quartzSummons=0, revivals=0)
 == battle 94 won
 -- won 1000215/1, slowly
 stops: No party of this account fits the cost of 20
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 95 lost
 -- lost 1000210/3
   Lost 1000210/3, try 1 of 1
@@ -9773,7 +9773,7 @@ tries again
 -- lost 1000210/3
   Lost 1000210/3, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=2, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=2, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 95 won
 -- won 1000003/2, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -9790,7 +9790,7 @@ reads Items
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 99%
 goes to the Terminal
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 96 lost
 -- lost 1000311/3
   Lost 1000311/3, try 1 of 1
@@ -9800,7 +9800,7 @@ tries again
 -- won 1000311/3
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 96 won
 -- won 1000004/1, slowly
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 100%
@@ -9819,7 +9819,7 @@ tries again
 -- lost 1000006/1
   Lost 1000006/1, and that is enough: 1 of 1 tries were used
 ends: Stays
-Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 97 lost
 -- lost 1000211/3
   Lost 1000211/3, try 1 of 3
@@ -9848,7 +9848,7 @@ goes on
 -- won 1000212/1
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=2, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 97 won
 -- won 1000008/1
   Nobody is raised now: Trismegistus says FARM_QP, and without a friend the chance to win is 100%
@@ -9864,7 +9864,7 @@ reads Items
   Trying again: expected chance to win 99%
 goes to the Terminal
 tries again
-Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=1, summons=0, quartzSummons=0, revivals=0)
 == battle 98 lost
 -- lost 1000210/3
   Lost 1000210/3, try 1 of 3
@@ -9872,7 +9872,7 @@ withdraws
   Before the next try: LEVEL_UP No.126 Lv.1
 raises No.126 Lv.1
 stops: The list of servants did not open
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 98 won
 -- won 1000112/3
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -9943,7 +9943,7 @@ the daily quest is lost
 withdraws
   Before the next try: FARM_EMBER
 ends: TooHard
-Comebacks(defeats=1, raises=4, dailyQuests=2, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=4, dailyQuests=2, summons=0, quartzSummons=0, revivals=0)
 == battle 99 lost
 -- lost 1000313/4
   Lost 1000313/4, try 1 of 2
@@ -10007,7 +10007,7 @@ raises No.189 Lv.32
   Raised No.189: level 32 -> 35
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=9, dailyQuests=2, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=9, dailyQuests=2, summons=0, quartzSummons=0, revivals=0)
 == battle 99 won
 -- won 1000304/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
@@ -10015,7 +10015,7 @@ goes on
 -- won 1000204/2
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 99%
 goes on
-Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=0, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 100 lost
 -- lost 1000411/4
   Lost 1000411/4, try 1 of 3
@@ -10026,7 +10026,7 @@ tries again
   No.17 would not be in the front line beside a friend, even if raised
   Nobody is raised now: Trismegistus says FIGHT, and without a friend the chance to win is 78%
 goes on
-Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=0, dailyQuests=0, summons=0, quartzSummons=0, revivals=0)
 == battle 100 won
 -- won 1000110/5, slowly
   Before the next battle: LEVEL_UP No.125 Lv.30. Without a friend the chance to win is 99%
@@ -10090,4 +10090,4 @@ the daily quest is won
 reads Servants
   12 steps have not been enough for this battle
 ends: TooHard
-Comebacks(defeats=1, raises=10, dailyQuests=3, summons=0, quartzSummons=0)
+Comebacks(defeats=1, raises=10, dailyQuests=3, summons=0, quartzSummons=0, revivals=0)

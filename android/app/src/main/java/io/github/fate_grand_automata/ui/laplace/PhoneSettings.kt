@@ -237,6 +237,15 @@ fun accountSettings(prefs: PrefsCore) = listOf(
         prefs.storyQuartzSummons::get,
         prefs.storyQuartzSummons::set,
     ),
+    NumberSetting(
+        "story.revivals",
+        "졌을 때 영맥석으로 이어하기",
+        "스토리 한 번 실행에 영맥석을 이 개수까지 씁니다. 0이면 쓰지 않습니다. 쓸지는 AI가 정하는데, " +
+            "지금 모델은 아직 배우지 않아서 쓰지 않고 철수합니다. 성정석과 영주로는 이어하지 않습니다",
+        0..20,
+        prefs.storyRevivals::get,
+        prefs.storyRevivals::set,
+    ),
 )
 
 /** How everything looks. The page goes by the first one too. */

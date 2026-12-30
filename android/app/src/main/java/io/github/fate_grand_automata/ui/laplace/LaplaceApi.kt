@@ -455,7 +455,7 @@ class LaplaceApi @Inject constructor(
         )
 
         /** `SafetyRules` and the scripts see to it. */
-        val LOCKED = listOf("소환이 아닌 곳에 성정석 쓰기", "과금", "서번트·예장 매각", "성배", "전승결정", "컨티뉴")
+        val LOCKED = listOf("소환이 아닌 곳에 성정석 쓰기", "과금", "서번트·예장 매각", "성배", "전승결정", "성정석·영주 컨티뉴")
 
         /** 2026122701 is the first one of 27 December 2026 */
         private fun versionText(version: Int) = if (version == 0) {

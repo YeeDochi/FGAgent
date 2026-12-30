@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.safety
 
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.fgagent.Marks
 import io.github.fate_grand_automata.scripts.fgagent.RunActivity
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuPicture
@@ -78,19 +79,45 @@ class FenceSamplesTest {
         fenceOver(story).check(966, 598)
     }
 
-    private fun fenceOver(picture: MenuPicture) = ScreenFence(
+    /** The button in the story, and what the game asks after it. Nothing else there is allowed with it. */
+    @Test
+    fun `a Spirit Vein Stone may be used on the real screens`() {
+        val screens = listOf(2, 3).map { AccountSamples.picture(DEFEAT[it], RunActivity.NextQuest) }
+        var now = screens[0]
+        val fence = fenceOver({ now }, stones = 1)
+        for (x in listOf(966, 1434)) assertThrows<ForbiddenTapException> { fence.check(x, 456) }
+        fence.check(429, 456)
+        now = screens[1]
+        for ((x, y) in listOf(1324 to 540, 952 to 855, 1434 to 456)) {
+            assertThrows<ForbiddenTapException> { fence.check(x, y) }
+        }
+        fence.check(1320, 640)
+        assertThrows<ForbiddenTapException> { fence.check(1320, 640) }
+
+        // Nobody has tapped the button here, or allowed it
+        assertThrows<ForbiddenTapException> { fenceOver({ screens[1] }, stones = 1).check(1320, 640) }
+        assertThrows<ForbiddenTapException> { fenceOver({ screens[0] }, stones = 0).check(429, 456) }
+        // There is no such button outside of the story
+        val daily = AccountSamples.picture(DEFEAT[0], RunActivity.NextQuest)
+        assertNull(daily.screen.find(Marks.ReviveStone, locations(Size(1920, 1080)).withdrawRegion))
+    }
+
+    private fun fenceOver(picture: MenuPicture) = fenceOver({ picture })
+
+    private fun fenceOver(picture: () -> MenuPicture, stones: Int = 0) = ScreenFence(
         object : MenuScreen {
-            override val stage = picture.stage
-            override fun look() = picture
+            override val stage = picture().stage
+            override fun look() = picture()
             override fun tap(x: Int, y: Int) = Unit
             override fun swipe(x: Int, fromY: Int, toY: Int) = Unit
             override fun wait(duration: Duration) = Unit
         },
+        stones,
     )
 
     private companion object {
         /** The last one came up over a map. */
-        val DEFEAT = (0..2).map { "defeat-0$it.png" }
+        val DEFEAT = (0..3).map { "defeat-0$it.png" }
 
         val AP_WINDOWS = (0..2).map { "apples-0$it.png" } + "free_quests-07.png"
     }

@@ -74,6 +74,32 @@ class AiStoryTest {
         assertEquals(At.OutOfAp, game.at)
     }
 
+    @Test
+    fun `a battle that goes on for a stone was not lost`() {
+        game.after = { if (it == 1) listOf(At.Defeat) else listOf(At.Results, At.Menu) }
+        every { comeback.revives(any(), any()) } answers {
+            game.go(At.Battle)
+            true
+        }
+
+        assertEquals(1, end(At.Supports, null).wins)
+        verify(exactly = 1) { comeback.revives(null, match { it.turn == 1 }) }
+        verify(exactly = 0) { comeback.onDefeat(any()) }
+    }
+
+    @Test
+    fun `without a stone it is lost as ever`() {
+        game.after = { listOf(At.Defeat) }
+        every { comeback.revives(any(), any()) } returns false
+        every { comeback.onDefeat(any()) } returns Comeback.End.Stays
+
+        assertEquals(ExitReason.Defeated, end(At.Supports).reason)
+        verifyOrder {
+            comeback.revives(any(), any())
+            comeback.onDefeat(any())
+        }
+    }
+
     /** The quest is opened again after each of them. */
     @Test
     fun `as many apples are eaten as the player allows`() {

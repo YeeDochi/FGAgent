@@ -413,6 +413,14 @@ private fun StoryFacts(prefs: IPreferences, accountFiles: AndroidAccountFiles, a
             },
         ),
     )
+    // The words on the button are only known in Korean
+    val revivals = remember { prefs.storyRevivals }
+    if (revivals > 0 && prefs.gameServer is GameServer.Kr) {
+        Fact(
+            stringResource(R.string.laplace_fact_revivals),
+            stringResource(R.string.laplace_fact_revivals_most, revivals),
+        )
+    }
 }
 
 /** After which chapter the story stops. Kept at once, so that the run finds it. */

@@ -82,6 +82,44 @@ class BattleMemoryTest {
     }
 
     @Test
+    fun `master skills stay off after a revival only if the game has refused them`() {
+        fun after(before: BattleMemory) = memory().apply { goesOnFrom(before) }.run {
+            turn()
+            masterSkillUsed(0)
+            List(30) { turn() }.last().masterCooldowns[0]
+        }
+
+        // The party was not recognised before
+        assertEquals(0, after(memory(mysticCode = "").apply { turn() }))
+        assertTrue(after(memory().apply { turn() }.apply { turnOffMasterSkills() }) > 0)
+    }
+
+    @Test
+    fun `after a revival the servants are new, and the rest goes on`() {
+        val before = memory()
+        before.turn(wave = BattleHud.Wave(1, 3), facts = facts)
+        before.turn(wave = BattleHud.Wave(2, 3), facts = BattleFacts(commandSpells = 2))
+        before.masterSkillUsed(1)
+        before.commandSpellUsed()
+        val enemies = before.state(hand).enemies.map { it!!.maxHp }
+        battle.enemyHp[0] = 5_000
+
+        val after = memory().apply { goesOnFrom(before) }
+        // The counter can't be read, and nobody has looked at it here yet
+        after.beginTurn(null, isSameWave = false)
+        after.see(battle.look().let { BattleView(it.hud, it.skills, it.cardStars, BattleFacts(commandSpells = 2)) })
+        val state = after.state(hand)
+
+        assertEquals(Triple(6, 2, 3), Triple(state.turn, state.wave, state.waves))
+        assertEquals(enemies, state.enemies.map { it!!.maxHp })
+        assertEquals(5_000, state.enemies[0]!!.hp)
+        assertTrue(state.masterCooldowns[1] > 0)
+        assertEquals(1, state.commandSpells)
+        assertEquals(2, state.reserve.size)
+        assertTrue(state.front.none { it!!.isMaxHpGuess })
+    }
+
+    @Test
     fun `a Command Spell that was used does not come back`() {
         val memory = memory()
         fun left(read: Int?) = memory.turn(facts = BattleFacts(commandSpells = read)).commandSpells

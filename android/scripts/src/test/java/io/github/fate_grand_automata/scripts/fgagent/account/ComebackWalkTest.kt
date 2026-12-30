@@ -858,6 +858,64 @@ class ComebackWalkTest {
         }
     }
 
+    /** A defeat in the story, the question, and the battle again */
+    private class StonePhone(vararg files: String, private val stones: Int = 1) : MenuScreen {
+        private val screens = files.map { AccountSamples.picture(it) }
+        private val fence = ScreenFence(this, stones)
+        override val stage = screens[0].stage
+        val taps = mutableListOf<Point>()
+        var paidAt: Int? = null
+        val walk = ReviveWalk(
+            this,
+            BattleSamples.asset("Kr/revive_stone.png"),
+            BattleSamples.asset("Kr/revive_question.png"),
+        )
+
+        override fun look() = screens[taps.size.coerceAtMost(screens.lastIndex)]
+        override fun tap(x: Int, y: Int) {
+            fence.check(x, y)
+            taps += Point(x, y)
+        }
+
+        override fun swipe(x: Int, fromY: Int, toY: Int) = error("Nothing scrolls here")
+        override fun wait(duration: Duration) = Unit
+        fun revive() = walk.revive { paidAt = taps.size }
+    }
+
+    @Test
+    fun `a Spirit Vein Stone revives the party on the real screens`() {
+        val phone = StonePhone("defeat-02.png", "defeat-03.png", "revived-00.png")
+        assertTrue(phone.walk.isOffered())
+        phone.revive()
+
+        assertEquals(2, phone.taps.size)
+        assertTrue(phone.taps[0].isNear(Point(429, 456)), "${phone.taps[0]}")
+        assertEquals(1320 to 640, phone.taps[1].x to phone.taps[1].y)
+        assertEquals(1, phone.paidAt)
+    }
+
+    @Test
+    fun `no stone is offered elsewhere`() {
+        // A daily quest, the question whether to withdraw from it, one that is open already, and a battle
+        for (file in listOf("defeat-00.png", "defeat-01.png", "defeat-03.png", "revived-00.png")) {
+            assertFalse(StonePhone(file).walk.isOffered(), file)
+        }
+    }
+
+    @Test
+    fun `no stone is used without the question about it`() {
+        // Another window comes up
+        val phone = StonePhone("defeat-02.png", "defeat-01.png")
+        assertFailsWith<ScreenLostException> { phone.revive() }
+        assertEquals(1 to null, phone.taps.size to phone.paidAt)
+
+        val stuck = StonePhone("defeat-02.png", "defeat-03.png", "defeat-02.png")
+        assertFailsWith<ScreenLostException> { stuck.revive() }
+        assertEquals(2, stuck.taps.size)
+
+        assertFailsWith<ForbiddenTapException> { StonePhone("defeat-02.png", stones = 0).revive() }
+    }
+
     @Test
     fun `nothing is tapped while the game is loading`() {
         val phone = DefeatPhone(loads = 8).apply { leave() }

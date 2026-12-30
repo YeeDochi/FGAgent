@@ -96,6 +96,9 @@ class PrefsCore @Inject constructor(
     val storySummons = accounts.bool("story_summons")
     val storyQuartzSummons = accounts.bool("story_quartz_summons")
 
+    /** How many Spirit Vein Stones may be used in a run to go on with lost battles, 0 = none */
+    val storyRevivals = accounts.int("story_revivals")
+
     /** The number of the last chapter to play, 0 = no end. Every account is at another place. */
     val storyLastChapter = accounts.int("story_last_chapter")
 

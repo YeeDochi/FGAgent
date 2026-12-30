@@ -30,7 +30,8 @@ class QuestHelp @Inject constructor(
         WithdrawWalk(
             screen,
             images[Images.Withdraw].pixels(),
-            pictures[Marks.WithdrawQuestion].takeIf { prefs.gameServer is GameServer.Kr }?.pixels(),
+            // There is no such picture for the others
+            if (prefs.gameServer is GameServer.Kr) pictures[Marks.WithdrawQuestion].pixels() else null,
         ) { useSameSnapIn { isLeft() } }
     }
     private val refill by lazy {

@@ -116,6 +116,7 @@ class PreferencesImpl @Inject constructor(val prefs: PrefsCore, private val comp
     override val storyMaterials by prefs.storyMaterials
     override val storySummons by prefs.storySummons
     override val storyQuartzSummons by prefs.storyQuartzSummons
+    override val storyRevivals by prefs.storyRevivals
 
     override var storyLastChapter by prefs.storyLastChapter
     override val storyApples: IAppleAllowance = Allowance(prefs.storyApples)

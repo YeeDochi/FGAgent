@@ -2,9 +2,14 @@ package io.github.fate_grand_automata.scripts.safety
 
 import io.github.fate_grand_automata.scripts.IImageLoader
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.enums.GameServer
+import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
+import io.github.fate_grand_automata.scripts.fgagent.Marks
+import io.github.fate_grand_automata.scripts.fgagent.Pictures
 import io.github.fate_grand_automata.scripts.hud.GrayImage
 import io.github.fate_grand_automata.scripts.hud.mean
 import io.github.fate_grand_automata.scripts.locations.Locations
+import io.github.fate_grand_automata.scripts.prefs.IPreferences
 import io.github.lib_automata.Clicker
 import io.github.lib_automata.ExitManager
 import io.github.lib_automata.Location
@@ -38,16 +43,20 @@ class FenceEyes @Inject constructor(
     private val transform: Transformer,
     private val images: IImageLoader,
     private val platform: PlatformImpl,
+    private val pictures: Pictures,
 ) {
-    fun look(): (Images, Region) -> Seen? {
+    /** @return looks for one of [Images] or [Marks] */
+    fun look(): (Enum<*>, Region) -> Seen? {
         // It belongs to the ScreenshotManager, which closes it
         val screen = screenshots.getScreenshot()
 
         return { image, place ->
-            val picture = images[image]
-
-            // What the player has set may be lower, but a high value there must not turn the fence off
-            val least = minOf(platform.prefs.minSimilarity, if (image == Images.Stamina) 0.7 else 0.8)
+            val picture = when (image) {
+                is Images -> images[image]
+                is Marks -> pictures[image]
+                else -> error("$image is no picture")
+            }
+            val least = leastFor(image)
 
             screen.crop(transform.toImage(place)).use { part ->
                 part.findBestMatch(picture, least)?.let { match ->
@@ -60,6 +69,16 @@ class FenceEyes @Inject constructor(
         }
     }
 
+    private fun leastFor(image: Enum<*>) = when (image) {
+        // These allow something. The other buttons have 0.62 at most, and another amount in the question has 0.93
+        Marks.ReviveStone -> 0.8
+
+        Marks.ReviveQuestion -> 0.95
+
+        // What the player has set may be lower, but a high value there must not turn the fence off
+        else -> minOf(platform.prefs.minSimilarity, if (image == Images.Stamina) 0.7 else 0.8)
+    }
+
     private fun Pattern.brightness() = GrayImage.of(pixels()).mean()
 }
 
@@ -67,6 +86,9 @@ class FenceEyes @Inject constructor(
  * The last line of defence, right before every tap: on the screen of a defeat only what withdraws may be tapped, and in the
  * window for AP not the row of Saint Quartz. All other screens are not restricted, and whoever taps still has to know what is
  * there.
+ *
+ * In the story, the party may also be revived for as many Spirit Vein Stones as the player has allowed. The button and the
+ * question have to name them, because those for Saint Quartz and Command Spells are right beside it.
  *
  * It doesn't care which apples are eaten: whoever chooses one looks at its name.
  */
@@ -76,11 +98,23 @@ class TapFence @Inject constructor(
     private val places: Provider<Locations>,
     private val eyes: FenceEyes,
     private val exitManager: ExitManager,
+    private val prefs: IPreferences,
 ) {
     private val locations get() = places.get()
 
     /** Withdraw was tapped, so the dialog over it asks for that. The others there have OK in the same place. */
     private var isWithdrawing = false
+
+    /** The same for the button of the Spirit Vein Stones */
+    private var isReviving = false
+
+    /** Stones that were used in this run */
+    private var revivals = 0
+
+    private val mayRevive
+        get() = prefs.scriptMode == ScriptModeEnum.AiStory &&
+            prefs.gameServer is GameServer.Kr &&
+            revivals < prefs.storyRevivals
 
     /** @throws ForbiddenTapException if one of these must not be tapped now */
     fun check(vararg taps: Location) {
@@ -95,7 +129,7 @@ class TapFence @Inject constructor(
         )
     }
 
-    private fun allows(find: (Images, Region) -> Seen?, taps: Array<out Location>): Boolean {
+    private fun allows(find: (Enum<*>, Region) -> Seen?, taps: Array<out Location>): Boolean {
         val answers = listOf(
             around(locations.withdrawAcceptClick, 300, 100),
             around(locations.withdrawCloseClick, 300, 120),
@@ -109,13 +143,49 @@ class TapFence @Inject constructor(
         val button = around(withdraw.region.center, 400, 120)
 
         if (!withdraw.isCovered) {
-            return taps.all { it in button }.also { if (it) isWithdrawing = true }
+            val isOnWithdraw = taps.all { it in button }
+            if (!isOnWithdraw && !(mayRevive && isOnStone(find, taps, isCovered = false))) return false
+            // Only the dialog of the last button is answered
+            isWithdrawing = isOnWithdraw
+            isReviving = !isOnWithdraw
+
+            return true
+        }
+        if (isReviving && mayRevive) {
+            // The question may have come up right after somebody looked, so its button can be tapped again like that to withdraw
+            if (isOnStone(find, taps)) return true
+            if (find(Marks.ReviveQuestion, locations.withdrawRegion) != null) return answersRevival(taps)
         }
 
         if (isWithdrawing && taps.all { tap -> (answers + button).any { tap in it } }) return true
         val retry = around(locations.retryRegion.center, 300, 120)
 
         return taps.all { it in retry } && find(Images.Retry, locations.retryRegion) != null
+    }
+
+    private fun isOnStone(
+        find: (Enum<*>, Region) -> Seen?,
+        taps: Array<out Location>,
+        isCovered: Boolean = true,
+    ): Boolean {
+        val stone = find(Marks.ReviveStone, locations.withdrawRegion)?.takeIf { it.isCovered == isCovered }
+            ?: return false
+        val button = around(stone.region.center, 200, 100)
+
+        return taps.all { it in button }
+    }
+
+    /** One stone, so OK counts once. */
+    private fun answersRevival(taps: Array<out Location>): Boolean {
+        val (accept, cancel) = with(locations) {
+            listOf(REVIVE, -REVIVE).map { around(Location(it, 854).xFromCenter(), 300, 100) }
+        }
+        val isPaid = taps.all { it in accept }
+        if (!isPaid && !taps.all { it in cancel }) return false
+        isReviving = false
+        if (isPaid) revivals++
+
+        return true
     }
 
     private fun rowOf(quartz: Seen) = with(locations) {
@@ -130,6 +200,9 @@ class TapFence @Inject constructor(
     private companion object {
         const val LOOKS = 5
         val LOOK_WAIT = 500.milliseconds
+
+        /** From the middle to OK, and to Cancel on the other side */
+        const val REVIVE = 480
     }
 }
 
