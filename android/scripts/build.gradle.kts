@@ -46,6 +46,14 @@ tasks.test {
     // BoundaryTest reads them
     inputs.dir("../app/src/main/java").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir("../prefs/src/main/java").withPathSensitivity(PathSensitivity.RELATIVE)
+    // OneDirectionTest compares everything of FGA
+    inputs.files(
+        fileTree("..") {
+            include("fga-*.txt", "*.gradle.kts", "gradle.properties", "gradlew*", "gradle/**")
+            include("app/**", "libautomata/**", "prefs/**")
+            exclude("**/build/**")
+        },
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
     // Many tests read the pictures, models and data of the app
     inputs.dir("../app/src/main/assets").withPathSensitivity(PathSensitivity.RELATIVE)
 }
