@@ -12,7 +12,10 @@ COMMANDS = sorted(".".join(path.relative_to(ROOT).with_suffix("").parts).removes
                   if re.search(r'^if __name__ == "__main__":', path.read_text(encoding="utf-8"), re.MULTILINE))
 # Runs a command that is stopped as soon as it wants to change a file or to download something
 WATCHED = """
-import os, runpy, sys
+import os, platform, runpy, sys
+
+# Some libraries ask for it, and on a busy PC Python may start a program to find out
+platform.uname()
 
 def watch(event, args):
     writes = event == "open" and (any(c in args[1] for c in "wax+") if isinstance(args[1], str) else (args[2] or 0) & (os.O_WRONLY | os.O_RDWR))
