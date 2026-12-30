@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
 import io.github.lib_automata.ExitManager
 import io.github.lib_automata.dagger.ScriptScope
@@ -18,7 +17,7 @@ import kotlin.time.Duration.Companion.seconds
 @ScriptScope
 class AiFarm @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     parts: AiParts,
     help: QuestHelp,
     private val notes: QuestNotes,

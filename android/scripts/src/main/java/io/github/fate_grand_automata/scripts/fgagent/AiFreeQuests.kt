@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.lib_automata.ExitManager
 import io.github.lib_automata.dagger.ScriptScope
 import javax.inject.Inject
@@ -12,7 +11,7 @@ import javax.inject.Inject
 @ScriptScope
 class AiFreeQuests @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     parts: AiParts,
     help: QuestHelp,
     hunt: FreeQuestHunt,

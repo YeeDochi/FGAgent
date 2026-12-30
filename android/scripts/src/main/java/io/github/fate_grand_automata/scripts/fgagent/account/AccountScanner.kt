@@ -1,9 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.ScriptLog
-import io.github.fate_grand_automata.scripts.ScriptNotify
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.MysticCodeBook
 import io.github.fate_grand_automata.scripts.fgagent.PartyFinder
 import io.github.fate_grand_automata.scripts.fgagent.RunButton
@@ -14,14 +12,14 @@ import javax.inject.Inject
 /** Reads parts of the account from the game and saves each as soon as it is complete. */
 @ScriptScope
 class AccountScanner @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
     private val files: AccountFiles,
     private val aiFiles: AiFiles,
     private val button: RunButton,
     private val finder: PartyFinder,
-) : IFgoAutomataApi by api {
-    val readers by lazy { accountReaders(files, aiFiles, images) }
+) : HarnessApi by api {
+    val readers by lazy { accountReaders(files, aiFiles, pictures) }
     val equipment by lazy { EquipmentWalk(screen, readers.menus, finder.mysticCodes, finder::equipmentButton) }
 
     /**
@@ -60,7 +58,7 @@ class AccountScanner @Inject constructor(
                 "확실하지 않은 카드: ${cards[card.guess] ?: "모름"}${if (card.isKnown) "" else "?"}, ${card.level}/${card.maxLevel}",
             )
         }
-        if (new.isNotEmpty()) messages.notify(ScriptNotify.UnclearCards(now.unclear.size))
+        if (new.isNotEmpty()) talk.unclearCards(now.unclear.size)
     }
 
     /** Servants that are new or were raised, or all of them if they were never read */
@@ -102,5 +100,5 @@ class AccountScanner @Inject constructor(
         files.account().copy(mysticCodes = known)
     })
 
-    private fun say(text: String) = messages.log(ScriptLog.FgAgent("${AiAccount.MARK} $text"))
+    private fun say(text: String) = talk.say("${AiAccount.MARK} $text")
 }

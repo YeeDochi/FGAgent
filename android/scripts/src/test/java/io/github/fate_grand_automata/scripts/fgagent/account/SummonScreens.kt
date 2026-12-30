@@ -1,10 +1,11 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.IImageLoader
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.FakeScreens
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
+import io.github.fate_grand_automata.scripts.fgagent.Pictures
 import io.github.fate_grand_automata.scripts.hud.BattleSamples
 import io.github.fate_grand_automata.scripts.modules.BattleHudReader
 import io.github.fate_grand_automata.scripts.prefs.IPreferences
@@ -19,7 +20,7 @@ internal class SummonScreens(
     private val phone: SummonWalkTest.SummonPhone,
     prefs: IPreferences,
     private val fake: FakeScreens = FakeScreens(prefs),
-) : IFgoAutomataApi by fake {
+) : HarnessApi by fake {
     private class Picture(private val pixels: Pixels) : Pattern by mockk(relaxed = true) {
         override fun pixels() = pixels
         override fun close() = Unit
@@ -30,7 +31,9 @@ internal class SummonScreens(
             val image = firstArg<Images>()
             if (image == Images.FriendSummon) Picture(FRIEND_POINTS) else fake.images[image, secondArg<GameServer?>()]
         }
-        every { loadPictures(any(), any()) } answers {
+    }
+    override val pictures = mockk<Pictures> {
+        every { folder(any(), any()) } answers {
             AccountSamples.pictures(firstArg()).mapValues { (_, pixels) -> Picture(pixels) }
         }
     }

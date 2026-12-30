@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.entrypoints.isInSupport
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.AppleWalk
@@ -23,16 +21,16 @@ import kotlin.time.Duration.Companion.seconds
 /** What runs through quests need besides the battles: apples, the way back after a defeat, and the rewards in the end */
 @ScriptScope
 class QuestHelp @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
     private val scanner: AccountScanner,
-) : IFgoAutomataApi by api {
+) : HarnessApi by api {
     private val withdrawal by lazy {
         WithdrawWalk(screen, images[Images.Withdraw].pixels()) { useSameSnapIn { isLeft() } }
     }
     private val refill by lazy {
         val ok = listOf(Images.OkKR, Images.Ok).map { images[it].pixels() }
-        AppleWalk(screen, images.loadPictures("apples").pixels(), ok) { useSameSnapIn { isOutOfAp() } }
+        AppleWalk(screen, pictures.folder("apples").pixels(), ok) { useSameSnapIn { isOutOfAp() } }
     }
 
     /** How many apples were eaten */
@@ -115,7 +113,7 @@ class QuestHelp @Inject constructor(
     private fun isLeft() = images[Images.Menu] in locations.menuScreenRegion ||
         images[Images.NoticeClose] in locations.noticeCloseRegion
 
-    fun log(text: String) = messages.log(ScriptLog.FgAgent(text))
+    fun log(text: String) = talk.say(text)
 
     companion object {
         /** The button at the top left */

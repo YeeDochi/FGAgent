@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.lib_automata.ExitManager
 import io.github.lib_automata.dagger.ScriptScope
 import javax.inject.Inject
@@ -10,7 +9,7 @@ import javax.inject.Inject
  * support and starts the quest.
  */
 @ScriptScope
-class AiBattle @Inject constructor(exitManager: ExitManager, api: IFgoAutomataApi, parts: AiParts) :
+class AiBattle @Inject constructor(exitManager: ExitManager, api: HarnessApi, parts: AiParts) :
     AiScript(
         exitManager,
         api,

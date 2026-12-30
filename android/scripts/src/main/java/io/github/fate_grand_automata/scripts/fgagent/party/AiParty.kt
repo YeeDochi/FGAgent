@@ -1,9 +1,8 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.RunActivity
 import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.scripts.fgagent.RunStatus
@@ -22,7 +21,7 @@ import javax.inject.Inject
 @ScriptScope
 class AiParty @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
     private val files: AccountFiles,
     private val aiFiles: AiFiles,
@@ -30,7 +29,7 @@ class AiParty @Inject constructor(
     private val shown: ShownPartyReader,
     private val button: RunButton,
 ) : EntryPoint(exitManager),
-    IFgoAutomataApi by api {
+    HarnessApi by api {
     sealed class ExitReason(val cause: Exception? = null) {
         class Done(val cost: PartyCost) : ExitReason()
         data object Abort : ExitReason()
@@ -82,12 +81,12 @@ class AiParty @Inject constructor(
     private fun walk() = PartyWalk(
         screen,
         PartyReaders.of(
-            accountReaders(files, aiFiles, images),
-            images.loadPictures("item_digits").pixels(),
+            accountReaders(files, aiFiles, pictures),
+            pictures.folder("item_digits").pixels(),
             shown = shown,
         ),
         PartyCosts(files.catalog),
-    ) { messages.log(ScriptLog.FgAgent("$MARK $it")) }
+    ) { talk.say("$MARK $it") }
 
     companion object {
         /** Lines of the log that say how far it is. The same as those of FGAgent. */

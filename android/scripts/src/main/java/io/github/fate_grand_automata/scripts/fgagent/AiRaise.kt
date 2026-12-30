@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.contract.Ahead
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
@@ -21,7 +20,7 @@ import kotlin.time.Duration.Companion.seconds
 @ScriptScope
 class AiRaise @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     parts: AiParts,
     private val help: QuestHelp,
     hunt: FreeQuestHunt,

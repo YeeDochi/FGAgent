@@ -1,6 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.modules.BattleHudReader
 import io.github.lib_automata.Location
 import io.github.lib_automata.Swiper
@@ -34,10 +34,10 @@ internal fun MenuScreen.tap(point: Point) = tap(stage.x(point), point.y)
 
 @ScriptScope
 class LiveMenuScreen @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val hud: BattleHudReader,
     private val swiper: Swiper,
-) : IFgoAutomataApi by api,
+) : HarnessApi by api,
     MapScreen {
     override val stage by lazy {
         MenuStage((locations.scriptArea.width * MenuStage.HEIGHT / locations.scriptArea.height.toDouble()).roundToInt())

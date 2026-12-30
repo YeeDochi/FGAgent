@@ -1,7 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.fgagent.growth.Comeback
 import io.github.fate_grand_automata.scripts.fgagent.party.StoryParties
 import io.github.lib_automata.ExitManager
@@ -24,7 +22,7 @@ import kotlin.time.Duration.Companion.seconds
 @ScriptScope
 class AiStory @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val parts: AiParts,
     private val menu: StoryMenu,
     private val comeback: StoryComeback,

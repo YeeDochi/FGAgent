@@ -172,48 +172,15 @@ class ScriptRunnerNotification @Inject constructor(private val service: Service,
             .setTimeoutAfter(10_000) // 10s
             .build()
 
-        post(Ids.MESSAGE_NOTIFICATION, notification)
-        vibrate(100.milliseconds)
-    }
-
-    /** Stays until the user taps it, which opens the account in the app. */
-    fun askAboutCards(count: Int) {
-        val account = Intent(service, MainActivity::class.java)
-            .addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
-            )
-            .putExtra(MainActivity.SHOWS_ACCOUNT, true)
-        val text = service.getString(R.string.account_unclear, count)
-
-        post(
-            UNCLEAR_CARDS,
-            NotificationCompat.Builder(service, Channels.MESSAGE)
-                .setContentTitle(service.getString(R.string.account_unclear_title))
-                .setContentText(text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-                .setSmallIcon(R.mipmap.notification_icon)
-                .setContentIntent(
-                    PendingIntent.getActivity(
-                        service,
-                        UNCLEAR_CARDS,
-                        account,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    ),
-                )
-                .setAutoCancel(true)
-                .setOnlyAlertOnce(true)
-                .build(),
-        )
-    }
-
-    private fun post(id: Int, notification: Notification) {
         // Android 13+ needs a notification permission
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(service, POST_NOTIFICATIONS) == PERMISSION_GRANTED
         ) {
             // only show notification if allowed
-            NotificationManagerCompat.from(service).notify(id, notification)
+            NotificationManagerCompat.from(service).notify(Ids.MESSAGE_NOTIFICATION, notification)
         }
+
+        vibrate(100.milliseconds)
     }
 
     private fun vibrate(duration: Duration) {
@@ -238,9 +205,6 @@ class ScriptRunnerNotification @Inject constructor(private val service: Service,
     companion object {
         const val ACTION_STOP = "ACTION_STOP"
         const val KEY_ACTION = "action"
-
-        /** The notification of [askAboutCards] */
-        const val UNCLEAR_CARDS = 3
     }
 
     @AndroidEntryPoint

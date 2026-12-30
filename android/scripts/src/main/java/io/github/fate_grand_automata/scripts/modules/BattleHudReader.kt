@@ -1,7 +1,7 @@
 package io.github.fate_grand_automata.scripts.modules
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.enums.GameServer
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.hud.BattleHud
 import io.github.fate_grand_automata.scripts.hud.BattleHudLayout
 import io.github.fate_grand_automata.scripts.hud.BuffIconReader
@@ -18,14 +18,14 @@ import javax.inject.Inject
  * Reads HP, NP, gauges, stars and the wave from the battle screen while it waits for the player.
  */
 @ScriptScope
-class BattleHudReader @Inject constructor(api: IFgoAutomataApi) : IFgoAutomataApi by api {
-    private val numbers = NumberReader { char -> images.loadBattleGlyph(char).use { it.pixels() } }
+class BattleHudReader @Inject constructor(api: HarnessApi) : HarnessApi by api {
+    private val numbers = NumberReader { char -> pictures.glyph(char).use { it.pixels() } }
     private val gauges = EnemyGaugeReader()
-    val buffs by lazy { BuffIconReader(pictures("buffs", isColor = true)) }
-    val buffWindow by lazy { BuffWindowReader(buffs, pictures("buff_window", isColor = false)) }
+    val buffs by lazy { BuffIconReader(load("buffs", isColor = true)) }
+    val buffWindow by lazy { BuffWindowReader(buffs, load("buff_window", isColor = false)) }
 
-    private fun pictures(folder: String, isColor: Boolean) =
-        images.loadPictures(folder, isColor).mapValues { (_, picture) -> picture.use { it.pixels() } }
+    private fun load(folder: String, isColor: Boolean) =
+        pictures.folder(folder, isColor).mapValues { (_, picture) -> picture.use { it.pixels() } }
 
     val layout by lazy {
         BattleHudLayout(

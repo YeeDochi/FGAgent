@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest
@@ -48,11 +46,11 @@ class AiParts @Inject constructor(
  */
 abstract class AiScript(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val parts: AiParts,
     private val screens: Set<Screen>,
 ) : EntryPoint(exitManager),
-    IFgoAutomataApi by api {
+    HarnessApi by api {
     sealed class ExitReason(val cause: Exception? = null) {
         data object Won : ExitReason()
         data object Defeated : ExitReason()
@@ -715,7 +713,7 @@ abstract class AiScript(
     /** Taps [image], which [isShown] has just found there. */
     protected fun tap(image: Images, region: Region) = region.find(images[image])?.region?.click()
 
-    protected fun log(text: String) = messages.log(ScriptLog.FgAgent(text))
+    protected fun log(text: String) = talk.say(text)
 
     private companion object {
         val TITLE = setOf(Screen.ToTitle, Screen.ContinueBattle, Screen.Title)

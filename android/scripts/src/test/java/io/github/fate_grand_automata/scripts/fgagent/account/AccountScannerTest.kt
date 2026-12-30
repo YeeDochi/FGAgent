@@ -28,7 +28,7 @@ class AccountScannerTest {
     private val saves = mutableListOf<Account>()
     private var account = Account()
     private val app = FakeScreens().apply {
-        every { images.loadPictures(any(), any()) } answers {
+        every { pictures.folder(any(), any()) } answers {
             PICTURES.getOrPut(firstArg()) { load(firstArg(), isColor = secondArg()) }
                 .mapValues { (_, pixels) -> Picture(pixels) }
         }

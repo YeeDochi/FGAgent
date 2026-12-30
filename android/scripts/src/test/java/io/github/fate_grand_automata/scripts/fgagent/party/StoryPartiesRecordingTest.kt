@@ -1,9 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.IImageLoader
-import io.github.fate_grand_automata.scripts.IScriptMessages
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.ai.CurrentModels
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckNet
@@ -15,9 +12,11 @@ import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetup
 import io.github.fate_grand_automata.scripts.fgagent.FarmQuest
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.NextQuest
 import io.github.fate_grand_automata.scripts.fgagent.PartyNews
 import io.github.fate_grand_automata.scripts.fgagent.PartyTooSmallException
+import io.github.fate_grand_automata.scripts.fgagent.Pictures
 import io.github.fate_grand_automata.scripts.fgagent.QuestAtlas
 import io.github.fate_grand_automata.scripts.fgagent.QuestLetters
 import io.github.fate_grand_automata.scripts.fgagent.QuestNotes
@@ -25,6 +24,7 @@ import io.github.fate_grand_automata.scripts.fgagent.QuestRowReader
 import io.github.fate_grand_automata.scripts.fgagent.RunActivity
 import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.scripts.fgagent.RunStatus
+import io.github.fate_grand_automata.scripts.fgagent.RunTalk
 import io.github.fate_grand_automata.scripts.fgagent.StoryBattle
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
@@ -148,7 +148,7 @@ class StoryPartiesRecordingTest {
             stage = this
         }
 
-        private val api = mockk<IFgoAutomataApi>(relaxUnitFun = true) {
+        private val api = mockk<HarnessApi>(relaxUnitFun = true) {
             every { prefs } returns mockk<IPreferences> {
                 every { parties[any()] } answers { pick }
                 every { scriptMode } returns ScriptModeEnum.AiDaily
@@ -156,9 +156,9 @@ class StoryPartiesRecordingTest {
                 every { gameServer } returns GameServer.Kr
                 every { storyMysticCodes } returns false
             }
-            every { messages } returns mockk<IScriptMessages> {
-                every { log(any()) } answers {
-                    val text = (firstArg<ScriptLog>() as ScriptLog.FgAgent).text
+            every { talk } returns mockk<RunTalk> {
+                every { say(any()) } answers {
+                    val text = firstArg<String>()
                     // The app did the same before, but it didn't say why
                     if (!text.startsWith("Nobody to look for: ")) said += "  $text"
                 }
@@ -166,7 +166,9 @@ class StoryPartiesRecordingTest {
             val picture = mockk<Pattern>(relaxUnitFun = true) { every { pixels() } returns Pixels(1, 1, ByteArray(1)) }
             every { images } returns mockk<IImageLoader> {
                 every { get(any(), any()) } returns picture
-                every { loadPictures(any(), any()) } returns (0..9).associate { "$it" to picture }
+            }
+            every { pictures } returns mockk<Pictures> {
+                every { folder(any(), any()) } returns (0..9).associate { "$it" to picture }
             }
         }
         private val accounts = mockk<AccountFiles> {

@@ -1,7 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.fgagent.account.ChapterReader
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuFinder
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark
@@ -28,12 +26,12 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 @ScriptScope
 class StoryMenu @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val hud: BattleHudReader,
     private val swipe: Swiper,
     private val parties: StoryParties,
     private val files: AiFiles,
-) : IFgoAutomataApi by api {
+) : HarnessApi by api {
     enum class Step {
         /** It goes on */
         Going,
@@ -46,14 +44,14 @@ class StoryMenu @Inject constructor(
     }
 
     private val reader by lazy {
-        val marks = images.loadPictures("marks").mapValues { (_, picture) -> picture.use(Pattern::pixels) }
+        val marks = pictures.folder("marks").mapValues { (_, picture) -> picture.use(Pattern::pixels) }
 
         StoryMenuReader(marks.getValue("next"), marks.getValue("close_list"), marks.getValue("to_terminal"))
     }
 
     private val chapters by lazy { StoryChapters(files.storyBattles) }
-    private val menus by lazy { MenuFinder(images.loadPictures("account").pixels()) }
-    private val banners by lazy { ChapterReader(images.loadPictures("banners").pixels()) }
+    private val menus by lazy { MenuFinder(pictures.folder("account").pixels()) }
+    private val banners by lazy { ChapterReader(pictures.folder("banners").pixels()) }
 
     /** The chapter with which the story ends for the player. `null` if it goes on as far as it can */
     val last get() = prefs.storyLastChapter.takeIf { it > 0 }?.let { chapters.nameOf(it) ?: "$it" }
@@ -139,7 +137,7 @@ class StoryMenu @Inject constructor(
             quest == null && unmarked <= LOOKS -> Unit
 
             quest == null && (back != null || isAtGlobe(screen)) -> {
-                messages.log(ScriptLog.FgAgent("No quest is marked as the next one here; going back"))
+                talk.say("No quest is marked as the next one here; going back")
                 locations.menuBackClick.click()
             }
 
@@ -159,7 +157,7 @@ class StoryMenu @Inject constructor(
     private fun backToTerminal(): Step {
         isChosen = false
         if (++stepsBack > MAX_STEPS_BACK) return if (isPastLast) Step.PastLast else Step.NoQuest
-        messages.log(ScriptLog.FgAgent("Back to the Terminal, to see which chapter is the next one"))
+        talk.say("Back to the Terminal, to see which chapter is the next one")
         locations.menuBackClick.click()
         prefs.waitBeforeTurn.wait()
 

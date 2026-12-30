@@ -1,8 +1,8 @@
 package io.github.fate_grand_automata.scripts.entrypoints
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.GameServer
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.account.EssenceWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuFinder
@@ -21,14 +21,14 @@ import javax.inject.Inject
 @ScriptScope
 class AutoCraftEssence @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
 ) : EntryPoint(exitManager),
-    IFgoAutomataApi by api {
+    HarnessApi by api {
     /** @param times how often it was raised */
     class ExitException(val end: EssenceWalk.End, val times: Int) : Exception()
 
-    private val menus by lazy { MenuFinder(images.loadPictures("account").pixels()) }
+    private val menus by lazy { MenuFinder(pictures.folder("account").pixels()) }
 
     /** Whether this can start on this screen. Takes a new screenshot, so don't call this inside [useSameSnapIn]. */
     fun isHere() = prefs.gameServer is GameServer.Kr && menus.find(screen.look(), MenuMark.TitleEssences) != null

@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.InterludeWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
@@ -15,7 +14,7 @@ import javax.inject.Inject
 @ScriptScope
 class AiInterludes @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     parts: AiParts,
     help: QuestHelp,
     private val hunt: InterludeHunt,
@@ -26,12 +25,12 @@ class AiInterludes @Inject constructor(
 /** What [AiInterludes] does in the menus of the game */
 @ScriptScope
 class InterludeHunt @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
     private val scanner: AccountScanner,
     private val help: QuestHelp,
     private val notes: QuestNotes,
-) : IFgoAutomataApi by api,
+) : HarnessApi by api,
     QuestHunt {
     private val quests by lazy { InterludeWalk(screen, scanner.readers.menus, help::log, help::isQuestUnderway) }
 

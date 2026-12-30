@@ -11,7 +11,6 @@ changed app/src/main/java/io/github/fate_grand_automata/imaging/DroidCvPattern.k
 changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptLauncherResponseHandler.kt
 changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptManager.kt
 changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptRunnerMessageBox.kt
-changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptRunnerNotification.kt
 changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptRunnerOverlay.kt
 changed app/src/main/java/io/github/fate_grand_automata/shizuku/ShizukuGestures.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/Theme.kt
@@ -29,9 +28,7 @@ changed app/src/main/java/io/github/fate_grand_automata/ui/skill_maker/SkillMake
 changed app/src/main/java/io/github/fate_grand_automata/ui/skill_maker/SkillMakerMain.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/AutomataApplication.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/ExceptionHelpers.kt
-changed app/src/main/java/io/github/fate_grand_automata/util/ImageLoader.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/KnownException.kt
-changed app/src/main/java/io/github/fate_grand_automata/util/ScriptMessages.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/ViewExtensions.kt
 changed gradle.properties
 changed gradle/libs.versions.toml
@@ -43,8 +40,6 @@ changed prefs/src/main/java/io/github/fate_grand_automata/prefs/PerServerConfigP
 changed prefs/src/main/java/io/github/fate_grand_automata/prefs/PreferencesImpl.kt
 changed prefs/src/main/java/io/github/fate_grand_automata/prefs/core/PrefsCore.kt
 changed scripts/build.gradle.kts
-changed scripts/src/main/java/io/github/fate_grand_automata/scripts/IImageLoader.kt
-changed scripts/src/main/java/io/github/fate_grand_automata/scripts/IScriptMessages.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/Images.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoBattle.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoDetect.kt
@@ -61,7 +56,6 @@ changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/Se
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/SkillLocations.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/SupportScreenLocations.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/AutoSkill.kt
-changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Battle.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Caster.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/EnhancementScreen.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/SkillLevelReader.kt
@@ -110,19 +104,14 @@ knows app/src/main/java/io/github/fate_grand_automata/ui/main/MainScreen.kt
 knows app/src/main/java/io/github/fate_grand_automata/ui/main/MainScreenViewModel.kt
 knows app/src/main/java/io/github/fate_grand_automata/ui/runner/ScriptRunnerUI.kt
 knows app/src/main/java/io/github/fate_grand_automata/util/ExceptionHelpers.kt
-knows app/src/main/java/io/github/fate_grand_automata/util/ImageLoader.kt
-knows app/src/main/java/io/github/fate_grand_automata/util/ScriptMessages.kt
 knows libautomata/src/main/java/io/github/lib_automata/Pattern.kt
 knows prefs/src/main/java/io/github/fate_grand_automata/prefs/PerServerConfigPrefs.kt
 knows prefs/src/main/java/io/github/fate_grand_automata/prefs/PreferencesImpl.kt
 knows prefs/src/main/java/io/github/fate_grand_automata/prefs/core/PrefsCore.kt
-knows scripts/src/main/java/io/github/fate_grand_automata/scripts/IImageLoader.kt
-knows scripts/src/main/java/io/github/fate_grand_automata/scripts/IScriptMessages.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoDetect.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoFriendGacha.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoSkillUpgrade.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/Locations.kt
-knows scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Battle.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Caster.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Withdraw.kt
 knows scripts/src/main/java/io/github/fate_grand_automata/scripts/prefs/IPreferences.kt

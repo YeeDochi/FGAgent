@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.hud.BattleHudLayout
 import io.github.fate_grand_automata.scripts.hud.GrayImage
 import io.github.fate_grand_automata.scripts.hud.mean
@@ -29,10 +27,10 @@ import kotlin.time.TimeSource
  */
 @ScriptScope
 class SkillCaster @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val frontLine: FrontLine,
     private val hud: BattleHudReader,
-) : IFgoAutomataApi by api {
+) : HarnessApi by api {
     /** Dialogs that a skill can open. The Attack button can stay visible behind them. */
     private enum class Dialog {
         /** Allies or NP cards */
@@ -164,7 +162,7 @@ class SkillCaster @Inject constructor(
                 return cancel(open)
             }
             if (open == Dialog.Buttons) {
-                messages.log(ScriptLog.FgAgent("The skill still asks for something. Taking the first option"))
+                talk.say("The skill still asks for something. Taking the first option")
                 FIRST_BUTTON.xFromCenter().click()
             } else {
                 answer?.click()
@@ -173,7 +171,7 @@ class SkillCaster @Inject constructor(
     }
 
     private fun cancel(open: Dialog): Boolean {
-        messages.log(ScriptLog.FgAgent("Cancelling a skill that asks for something unknown"))
+        talk.say("Cancelling a skill that asks for something unknown")
         close(open)
         if (waitForCast() != null) throw ScreenLostException("A dialog of a skill could not be closed")
 
@@ -189,7 +187,7 @@ class SkillCaster @Inject constructor(
     private fun choose(choice: SkillChoice): Location? {
         val target = choice.target ?: return null
         if (!waitForDialog(if (choice.asksForNp) Dialog.Portraits else Dialog.Buttons)) {
-            messages.log(ScriptLog.FgAgent("The skill has nothing to choose"))
+            talk.say("The skill has nothing to choose")
             return null
         }
         // Until it has finished opening

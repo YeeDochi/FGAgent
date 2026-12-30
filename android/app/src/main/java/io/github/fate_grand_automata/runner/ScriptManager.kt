@@ -18,7 +18,6 @@ import io.github.fate_grand_automata.di.script.ScriptComponentBuilder
 import io.github.fate_grand_automata.di.script.ScriptEntryPoint
 import io.github.fate_grand_automata.di.service.ServiceCoroutineScope
 import io.github.fate_grand_automata.prefs.core.PrefsCore
-import io.github.fate_grand_automata.scripts.ScriptNotify
 import io.github.fate_grand_automata.scripts.entrypoints.AutoBattle
 import io.github.fate_grand_automata.scripts.entrypoints.AutoCraftEssence
 import io.github.fate_grand_automata.scripts.entrypoints.AutoFriendGacha
@@ -35,6 +34,7 @@ import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.AiScript
 import io.github.fate_grand_automata.scripts.fgagent.LostScreen
 import io.github.fate_grand_automata.scripts.fgagent.RehearsedStep
+import io.github.fate_grand_automata.scripts.fgagent.RunTalk
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountPart
 import io.github.fate_grand_automata.scripts.fgagent.account.AiAccount
@@ -100,6 +100,7 @@ class ScriptManager @Inject constructor(
     @param:ServiceCoroutineScope private val scope: CoroutineScope,
     private val launcherResponseHandler: ScriptLauncherResponseHandler,
     private val shizukuConnection: ShizukuConnection,
+    private val talk: RunTalk,
     private val aiFiles: AiFiles,
     private val accountFiles: AndroidAccountFiles,
     private val mock: MockBattle,
@@ -306,7 +307,7 @@ class ScriptManager @Inject constructor(
                 e.changes.drop(SHOWN_CHANGES).forEach { RunLog.add(changeText(it)) }
                 // The other one only comes for cards that were not there before
                 if (e.saved.isNotEmpty() && e.account.unclear.isNotEmpty()) {
-                    messages.notify(ScriptNotify.UnclearCards(e.account.unclear.size))
+                    talk.unclearCards(e.account.unclear.size)
                 }
 
                 if (e.reason !is AiAccount.ExitReason.Abort) {

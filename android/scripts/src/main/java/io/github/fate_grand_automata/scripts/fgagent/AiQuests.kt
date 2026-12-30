@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.lib_automata.ExitManager
 
 /**
@@ -10,7 +9,7 @@ import io.github.lib_automata.ExitManager
  * AP is refilled with as many apples as the player has allowed, and never with Saint Quartz. In the end it takes the rewards of the
  * master missions, if the player wants that.
  */
-abstract class AiQuests(exitManager: ExitManager, api: IFgoAutomataApi, parts: AiParts, private val help: QuestHelp) :
+abstract class AiQuests(exitManager: ExitManager, api: HarnessApi, parts: AiParts, private val help: QuestHelp) :
     AiScript(exitManager, api, parts, Screen.entries.toSet()) {
     /** Why no other quest is started. `null` while there may be one */
     private var end: ExitReason? = null

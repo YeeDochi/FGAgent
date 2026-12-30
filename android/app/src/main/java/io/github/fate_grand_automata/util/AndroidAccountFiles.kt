@@ -7,7 +7,7 @@ import io.github.fate_grand_automata.BuildConfig
 import io.github.fate_grand_automata.data.GameData
 import io.github.fate_grand_automata.data.GameParts
 import io.github.fate_grand_automata.prefs.core.AccountBook
-import io.github.fate_grand_automata.runner.ScriptRunnerNotification
+import io.github.fate_grand_automata.runner.LaplaceTalk
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountPart
@@ -153,7 +153,7 @@ class AndroidAccountFiles @Inject constructor(
         write(if (new.isStrongerThan(account())) new.copy(isPartyOutdated = true) else new)
         looks.tidy(new)
         if (new.unclear.isEmpty()) {
-            NotificationManagerCompat.from(context).cancel(ScriptRunnerNotification.UNCLEAR_CARDS)
+            NotificationManagerCompat.from(context).cancel(LaplaceTalk.UNCLEAR_CARDS)
         }
         changes++
     }
@@ -288,7 +288,7 @@ class AndroidAccountFiles @Inject constructor(
         change()
         if (chosen.id != before) {
             isAsked = false
-            NotificationManagerCompat.from(context).cancel(ScriptRunnerNotification.UNCLEAR_CARDS)
+            NotificationManagerCompat.from(context).cancel(LaplaceTalk.UNCLEAR_CARDS)
             changes++
         }
 

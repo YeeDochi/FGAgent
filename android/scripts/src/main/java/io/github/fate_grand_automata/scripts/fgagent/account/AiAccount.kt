@@ -1,10 +1,10 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.IImageLoader
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetupException
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
+import io.github.fate_grand_automata.scripts.fgagent.Pictures
 import io.github.fate_grand_automata.scripts.fgagent.RunActivity
 import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.scripts.fgagent.RunStatus
@@ -26,12 +26,12 @@ import javax.inject.Inject
 @ScriptScope
 class AiAccount @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val scanner: AccountScanner,
     private val files: AccountFiles,
     private val button: RunButton,
 ) : EntryPoint(exitManager),
-    IFgoAutomataApi by api {
+    HarnessApi by api {
     sealed class ExitReason(val cause: Exception? = null) {
         data object Done : ExitReason()
         data object Abort : ExitReason()
@@ -175,14 +175,14 @@ class AiAccount @Inject constructor(
     }
 }
 
-internal fun accountReaders(files: AccountFiles, aiFiles: AiFiles, images: IImageLoader) = AccountReaders.of(
+internal fun accountReaders(files: AccountFiles, aiFiles: AiFiles, pictures: Pictures) = AccountReaders.of(
     files.catalog,
     servants = aiFiles.faces,
     craftEssences = files.craftEssenceFaces,
     materials = files.materialFaces,
-    pictures = { folder -> images.loadPictures(folder).pixels() },
-    itemPictures = images.loadPictures("items", isColor = true).pixels(),
-    codes = { images.loadPictures("command_codes", isColor = true).pixels() },
+    pictures = { folder -> pictures.folder(folder).pixels() },
+    itemPictures = pictures.folder("items", isColor = true).pixels(),
+    codes = { pictures.folder("command_codes", isColor = true).pixels() },
 )
 
 internal fun Map<String, Pattern>.pixels() = mapValues { (_, picture) -> picture.use(Pattern::pixels) }

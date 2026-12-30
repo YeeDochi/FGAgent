@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.entrypoints.isInSupport
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.SupportClass
@@ -24,7 +22,7 @@ import kotlin.time.TimeSource
 internal const val MIN_START_QUESTION = 0.5
 
 /** Whether the game asks if a quest should start. It uses other words if the quest has no battle. */
-internal fun IFgoAutomataApi.isAskedToStart() = listOf(Images.StartQuestion, Images.StartSceneQuestion).any {
+internal fun HarnessApi.isAskedToStart() = listOf(Images.StartQuestion, Images.StartSceneQuestion).any {
     locations.startQuestionRegion.exists(images[it], similarity = MIN_START_QUESTION)
 }
 
@@ -34,7 +32,7 @@ internal fun IFgoAutomataApi.isAskedToStart() = listOf(Images.StartQuestion, Ima
  */
 @ScriptScope
 class QuestStart @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val hud: BattleHudReader,
     private val list: LiveSupportList,
     private val files: AiFiles,
@@ -42,7 +40,7 @@ class QuestStart @Inject constructor(
     private val parties: StoryParties,
     private val accounts: AccountFiles,
     private val screen: LiveMenuScreen,
-) : IFgoAutomataApi by api {
+) : HarnessApi by api {
     /** Who was picked last. `null` if they could not be read */
     var support: Support? = null
         private set
@@ -221,7 +219,7 @@ class QuestStart @Inject constructor(
         while (start.elapsedNow() < CLOSING_TIMEOUT && useSameSnapIn { isShown() }) 300.milliseconds.wait()
     }
 
-    private fun log(text: String) = messages.log(ScriptLog.FgAgent(text))
+    private fun log(text: String) = talk.say(text)
 
     private companion object {
         /** How often to ask for other supports if there are none */

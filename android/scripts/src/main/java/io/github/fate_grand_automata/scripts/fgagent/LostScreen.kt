@@ -1,7 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.entrypoints.AutoBattle
 import io.github.fate_grand_automata.scripts.entrypoints.AutoCraftEssence
 import io.github.fate_grand_automata.scripts.entrypoints.AutoFriendGacha
@@ -70,10 +68,10 @@ internal val Exception.isStuck: Boolean
 /** Keeps what the screen shows when a run ends there, see [isStuck]. */
 @ScriptScope
 class LostScreen @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screenshots: ScreenshotService,
     private val album: ScreenAlbum,
-) : IFgoAutomataApi by api {
+) : HarnessApi by api {
     /** To be called on the thread of the run, before its resources are released. It never fails. */
     fun keep(e: Exception) {
         if (!e.isStuck) return
@@ -90,5 +88,5 @@ class LostScreen @Inject constructor(
         }
     }
 
-    private fun log(text: String) = messages.log(ScriptLog.FgAgent(text))
+    private fun log(text: String) = talk.say(text)
 }

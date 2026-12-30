@@ -2,7 +2,6 @@ package io.github.fate_grand_automata.scripts.modules
 
 import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.entrypoints.AutoBattle
 import io.github.fate_grand_automata.scripts.models.NPUsage
 import io.github.fate_grand_automata.scripts.models.ParsedCard
@@ -26,7 +25,6 @@ class Battle @Inject constructor(
     private val shuffleChecker: ShuffleChecker,
     private val stageTracker: StageTracker,
     private val autoChooseTarget: AutoChooseTarget,
-    private val battleHudReader: BattleHudReader,
 ) : IFgoAutomataApi by api {
     init {
         prefs.stopAfterThisRun = false
@@ -79,10 +77,6 @@ class Battle @Inject constructor(
         }
 
         servantTracker.beginTurn()
-
-        if (battleHudReader.isSupported) {
-            messages.log(ScriptLog.BattleHudRead(battleHudReader.read()))
-        }
 
         val npUsage = autoSkill.execute(state.stage, state.turn)
         skillSpam.spamSkills()

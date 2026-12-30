@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.contract.Ahead
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
@@ -43,7 +41,7 @@ import kotlin.time.Duration.Companion.seconds
 /** What [Comeback] does in the game after a battle of the story. The [models] say what that should be. */
 @ScriptScope
 class StoryComeback @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
     private val accounts: AccountFiles,
     private val scanner: AccountScanner,
@@ -54,7 +52,7 @@ class StoryComeback @Inject constructor(
     private val notes: QuestNotes,
     private val models: CheckedModels,
     private val missing: MissingServants,
-) : IFgoAutomataApi by api,
+) : HarnessApi by api,
     ComebackGame {
     private val comeback by lazy { Comeback(rules(), this) }
     private val withdrawal by lazy {
@@ -64,12 +62,12 @@ class StoryComeback @Inject constructor(
     /** From the missions, see [openSummons] */
     val rewards get() = help.rewards
 
-    private val dailyQuests by lazy { DailyQuestReader(images.loadPictures("daily").pixels()) }
+    private val dailyQuests by lazy { DailyQuestReader(pictures.folder("daily").pixels()) }
 
     private val summons by lazy {
         val icon = images[Images.FriendSummon].pixels()
         val menus = scanner.readers.menus
-        val reader = SummonReader(scanner.readers.items, menus, images.loadPictures("card_digits").pixels(), icon)
+        val reader = SummonReader(scanner.readers.items, menus, pictures.folder("card_digits").pixels(), icon)
         SummonWalk(screen, menus, reader) {
             useSameSnapIn { images[Images.Menu] in locations.menuScreenRegion }
         }
@@ -344,7 +342,7 @@ class StoryComeback @Inject constructor(
         throw ScreenLostException("The Terminal was not reached")
     }
 
-    override fun log(text: String) = messages.log(ScriptLog.FgAgent(text))
+    override fun log(text: String) = talk.say(text)
 
     private companion object {
         const val TERMINAL_LOOKS = 20

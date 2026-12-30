@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.contract.NoAnswerException
 import io.github.fate_grand_automata.scripts.contract.PartyAnswer
@@ -11,6 +9,7 @@ import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.FriendChooser
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.NextQuest
 import io.github.fate_grand_automata.scripts.fgagent.PartyCards
 import io.github.fate_grand_automata.scripts.fgagent.PartyFinder
@@ -49,7 +48,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 @ScriptScope
 class StoryParties @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val hud: BattleHudReader,
     private val screen: LiveMenuScreen,
     private val accounts: AccountFiles,
@@ -61,7 +60,7 @@ class StoryParties @Inject constructor(
     private val button: RunButton,
     private val models: CheckedModels,
     private val missing: MissingServants,
-) : IFgoAutomataApi by api {
+) : HarnessApi by api {
     private val quests by lazy { QuestRowReader(files.questLetters, files.storyBattles) }
     private val costs by lazy { PartyCosts(accounts.catalog) }
     private val walk by lazy {
@@ -69,7 +68,7 @@ class StoryParties @Inject constructor(
             listOf(Images.StartQuest, Images.StartQuestSmall, Images.StartBattle).map { images[it].pixels() },
             finder.partyScreen,
         )
-        val readers = PartyReaders.of(scanner.readers, images.loadPictures("item_digits").pixels(), battleParty, shown)
+        val readers = PartyReaders.of(scanner.readers, pictures.folder("item_digits").pixels(), battleParty, shown)
 
         PartyWalk(screen, readers, costs, ::log)
     }
@@ -659,7 +658,7 @@ class StoryParties @Inject constructor(
         if (said.add(text)) log(text)
     }
 
-    private fun log(text: String) = messages.log(ScriptLog.FgAgent(text))
+    private fun log(text: String) = talk.say(text)
 
     private companion object {
         const val FRONT_LINE = 3

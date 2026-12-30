@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.IImageLoader
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.CardAffinityEnum
@@ -38,7 +37,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class BattlePhone(
     size: Size = Size(1920, 1080),
     private val party: List<String> = listOf("Mash", "Cu", "Emiya", "Medea", "Medusa", "Heracles"),
-) : IFgoAutomataApi {
+) : HarnessApi {
     enum class At { Battle, Confirm, Question, Master, Swap, Details, Cards, Notice, Lost }
 
     /** What a skill can ask. @param options where they are, from the middle of the screen */
@@ -133,6 +132,8 @@ internal class BattlePhone(
     private val fake = FakeScreens()
     val log get() = fake.log
     override val messages = fake.messages
+    override val talk = fake.talk
+    override val pictures = mockk<Pictures>()
     override val locations = locations(size, withBattle = true)
     private val middle = with(locations) { Location().xFromCenter().x }
     private val end = with(locations) { Location().xFromRight().x }

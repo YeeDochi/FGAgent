@@ -1,9 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.IImageLoader
-import io.github.fate_grand_automata.scripts.IScriptMessages
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.ai.sheba.Decks
 import io.github.fate_grand_automata.scripts.contract.Ahead
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
@@ -100,15 +97,15 @@ class StoryRaiseTest {
 
     private fun story(models: FakeModels): StoryComeback {
         val picture = mockk<Pattern> { every { pixels() } returns PICTURE }
-        val api = mockk<IFgoAutomataApi>(relaxUnitFun = true) {
+        val api = mockk<HarnessApi>(relaxUnitFun = true) {
             every { prefs } returns mockk<IPreferences>(relaxed = true) {
                 every { storyMaxDefeats } returns 3
                 every { storyRaises } returns true
                 every { storyMaterials } returns true
             }
-            every { messages } returns mockk<IScriptMessages> {
-                every { log(any()) } answers {
-                    this@StoryRaiseTest.log += (firstArg<ScriptLog>() as ScriptLog.FgAgent).text
+            every { talk } returns mockk<RunTalk> {
+                every { say(any()) } answers {
+                    this@StoryRaiseTest.log += firstArg<String>()
                 }
             }
             every { images } returns mockk<IImageLoader> { every { get(any(), any()) } returns picture }

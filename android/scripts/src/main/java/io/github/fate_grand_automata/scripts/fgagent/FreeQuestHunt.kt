@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.ChapterNotes
@@ -15,17 +14,17 @@ import javax.inject.Inject
 /** What [AiFreeQuests] does in the menus of the game */
 @ScriptScope
 class FreeQuestHunt @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
     private val scanner: AccountScanner,
     private val accounts: AccountFiles,
     private val help: QuestHelp,
     private val notes: QuestNotes,
-) : IFgoAutomataApi by api,
+) : HarnessApi by api,
     QuestHunt {
     private val quests by lazy {
-        val reader = FreeQuestReader(images.loadPictures("free_quests").pixels())
-        val chapters = ChapterReader(images.loadPictures("banners").pixels())
+        val reader = FreeQuestReader(pictures.folder("free_quests").pixels())
+        val chapters = ChapterReader(pictures.folder("banners").pixels())
         FreeQuestWalk(screen, scanner.readers.menus, reader, chapters, doneChapters, help::log, help::isQuestOpen)
     }
 

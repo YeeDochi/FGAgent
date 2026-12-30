@@ -1,9 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.IImageLoader
-import io.github.fate_grand_automata.scripts.IScriptMessages
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.contract.FakeModels
 import io.github.fate_grand_automata.scripts.contract.PartyAnswer
@@ -11,11 +8,14 @@ import io.github.fate_grand_automata.scripts.contract.PartyQuestion
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
 import io.github.fate_grand_automata.scripts.enums.SupportClass
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.PartyNews
 import io.github.fate_grand_automata.scripts.fgagent.PartyTooSmallException
+import io.github.fate_grand_automata.scripts.fgagent.Pictures
 import io.github.fate_grand_automata.scripts.fgagent.RunActivity
 import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.scripts.fgagent.RunStatus
+import io.github.fate_grand_automata.scripts.fgagent.RunTalk
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.CardInfo
@@ -67,7 +67,7 @@ class StoryPartiesModelsTest {
     /** Who was put into the game */
     private var put: List<PartyMember>? = null
 
-    private val api = mockk<IFgoAutomataApi>(relaxUnitFun = true) {
+    private val api = mockk<HarnessApi>(relaxUnitFun = true) {
         every { prefs } returns mockk<IPreferences> {
             every { parties[any()] } answers { pick }
             every { scriptMode } returns ScriptModeEnum.AiDaily
@@ -75,14 +75,16 @@ class StoryPartiesModelsTest {
             every { gameServer } returns GameServer.Kr
             every { storyMysticCodes } returns false
         }
-        every { messages } returns mockk<IScriptMessages> {
-            every { log(any()) } answers
-                { this@StoryPartiesModelsTest.log += (firstArg<ScriptLog>() as ScriptLog.FgAgent).text }
+        every { talk } returns mockk<RunTalk> {
+            every { say(any()) } answers
+                { this@StoryPartiesModelsTest.log += firstArg<String>() }
         }
         val picture = mockk<Pattern>(relaxUnitFun = true) { every { pixels() } returns Pixels(1, 1, ByteArray(1)) }
         every { images } returns mockk<IImageLoader> {
             every { get(any(), any()) } returns picture
-            every { loadPictures(any(), any()) } returns (0..9).associate { "$it" to picture }
+        }
+        every { pictures } returns mockk<Pictures> {
+            every { folder(any(), any()) } returns (0..9).associate { "$it" to picture }
         }
     }
 

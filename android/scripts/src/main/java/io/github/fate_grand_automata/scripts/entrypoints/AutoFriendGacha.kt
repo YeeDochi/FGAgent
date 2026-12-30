@@ -1,7 +1,7 @@
 package io.github.fate_grand_automata.scripts.entrypoints
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.account.ItemListReader
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuFinder
@@ -22,10 +22,10 @@ import javax.inject.Inject
 @ScriptScope
 class AutoFriendGacha @Inject constructor(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
 ) : EntryPoint(exitManager),
-    IFgoAutomataApi by api {
+    HarnessApi by api {
     /** Every `count` is how many times it summoned, however many cards that gave. */
     sealed class ExitReason {
         object InventoryFull : ExitReason()
@@ -41,12 +41,12 @@ class AutoFriendGacha @Inject constructor(
     private var count = 0
 
     private val walk by lazy {
-        val pictures = images.loadPictures("account").pixels()
-        val menus = MenuFinder(pictures)
+        val account = pictures.folder("account").pixels()
+        val menus = MenuFinder(account)
         val items =
-            ItemListReader(emptyMap(), pictures.getValue("item_label"), images.loadPictures("item_digits").pixels())
+            ItemListReader(emptyMap(), account.getValue("item_label"), pictures.folder("item_digits").pixels())
         val icon = images[Images.FriendSummon].pixels()
-        val reader = SummonReader(items, menus, images.loadPictures("card_digits").pixels(), icon)
+        val reader = SummonReader(items, menus, pictures.folder("card_digits").pixels(), icon)
         SummonWalk(screen, menus, reader) { images[Images.Menu] in locations.menuScreenRegion }
     }
 

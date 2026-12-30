@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.ChapterReader
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuestReader
@@ -20,13 +19,13 @@ import javax.inject.Inject
 /** What [WeeklyRun] does in the menus of the game */
 @ScriptScope
 class MissionRound @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
     private val scanner: AccountScanner,
     private val files: AiFiles,
     private val help: QuestHelp,
     private val notes: QuestNotes,
-) : IFgoAutomataApi by api {
+) : HarnessApi by api {
     private val missions by lazy {
         MissionWalk(screen, scanner.readers.menus, MissionReader(scanner.readers.items))
     }
@@ -34,15 +33,15 @@ class MissionRound @Inject constructor(
         WeeklyReader(
             files.missions.letters,
             files.missions.book,
-            images.loadPictures("missions").pixels(),
-            images.loadPictures("mission_digits").pixels(),
+            pictures.folder("missions").pixels(),
+            pictures.folder("mission_digits").pixels(),
         )
     }
     private val daily by lazy {
         DailyWalk(
             screen,
             scanner.readers.menus,
-            DailyQuestReader(images.loadPictures("daily").pixels()),
+            DailyQuestReader(pictures.folder("daily").pixels()),
             help::isQuestOpen,
         )
     }
@@ -50,9 +49,9 @@ class MissionRound @Inject constructor(
         FarmWalk(
             screen,
             scanner.readers.menus,
-            ChapterReader(images.loadPictures("banners").pixels()),
+            ChapterReader(pictures.folder("banners").pixels()),
             PlaceReader(files.questLetters),
-            FreeQuestReader(images.loadPictures("free_quests").pixels()),
+            FreeQuestReader(pictures.folder("free_quests").pixels()),
             files.missions.atlas,
             help::isQuestOpen,
         )

@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuestReader
@@ -13,14 +12,14 @@ import javax.inject.Inject
 /** What [AiDaily] does in the menus of the game */
 @ScriptScope
 class DailyRound @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val screen: LiveMenuScreen,
     private val scanner: AccountScanner,
     private val help: QuestHelp,
     private val notes: QuestNotes,
-) : IFgoAutomataApi by api {
+) : HarnessApi by api {
     private val quests by lazy {
-        val reader = DailyQuestReader(images.loadPictures("daily").pixels())
+        val reader = DailyQuestReader(pictures.folder("daily").pixels())
         DailyWalk(screen, scanner.readers.menus, reader, help::isQuestOpen)
     }
 

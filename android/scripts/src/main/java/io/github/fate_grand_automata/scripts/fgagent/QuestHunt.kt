@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.lib_automata.ExitManager
 
 /** Finds quests that give something only once, in the menus of the game */
@@ -20,7 +19,7 @@ interface QuestHunt {
  */
 abstract class AiQuestHunt(
     exitManager: ExitManager,
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     parts: AiParts,
     private val help: QuestHelp,
     private val hunt: QuestHunt,

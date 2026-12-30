@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.ai.ServantInfo
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuPicture
@@ -17,11 +15,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** Finds out from the screen who fights, so that nobody has to say so. */
 @ScriptScope
-class PartyFinder @Inject constructor(
-    api: IFgoAutomataApi,
-    private val files: AiFiles,
-    private val hud: BattleHudReader,
-) : IFgoAutomataApi by api {
+class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFiles, private val hud: BattleHudReader) :
+    HarnessApi by api {
     private val marks by lazy { pictures("marks") }
     private val places by lazy { PartyPlaces(marks.getValue("party_cost"), marks.getValue("party_mystic_code")) }
 
@@ -47,7 +42,7 @@ class PartyFinder @Inject constructor(
     }
 
     private fun pictures(folder: String) =
-        images.loadPictures(folder).mapValues { (_, picture) -> picture.use(Pattern::pixels) }
+        pictures.folder(folder).mapValues { (_, picture) -> picture.use(Pattern::pixels) }
 
     /** What the log said last about those who weren't recognised. The same party is read several times in a row. */
     private var lastUnsure = emptyList<String>()
@@ -155,7 +150,7 @@ class PartyFinder @Inject constructor(
         )
     }
 
-    private fun log(text: String) = messages.log(ScriptLog.FgAgent(text))
+    private fun log(text: String) = talk.say(text)
 
     /**
      * What a slot of the battle screen shows.

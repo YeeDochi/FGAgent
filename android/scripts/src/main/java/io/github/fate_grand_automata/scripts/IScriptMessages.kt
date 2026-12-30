@@ -1,7 +1,6 @@
 package io.github.fate_grand_automata.scripts
 
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
-import io.github.fate_grand_automata.scripts.hud.BattleHud
 import io.github.fate_grand_automata.scripts.models.CommandCard
 import io.github.fate_grand_automata.scripts.models.FieldSlot
 import io.github.fate_grand_automata.scripts.models.TeamSlot
@@ -19,9 +18,6 @@ sealed class ScriptNotify {
     class SupportListUpdatingIn(val time: Duration) : ScriptNotify()
     class BetweenRuns(val refills: Int, val runs: Int, val ceDrops: Int) : ScriptNotify()
     data object BondLevelUp : ScriptNotify()
-
-    /** Some cards of the account were not certain, so the user has to say in the app what they are. */
-    class UnclearCards(val count: Int) : ScriptNotify()
 }
 
 sealed class ScriptLog {
@@ -36,11 +32,6 @@ sealed class ScriptLog {
     class SupportFaceCardGroup(val group: List<CommandCard.Face>) : ScriptLog()
     class FaceCardGroups(val groups: List<List<CommandCard.Face>>) : ScriptLog()
     class ServantEnteredSlot(val servant: TeamSlot, val slot: FieldSlot) : ScriptLog()
-
-    class BattleHudRead(val hud: BattleHud) : ScriptLog()
-
-    /** What FGAgent sees and does in a battle */
-    class FgAgent(val text: String) : ScriptLog()
 
     class CardsBelongToServant(
         val cards: Iterable<CommandCard.Face>,

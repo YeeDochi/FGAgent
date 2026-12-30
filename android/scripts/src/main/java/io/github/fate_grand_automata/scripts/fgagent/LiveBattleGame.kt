@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.enums.CardAffinityEnum
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import io.github.fate_grand_automata.scripts.hud.BuffIcon
@@ -31,12 +29,12 @@ import kotlin.time.TimeSource
  */
 @ScriptScope
 class LiveBattleGame @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val hud: BattleHudReader,
     private val frontLine: FrontLine,
     private val caster: SkillCaster,
     private val swipe: Swiper,
-) : IFgoAutomataApi by api,
+) : HarnessApi by api,
     BattleGame,
     AutoCloseable {
     private val icons by lazy {
@@ -61,7 +59,7 @@ class LiveBattleGame @Inject constructor(
         repeat(CLEAR_LOOKS) { i ->
             val view = lookOnce()
             if (view.hud.enemies.any { it.present }) {
-                if (i > 0) messages.log(ScriptLog.FgAgent("No enemy was in view at first, so it looked ${i + 1} times"))
+                if (i > 0) talk.say("No enemy was in view at first, so it looked ${i + 1} times")
                 return view
             }
             WINDOW_POLL.wait()
@@ -176,7 +174,7 @@ class LiveBattleGame @Inject constructor(
             unclear = seen ?: unclear
         }
         val what = unclear?.let { "only partly clear: $it" } ?: "not clear"
-        messages.log(ScriptLog.FgAgent("The small cards are $what. So the card screen is opened for a look"))
+        talk.say("The small cards are $what. So the card screen is opened for a look")
 
         return null
     }
@@ -225,7 +223,7 @@ class LiveBattleGame @Inject constructor(
         if (images[Images.BattleSpeedDouble] !in region) {
             val button = region.find(images[Images.BattleSpeedNormal]) ?: return
             button.region.click()
-            messages.log(ScriptLog.FgAgent("The battle speed was normal, now it is double"))
+            talk.say("The battle speed was normal, now it is double")
         }
         isSpeedSet = true
     }
@@ -330,7 +328,7 @@ class LiveBattleGame @Inject constructor(
         // fifth card three of them are played in any case.
         for (card in CommandCard.Face.list) {
             if (hasAttackStarted()) return
-            messages.log(ScriptLog.FgAgent("The card screen is still open, so one more card is played"))
+            talk.say("The card screen is still open, so one more card is played")
             locations.attack.clickLocation(card).click()
         }
     }

@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuFinder
@@ -17,9 +15,8 @@ import kotlin.time.Duration.Companion.seconds
  * is, and waits until the explanation is closed. It also shows what a servant got, until there is a tap.
  */
 @ScriptScope
-class WindowCloser @Inject constructor(api: IFgoAutomataApi, private val screen: LiveMenuScreen) :
-    IFgoAutomataApi by api {
-    private val menus by lazy { MenuFinder(images.loadPictures("account").pixels()) }
+class WindowCloser @Inject constructor(api: HarnessApi, private val screen: LiveMenuScreen) : HarnessApi by api {
+    private val menus by lazy { MenuFinder(pictures.folder("account").pixels()) }
     private val words by lazy { TouchWords(images[Images.TouchScreen].pixels()) }
 
     /**
@@ -29,7 +26,7 @@ class WindowCloser @Inject constructor(api: IFgoAutomataApi, private val screen:
      */
     fun leaveMenu(): Boolean {
         if (prefs.gameServer !is GameServer.Kr || !TerminalWalk(screen, menus).leave()) return false
-        messages.log(ScriptLog.FgAgent("Went to the Terminal from another menu"))
+        talk.say("Went to the Terminal from another menu")
 
         return true
     }
@@ -45,14 +42,14 @@ class WindowCloser @Inject constructor(api: IFgoAutomataApi, private val screen:
         if (prefs.gameServer !is GameServer.Kr) return false
         val picture = screen.look()
         if (words.areOn(picture.screen)) {
-            messages.log(ScriptLog.FgAgent("The screen asked for a tap"))
+            talk.say("The screen asked for a tap")
             locations.middleOfScreenClick.click()
             1.seconds.wait()
 
             return true
         }
         val at = menus.findClose(picture, withButton = false) ?: return false
-        messages.log(ScriptLog.FgAgent("Closed a window that covered the screen"))
+        talk.say("Closed a window that covered the screen")
         screen.tap(at.x, at.y)
         // It fades out
         1.seconds.wait()

@@ -92,16 +92,6 @@ class ScriptMessages @Inject constructor(
             Timber.d("Servant: ${item.servant} in Slot: ${item.slot}")
         }
 
-        // Info level, so that a finished battle can be followed in the log of any build
-        is ScriptLog.FgAgent -> {
-            RunLog.add(item.text)
-            Timber.i("FGAgent: ${item.text}")
-        }
-
-        is ScriptLog.BattleHudRead -> {
-            Timber.d("Battle screen: ${item.hud}")
-        }
-
         is ScriptLog.CardsBelongToServant -> {
             val supportText = if (item.isSupport) "Support " else ""
             Timber.d("${item.cards} belong to ${supportText}${item.servant}")
@@ -158,8 +148,6 @@ class ScriptMessages @Inject constructor(
 
             toast(msg)
         }
-
-        is ScriptNotify.UnclearCards -> notification.askAboutCards(action.count)
 
         is ScriptNotify.BondLevelUp -> {
             notify(

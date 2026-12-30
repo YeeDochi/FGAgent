@@ -1,8 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.models.FieldSlot
 import io.github.lib_automata.Pattern
 import io.github.lib_automata.Region
@@ -18,8 +16,8 @@ import kotlin.time.Duration.Companion.seconds
  * script, and gives up on a slot when it doesn't recognize somebody.
  */
 @ScriptScope
-class FrontLine @Inject constructor(api: IFgoAutomataApi) :
-    IFgoAutomataApi by api,
+class FrontLine @Inject constructor(api: HarnessApi) :
+    HarnessApi by api,
     AutoCloseable {
     private var party = emptyList<String>()
     private val front = mutableListOf<Int?>()
@@ -97,13 +95,11 @@ class FrontLine @Inject constructor(api: IFgoAutomataApi) :
             if (!isChanged) return null
 
             member = reserve.removeFirstOrNull() ?: run {
-                messages.log(
-                    ScriptLog.FgAgent("Slot ${slot.index + 1} looks unfamiliar, but nobody was left in reserve"),
-                )
+                talk.say("Slot ${slot.index + 1} looks unfamiliar, but nobody was left in reserve")
                 return null
             }
             front[slot.index] = member
-            messages.log(ScriptLog.FgAgent("Member ${member + 1} entered slot ${slot.index + 1}"))
+            talk.say("Member ${member + 1} entered slot ${slot.index + 1}")
         }
         if (member !in portraits) {
             portraits[member] = locations.battle.servantChangeCheckRegion(slot).getPattern("Member ${member + 1}")

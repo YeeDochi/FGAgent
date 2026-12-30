@@ -1,8 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.IScriptMessages
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.ai.CurrentModels
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.ai.sheba.Decks
@@ -15,6 +12,7 @@ import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetup
 import io.github.fate_grand_automata.scripts.fgagent.FarmQuest
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.PartyNews
 import io.github.fate_grand_automata.scripts.fgagent.PartyTooSmallException
 import io.github.fate_grand_automata.scripts.fgagent.QuestAtlas
@@ -23,6 +21,7 @@ import io.github.fate_grand_automata.scripts.fgagent.QuestNotes
 import io.github.fate_grand_automata.scripts.fgagent.RunActivity
 import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.scripts.fgagent.RunStatus
+import io.github.fate_grand_automata.scripts.fgagent.RunTalk
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
@@ -54,16 +53,16 @@ class StoryPartiesTest {
     private var pick: PartyPick = PartyPick.Ai
     private var lastParty: BattleSetup? = null
 
-    private val api = mockk<IFgoAutomataApi>(relaxUnitFun = true) {
+    private val api = mockk<HarnessApi>(relaxUnitFun = true) {
         every { prefs } returns mockk<IPreferences> {
             every { parties[any()] } answers { pick }
             every { scriptMode } returns ScriptModeEnum.AiDaily
             every { recommendedParty } returns 15
             every { gameServer } returns GameServer.Kr
         }
-        every { messages } returns mockk<IScriptMessages> {
-            every { log(any()) } answers
-                { this@StoryPartiesTest.log += (firstArg<ScriptLog>() as ScriptLog.FgAgent).text }
+        every { talk } returns mockk<RunTalk> {
+            every { say(any()) } answers
+                { this@StoryPartiesTest.log += firstArg<String>() }
         }
     }
     private val accounts = mockk<AccountFiles> {

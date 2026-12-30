@@ -1,10 +1,8 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.IImageLoader
 import io.github.fate_grand_automata.scripts.IScriptMessages
 import io.github.fate_grand_automata.scripts.Images
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.prefs.IPreferences
 import io.github.lib_automata.Location
@@ -21,7 +19,7 @@ internal class FakeScreens(
     override val prefs: IPreferences = mockk(relaxed = true) {
         every { gameServer } returns GameServer.Kr
     },
-) : IFgoAutomataApi {
+) : HarnessApi {
     /** What can be seen now */
     var shown: () -> Set<Images> = { emptySet() }
     var onTap: (Location) -> Unit = {}
@@ -36,9 +34,15 @@ internal class FakeScreens(
     override val images = mockk<IImageLoader> {
         every { this@mockk[any(), any()] } answers { Picture(firstArg()) }
     }
-    override val messages = mockk<IScriptMessages>(relaxed = true) {
-        every { log(any()) } answers { firstArg<ScriptLog>().let { if (it is ScriptLog.FgAgent) log += it.text } }
+    override val messages = mockk<IScriptMessages>(relaxed = true)
+    override val talk = object : RunTalk {
+        override fun say(text: String) {
+            log += text
+        }
+
+        override fun unclearCards(count: Int) = Unit
     }
+    override val pictures = mockk<Pictures>()
 
     override fun Region.exists(image: Pattern, timeout: Duration, similarity: Double?) =
         (image as Picture).image in shown()

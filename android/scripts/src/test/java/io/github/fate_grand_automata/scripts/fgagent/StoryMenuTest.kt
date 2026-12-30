@@ -1,7 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
-import io.github.fate_grand_automata.scripts.IImageLoader
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.StoryMenu.Step
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
@@ -32,11 +30,11 @@ class StoryMenuTest {
             every { storyLastChapter } answers { last }
         },
     ).also { it.onTap = { (x, y) -> done += "tap $x $y" } }
-    private val screens = object : IFgoAutomataApi by fake {
-        override val images = mockk<IImageLoader> {
-            every { loadPictures("marks", any()) } returns MARKS.mapValues { Picture(it.value) }
-            every { loadPictures("banners", any()) } returns BANNERS.mapValues { Picture(it.value) }
-            every { loadPictures("account", any()) } returns MENUS.mapValues { Picture(it.value) }
+    private val screens = object : HarnessApi by fake {
+        override val pictures = mockk<Pictures> {
+            every { folder("marks", any()) } returns MARKS.mapValues { Picture(it.value) }
+            every { folder("banners", any()) } returns BANNERS.mapValues { Picture(it.value) }
+            every { folder("account", any()) } returns MENUS.mapValues { Picture(it.value) }
         }
     }
     private var screen = screen()

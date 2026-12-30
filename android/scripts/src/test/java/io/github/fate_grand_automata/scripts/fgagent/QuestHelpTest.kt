@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.IImageLoader
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.GameServer
@@ -44,7 +43,7 @@ class QuestHelpTest {
             }
         },
     )
-    private val screens = object : IFgoAutomataApi by fake {
+    private val screens = object : HarnessApi by fake {
         override val images = mockk<IImageLoader> {
             every { get(any(), any()) } answers {
                 when (val image = firstArg<Images>()) {
@@ -52,7 +51,9 @@ class QuestHelpTest {
                     else -> fake.images[image, secondArg<GameServer?>()]
                 }
             }
-            every { loadPictures("apples", any()) } returns APPLES.mapValues { Picture(it.value) }
+        }
+        override val pictures = mockk<Pictures> {
+            every { folder("apples", any()) } returns APPLES.mapValues { Picture(it.value) }
         }
     }
 

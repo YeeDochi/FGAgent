@@ -1,9 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent.growth
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.IImageLoader
-import io.github.fate_grand_automata.scripts.IScriptMessages
-import io.github.fate_grand_automata.scripts.ScriptLog
 import io.github.fate_grand_automata.scripts.ai.CurrentModels
 import io.github.fate_grand_automata.scripts.ai.ModelFiles
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckLimit
@@ -25,7 +22,10 @@ import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.FarmQuest
+import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
+import io.github.fate_grand_automata.scripts.fgagent.Pictures
 import io.github.fate_grand_automata.scripts.fgagent.QuestHelp
+import io.github.fate_grand_automata.scripts.fgagent.RunTalk
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.StoryBattle
 import io.github.fate_grand_automata.scripts.fgagent.StoryComeback
@@ -642,7 +642,7 @@ class ComebackRecordingTest {
             story = this
         }
 
-        private val api = mockk<IFgoAutomataApi>(relaxUnitFun = true) {
+        private val api = mockk<HarnessApi>(relaxUnitFun = true) {
             every { prefs } returns mockk<IPreferences> {
                 every { parties[any()] } returns PartyPick.Ai
                 every { scriptMode } returns ScriptModeEnum.AiStory
@@ -654,12 +654,14 @@ class ComebackRecordingTest {
                 every { storySummons } answers { SummonKind.FriendPoints in switches.summons }
                 every { storyQuartzSummons } answers { SummonKind.SaintQuartz in switches.summons }
             }
-            every { messages } returns mockk<IScriptMessages> {
-                every { log(any()) } answers { this@Story.log((firstArg<ScriptLog>() as ScriptLog.FgAgent).text) }
+            every { talk } returns mockk<RunTalk> {
+                every { say(any()) } answers { this@Story.log(firstArg<String>()) }
             }
             every { images } returns mockk<IImageLoader> {
                 every { get(any(), any()) } returns pattern(PICTURE)
-                every { loadPictures(any(), any()) } answers {
+            }
+            every { pictures } returns mockk<Pictures> {
+                every { folder(any(), any()) } answers {
                     PICTURES.getValue(firstArg()).associateWith { pattern(PICTURE) }
                 }
             }

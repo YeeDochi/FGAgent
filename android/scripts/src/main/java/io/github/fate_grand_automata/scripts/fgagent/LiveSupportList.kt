@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.modules.BattleHudReader
@@ -16,13 +15,13 @@ import kotlin.time.TimeSource
 /** The support list on the screen. Reads and taps the same as `Navigator` in `harness/` in FGAgent. */
 @ScriptScope
 class LiveSupportList @Inject constructor(
-    api: IFgoAutomataApi,
+    api: HarnessApi,
     private val files: AiFiles,
     private val hud: BattleHudReader,
     private val screen: SupportScreen,
     private val connectionRetry: ConnectionRetry,
     private val windows: WindowCloser,
-) : IFgoAutomataApi by api,
+) : HarnessApi by api,
     SupportList {
     private val layout by lazy {
         SupportListLayout(
@@ -34,7 +33,7 @@ class LiveSupportList @Inject constructor(
     private val reader by lazy {
         SupportListReader(
             faces = files.faces,
-            digits = images.loadPictures("list_digits").mapValues { (_, picture) -> picture.use(Pattern::pixels) },
+            digits = pictures.folder("list_digits").mapValues { (_, picture) -> picture.use(Pattern::pixels) },
             setupButton = images[Images.SupportConfirmSetupButton].pixels(),
             guestMark = images[Images.Guest].pixels(),
             allIcon = images[Images.SupportAll].pixels(),
