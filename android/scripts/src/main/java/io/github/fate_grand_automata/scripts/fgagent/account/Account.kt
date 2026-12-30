@@ -147,7 +147,13 @@ data class Account(
     fun levels(servant: Int) = servants.firstOrNull { it.number == servant }?.let {
         val appends = it.appends.takeIf { _ -> AccountValue.AppendSkills !in it.unread }.orEmpty()
 
-        ServantLevels(it.skills, it.np, append2 = appends.getOrNull(1), append5 = appends.getOrNull(4))
+        ServantLevels(
+            it.skills,
+            it.np,
+            append2 = appends.getOrNull(1),
+            append5 = appends.getOrNull(4),
+            codes = it.details?.takeIf { sheet -> AccountValue.CommandCodes !in sheet.unread }?.codes,
+        )
     }
 
     /** Whether there is a servant who is new, or has something higher than [before] */

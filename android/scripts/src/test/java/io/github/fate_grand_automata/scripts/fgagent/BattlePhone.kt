@@ -37,6 +37,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class BattlePhone(
     size: Size = Size(1920, 1080),
     private val party: List<String> = listOf("Mash", "Cu", "Emiya", "Medea", "Medusa", "Heracles"),
+    reads: BattleReads = BattleReads(),
 ) : HarnessApi {
     enum class At { Battle, Confirm, Question, Master, Swap, Details, Cards, Notice, Lost }
 
@@ -100,6 +101,9 @@ internal class BattlePhone(
     var menus = 0
     var hand = (0..4).map { Card(CardTypeEnum.Buster, mapOf(it % 3 to 0.9)) }
 
+    /** What is above the open cards. `null` = on a server where nobody can read that */
+    var screenshot: Pixels? = null
+
     /** By slot, how much the face on the card of its Noble Phantasm looks like the servant */
     var nps = emptyMap<Int, Double>()
 
@@ -136,6 +140,10 @@ internal class BattlePhone(
     override val places = places(size)
     override val pictures = mockk<Pictures> {
         every { this@mockk[any()] } answers { Picture(firstArg<Marks>()) }
+        every { folder(any(), any()) } answers {
+            val pictures = if (firstArg<String>() == "crit_digits") CardMarkTest.DIGITS else CardMarkTest.CODES
+            pictures.mapValues { (_, it) -> mockk<Pattern>(relaxUnitFun = true) { every { pixels() } returns it } }
+        }
     }
     override val locations = locations(size, withBattle = true)
     private val middle = with(locations) { Location().xFromCenter().x }
@@ -169,9 +177,13 @@ internal class BattlePhone(
             stageCountX = 0,
         )
 
-        val hud = mockk<BattleHudReader> { every { this@mockk.layout } returns layout }
+        val hud = mockk<BattleHudReader> {
+            every { this@mockk.layout } returns layout
+            every { isSupported } answers { screenshot != null }
+            every { this@mockk.screenshot() } answers { checkNotNull(screenshot) }
+        }
 
-        LiveBattleGame(this, hud, line, SkillCaster(this, line, hud), swipe = mockk())
+        LiveBattleGame(this, hud, line, SkillCaster(this, line, hud), swipe = mockk(), reads)
     }
 
     /** Whoever is in front has been seen after that. */

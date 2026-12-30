@@ -7,11 +7,13 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import io.github.fate_grand_automata.BuildConfig
 import io.github.fate_grand_automata.prefs.core.AccountBook
 import io.github.fate_grand_automata.prefs.core.PrefMaker
 import io.github.fate_grand_automata.runner.OverlayButton
 import io.github.fate_grand_automata.scripts.ai.ModelFiles
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
+import io.github.fate_grand_automata.scripts.fgagent.BattleReads
 import io.github.fate_grand_automata.scripts.fgagent.Pictures
 import io.github.fate_grand_automata.scripts.fgagent.RunButton
 import io.github.fate_grand_automata.scripts.fgagent.ScreenAlbum
@@ -62,6 +64,9 @@ interface LaplaceModule {
     fun bindRunButton(button: OverlayButton): RunButton
 
     companion object {
+        @Provides
+        fun provideBattleReads() = BattleReads.allBut(BuildConfig.BATTLE_NOT_READ)
+
         /** An account from before there were several lies in the settings of FGA */
         @Singleton
         @Provides

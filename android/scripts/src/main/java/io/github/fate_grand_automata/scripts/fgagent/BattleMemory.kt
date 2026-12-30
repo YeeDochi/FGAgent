@@ -19,6 +19,8 @@ class BattleView(
     val hud: BattleHud,
     /** By slot and skill */
     val skills: List<List<SkillIcon>>,
+    /** Of each card over the Attack button, `null` where they can't be read */
+    val cardStars: List<Int?> = emptyList(),
 )
 
 /**
@@ -50,7 +52,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     var wave = 0
         private set
     private var waves = plan.setup.waves.size
-    private var stars = 0
+    private var stars: Int? = null
+    private var cardStars = emptyList<Int?>()
     private var foes = Foes(emptyList())
 
     /** What the story database knows about this wave */
@@ -108,8 +111,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
             if (member == null) continue
             allies[member].see(view.hud.allyHp[slot], view.hud.allyNp[slot], view.skills[slot])
         }
-        // Without a number there is no reason to believe that there are any
-        stars = view.hud.stars ?: 0
+        stars = view.hud.stars
+        cardStars = view.cardStars
         // After the first turn, enemies are hurt and look like those of no battle
         if (foes.turn == 0 && found == null) recognize(view.hud)
         foes.see(view.hud)
@@ -189,7 +192,10 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
             reserve = reserve.map { allies[it].state() },
             enemies = foes.states(),
             target = foes.target,
-            hand = hand.forModel(stars),
+            hand = hand.forModel(stars, cardStars).map { card ->
+                val owner = card.slot?.let(::memberAt)
+                if (card.code == null && owner != null) card.copy(code = owner.codeOn(card.card)) else card
+            },
             turn = turn,
             wave = wave,
             waves = wave + later.size,

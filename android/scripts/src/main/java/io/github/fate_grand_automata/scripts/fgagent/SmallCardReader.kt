@@ -9,15 +9,11 @@ import io.github.fate_grand_automata.scripts.hud.round
 import io.github.fate_grand_automata.scripts.hud.toHsv
 import io.github.lib_automata.Location
 import io.github.lib_automata.Pixels
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.sin
 
 /**
  * Reads the five cards over the Attack button, so that nobody has to open the card screen before using skills.
  *
- * A small card looks like the one on the card screen, but turned and half as big. [SmallCard] undoes that. The sizes in
+ * A small card looks like the one on the card screen, but turned and half as big. [UprightCard] undoes that. The sizes in
  * here are in pixels of the upright card, which is 256 wide.
  *
  * This is a port of `read_mini_hand_colors` and `mini_card_owner` in `harness/vision.py` in FGAgent.
@@ -37,7 +33,7 @@ class SmallCardReader(supportRibbon: Pixels) {
         if (!areDealt(screen, attack)) {
             return null
         }
-        val colors = PLACES.map { color(SmallCard(screen, attack, it)) }
+        val colors = UprightCard.small(screen, attack).map(::color)
 
         return colors.takeIf { null !in it }?.filterNotNull()
     }
@@ -61,7 +57,7 @@ class SmallCardReader(supportRibbon: Pixels) {
     }
 
     /** From the emblem behind the first letter of "Buster", "Arts" or "Quick" */
-    private fun color(card: SmallCard): CardTypeEnum? {
+    private fun color(card: UprightCard): CardTypeEnum? {
         val pixels = card.colors(LETTER)
         val hues = pixels.filter { (_, s, v) -> s > 150 && v > 90 }.map { it.first }
         val shares = listOf(
@@ -85,10 +81,10 @@ class SmallCardReader(supportRibbon: Pixels) {
     fun <T : Any> owners(screen: Pixels, attack: Location, faces: Map<T, List<Pixels>>, support: T?): List<T?> {
         val templates = faces.mapValues { (_, pictures) -> pictures.map { GrayImage.of(it) } }
 
-        return PLACES.map { owner(SmallCard(screen, attack, it), templates, support) }
+        return UprightCard.small(screen, attack).map { owner(it, templates, support) }
     }
 
-    private fun <T : Any> owner(card: SmallCard, faces: Map<T, List<GrayImage>>, support: T?): T? {
+    private fun <T : Any> owner(card: UprightCard, faces: Map<T, List<GrayImage>>, support: T?): T? {
         if (support != null) {
             val ribbon = supportRibbon.findFast(card.gray(RIBBON))?.score ?: 0.0
             if (ribbon >= RIBBON_SIMILARITY) return support
@@ -113,96 +109,23 @@ class SmallCardReader(supportRibbon: Pixels) {
         }
     }
 
-    /** Middle of a card relative to the Attack button in script coordinates, and its angle in degrees, clockwise */
-    private class Place(val x: Double, val y: Double, val angle: Double)
-
-    private class Part(val rows: IntRange, val columns: IntRange) {
-        val width = columns.last - columns.first + 1
-        val height = rows.last - rows.first + 1
-    }
-
-    private class SmallCard(private val screen: Pixels, attack: Location, place: Place) {
-        private val cos = CARD_SCALE * cos(place.angle * PI / 180)
-        private val sin = CARD_SCALE * sin(place.angle * PI / 180)
-
-        // Where the upper left corner of the upright picture is on the screenshot
-        private val startX = (attack.x + place.x + cos * -MIDDLE_X - sin * -MIDDLE_Y) * SCRIPT_TO_IMAGE
-        private val startY = (attack.y + place.y + sin * -MIDDLE_X + cos * -MIDDLE_Y) * SCRIPT_TO_IMAGE
-
-        /** One channel of a pixel, mixed from the four around its place on the screenshot. Black outside of it. */
-        private fun value(x: Double, y: Double, channel: Int): Int {
-            val left = floor(x).toInt()
-            val top = floor(y).toInt()
-            val right = x - left
-            val low = y - top
-
-            fun at(x: Int, y: Int) =
-                if (x in 0 until screen.width && y in 0 until screen.height) screen[x, y, channel] else 0
-
-            return (
-                (at(left, top) * (1 - right) + at(left + 1, top) * right) * (1 - low) +
-                    (at(left, top + 1) * (1 - right) + at(left + 1, top + 1) * right) * low
-                ).round()
-        }
-
-        /** Blue, green and red */
-        private fun pixel(part: Part, i: Int): IntArray {
-            val column = part.columns.first + i % part.width
-            val row = part.rows.first + i / part.width
-            val x = startX + cos * column - sin * row
-            val y = startY + sin * column + cos * row
-
-            return IntArray(3) { value(x, y, it) }
-        }
-
-        fun colors(part: Part) = List(part.width * part.height) { i ->
-            val (b, g, r) = pixel(part, i)
-            toHsv(b, g, r)
-        }
-
-        fun gray(part: Part): GrayImage {
-            val data = ByteArray(part.width * part.height * 3)
-            for (i in 0 until part.width * part.height) {
-                pixel(part, i).forEachIndexed { channel, value -> data[i * 3 + channel] = value.toByte() }
-            }
-
-            return GrayImage.of(Pixels(part.width, part.height, data))
-        }
-    }
-
     private companion object {
         const val SCRIPT_TO_IMAGE = 0.5
-
-        /** Compared to the card screen */
-        const val CARD_SCALE = 0.5
-
-        /** The middle of a card on the card screen from the upper left corner of the upright picture, in script units */
-        const val MIDDLE_X = 256.0
-        const val MIDDLE_Y = 1013.0 - 690.0
-
-        /** Measured on Korean 1920x1080 screenshots. The cards sway by about 5 units. */
-        val PLACES = listOf(
-            Place(-289.0, -110.0, -64.8),
-            Place(-213.0, -215.0, -41.1),
-            Place(-113.0, -267.0, -18.2),
-            Place(7.0, -275.0, 7.6),
-            Place(127.0, -241.0, 28.3),
-        )
 
         /** An even part of the Attack button above its text */
         const val FACE_WIDTH = 74
         const val FACE_HEIGHT = 34
 
-        val LETTER = Part(222 until 262, 74 until 126)
+        val LETTER = UprightCard.Part(222 until 262, 74 until 126)
         const val MIN_SHARE = 0.08
         const val MAX_OTHER = 0.5
 
         /** Without the faces of the neighbors */
-        val FACE = Part(10 until 200, 40 until 200)
+        val FACE = UprightCard.Part(10 until 200, 40 until 200)
         const val FACE_SIMILARITY = 0.60
         const val LEAD = 0.1
 
-        val RIBBON = Part(56 until 108, 130 until 216)
+        val RIBBON = UprightCard.Part(56 until 108, 130 until 216)
         const val RIBBON_SIMILARITY = 0.70
     }
 }

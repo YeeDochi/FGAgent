@@ -24,6 +24,7 @@ class LiveBattleGameTest {
         frontLine = mockk(),
         caster = mockk { every { waitForBattle(any()) } answers { Images.BattleScreen in screens.shown() } },
         swipe = mockk(),
+        reads = BattleReads(),
     )
 
     /** @param needed how many taps it takes, because the game is busy */

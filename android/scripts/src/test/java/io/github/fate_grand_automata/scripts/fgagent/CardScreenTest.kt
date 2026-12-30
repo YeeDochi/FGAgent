@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import io.github.fate_grand_automata.scripts.fgagent.BattlePhone.At
 import io.github.fate_grand_automata.scripts.fgagent.BattlePhone.Card
 import io.github.fate_grand_automata.scripts.models.CommandCard
+import io.github.lib_automata.Size
 import io.mockk.every
 import io.mockk.unmockkAll
 import kotlin.test.AfterTest
@@ -114,6 +115,45 @@ class CardScreenTest {
             listOf<Int?>(2, 0, 1, 0, 2),
             owners(listOf("Koyan", "Cu", "Mash"), own, hidden, other, hidden, own),
         )
+    }
+
+    /** @return the stars and the codes */
+    private fun marks(
+        size: Size = BattlePhone.SIZES[0],
+        reads: BattleReads = BattleReads(),
+    ): Pair<List<Int?>, List<Int?>> {
+        val phone = BattlePhone(size, reads = reads).apply { support = 1 }.start().apply {
+            hand = listOf(0, 1, 2, 1, 0).map { card(CardTypeEnum.Arts, it) }
+            val width = size.width * 2 / 3
+            screenshot = CardMarkTest.Drawing(width, center = width).apply {
+                code(0, 6)
+                code(1, 109)
+                number(1, 70)
+                number(4, 100)
+            }.pixels
+        }
+
+        return phone.game.openCards().cards.let { cards -> cards.map { it.stars } to cards.map { it.code } }
+    }
+
+    private val stars = listOf<Int?>(0, 7, 0, 0, 10)
+
+    // The ribbon of the support may hide one
+    private val codes = listOf(6, 109, 0, null, 0)
+
+    @Test
+    fun `the critical chance and the command code are on the open cards`() = BattlePhone.SIZES.forEach { size ->
+        assertEquals(stars to codes, marks(size))
+    }
+
+    @Test
+    fun `what the build leaves out is not read`() {
+        val unknown = List<Int?>(5) { null }
+
+        assertEquals(unknown to codes, marks(reads = BattleReads.allBut("cardStars")))
+        assertEquals(stars to unknown, marks(reads = BattleReads.allBut("cardCodes")))
+        assertEquals(unknown to unknown, marks(reads = BattleReads.allBut("cardStars,cardCodes")))
+        assertFailsWith<IllegalArgumentException> { BattleReads.allBut("cardStar") }
     }
 
     @Test

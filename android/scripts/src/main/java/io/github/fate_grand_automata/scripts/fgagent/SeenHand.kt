@@ -16,6 +16,10 @@ data class SeenHand(val cards: List<Card>) {
         val affinity: CardAffinityEnum = CardAffinityEnum.Normal,
         /** Its servant can't act. The card can be played, but does nothing. */
         val isStunned: Boolean = false,
+        /** As the card itself shows them, 0 to 10. `null` if they couldn't be read */
+        val stars: Int? = null,
+        /** Collection number of its command code, 0 = none. `null` if it couldn't be told */
+        val code: Int? = null,
     ) {
         val isKnown get() = type != CardTypeEnum.Unknown && slot != null
     }
@@ -40,20 +44,42 @@ data class SeenHand(val cards: List<Card>) {
             val isSame = small != null && (big.slot == null || small.slot == null || big.slot == small.slot)
             val card = if (isCovered && isSame) big.copy(type = small!!.type) else big
             val same = small?.takeIf { it.type == card.type }
-            if (card.slot == null && same != null) card.copy(slot = same.slot) else card
+            val owned = if (card.slot == null && same != null) card.copy(slot = same.slot) else card
+            if (owned.code == null && same?.slot == owned.slot) owned.copy(code = same?.code) else owned
         },
     )
 
     /**
      * What the model gets.
      *
-     * Which card gets how many of the [stars] shows only on the card screen, and as text that nobody reads yet. So all
-     * cards get the same. The first ones get those that are left over, to keep the sum right.
+     * @param stars of all cards together, `null` if that couldn't be read
+     * @param shown how many each card has, where [cards] don't know it themselves
      */
-    fun forModel(stars: Int) = cards.mapIndexed { i, card ->
-        val all = stars.coerceIn(0, cards.size * MAX_CARD_STARS)
-        HandCard(card.slot, card.type, all / cards.size + (if (i < all % cards.size) 1 else 0))
+    fun forModel(stars: Int?, shown: List<Int?> = emptyList()): List<HandCard> {
+        val shares = shares(stars, cards.mapIndexed { i, card -> card.stars ?: shown.getOrNull(i) })
+
+        return cards.zip(shares) { card, share -> HandCard(card.slot, card.type, share, card.code) }
     }
+
+    /**
+     * If too little is clear, or the cards say more than there are, all of them get the same. The first ones get those that are
+     * left over, to keep the sum right.
+     */
+    private fun shares(stars: Int?, shown: List<Int?>): List<Int> {
+        if (stars == null) return shown.map { it ?: 0 }
+        val all = stars.coerceIn(0, cards.size * MAX_CARD_STARS)
+        val left = all - shown.sumOf { it ?: 0 }
+        val unclear = shown.count { it == null }
+
+        return when {
+            unclear == 0 && left >= 0 -> shown.map { it ?: 0 }
+            unclear == 1 && left in 0..MAX_CARD_STARS -> shown.map { it ?: left }
+            else -> cards.indices.map { i -> all / cards.size + (if (i < all % cards.size) 1 else 0) }
+        }
+    }
+
+    /** For when the stars may have changed since they were read */
+    fun withoutStars() = SeenHand(cards.map { it.copy(stars = null) })
 
     /**
      * The next cards for when the model can't be asked: NPs, then like FGA does by default: weak before neutral before
@@ -77,7 +103,9 @@ data class SeenHand(val cards: List<Card>) {
             card.type == CardTypeEnum.Unknown -> "stunned"
             else -> "stunned-${card.type}"
         }
-        "$type${card.slot?.let { "(${it + 1})" } ?: "(?)"}"
+        val stars = card.stars?.takeIf { it > 0 }?.let { " ${it * 10}%" }.orEmpty()
+        val code = card.code?.takeIf { it > 0 }?.let { " #$it" }.orEmpty()
+        "$type${card.slot?.let { "(${it + 1})" } ?: "(?)"}$stars$code"
     }
 
     companion object {

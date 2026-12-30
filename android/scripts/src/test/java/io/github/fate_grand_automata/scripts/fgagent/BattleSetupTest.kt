@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.ai.ServantTables
+import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -195,6 +196,31 @@ class BattleSetupTest {
         assertEquals(listOf(2, 3, 1), BattlePlan(seen, tables).members.map { it.reloads })
         // Nobody knows those of a support
         assertEquals(listOf(1, 2, 0), party.withNewSupport(listOf("11", "3", "15"), tables)!!.append2)
+    }
+
+    @Test
+    fun `command codes stay with their servant`() {
+        val (one, other) = listOf(0, 5, 5, 0, 7) to listOf(1, 1, 2, 3, 4)
+        val party = BattleSetup(listOf("11", "3", "2"), codes = listOf(emptyList(), one, one))
+        val seen = party.with(cards("2", "15", "11"), mapOf(1 to ServantLevels(codes = other)), tables)
+
+        assertEquals(listOf(one, other, emptyList()), seen.codes)
+        assertEquals(seen, BattleSetup.parse(seen.toJson()))
+        // Nobody knows those of a support
+        assertEquals(emptyList(), party.withNewSupport(listOf("11", "3", "15"), tables)!!.codes[2])
+    }
+
+    @Test
+    fun `the code on a card is only known if it does not matter which one of its color it is`() {
+        // Quick, Arts, Arts, Buster, Buster
+        val party = BattleSetup(listOf("2", "3", "11"), codes = listOf(listOf(8, 5, 5, 0, 7), List(5) { 0 }))
+        val (mixed, none, unread) = BattlePlan(party, tables).members
+        fun codes(member: BattlePlan.Member) =
+            listOf(CardTypeEnum.Quick, CardTypeEnum.Arts, CardTypeEnum.Buster).map(member::codeOn)
+
+        assertEquals(listOf(8, 5, null), codes(mixed))
+        assertEquals(listOf<Int?>(0, 0, 0), codes(none))
+        assertEquals(listOf(null, null, null), codes(unread))
     }
 
     @Test

@@ -214,6 +214,8 @@ data class HandCard(
     val card: CardTypeEnum,
     /** 0 to 10, each is worth 10% critical chance */
     val stars: Int,
+    /** Collection number of the command code on it, 0 = none, `null` if it couldn't be told */
+    val code: Int? = null,
 )
 
 /** The kinds of buffs that the model's input or the legal actions depend on. Others don't have to be tracked. */

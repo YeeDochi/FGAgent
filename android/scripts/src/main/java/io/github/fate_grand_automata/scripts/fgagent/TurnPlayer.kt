@@ -140,7 +140,7 @@ class TurnPlayer(
      * It stays the same for the whole turn, except for who the cards belong to after an Order Change.
      */
     private fun peek(): SeenHand {
-        val seen = game.smallHand() ?: game.openCards().also { game.closeCards() }
+        val seen = game.smallHand() ?: game.openCards().also { game.closeCards() }.withoutStars()
         log("Hand: $seen")
         hand = seen
 

@@ -35,14 +35,22 @@ android {
         val ownUrl = findProperty("gameDataUrl") as String?
         val gameData = ownUrl ?: "https://github.com/YeeDochi/Laplace/releases/download/game-data/"
         buildConfigField("String", "GAME_DATA_URL", "\"$gameData\"")
-        // Which values of the account are left out, see gradle.properties
+        // Which values of the account and of a battle are left out, see gradle.properties
         val notRead = providers.gradlePropertiesPrefixedBy("laplace.read.").get()
             .mapKeys { (key, _) -> key.removePrefix("laplace.read.") }
             .onEach { (key, value) ->
                 require(value in listOf("true", "false")) { "laplace.read.$key is $value, not true or false" }
             }
             .filterValues { it == "false" }.keys.sorted()
-        buildConfigField("String", "ACCOUNT_NOT_READ", "\"${notRead.joinToString(",")}\"")
+        val (inBattle, inAccount) = notRead.partition { it.startsWith("battle.") }
+        buildConfigField("String", "ACCOUNT_NOT_READ", "\"${inAccount.joinToString(",")}\"")
+        buildConfigField(
+            "String",
+            "BATTLE_NOT_READ",
+            "\"${inBattle.joinToString(",") {
+                it.removePrefix("battle.")
+            }}\"",
+        )
     }
 
     buildTypes {

@@ -38,6 +38,6 @@ JDK 21과 Android SDK가 필요합니다. 이 폴더에서 실행합니다.
 ```
 
 - APK는 `laplace/build/outputs/apk/debug/laplace-debug.apk`에 생깁니다. Kotlin 코드를 고친 뒤에는 `spotlessApply`로 모양을 맞춥니다.
-- 모델에 필요 없는 계정 값은 [`gradle.properties`](gradle.properties)의 `laplace.read.*`를 `false`로 바꾸고 빌드하면 읽지 않습니다. 한 번만 해 보려면 `.\gradlew.bat :laplace:assembleDebug "-Plaplace.read.appendSkills=false"`처럼 씁니다. 모델이 받는 값은 [규약](../docs/HARNESS_MODEL_CONTRACT.md)에 있습니다.
+- 모델에 필요 없는 계정 값은 [`gradle.properties`](gradle.properties)의 `laplace.read.*`를 `false`로 바꾸고 빌드하면 읽지 않습니다. 한 번만 해 보려면 `.\gradlew.bat :laplace:assembleDebug "-Plaplace.read.appendSkills=false"`처럼 씁니다. 전투 중에 읽는 값은 `laplace.read.battle.*`입니다. 모델이 받는 값은 [규약](../docs/HARNESS_MODEL_CONTRACT.md)에 있습니다.
 - `scripts/src/test/resources`의 `account`, `menus`, `battle-hud`는 실제 계정의 화면에서 잘라 낸 그림이라 git에 없습니다. 그림이 없는 PC에서는 그 시험을 건너뜁니다.
 - 하네스, 시뮬레이터, 모델이 바뀌면 앱이 쓰는 자료를 다시 만들어야 합니다. 명령은 `../harness/README.md`의 앱 부분에 있습니다.

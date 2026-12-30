@@ -105,7 +105,7 @@
     <string name="rehearsal_arts">Arts</string>
     <string name="rehearsal_quick">Quick</string>
     <string name="rehearsal_card">Card</string>
-    <string name="rehearsal_unsure">Only NP and stars from skills are counted, not HP, for example. So it may turn out differently.</string>
+    <string name="rehearsal_unsure">This was a rehearsal, so no skill was really used. HP that these skills would change is not counted, so a real battle may turn out differently.</string>
     <string name="rehearsal_until_order">What comes after the Order Change depends on what the game shows then.</string>
     <string name="laplace_battle_about">Plays the battle on the screen to its end.</string>
     <string name="laplace_farm_about">Repeats a quest with the skills in the order of a battle script of FGA. The AI does not play here yet.</string>

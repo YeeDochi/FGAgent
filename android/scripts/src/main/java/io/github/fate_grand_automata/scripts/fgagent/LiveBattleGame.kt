@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.scripts.fgagent
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.CardAffinityEnum
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
+import io.github.fate_grand_automata.scripts.fgagent.account.pixels
 import io.github.fate_grand_automata.scripts.hud.BuffIcon
 import io.github.fate_grand_automata.scripts.hud.BuffWindowReader
 import io.github.fate_grand_automata.scripts.hud.SeenBuff
@@ -34,6 +35,7 @@ class LiveBattleGame @Inject constructor(
     private val frontLine: FrontLine,
     private val caster: SkillCaster,
     private val swipe: Swiper,
+    private val reads: BattleReads,
 ) : HarnessApi by api,
     BattleGame,
     AutoCloseable {
@@ -41,6 +43,13 @@ class LiveBattleGame @Inject constructor(
         SkillIconReader(listOf(Marks.SkillFrame, Marks.SkillFrameLit).map { pictures[it].pixels() })
     }
     private val smallCards by lazy { SmallCardReader(pictures[Marks.SupportSmall].pixels()) }
+
+    private val marks by lazy {
+        CardMarkReader(
+            digits = pictures.folder("crit_digits").pixels(),
+            codes = pictures.folder("command_codes", isColor = true).pixels(),
+        )
+    }
 
     private var lastScreen: Pixels? = null
     private var waveCounter: Pattern? = null
@@ -75,6 +84,7 @@ class LiveBattleGame @Inject constructor(
         return BattleView(
             hud.read(screen),
             FieldSlot.list.map { slot -> List(3) { icons.read(screen, hud.layout.skillIcon(slot.index, it)) } },
+            if (reads(BattleValue.CardStars)) marks.smallStars(screen, hud.layout.attackButton) else emptyList(),
         )
     }
 
@@ -170,7 +180,7 @@ class LiveBattleGame @Inject constructor(
             val screen = lastScreen.takeIf { i == 0 } ?: hud.screenshot()
 
             val seen = readSmallHand(screen)
-            if (seen?.isComplete == true) return seen
+            if (seen?.isComplete == true) return seen.withSmallCodes(screen)
             unclear = seen ?: unclear
         }
         val what = unclear?.let { "only partly clear: $it" } ?: "not clear"
@@ -188,6 +198,16 @@ class LiveBattleGame @Inject constructor(
         return SeenHand(colors.zip(owners) { color, owner -> SeenHand.Card(color, owner) })
     }
 
+    /** The pictures for it are only of the Korean server. */
+    private fun reads(value: BattleValue) = hud.isSupported && value in reads
+
+    private fun SeenHand.withSmallCodes(screen: Pixels): SeenHand {
+        if (!reads(BattleValue.CardCodes)) return this
+        val codes = marks.smallCodes(screen, hud.layout.attackButton)
+
+        return SeenHand(cards.zip(codes) { card, code -> card.copy(code = code) })
+    }
+
     private fun supportSlot() = frontLine.support?.let { frontLine.members.indexOf(it) }?.takeIf { it >= 0 }
 
     override fun openCards(): SeenHand {
@@ -198,7 +218,10 @@ class LiveBattleGame @Inject constructor(
         }
         if (!isOpen) throw ScreenLostException("The Attack button did not open the card screen")
 
-        return waitForCards().also { useSameSnapIn { speedUp() } }
+        val hand = waitForCards().withBigMarks()
+        useSameSnapIn { speedUp() }
+
+        return hand
     }
 
     /** The cards once they lie still, but no later than the player has set. */
@@ -214,6 +237,23 @@ class LiveBattleGame @Inject constructor(
         }
 
         return useSameSnapIn { readCards() }
+    }
+
+    private fun SeenHand.withBigMarks(): SeenHand {
+        val (hasStars, hasCodes) = reads(BattleValue.CardStars) to reads(BattleValue.CardCodes)
+        if (!hasStars && !hasCodes) return this
+        val screen = hud.screenshot()
+        val center = locations.scriptArea.center.x
+        val stars = if (hasStars) marks.bigStars(screen, center) else emptyList()
+        val codes = if (hasCodes) marks.bigCodes(screen, center) else emptyList()
+
+        return SeenHand(
+            cards.mapIndexed { i, card ->
+                // The ribbon of the support is where the code is, so "none" may only mean that it covers one
+                val code = codes.getOrNull(i)?.takeIf { it != 0 || card.slot != supportSlot() }
+                card.copy(stars = stars.getOrNull(i), code = code)
+            },
+        )
     }
 
     /** At the normal speed everything in a battle takes longer, and nobody is there to press the button. */

@@ -2,6 +2,7 @@ package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.ai.AiBattleState
+import io.github.fate_grand_automata.scripts.ai.ScreenChange
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.contract.BattleAnswer
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
@@ -121,6 +122,22 @@ class RehearsalTest {
         assertEquals(130, NobleGauge.filled(130.0, NobleGauge.most(npLevel = 2)))
         assertEquals(300, NobleGauge.filled(999.0, NobleGauge.most(npLevel = 5)))
         assertEquals(0, NobleGauge.filled(-20.0, NobleGauge.most(npLevel = 1)))
+    }
+
+    /** The screen still shows how the old ones are shared, and nobody knows where the others would go. */
+    @Test
+    fun `stars that skills give are shared by all cards`() {
+        battle.cardStars = listOf(10, 2, 0, 0, 0)
+        battle.hand = SeenHand(battle.hand.cards.map { it.copy(stars = 2) })
+        val rehearsal = Rehearsal(battle, BattlePlan(BattleSetup(PARTY), tables))
+        assertEquals(battle.cardStars, rehearsal.look().cardStars)
+        assertEquals(battle.hand, rehearsal.openCards())
+        battle.closeCards()
+
+        rehearsal.expect(ScreenChange(List(3) { 0.0 }, stars = 5))
+        assertEquals(17, rehearsal.look().hud.stars)
+        assertEquals(emptyList(), rehearsal.look().cardStars)
+        assertTrue(rehearsal.openCards().cards.all { it.stars == null })
     }
 
     @Test

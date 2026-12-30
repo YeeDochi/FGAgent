@@ -27,6 +27,9 @@ class FakeBattle(size: Int = 6) : BattleGame {
     val enemyHp = mutableListOf<Int?>(30_000, 40_000, 50_000)
     var target = 2
     var stars: Int? = 12
+
+    /** Of each small card. Empty if they can't be read */
+    var cardStars = emptyList<Int?>()
     var wave: BattleHud.Wave? = BattleHud.Wave(1, 3)
 
     /** Member to skill */
@@ -56,7 +59,11 @@ class FakeBattle(size: Int = 6) : BattleGame {
             }
         }
 
-        return BattleView(BattleHud(List(3) { 10_000 }, allyNp, enemyHp.toList(), enemies, stars, wave), skills)
+        return BattleView(
+            BattleHud(List(3) { 10_000 }, allyNp, enemyHp.toList(), enemies, stars, wave),
+            skills,
+            cardStars,
+        )
     }
 
     /** Otherwise it is a server whose icons can't be read */

@@ -37,7 +37,7 @@ class BattleMemoryTest {
         },
     ) = battle.look().let { view ->
         beginTurn(wave, isSameWave = true)
-        see(BattleView(view.hud.hud(), view.skills))
+        see(BattleView(view.hud.hud(), view.skills, view.cardStars))
         state(hand)
     }
 
@@ -216,6 +216,23 @@ class BattleMemoryTest {
         assertEquals(80.0, memory.turn().front[0]!!.np)
         battle.allyNp = listOf(null, 90, 100)
         assertEquals(listOf(0.0, 90.0, 100.0), memory.turn().front.map { it!!.np })
+    }
+
+    /** "A1 B1 Q2 B3 A3" */
+    @Test
+    fun `the model gets the stars and the code of each card`() {
+        val setup = BattleSetup(listOf("2", "17", "37"), codes = listOf(listOf(0, 5, 5, 0, 7), List(5) { 0 }))
+        val memory = BattleMemory(BattlePlan(setup, tables))
+        battle.stars = 6
+        battle.cardStars = listOf(3, 0, 1, 2, 0)
+        val seen = memory.turn().hand
+
+        assertEquals(listOf(3, 0, 1, 2, 0), seen.map { it.stars })
+        // From the account. Of two Buster cards, only one has a code, and nothing is known about the third servant
+        assertEquals(listOf(5, null, 0, null, null), seen.map { it.code })
+        // The card itself knows it better
+        val shown = SeenHand(hand.cards.zip(listOf(9, 7, null, 0, null)) { card, code -> card.copy(code = code) })
+        assertEquals(listOf(9, 7, 0, 0, null), memory.state(shown).hand.map { it.code })
     }
 
     /** Every skill of these two takes at least 5 turns */

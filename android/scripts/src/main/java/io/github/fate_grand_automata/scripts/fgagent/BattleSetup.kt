@@ -9,6 +9,7 @@ import io.github.fate_grand_automata.scripts.ai.ServantInfo
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.ai.SkillInfo
 import io.github.fate_grand_automata.scripts.ai.startingBuffs
+import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -40,6 +41,8 @@ data class BattleSetup(
     val append2: List<Int> = emptyList(),
     /** The same for the fifth one, which shortens the first cooldowns */
     val append5: List<Int> = emptyList(),
+    /** Collection numbers of the command codes on the five cards of each servant, 0 = none. Empty if they aren't known. */
+    val codes: List<List<Int>> = emptyList(),
     /** Keys of [ServantTables.craftEssences], "" = none or one that isn't in there */
     val ces: List<String> = emptyList(),
     /** Key of [ServantTables.mysticCodes]. Without one, no master skill is used. */
@@ -125,6 +128,7 @@ data class BattleSetup(
                 skillLevels = names.indices.map { levels[it]?.skills ?: new.skillLevels[it] },
                 append2 = names.indices.map { levels[it]?.append2 ?: new.append2[it] },
                 append5 = names.indices.map { levels[it]?.append5 ?: new.append5[it] },
+                codes = names.indices.map { levels[it]?.codes ?: new.codes[it] },
                 ces = if (isSameParty &&
                     seen.all { it == null }
                 ) {
@@ -197,6 +201,7 @@ data class BattleSetup(
         },
         append2 = from.map { place -> place?.let { append2.getOrNull(it) } ?: 0 },
         append5 = from.map { place -> place?.let { append5.getOrNull(it) } ?: 0 },
+        codes = from.map { place -> place?.let { codes.getOrNull(it) }.orEmpty() },
         ces = from.map { place -> place?.let { ces.getOrNull(it) }.orEmpty() },
         choiceSkills = choiceSkills.filterKeys { it in names },
     )
@@ -243,7 +248,17 @@ class BattlePlan(val setup: BattleSetup, tables: ServantTables) {
         val startingNp: Double,
         /** How many skills per battle are ready a turn earlier, each only once */
         val reloads: Int,
+        /** As in [BattleSetup.codes] */
+        val codes: List<Int> = emptyList(),
     ) {
+        /**
+         * The code on the cards with this [color], `null` if it isn't known. The hand doesn't show which one of the same color it
+         * is, so all of them have to have the same.
+         */
+        fun codeOn(color: CardTypeEnum) = codes.takeIf { it.size == servant.deck.size }
+            ?.filterIndexed { i, _ -> servant.deck[i] == color }
+            ?.distinct()?.singleOrNull()
+
         /** How many turns it takes until the skill is ready again */
         fun cooldown(skill: Int) = servant.skills.getOrNull(skill)?.cooldown(skillLevels[skill]) ?: UNKNOWN_COOLDOWN
 
@@ -289,6 +304,7 @@ class BattlePlan(val setup: BattleSetup, tables: ServantTables) {
                 startingBuffs = buffs[i],
                 startingNp = (craftEssences[i]?.np ?: 0).toDouble() + AppendSkills.startNp(setup.append2.level(i)),
                 reloads = AppendSkills.reloads(setup.append5.level(i)),
+                codes = setup.codes.getOrNull(i).orEmpty(),
             )
         }
         mysticCode = setup.mysticCode.takeIf { it.isNotBlank() }?.let { key ->

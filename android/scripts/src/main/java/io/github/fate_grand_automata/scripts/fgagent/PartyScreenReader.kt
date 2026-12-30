@@ -27,6 +27,8 @@ data class ServantLevels(
     /** Of the second and the fifth append skill, 0 = locked. Only the account knows them. */
     val append2: Int? = null,
     val append5: Int? = null,
+    /** Of the command codes on the five cards. Only the account knows them, too. */
+    val codes: List<Int>? = null,
 ) {
     /** Whether everything is known that the party screen shows */
     val isComplete get() = skills != null && np != null
@@ -37,6 +39,7 @@ data class ServantLevels(
         np ?: other?.np,
         append2 ?: other?.append2,
         append5 ?: other?.append5,
+        codes ?: other?.codes,
     )
 
     companion object {

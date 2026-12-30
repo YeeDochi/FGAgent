@@ -77,6 +77,8 @@ class Rehearsal(private val real: BattleGame, private val plan: BattlePlan) : Ba
                 stars = hud.stars?.let { (it + gainedStars).coerceAtLeast(0) },
             ),
             view.skills,
+            // Nobody knows which cards the other ones would go to
+            view.cardStars.takeIf { gainedStars == 0 }.orEmpty(),
         )
     }
 
@@ -98,7 +100,15 @@ class Rehearsal(private val real: BattleGame, private val plan: BattlePlan) : Ba
 
     override fun smallHand() = real.smallHand().also { small = it }
 
-    override fun openCards() = real.openCards().also { hand = it }
+    override fun openCards() = real.openCards().let {
+        if (gainedStars ==
+            0
+        ) {
+            it
+        } else {
+            it.withoutStars()
+        }
+    }.also { hand = it }
 
     override fun useSkill(slot: Int, skill: Int, target: Int?, choice: SkillChoice?): Boolean {
         done += RehearsedStep.Skill(inFront(slot), skill, target?.let(::inFront))

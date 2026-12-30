@@ -489,6 +489,16 @@ class UnclearCardsTest {
     }
 
     @Test
+    fun `a battle knows the command codes only if they were read`() {
+        fun codes(details: ServantDetails?) = Account(listOf(usual(1).copy(details = details))).levels(1)!!.codes
+        val read = ServantDetails(codes = listOf(0, 6, 0, 0, 0))
+
+        assertEquals(read.codes, codes(read))
+        assertNull(codes(null))
+        assertNull(codes(read.copy(unread = setOf(AccountValue.CommandCodes))))
+    }
+
+    @Test
     fun `what is left out stays as it was`() {
         val before = Account((1..10).map(::usual))
         val account = before.with(lists(skills = { card(it, skills = listOf(10, 9, 9)) }).withoutAppends(), noAppends)
