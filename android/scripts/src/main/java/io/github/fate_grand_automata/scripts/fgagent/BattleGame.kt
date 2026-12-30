@@ -41,6 +41,9 @@ interface BattleGame {
     /** Who stands in each slot. Opens the details of servants who weren't seen before, to know their cards. */
     fun members(): List<Int?>
 
+    /** What their details have said, by member. Only of those who were in front, and whose ATK could be read. */
+    fun atk(): Map<Int, Int>
+
     /** Whether the wave counter looks like it did in the last turn. Call it once per turn. */
     fun isSameWave(): Boolean
 

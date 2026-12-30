@@ -12,6 +12,7 @@ import io.github.fate_grand_automata.scripts.ai.startingBuffs
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -43,6 +44,14 @@ data class BattleSetup(
     val append5: List<Int> = emptyList(),
     /** Collection numbers of the command codes on the five cards of each servant, 0 = none. Empty if they aren't known. */
     val codes: List<List<Int>> = emptyList(),
+    /**
+     * Of the servants, as on the party screen. 0 = not known, as in the next two. None of them is in the JSON: later, the servants can
+     * have grown or have another Craft Essence.
+     */
+    @Transient val levels: List<Int> = emptyList(),
+    /** With Fous and the Craft Essence */
+    @Transient val hp: List<Int> = emptyList(),
+    @Transient val atk: List<Int> = emptyList(),
     /** Keys of [ServantTables.craftEssences], "" = none or one that isn't in there */
     val ces: List<String> = emptyList(),
     /** Key of [ServantTables.mysticCodes]. Without one, no master skill is used. */
@@ -100,7 +109,8 @@ data class BattleSetup(
      * Where the screen doesn't show for certain who it is, it is the servant of this party, but only if nobody else is
      * different. A support who can't be told is [BattlePlan.UNKNOWN] in [cards], and stays that.
      *
-     * @param levels by position in the party. What isn't in there stays as it is if this party has the servant too.
+     * @param levels by position in the party. What isn't in there stays as it is if this party has the servant too. Only the level,
+     * HP and ATK do not: the servant can have grown since, or have another Craft Essence.
      */
     fun with(cards: PartyCards, levels: Map<Int, ServantLevels>, tables: ServantTables): BattleSetup {
         val seen = cards.members.map { it.servant }
@@ -129,6 +139,9 @@ data class BattleSetup(
                 append2 = names.indices.map { levels[it]?.append2 ?: new.append2[it] },
                 append5 = names.indices.map { levels[it]?.append5 ?: new.append5[it] },
                 codes = names.indices.map { levels[it]?.codes ?: new.codes[it] },
+                levels = names.indices.map { levels[it]?.level ?: 0 },
+                hp = names.indices.map { levels[it]?.hp ?: 0 },
+                atk = names.indices.map { levels[it]?.atk ?: 0 },
                 ces = if (isSameParty &&
                     seen.all { it == null }
                 ) {
@@ -185,6 +198,17 @@ data class BattleSetup(
         return withSupport(new.index, new.value!!)
     }
 
+    /**
+     * This party without level, HP and ATK of the support, for a battle with another one who can be the same servant.
+     *
+     * @param slot of the support, `null` if it is somebody in the reserve. Nobody knows who, so all of them lose theirs.
+     */
+    fun withoutNumbersOfSupport(slot: Int?): BattleSetup {
+        fun List<Int>.known() = mapIndexed { i, value -> if (i == slot || (slot == null && i >= FRONT)) 0 else value }
+
+        return copy(levels = levels.known(), hp = hp.known(), atk = atk.known())
+    }
+
     /** Nothing is known about the new one but the [name]. */
     private fun withSupport(place: Int, name: String) = arranged(
         party.indices.map { it.takeIf { it != place } },
@@ -202,6 +226,9 @@ data class BattleSetup(
         append2 = from.map { place -> place?.let { append2.getOrNull(it) } ?: 0 },
         append5 = from.map { place -> place?.let { append5.getOrNull(it) } ?: 0 },
         codes = from.map { place -> place?.let { codes.getOrNull(it) }.orEmpty() },
+        levels = from.map { place -> place?.let { levels.getOrNull(it) } ?: 0 },
+        hp = from.map { place -> place?.let { hp.getOrNull(it) } ?: 0 },
+        atk = from.map { place -> place?.let { atk.getOrNull(it) } ?: 0 },
         ces = from.map { place -> place?.let { ces.getOrNull(it) }.orEmpty() },
         choiceSkills = choiceSkills.filterKeys { it in names },
     )
@@ -213,6 +240,7 @@ data class BattleSetup(
 
     companion object {
         private const val SKILLS = 3
+        private const val FRONT = 3
         private val json = Json {
             ignoreUnknownKeys = true
             isLenient = true
@@ -250,6 +278,10 @@ class BattlePlan(val setup: BattleSetup, tables: ServantTables) {
         val reloads: Int,
         /** As in [BattleSetup.codes] */
         val codes: List<Int> = emptyList(),
+        /** As on the party screen, `null` = not known. HP and ATK are with Fous and the Craft Essence. */
+        val level: Int? = null,
+        val hp: Int? = null,
+        val atk: Int? = null,
     ) {
         /**
          * The code on the cards with this [color], `null` if it isn't known. The hand doesn't show which one of the same color it
@@ -305,12 +337,17 @@ class BattlePlan(val setup: BattleSetup, tables: ServantTables) {
                 startingNp = (craftEssences[i]?.np ?: 0).toDouble() + AppendSkills.startNp(setup.append2.level(i)),
                 reloads = AppendSkills.reloads(setup.append5.level(i)),
                 codes = setup.codes.getOrNull(i).orEmpty(),
+                level = setup.levels.known(i),
+                hp = setup.hp.known(i),
+                atk = setup.atk.known(i),
             )
         }
         mysticCode = setup.mysticCode.takeIf { it.isNotBlank() }?.let { key ->
             tables.mysticCodes[key] ?: throw BattleSetupException("There is no Mystic Code called '$key'")
         }
     }
+
+    private fun List<Int>.known(member: Int) = getOrNull(member)?.takeIf { it > 0 }
 
     private fun List<Int>.level(member: Int) = getOrElse(member) { 0 }.coerceIn(0, MAX_SKILL_LEVEL)
 

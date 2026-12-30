@@ -58,9 +58,13 @@ class LiveBattleGame @Inject constructor(
     /** It is a setting that the game keeps, so it is only looked at until the button was seen once. */
     private var isSpeedSet = false
 
+    /** By member */
+    private val atk = mutableMapOf<Int, Int>()
+
     /** @param party names of the servants */
     fun start(party: List<String>) {
         close()
+        atk.clear()
         frontLine.start(party)
     }
 
@@ -158,10 +162,20 @@ class LiveBattleGame @Inject constructor(
     }
 
     override fun members(): List<Int?> {
-        frontLine.update()
+        updateFront()
 
         return frontLine.members.toList()
     }
+
+    private fun updateFront() = frontLine.update { member ->
+        if (reads(BattleValue.AllyAtk)) {
+            val seen = hud.buffWindow.atk(hud.screenshot())
+            if (seen != null) atk[member] = seen
+            talk.say("The ATK of member ${member + 1} is ${seen ?: "not clear"}")
+        }
+    }
+
+    override fun atk() = atk.toMap()
 
     override fun isSameWave(): Boolean = useSameSnapIn {
         val region = locations.battle.master.stageCountRegion
@@ -385,7 +399,7 @@ class LiveBattleGame @Inject constructor(
 
         if (isUsed && choice?.kind == SkillChoice.Kind.transform) {
             frontLine.transformed(field)
-            frontLine.update()
+            updateFront()
         }
 
         return isUsed

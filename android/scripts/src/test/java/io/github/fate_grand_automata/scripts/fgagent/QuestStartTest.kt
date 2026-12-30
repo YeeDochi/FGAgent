@@ -41,17 +41,20 @@ class QuestStartTest {
         every { chooser() } returns null
         every { put(any()) } answers { firstArg<Boolean>() && wantsAnother }
     }
+    private var screenshots = 0
+    private var party = PartyScreen(emptyList(), null, emptyMap())
     private val hud = mockk<BattleHudReader> {
-        every { screenshot() } returns Pixels(1, 1, ByteArray(3))
+        every { screenshot() } answers { Pixels(1, 1, ByteArray(3)).also { screenshots++ } }
     }
     private val start = QuestStart(
         screens,
         hud,
         list,
         files = mockk(relaxUnitFun = true) { every { tables } returns mockk() },
-        finder = mockk {
+        finder = mockk(relaxUnitFun = true) {
             every { partyScreen } returns mockk {
-                every { read(any(), any()) } returns PartyScreen(emptyList(), null, emptyMap())
+                every { read(any(), any()) } answers { party }
+                every { hasNumbers(any()) } answers { firstArg<ServantLevels?>()?.hp != null }
             }
             every { onPartyScreen(any(), any()) } returns PartyCards(emptyList(), null)
         },
@@ -121,6 +124,25 @@ class QuestStartTest {
 
         assertNotNull(start.start(setup))
         assertEquals(listOf(FIRST, screens.places.startQuestRegion.center), taps)
+    }
+
+    /** The screen may have been moving at the first look. If they can't be read at all, it goes on without them. */
+    @Test
+    fun `it looks at most once more for level, HP and ATK`() {
+        shown = setOf(Marks.StartBattle)
+        onTap = { shown = emptySet() }
+        fun looks(levels: ServantLevels): Int {
+            shown = setOf(Marks.StartBattle)
+            party = PartyScreen(listOf(0), null, mapOf(0 to levels))
+            screenshots = 0
+            assertNotNull(start.start(setup))
+
+            return screenshots
+        }
+        val bar = ServantLevels(listOf(1, 2, 3), 4)
+
+        assertEquals(1, looks(bar.copy(hp = 1_854)))
+        assertEquals(2, looks(bar))
     }
 
     private companion object {

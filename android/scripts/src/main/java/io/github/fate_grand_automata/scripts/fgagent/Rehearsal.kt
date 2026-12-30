@@ -101,6 +101,8 @@ class Rehearsal(private val real: BattleGame, private val plan: BattlePlan) : Ba
 
     override fun members() = real.members().also { front = it }
 
+    override fun atk() = real.atk()
+
     override fun smallHand() = real.smallHand().also { small = it }
 
     override fun openCards() = real.openCards().let {

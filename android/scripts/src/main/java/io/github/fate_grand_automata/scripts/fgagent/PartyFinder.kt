@@ -15,8 +15,12 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** Finds out from the screen who fights, so that nobody has to say so. */
 @ScriptScope
-class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFiles, private val hud: BattleHudReader) :
-    HarnessApi by api {
+class PartyFinder @Inject constructor(
+    api: HarnessApi,
+    private val files: AiFiles,
+    private val hud: BattleHudReader,
+    private val reads: BattleReads,
+) : HarnessApi by api {
     private val marks by lazy { pictures("marks") }
     private val cardPlaces by lazy { PartyPlaces(marks.getValue("party_cost"), marks.getValue("party_mystic_code")) }
 
@@ -33,7 +37,13 @@ class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFile
     }
 
     /** Reads the places and levels on the party screen */
-    val partyScreen by lazy { PartyScreenReader(pictures("party_digits"), cardPlaces) }
+    val partyScreen by lazy {
+        PartyScreenReader(
+            pictures("party_digits"),
+            cardPlaces,
+            PartyNumberReader(pictures("party_stat_digits"), pictures("party_level_digits"), reads),
+        )
+    }
     private val figures by lazy {
         BattleFigures(
             FigureFinder(files.faces, FigureFinder.BATTLE),
@@ -46,6 +56,14 @@ class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFile
 
     /** What the log said last about those who weren't recognised. The same party is read several times in a row. */
     private var lastUnsure = emptyList<String>()
+
+    private val thisRun = PartyOfRun()
+
+    /** @param party as the party screen has just shown it */
+    fun remember(party: BattleSetup) {
+        thisRun.see(party)
+        files.remember(party)
+    }
 
     /** @param places those with a servant on the party [screen] */
     fun onPartyScreen(screen: Pixels, places: List<Int>): PartyCards {
@@ -82,7 +100,8 @@ class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFile
                 ?: BattlePlan.UNKNOWN
         }
 
-        val lastParty = files.lastParty()
+        if (isNewSupport) thisRun.onNewSupport()
+        val lastParty = thisRun.seen ?: files.lastParty()
         val seen = front()
         val front = names(seen, lastParty.takeUnless { isNewSupport }, picked, files.tables)
         val support = seen.indexOfFirst { it.isSupport }.takeIf { it >= 0 }
@@ -108,7 +127,7 @@ class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFile
                 if (party == null) "This is no party that was seen before" else "The party is ${names(party.party)}",
         )
 
-        return party ?: BattleSetup(
+        return party?.let { thisRun.known(it, support) } ?: BattleSetup(
             party =
             front.map {
                 it ?: BattlePlan.UNKNOWN

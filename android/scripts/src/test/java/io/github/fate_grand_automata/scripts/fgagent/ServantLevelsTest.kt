@@ -30,5 +30,7 @@ class ServantLevelsTest {
 
         assertEquals(ServantLevels(listOf(1, 2, 3), 4), ServantLevels(np = 4).orElse(skills))
         assertEquals(skills, skills.orElse(null))
+        val numbers = ServantLevels(level = 90, hp = 14_175, atk = 12_101)
+        assertEquals(numbers.copy(skills = listOf(1, 2, 3)), skills.orElse(numbers))
     }
 }

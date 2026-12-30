@@ -134,7 +134,12 @@ class QuestStart @Inject constructor(
                 "${seen.skillLevels[it].joinToString("/")} NP ${seen.npLevels[it]}"
             }}",
         )
-        files.remember(seen)
+        log(
+            "Lv, HP, ATK (0 = not read): ${seen.party.indices.joinToString {
+                "${seen.levels.getOrElse(it) { 0 }} ${seen.hp.getOrElse(it) { 0 }}/${seen.atk.getOrElse(it) { 0 }}"
+            }}",
+        )
+        finder.remember(seen)
 
         cameFromSupports = false
         hasGoneBack = false
@@ -184,7 +189,9 @@ class QuestStart @Inject constructor(
                     member != null && place != member &&
                         cards?.members?.getOrNull(place)?.let(::ownLevels)?.isComplete == true
                     )
-            if (party.places.isNotEmpty() && party.places.indices.all(::isKnown)) break
+            // Level, HP and ATK are always there, so if they can't be read twice, another look doesn't help
+            val hasNumbers = i > 0 || party.places.indices.all { finder.partyScreen.hasNumbers(levels[it]) }
+            if (party.places.isNotEmpty() && hasNumbers && party.places.indices.all(::isKnown)) break
         }
 
         val seen = cards ?: PartyCards(emptyList(), null)

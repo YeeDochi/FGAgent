@@ -137,6 +137,9 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         }
     }
 
+    /** @param atk by member, as their details in this battle have it */
+    fun knowAtk(atk: Map<Int, Int>) = atk.forEach { (member, value) -> allies.getOrNull(member)?.atk = value }
+
     fun see(view: BattleView) {
         for ((slot, member) in front.withIndex()) {
             if (member == null) continue
@@ -292,6 +295,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
 
         /** As the screen has shown it */
         var level: Int? = null
+        var atk: Int? = null
 
         /** Was in front when a turn ended */
         var hasPlayed = false
@@ -305,7 +309,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
             if (hp != null) {
                 this.hp = hp
                 // Everybody starts with full HP. If we came later, the tables are a better guess.
-                if (wave == 1 || maxHp != null || hasPlayed) maxHp = max(maxHp ?: 0, hp)
+                val isMore = member.hp != null && hp > member.hp
+                if (wave == 1 || maxHp != null || hasPlayed || isMore) maxHp = max(maxHp ?: 0, hp)
             }
             // An old value is worse than none
             this.np = np
@@ -341,8 +346,10 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         fun state(): AllyState {
             val servant = member.servant
             val craftEssence = member.craftEssence
-            val fullHp = maxHp ?: (servant.hp + (craftEssence?.hp ?: 0))
-            // HP and ATK grow alike with the level, and only HP is on the screen
+            // What the party screen has shown. In a battle it can be more, thanks to passive skills
+            val knownHp = listOfNotNull(member.hp, maxHp).maxOrNull()
+            val fullHp = knownHp ?: (servant.hp + (craftEssence?.hp ?: 0))
+            // HP and ATK grow alike with the level, and only HP is on the battle screen
             val growth = (fullHp - (craftEssence?.hp ?: 0)) / servant.hp.toDouble()
 
             return AllyState(
@@ -355,9 +362,9 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
                 npLevel = member.npLevel,
                 skillLevels = member.skillLevels,
                 maxHp = fullHp,
-                atk = (servant.atk * growth).roundToInt() + (craftEssence?.atk ?: 0),
-                level = level ?: 0,
-                isMaxHpGuess = maxHp == null,
+                atk = atk ?: member.atk ?: ((servant.atk * growth).roundToInt() + (craftEssence?.atk ?: 0)),
+                level = level ?: member.level ?: 0,
+                isMaxHpGuess = knownHp == null,
             )
         }
     }

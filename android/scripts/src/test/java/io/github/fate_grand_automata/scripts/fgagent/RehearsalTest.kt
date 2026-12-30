@@ -46,6 +46,7 @@ class RehearsalTest {
         val live = mockk<LiveBattleGame>(relaxUnitFun = true) {
             every { look() } answers { battle.look() }
             every { members() } answers { battle.members() }
+            every { atk() } answers { battle.atk() }
             every { isSameWave() } returns true
             every { smallHand() } answers { battle.smallHand() }
             every { openCards() } answers { battle.openCards() }

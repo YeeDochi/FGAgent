@@ -44,6 +44,39 @@ class BattleMemoryTest {
         state(hand)
     }
 
+    /** The five of the party: the front, and two in the reserve */
+    @Test
+    fun `what the party screen has shown`() {
+        val setup = BattleSetup(
+            listOf("2", "17", "37", "3", "11"),
+            levels = listOf(90, 0, 100, 1, 50),
+            hp = listOf(20_000, 0, 1_000, 1_854, 0),
+            atk = listOf(12_101, 0, 0, 1_319, 0),
+        )
+        val memory = BattleMemory(BattlePlan(setup, tables), null)
+        val state = memory.turn(facts = facts)
+        val hp = battle.look().hud.allyHp
+        val (first, second, third) = state.front.map { it!! }
+
+        assertEquals(20_000 to 12_101, first.maxHp to first.atk)
+        assertEquals(hp[0], first.hp)
+        assertEquals(hp[1], second.maxHp)
+        // Passive skills can give more than the party screen shows
+        assertEquals(hp[2], third.maxHp)
+        // What is on the battle screen counts more
+        assertEquals(listOf(90, 0, 120), state.front.map { it!!.level })
+        assertEquals(listOf(1, 50), state.reserve.map { it.level })
+        assertEquals(listOf(1_854, 1_854, 1_319), state.reserve[0].let { listOf(it.hp, it.maxHp, it.atk) })
+        assertEquals(listOf(false, true), state.reserve.map { it.isMaxHpGuess })
+
+        // The details in the battle count more than the party screen, and stay known after an Order Change
+        memory.knowAtk(mapOf(0 to 12_601, 1 to 9_876))
+        memory.orderChanged(0, 0)
+        val later = memory.turn(facts = facts)
+        assertEquals(listOf(1_319, 9_876), later.front.take(2).map { it!!.atk })
+        assertTrue(later.reserve.any { it.servant.name == state.front[0]!!.servant.name && it.atk == 12_601 })
+    }
+
     private val facts = BattleFacts(
         allyLevels = listOf(90, null, 120),
         enemyLevels = listOf(24, null, 26),

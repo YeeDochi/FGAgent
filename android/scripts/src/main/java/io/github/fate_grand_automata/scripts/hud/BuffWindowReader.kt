@@ -110,6 +110,32 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
         return null
     }
 
+    /**
+     * The ATK in the corner of the window over an ally, which is the same on both of its tabs. It is that of the battle, with Fous and
+     * the Craft Essence, but without buffs.
+     *
+     * @return `null` if it can't be read
+     */
+    fun atk(screen: Pixels): Int? {
+        val middle = screen.width / 2
+        val row = GrayImage.of(screen, middle + ATK_X.first, ATK_Y - SLACK, ATK_X.count(), digits[0].height + 2 * SLACK)
+        fun isDark(x: Int) = (0 until row.height).none { y ->
+            (0 until digits[0].width).any { row[x - ATK_X.first + it, y] > BRIGHT }
+        }
+
+        // It ends on the right. Nothing is between it and its name
+        val length = ATK_DIGITS.takeWhile { !isDark(it) }.size
+        if (length == 0 || !ATK_DIGITS.drop(length).all(::isDark) || isDark(ATK_NAME)) return null
+
+        val read = ATK_DIGITS.take(length).map { place ->
+            val x = place - ATK_X.first
+            val found = digits.map { it.findIn(row, x - SLACK..x + SLACK, 0..2 * SLACK)?.score ?: 0.0 }
+            found.indices.maxBy { found[it] }.takeIf { found[it] >= MIN_ATK } ?: return null
+        }
+
+        return read.reversed().joinToString("").toInt()
+    }
+
     /** Where lines of bright letters begin in [xs], from the top. The words were cut out with a little room above them. */
     private fun linesIn(screen: Pixels, xs: IntRange, shift: Int, ys: IntRange): List<Int> {
         val area = GrayImage.of(screen, xs.first + shift, ys.first, xs.count(), ys.count() + SLACK)
@@ -197,6 +223,12 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
         private const val SLACK = 3
         private const val ROOM = 2
 
+        // Of the ATK, from the middle of the screen: its digits from the right with a comma after the third, and the "K" of "ATK"
+        private const val ATK_Y = 70
+        private val ATK_DIGITS = listOf(393, 379, 365, 345, 331, 317)
+        private const val ATK_NAME = 290
+        private val ATK_X = 285..412
+
         // Letters have up to 255. The pictures behind the window had up to 95
         private const val BRIGHT = 150
         private const val LEAST_TEXT = 20
@@ -207,5 +239,8 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
 
         /** The right one had 0.92 or more, others up to 0.75 */
         private const val MIN_DIGIT = 0.85
+
+        /** Of the ATK. The right one had 0.86 or more in five windows, others up to 0.74 */
+        private const val MIN_ATK = 0.8
     }
 }

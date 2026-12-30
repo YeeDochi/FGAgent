@@ -90,6 +90,10 @@ class FakeBattle(size: Int = 6) : BattleGame {
 
     override fun members() = front.toList()
 
+    /** What the details of the servants say */
+    var attacks = emptyMap<Int, Int>()
+    override fun atk() = attacks
+
     override fun isSameWave() = true
 
     override fun smallHand() = small

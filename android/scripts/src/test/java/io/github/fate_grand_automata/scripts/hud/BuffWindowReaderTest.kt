@@ -86,6 +86,37 @@ class BuffWindowReaderTest {
         }
     }
 
+    /** Of the window over an ally. @param atk with a space for a digit that is missing */
+    private fun corner(atk: String, isWide: Boolean, name: Boolean = true): Pixels {
+        val canvas = BuffSamples.Canvas(isWide, 0..60)
+        val middle = canvas.width / 2
+        atk.reversed().toList().zip(listOf(393, 379, 365, 345, 331)).forEach { (digit, x) ->
+            if (digit != ' ') canvas.word("$digit", middle + x, 70)
+        }
+        if (name) canvas.bright(middle + 266..middle + 305, 73..89)
+
+        return canvas.screen
+    }
+
+    @TestFactory
+    fun `the ATK of an ally`() = listOf(false, true).flatMap { isWide ->
+        listOf("11944", "8932", "12056", "17340", "800").map { isWide to it }
+    }.map { (isWide, atk) ->
+        DynamicTest.dynamicTest("$atk $isWide") { assertEquals(atk.toInt(), reader.atk(corner(atk, isWide))) }
+    }
+
+    @Test
+    fun `an ATK that is not clear is none`() {
+        // Something covers a digit, no window is open, or it is not what stands there
+        assertNull(reader.atk(corner("1 944", isWide = false)))
+        assertNull(reader.atk(corner("1194 ", isWide = false)))
+        assertNull(reader.atk(corner("", isWide = false)))
+        assertNull(reader.atk(corner("11944", isWide = false, name = false)))
+        val covered = BuffSamples.Canvas(isWide = false, 0..60)
+        covered.bright(640 + 285..640 + 412, 66..95)
+        assertNull(reader.atk(covered.screen))
+    }
+
     @Test
     fun `one without an end, and one that is not known`() {
         val endless = listOf(seen("DEF_DOWN-606"), seen("ATK_UP-300"))

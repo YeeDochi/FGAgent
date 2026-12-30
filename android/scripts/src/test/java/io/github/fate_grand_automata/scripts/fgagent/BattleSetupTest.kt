@@ -191,7 +191,7 @@ class BattleSetupTest {
 
         assertEquals(listOf(3, 9, 1), seen.append2)
         assertEquals(listOf(6, 10, 4), seen.append5)
-        assertEquals(seen, BattleSetup.parse(seen.toJson()))
+        assertEquals(seen.saved(), BattleSetup.parse(seen.toJson()))
         assertEquals(listOf(12.0, 18.0, 10.0), BattlePlan(seen, tables).members.map { it.startingNp })
         assertEquals(listOf(2, 3, 1), BattlePlan(seen, tables).members.map { it.reloads })
         // Nobody knows those of a support
@@ -205,9 +205,40 @@ class BattleSetupTest {
         val seen = party.with(cards("2", "15", "11"), mapOf(1 to ServantLevels(codes = other)), tables)
 
         assertEquals(listOf(one, other, emptyList()), seen.codes)
-        assertEquals(seen, BattleSetup.parse(seen.toJson()))
+        assertEquals(seen.saved(), BattleSetup.parse(seen.toJson()))
         // Nobody knows those of a support
         assertEquals(emptyList(), party.withNewSupport(listOf("11", "3", "15"), tables)!!.codes[2])
+    }
+
+    @Test
+    fun `level, HP and ATK are only those that were just seen`() {
+        val party =
+            BattleSetup(listOf("11", "3", "2"), levels = listOf(1, 2, 3), hp = listOf(4, 5, 6), atk = listOf(7, 8, 9))
+        val seen = party.with(cards("2", "3", "11"), mapOf(1 to ServantLevels(level = 90, hp = 14_175)), tables)
+
+        // A servant can have another Craft Essence than last time
+        assertEquals(listOf(0, 90, 0), seen.levels)
+        assertEquals(listOf(0, 14_175, 0), seen.hp)
+        assertEquals(listOf(0, 0, 0), seen.atk)
+        assertEquals(
+            seen.saved(),
+            BattleSetup.parse(seen.toJson()),
+        )
+        assertEquals(listOf(null, 90, null), BattlePlan(seen, tables).members.map { it.level })
+        assertEquals(listOf(null, 14_175, null), BattlePlan(seen, tables).members.map { it.hp })
+
+        // In the same battle they move with their servant. Nobody knows those of a new support
+        val moved = party.withFront(listOf("2", "3", "11"), tables)!!
+        assertEquals(
+            listOf(listOf(3, 2, 1), listOf(6, 5, 4), listOf(9, 8, 7)),
+            listOf(moved.levels, moved.hp, moved.atk),
+        )
+        assertEquals(listOf(1, 2, 0), party.withNewSupport(listOf("11", "3", "15"), tables)!!.levels)
+
+        // Another player can bring the same servant with other values
+        val six = party.copy(party = List(5) { "2" }, levels = listOf(1, 2, 3, 4, 5), hp = listOf(1, 2, 3, 4, 5))
+        assertEquals(listOf(1, 0, 3, 4, 5), six.withoutNumbersOfSupport(1).levels)
+        assertEquals(listOf(1, 2, 3, 0, 0), six.withoutNumbersOfSupport(null).hp)
     }
 
     @Test
@@ -228,7 +259,7 @@ class BattleSetupTest {
         val seen = BattleSetup(emptyList()).with(cards("mash_base", "351"), emptyMap(), tables)
 
         assertEquals(listOf("mash_base", "351"), seen.party)
-        assertEquals(seen, BattleSetup.parse(seen.toJson()))
+        assertEquals(seen.saved(), BattleSetup.parse(seen.toJson()))
     }
 
     @Test
@@ -293,5 +324,24 @@ class BattleSetupTest {
         )) {
             assertContains(assertFailsWith<BattleSetupException>(json) { plan(json) }.message!!, message)
         }
+    }
+
+    /** Without what is only good for one run */
+    private fun BattleSetup.saved() = copy(levels = emptyList(), hp = emptyList(), atk = emptyList())
+
+    @Test
+    fun `the numbers of a support are gone with them`() {
+        val run = PartyOfRun()
+        val party = BattleSetup(List(4) { "2" }, levels = listOf(1, 2, 3, 4), hp = List(4) { 9 }, atk = List(4) { 9 })
+        run.see(party)
+        assertEquals(party, run.known(party, 1))
+
+        run.onNewSupport()
+        assertEquals(listOf(1, 0, 3, 4), run.known(party, 1).levels)
+        // Still so in the next battle, whoever has it started
+        assertEquals(listOf(9, 0, 9, 9), run.known(party, 1).atk)
+
+        run.see(party)
+        assertEquals(party, run.known(party, 1))
     }
 }

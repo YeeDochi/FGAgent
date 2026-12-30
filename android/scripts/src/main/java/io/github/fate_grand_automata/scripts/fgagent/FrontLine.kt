@@ -49,8 +49,12 @@ class FrontLine @Inject constructor(api: HarnessApi) :
         support = null
     }
 
-    /** Only call this on the battle screen. */
-    fun update() {
+    /**
+     * Only call this on the battle screen.
+     *
+     * @param onDetails is called for a member while the window with their details is open
+     */
+    fun update(onDetails: (Int) -> Unit = {}) {
         for (slot in FieldSlot.list) {
             if (front[slot.index] != null && isEmpty(slot)) {
                 // Then nobody is left in the reserve either
@@ -59,7 +63,7 @@ class FrontLine @Inject constructor(api: HarnessApi) :
             }
             val isChanged = isChanged(slot)
             val newcomer = useSameSnapIn { check(slot, isChanged) }
-            if (newcomer != null) faces[newcomer] = readFace(slot)
+            if (newcomer != null) faces[newcomer] = readFace(slot) { onDetails(newcomer) }
         }
     }
 
@@ -109,12 +113,13 @@ class FrontLine @Inject constructor(api: HarnessApi) :
         return member.takeIf { it !in faces }
     }
 
-    private fun readFace(slot: FieldSlot): Pattern {
+    private fun readFace(slot: FieldSlot, onDetails: () -> Unit): Pattern {
         locations.battle.servantOpenDetailsClick(slot).click()
         locations.battle.servantDetailsInfoClick.click()
         prefs.servantDetailsWait.wait()
 
         val face = locations.battle.servantDetailsFaceCardRegion.getPattern("Face in slot ${slot.index + 1}")
+        onDetails()
 
         locations.battle.extraInfoWindowCloseClick.click()
         if (!locations.battle.screenCheckRegion.exists(images[Images.BattleScreen], 5.seconds)) {

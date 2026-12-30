@@ -30,6 +30,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class TurnPlayerTest {
@@ -178,6 +179,16 @@ class TurnPlayerTest {
 
         assertEquals(1, battle.done.count { it.startsWith("order") })
         assertTrue(script.masks.drop(1).none { mask -> mask.slice(MASTER until TARGETS).any { it } })
+    }
+
+    @Test
+    fun theAtkInTheDetailsReachesTheModel() {
+        fun inputs(attacks: Map<Int, Int>) = Script(CARDS).also {
+            battle.attacks = attacks
+            player(it).playTurn()
+        }.inputs[0].toList()
+
+        assertNotEquals(inputs(emptyMap()), inputs(mapOf(0 to 1)))
     }
 
     @Test

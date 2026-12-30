@@ -174,9 +174,12 @@ data class AllyState(
     val atk: Int = servant.atk + (craftEssence?.atk ?: 0),
     /** Index in [ServantInfo.nps]. Some skills change the NP. */
     val npInUse: Int = 0,
-    /** 0 = not known, as for those in the reserve who haven't been in front yet */
+    /** 0 = not known, as for those in the reserve if the party screen wasn't seen before the battle */
     val level: Int = 0,
-    /** The screen shows no max HP, so [maxHp] is from the tables until it is sure that somebody was seen with full HP. */
+    /**
+     * The battle screen shows no max HP. If the party screen wasn't seen either, [maxHp] is from the tables until it is sure that
+     * somebody was seen with full HP.
+     */
     val isMaxHpGuess: Boolean = false,
 ) : BattleUnit {
     init {

@@ -91,12 +91,21 @@ class BattleFactsTest {
             val expected = with(line.facts) {
                 when (value) {
                     BattleValue.AllyLevels -> copy(allyLevels = BattleFacts.NOBODY)
+
                     BattleValue.EnemyLevels -> copy(enemyLevels = BattleFacts.NOBODY)
+
                     BattleValue.EnemyClasses -> copy(enemyClasses = BattleFacts.NOBODY)
+
                     BattleValue.EnemiesLeft -> copy(enemiesLeft = null)
+
                     BattleValue.Turn -> copy(turn = null)
+
                     BattleValue.CommandSpells -> copy(commandSpells = null)
-                    BattleValue.CardStars, BattleValue.CardCodes -> this
+
+                    // On the cards, in the details of a servant, and on the party screen
+                    BattleValue.CardStars, BattleValue.CardCodes,
+                    BattleValue.AllyAtk, BattleValue.PartyLevels, BattleValue.PartyHp, BattleValue.PartyAtk,
+                    -> this
                 }
             }
             assertEquals(expected, read(screen, line.layout, BattleReads.allBut(value.key)), value.key)

@@ -62,10 +62,15 @@ class TurnPlayer(
         hand = null
         played++
         memory.beginTurn(game.look().hud.wave, game.isSameWave())
-        memory.follow(game.members())
+        follow()
 
         useSkills()
         attack()
+    }
+
+    private fun follow() {
+        memory.follow(game.members())
+        memory.knowAtk(game.atk())
     }
 
     /** One action at a time, with a new look at the battle after each of them, until the model wants to attack. */
@@ -195,7 +200,7 @@ class TurnPlayer(
         if (!game.changeOrder(action.frontIdx, action.backIdx)) return masterSkillFailed()
         memory.masterSkillUsed(ORDER_CHANGE_SKILL)
         memory.orderChanged(action.frontIdx, action.backIdx)
-        memory.follow(game.members())
+        follow()
         hand = null
 
         return true

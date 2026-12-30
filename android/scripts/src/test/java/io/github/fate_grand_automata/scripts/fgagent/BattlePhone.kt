@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.CardAffinityEnum
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import io.github.fate_grand_automata.scripts.hud.BattleHudLayout
+import io.github.fate_grand_automata.scripts.hud.BuffSamples
 import io.github.fate_grand_automata.scripts.locations.MasterLocations
 import io.github.fate_grand_automata.scripts.models.FieldSlot
 import io.github.fate_grand_automata.scripts.models.Skill
@@ -189,6 +190,7 @@ internal class BattlePhone(
         val hud = mockk<BattleHudReader> {
             every { this@mockk.layout } returns layout
             every { isSupported } answers { screenshot != null }
+            every { buffWindow } returns BuffSamples.window
             every { this@mockk.screenshot() } answers { checkNotNull(screenshot) }
         }
 

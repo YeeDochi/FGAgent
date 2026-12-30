@@ -29,8 +29,13 @@ data class ServantLevels(
     val append5: Int? = null,
     /** Of the command codes on the five cards. Only the account knows them, too. */
     val codes: List<Int>? = null,
+    /** Of the servant. This and the next two are only read from the party screen, see [PartyNumberReader]. */
+    val level: Int? = null,
+    /** With Fous and the Craft Essence */
+    val hp: Int? = null,
+    val atk: Int? = null,
 ) {
-    /** Whether everything is known that the party screen shows */
+    /** Whether everything is known that the bar on the party screen shows */
     val isComplete get() = skills != null && np != null
 
     /** What this one doesn't know comes from [other]. */
@@ -40,6 +45,9 @@ data class ServantLevels(
         append2 ?: other?.append2,
         append5 ?: other?.append5,
         codes ?: other?.codes,
+        level ?: other?.level,
+        hp ?: other?.hp,
+        atk ?: other?.atk,
     )
 
     companion object {
@@ -93,7 +101,7 @@ internal const val UNREADABLE = '\uFFFD'
  *
  * @param places those with a servant. Everywhere else, a party has no gaps.
  * @param support the place of the support, `null` if it can't be told
- * @param levels by place. The bar with the levels changes about every two seconds, so there may be none.
+ * @param levels by place. The bar with the levels of the skills changes about every two seconds, so those may be missing.
  */
 class PartyScreen(val places: List<Int>, val support: Int?, val levels: Map<Int, ServantLevels>) {
     /** The position of the support in a party without gaps */
@@ -115,6 +123,9 @@ class PartyPlaces(cost: Pixels, mysticCode: Pixels) {
 
     /** Where a card stands, in script coordinates. @param up how much higher than on a screen of 1920x1080 */
     internal class Card(val left: Int, private val up: Int) {
+        /** Of the word for the cost, on a screen 720 pixels high */
+        val costTop get() = (COST_Y - up) / 2
+
         /** @param area from the left end of the card, and from the top of a screen of 1920x1080 */
         fun part(area: HudArea) = area.copy(x = left + area.x, y = area.y - up)
     }
@@ -193,11 +204,16 @@ class PartyPlaces(cost: Pixels, mysticCode: Pixels) {
  * Reads the party screen.
  *
  * This is a port of `harness/party_reader.py` in FGAgent, without the append skills. Both have to read the same from the
- * same picture.
+ * same picture. Only this one has [numbers].
  *
  * @param digits pictures of digits, by names that start with the digit
+ * @param numbers for level, HP and ATK. Without it, they aren't read.
  */
-class PartyScreenReader(digits: Map<String, Pixels>, private val places: PartyPlaces) {
+class PartyScreenReader(
+    digits: Map<String, Pixels>,
+    private val places: PartyPlaces,
+    private val numbers: PartyNumberReader? = null,
+) {
     private val digits = digits.map { (name, picture) -> name.first() to MatchTemplate(GrayImage.of(picture)) }
 
     /**
@@ -212,11 +228,17 @@ class PartyScreenReader(digits: Map<String, Pixels>, private val places: PartyPl
             taken,
             supportPlace(screen, cards),
             taken.mapNotNull { place ->
-                cards[place].takeIf { showsLevels(HsvCrop(screen, it.part(ICON))) }
-                    ?.let { place to ServantLevels.parse(text(screen, it.part(STATUS))) }
+                val card = cards[place]
+                val bar = card.takeIf { showsLevels(HsvCrop(screen, it.part(ICON))) }
+                    ?.let { ServantLevels.parse(text(screen, it.part(STATUS))) }
+
+                (numbers?.read(screen, card)?.orElse(bar) ?: bar)?.let { place to it }
             }.toMap(),
         )
     }
+
+    /** Whether level, HP and ATK are known, as far as they are read */
+    fun hasNumbers(seen: ServantLevels?) = numbers?.isComplete(seen) ?: true
 
     /** The place of the support, `null` if it can't be told */
     fun supportPlace(screen: Pixels, centerX: Int) = supportPlace(screen, places.cards(screen, centerX))

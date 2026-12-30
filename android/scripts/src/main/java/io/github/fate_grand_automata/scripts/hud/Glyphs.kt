@@ -5,20 +5,20 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Templates of one size for normalized cross-correlation, of which only the visible part counts. */
-internal class Glyphs(images: List<GrayImage>, rows: IntRange? = null) {
+internal class Glyphs(images: List<GrayImage>, rows: IntRange? = null, columns: IntRange? = null) {
     val width = images[0].width
     private val height = images[0].height
-    private val templates = images.map { Template(it, rows ?: 0 until height) }
+    private val templates = images.map { Template(it, rows ?: 0 until height, columns ?: 0 until width) }
 
     class Match(val score: Double, val x: Int)
 
-    private class Template(image: GrayImage, rows: IntRange) {
+    private class Template(image: GrayImage, rows: IntRange, columns: IntRange) {
         val xs: IntArray
         val ys: IntArray
         val kernel: DoubleArray
 
         init {
-            val visible = rows.flatMap { y -> (0 until image.width).map { x -> x to y } }
+            val visible = rows.flatMap { y -> columns.map { x -> x to y } }
                 .filter { (x, y) -> image[x, y] > 0 }
             xs = visible.map { it.first }.toIntArray()
             ys = visible.map { it.second }.toIntArray()
