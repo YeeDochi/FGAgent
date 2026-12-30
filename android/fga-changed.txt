@@ -2,8 +2,6 @@
 # changed: FGA has another text here. gone: we deleted it. knows: it uses something of Laplace.
 
 changed app/build.gradle.kts
-changed app/src/ci/res/values/strings.xml
-changed app/src/debug/res/values/strings.xml
 changed app/src/main/java/io/github/fate_grand_automata/accessibility/AccessibilityGestures.kt
 changed app/src/main/java/io/github/fate_grand_automata/accessibility/TapperService.kt
 changed app/src/main/java/io/github/fate_grand_automata/di/app/AppBindsModule.kt
@@ -17,7 +15,6 @@ changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptManager.kt
 changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptRunnerMessageBox.kt
 changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptRunnerNotification.kt
 changed app/src/main/java/io/github/fate_grand_automata/runner/ScriptRunnerOverlay.kt
-changed app/src/main/java/io/github/fate_grand_automata/shizuku/MirrorDisplay.kt
 changed app/src/main/java/io/github/fate_grand_automata/shizuku/ShizukuGestures.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/Theme.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/exit/BattleExit.kt
@@ -38,30 +35,6 @@ changed app/src/main/java/io/github/fate_grand_automata/util/ImageLoader.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/KnownException.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/ScriptMessages.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/ViewExtensions.kt
-changed app/src/main/res/mipmap-hdpi/ic_launcher.png
-changed app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png
-changed app/src/main/res/mipmap-hdpi/ic_launcher_round.png
-changed app/src/main/res/mipmap-mdpi/ic_launcher.png
-changed app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png
-changed app/src/main/res/mipmap-mdpi/ic_launcher_round.png
-changed app/src/main/res/mipmap-xhdpi/ic_launcher.png
-changed app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png
-changed app/src/main/res/mipmap-xhdpi/ic_launcher_round.png
-changed app/src/main/res/mipmap-xxhdpi/ic_launcher.png
-changed app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png
-changed app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png
-changed app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
-changed app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
-changed app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
-changed app/src/main/res/values-b+zh+CN/localized.xml
-changed app/src/main/res/values-b+zh+TW/localized.xml
-changed app/src/main/res/values-ja/localized.xml
-changed app/src/main/res/values-ko/localized.xml
-changed app/src/main/res/values-vi/localized.xml
-changed app/src/main/res/values/localized.xml
-changed app/src/main/res/values/strings.xml
-changed app/src/main/res/values/themes.xml
-changed app/src/release/res/values/strings.xml
 changed gradle.properties
 changed gradle/libs.versions.toml
 changed libautomata/src/main/java/io/github/lib_automata/Clicker.kt
@@ -99,24 +72,6 @@ changed scripts/src/main/java/io/github/fate_grand_automata/scripts/prefs/IPrefe
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/prefs/IServantEnhancementPreferences.kt
 changed settings.gradle.kts
 
-gone app/src/debug/res/mipmap-anydpi-v26/ic_launcher.xml
-gone app/src/debug/res/mipmap-anydpi-v26/ic_launcher_round.xml
-gone app/src/debug/res/mipmap-hdpi/ic_launcher.png
-gone app/src/debug/res/mipmap-hdpi/ic_launcher_foreground.png
-gone app/src/debug/res/mipmap-hdpi/ic_launcher_round.png
-gone app/src/debug/res/mipmap-mdpi/ic_launcher.png
-gone app/src/debug/res/mipmap-mdpi/ic_launcher_foreground.png
-gone app/src/debug/res/mipmap-mdpi/ic_launcher_round.png
-gone app/src/debug/res/mipmap-xhdpi/ic_launcher.png
-gone app/src/debug/res/mipmap-xhdpi/ic_launcher_foreground.png
-gone app/src/debug/res/mipmap-xhdpi/ic_launcher_round.png
-gone app/src/debug/res/mipmap-xxhdpi/ic_launcher.png
-gone app/src/debug/res/mipmap-xxhdpi/ic_launcher_foreground.png
-gone app/src/debug/res/mipmap-xxhdpi/ic_launcher_round.png
-gone app/src/debug/res/mipmap-xxxhdpi/ic_launcher.png
-gone app/src/debug/res/mipmap-xxxhdpi/ic_launcher_foreground.png
-gone app/src/debug/res/mipmap-xxxhdpi/ic_launcher_round.png
-gone app/src/debug/res/values/ic_launcher_background.xml
 gone app/src/main/assets/En/awakening_0.png
 gone app/src/main/assets/En/barrier_0.png
 gone app/src/main/assets/En/combat_0.png
@@ -141,21 +96,6 @@ gone app/src/main/java/io/github/fate_grand_automata/ui/main/SetupChecklist.kt
 gone app/src/main/java/io/github/fate_grand_automata/ui/onboarding/OnboardingItems.kt
 gone app/src/main/java/io/github/fate_grand_automata/ui/onboarding/OnboardingScreen.kt
 gone app/src/main/java/io/github/fate_grand_automata/ui/onboarding/OnboardingViewModel.kt
-gone app/src/release/res/mipmap-hdpi/ic_launcher.png
-gone app/src/release/res/mipmap-hdpi/ic_launcher_foreground.png
-gone app/src/release/res/mipmap-hdpi/ic_launcher_round.png
-gone app/src/release/res/mipmap-mdpi/ic_launcher.png
-gone app/src/release/res/mipmap-mdpi/ic_launcher_foreground.png
-gone app/src/release/res/mipmap-mdpi/ic_launcher_round.png
-gone app/src/release/res/mipmap-xhdpi/ic_launcher.png
-gone app/src/release/res/mipmap-xhdpi/ic_launcher_foreground.png
-gone app/src/release/res/mipmap-xhdpi/ic_launcher_round.png
-gone app/src/release/res/mipmap-xxhdpi/ic_launcher.png
-gone app/src/release/res/mipmap-xxhdpi/ic_launcher_foreground.png
-gone app/src/release/res/mipmap-xxhdpi/ic_launcher_round.png
-gone app/src/release/res/mipmap-xxxhdpi/ic_launcher.png
-gone app/src/release/res/mipmap-xxxhdpi/ic_launcher_foreground.png
-gone app/src/release/res/mipmap-xxxhdpi/ic_launcher_round.png
 gone scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoCEBomb.kt
 
 knows app/src/main/java/io/github/fate_grand_automata/accessibility/AccessibilityGestures.kt

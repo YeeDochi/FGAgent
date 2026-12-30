@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_disabled_go_to_settings">"설정으로 가기"</string>
-    <string name="accessibility_disabled_message">"라플라스는 안드로이드의 접근성 기능을 사용하여 FGO 화면을 터치하여 사용자가 선택한 기능을 실행합니다.
+    <string name="accessibility_disabled_message">"FGA는 안드로이드의 접근성 기능을 사용하여 FGO 화면을 터치하여 사용자가 선택한 기능을 실행합니다.
 
 시스템 설정에서 접근성 서비스 사용을 활성화 하십시오. 이미 활성화 되어 있다면 비활성화 후 다시 활성화 하십시오."</string>
     <string name="accessibility_disabled_title">"접근성 비활성화"</string>
@@ -83,7 +83,7 @@
     <string name="discord_summary">"도움을 요청하거나 버그를 제보하세요"</string>
     <string name="dismiss">"닫기"</string>
     <string name="donate">"기부"</string>
-    <string name="draw_overlay_disabled_message">"다른 앱 위에 그리기를 허용해주세요. 라플라스의 시작 버튼 배치를 위해 사용됩니다."</string>
+    <string name="draw_overlay_disabled_message">"다른 앱 위에 그리기를 허용해주세요. FGA의 시작 버튼 배치를 위해 사용됩니다."</string>
     <string name="draw_overlay_disabled_title">"오버레이 권한 없음"</string>
     <string name="error_could_not_create_directory">"디렉"</string>
     <string name="error_could_not_create_drop_screenshot_file">"드롭 스크린샷 파일 생성에 실패했습니다"</string>
@@ -92,13 +92,14 @@
     <string name="error_could_not_open_support_file_for_reading">"읽기를 위한 파일 열기에 실패했습니다: [%1$s] '%2$s' "</string>
     <string name="error_could_not_open_support_file_for_writing">"쓰기를 위한 파일 열기에 실패했습니다: [%1$s] '%2$s'"</string>
     <string name="error_failed_root_permission">"관리자 권한 얻기 실패: %s"</string>
-    <string name="error_game_server_not_detected">"라플라스가 실행 중인 FGO 서버를 감지하지 못했습니다. FGO를 나갔다가 다시 연 후 재시도하세요.
+    <string name="error_game_server_not_detected">"FGA가 실행 중인 FGO 서버를 감지하지 못했습니다. FGO를 나갔다가 다시 연 후 재시도하세요.
 
 FGO 버전이 인식되지 않거나 앱 복제 앱 안에서 실행 중이라면 대신 %1$s &gt; %2$s &gt; %3$s에서 서버를 선택하세요."</string>
-    <string name="error_no_screenshot_received">"화면 캡처에서 이미지를 받지 못했습니다. 라플라스를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
-    <string name="error_no_virtual_display">"화면 캡처를 설정할 수 없습니다. 라플라스를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
-    <string name="error_screen_capture_stopped">"화면 캡처가 중지되었습니다. 시스템이나 다른 앱이 화면 캡처를 가져가거나 디스플레이가 변경되면 발생합니다. 라플라스를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
-    <string name="error_shizuku_connection_lost">"라플라스와 Shizuku 서비스의 연결이 끊어졌습니다.
+    <string name="error_no_screenshot_received">"화면 캡처에서 이미지를 받지 못했습니다. FGA를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
+    <string name="error_no_suitable_target_ce_found">"적합한 대상 개념예장을 찾을 수 없습니다"</string>
+    <string name="error_no_virtual_display">"화면 캡처를 설정할 수 없습니다. FGA를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
+    <string name="error_screen_capture_stopped">"화면 캡처가 중지되었습니다. 시스템이나 다른 앱이 화면 캡처를 가져가거나 디스플레이가 변경되면 발생합니다. FGA를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
+    <string name="error_shizuku_connection_lost">"FGA와 Shizuku 서비스의 연결이 끊어졌습니다.
 
 Shizuku 앱에서 서비스를 다시 시작한 후 다시 시도하세요."</string>
     <string name="error_shizuku_not_running">"Shizuku 서비스가 실행 중이 아닙니다.
@@ -220,13 +221,13 @@ Shizuku 앱에서 서비스를 시작하세요.
     <string name="overlay_notification_text">"오버레이 서비스가 실행중 입니다. 플레이 버튼을 누르면 필요에 따라 스크린샷을 활용합니다."</string>
     <string name="p_advanced">"고급"</string>
     <string name="p_app_language">"언어 선택"</string>
-    <string name="p_app_language_summary">"라플라스 자체 화면만 바뀌며, 게임 서버는 바뀌지 않습니다"</string>
+    <string name="p_app_language_summary">"FGA 자체 화면만 바뀌며, 게임 서버는 바뀌지 않습니다"</string>
     <string name="p_auto_choose_target">"대상 자동 선택"</string>
     <string name="p_auto_start_service">"서비스 자동시작"</string>
-    <string name="p_auto_start_service_summary">"라플라스를 열 때 서비스를 시작합니다"</string>
+    <string name="p_auto_start_service_summary">"FGA를 열 때 서비스를 시작합니다"</string>
     <string name="p_battery_optimization">"배터리 최적화"</string>
     <string name="p_battery_optimization_action">"배터리 최적화 비활성화"</string>
-    <string name="p_battery_optimization_description">"라플라스를 구동하려면 배터리 설정의 제한을 풀어야합니다. 그러지 않으면 어느순간 갑자기 동작이 멈추게됩니다."</string>
+    <string name="p_battery_optimization_description">"FGA를 구동하려면 배터리 설정의 제한을 풀어야합니다. 그러지 않으면 어느순간 갑자기 동작이 멈추게됩니다."</string>
 
     <!-- Fuzzy -->
     <string name="p_battery_optimization_dontkillmyapp">"간혹 어떤 기종의 장비에서는 추가적으로 다른 최적화들을 비활성해야할 수 있습니다. 관련 설명은 %s (영어)에서 확인하실 수 있습니다."</string>
@@ -353,7 +354,7 @@ Shizuku 앱에서 서비스를 시작하세요.
     <string name="p_rearrange_cards_summary">"우선순위가 높은 카드를 마지막에 내서 보너스를 키움"</string>
     <string name="p_receive_embers">"종화 자동 수령"</string>
     <string name="p_record_screen">"화면 녹화"</string>
-    <string name="p_record_screen_summary">"스크립트 실행 중 화면을 녹화합니다. 녹화 파일은 라플라스 폴더에 녹화를 시작한 날짜와 시간을 이름으로 하여 저장됩니다."</string>
+    <string name="p_record_screen_summary">"스크립트 실행 중 화면을 녹화합니다. 녹화 파일은 FGA 폴더에 녹화를 시작한 날짜와 시간을 이름으로 하여 저장됩니다."</string>
     <string name="p_refill">"AP 회복"</string>
     <string name="p_refill_type_bronze">"청동"</string>
     <string name="p_refill_type_copper">"동"</string>
@@ -394,7 +395,7 @@ Shizuku 앱에서 서비스를 시작하세요.
     <string name="p_stop_on_out_of_command_spell">"영주를 모두 소진했습니다."</string>
     <string name="p_storage">"저장소"</string>
     <string name="p_story_skip">"스토리 건너뛰기"</string>
-    <string name="p_story_skip_summary">"스토리를 자동으로 건너뜁니다. 이 기능은 매우 불안정하며 라플라스에 오류를 발생시킬 수 있습니다. 사용에 따른 책임은 사용자에게 있습니다."</string>
+    <string name="p_story_skip_summary">"스토리를 자동으로 건너뜁니다. 이 기능은 매우 불안정하며 FGA에 오류를 발생시킬 수 있습니다. 사용에 따른 책임은 사용자에게 있습니다."</string>
     <string name="p_support_class_all">"모두"</string>
     <string name="p_support_class_archer">"아처"</string>
     <string name="p_support_class_assassin">"어쌔신"</string>
@@ -417,8 +418,8 @@ Shizuku 앱에서 서비스를 시작하세요.
     <string name="p_use_shizuku">"Shizuku 사용"</string>
     <string name="p_use_shizuku_summary">"접근성이나 화면 캡처 없이 Shizuku 서비스를 통해 탭, 스와이프, 스크린샷을 수행합니다. 변경 후 서비스를 껐다 켜세요."</string>
     <string name="p_wait_ap_regen_text">"AP 회복 기다리기"</string>
-    <string name="p_welcome">"라플라스에 오신걸 환영합니다!"</string>
-    <string name="p_welcome_description">"라플라스 사용에 필요한 설정법을 안내드리겠습니다."</string>
+    <string name="p_welcome">"FGA에 오신걸 환영합니다!"</string>
+    <string name="p_welcome_description">"FGA 사용에 필요한 설정법을 안내드리겠습니다."</string>
     <string name="p_youtube_guide">"유튜브 가이드 영상"</string>
     <string name="p_youtube_guide_action">"가이드 열기 (영어)"</string>
     <string name="p_youtube_guide_description">"파밍 설정 방법을 알려드리는 유튜브 영상(영어)이 있으니 확인해보시는 걸 추천드립니다."</string>
@@ -489,7 +490,7 @@ Shizuku 앱에서 서비스를 시작하세요.
     <string name="settings">"설정"</string>
     <string name="setup_accessibility">"접근성 서비스"</string>
     <string name="setup_allow">"허용"</string>
-    <string name="setup_folder">"라플라스 파일용 폴더"</string>
+    <string name="setup_folder">"FGA 파일용 폴더"</string>
     <string name="setup_overlay">"다른 앱 위에 표시"</string>
     <string name="setup_shizuku">"Shizuku 서비스"</string>
     <string name="setup_shizuku_not_running">"먼저 Shizuku 앱에서 시작하세요."</string>
@@ -640,7 +641,7 @@ Shizuku 앱에서 서비스를 시작하세요.
     <string name="support_imgs_extracting">"서포트 이미지 추출"</string>
     <string name="support_list_updated_in">"서포트 리스트가 %s 안에 갱신됩니다"</string>
     <string name="support_menu_extract_default_support_images">"기본 서포트 이미지 추출"</string>
-    <string name="support_menu_extract_default_support_images_summary">"라플라스에 포함된 서포트 이미지를 폴더에 다시 복사합니다"</string>
+    <string name="support_menu_extract_default_support_images_summary">"FGA에 포함된 서포트 이미지를 폴더에 다시 복사합니다"</string>
     <string name="support_selection_manual">"서포트 선택 수동으로 전환함"</string>
     <string name="support_selection_preferred_not_set">"'선호' 서포트 선택 모드를 사용할 경우, 최소 하나의 서번트 또는 개념예장을 지정해주십시오."</string>
     <string name="tapper_service_description">"이 접근성 서비스는 루트 권한 없이 터치와 스와이프를 실행하기 위해 사용됩니다. 또한 실행중인 앱의 APK명을 확인하여 FGO의 버전(NA/JP/CN/TW/KR)을 자동으로 확인합니다. 서비스가 제대로 실행되고 있지 않으면 서비스를 끄고 다시 켜보시길 바랍니다. 그럼에도 불구하고 제대로 실행되지 않는다면, 해당 어플리케이션의 배터리 사용량 최적화 설정을 조정해야 할 수도 있습니다."</string>

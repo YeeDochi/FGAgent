@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of FGA that say its name, with ours. The app takes these, as they have the same names. -->
+<resources>
+    <string name="accessibility_disabled_message">"LaplaceはAndroidのアクセシビリティ機能を使用して、FGOでのタッチスクリーン入力をシミュレートする必要があります。
+
+システム設定から、このアプリのアクセシビリティをオンにしてください。オンになっている場合は、オフにしてからやり直してください。"</string>
+    <string name="error_game_server_not_detected">"Laplaceは実行中のFGOのサーバーを検出できませんでした。FGOを終了してからもう一度開き、再試行してください。
+
+お使いのFGOのバージョンが認識されない場合や、アプリクローナー内で実行している場合は、代わりに %1$s &gt; %2$s &gt; %3$s でサーバーを選択してください。"</string>
+    <string name="error_no_screenshot_received">"画面キャプチャから画像が届きませんでした。Laplaceを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
+    <string name="error_no_virtual_display">"画面キャプチャを開始できませんでした。Laplaceを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
+    <string name="error_screen_capture_stopped">"画面キャプチャが停止されました。システムや他のアプリが画面キャプチャを引き継いだ場合や、ディスプレイが変更された場合に発生します。Laplaceを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
+    <string name="error_shizuku_connection_lost">"LaplaceとShizukuサービスの接続が切れました。
+
+Shizukuアプリでサービスを再起動してから、もう一度お試しください。"</string>
+    <string name="p_app_language_summary">"Laplace自体の画面だけが変わり、ゲームサーバーは変わりません"</string>
+    <string name="p_auto_start_service_summary">"Laplaceを開いたときにサービスを開始します"</string>
+    <string name="p_battery_optimization_description">"Laplaceはバッテリー使用最適化設定を「制限なし」にする必要があります。そうしないと、時間が経つとランダムに動作しなくなります。"</string>
+    <string name="p_record_screen_summary">"スクリプトの実行中に画面を録画します。録画はLaplaceのフォルダに、開始した日時をファイル名にして保存されます。"</string>
+    <string name="p_story_skip_summary">"ストーリーを自動でスキップします。この機能は非常に不安定で、Laplaceが正常に動作しなくなる可能性があります。自己責任でご使用ください。"</string>
+    <string name="p_welcome">"Laplaceへようこそ!"</string>
+    <string name="setup_folder">"Laplaceのファイル用フォルダ"</string>
+    <string name="support_menu_extract_default_support_images_summary">"Laplaceに同梱されているサポート画像をもう一度フォルダにコピーします"</string>
+</resources>

@@ -70,7 +70,7 @@
     <string name="discord_summary">"尋求協助或回報錯誤"</string>
     <string name="dismiss">"關閉"</string>
     <string name="donate">"捐款"</string>
-    <string name="draw_overlay_disabled_message">"請讓此程式顯示在其他應用程式上層，Laplace需要啟用此設定以顯示控制按鈕"</string>
+    <string name="draw_overlay_disabled_message">"請讓此程式顯示在其他應用程式上層，FGA需要啟用此設定以顯示控制按鈕"</string>
     <string name="draw_overlay_disabled_title">"無法顯示在其他應用程式上層"</string>
     <string name="error_could_not_create_directory">"無法建立資料夾：'%s'"</string>
     <string name="error_could_not_create_drop_screenshot_file">"無法建立掉落截圖檔案"</string>
@@ -79,13 +79,14 @@
     <string name="error_could_not_open_support_file_for_reading">"無法開啟檔案以讀取：[%1$s] '%2$s'"</string>
     <string name="error_could_not_open_support_file_for_writing">"無法開啟檔案以寫入：[%1$s] '%2$s'"</string>
     <string name="error_failed_root_permission">"無法取得 Root 權限：%s"</string>
-    <string name="error_game_server_not_detected">"Laplace 無法偵測正在執行的 FGO 伺服器。請離開 FGO 後重新開啟，然後再試一次。
+    <string name="error_game_server_not_detected">"FGA 無法偵測正在執行的 FGO 伺服器。請離開 FGO 後重新開啟，然後再試一次。
 
 若無法辨識您的 FGO 版本，或 FGO 在應用程式分身中執行，請改在 %1$s &gt; %2$s &gt; %3$s 中選擇伺服器。"</string>
-    <string name="error_no_screenshot_received">"螢幕擷取未傳回任何影像。請重新啟動 Laplace 並再次授予螢幕擷取權限。"</string>
-    <string name="error_no_virtual_display">"無法設定螢幕擷取。請重新啟動 Laplace 並再次授予螢幕擷取權限。"</string>
-    <string name="error_screen_capture_stopped">"螢幕擷取已停止。當系統或其他應用程式接管螢幕擷取，或顯示畫面變更時，就會發生此情況。請重新啟動 Laplace 並再次授予螢幕擷取權限。"</string>
-    <string name="error_shizuku_connection_lost">"Laplace 與 Shizuku 服務的連線已中斷。
+    <string name="error_no_screenshot_received">"螢幕擷取未傳回任何影像。請重新啟動 FGA 並再次授予螢幕擷取權限。"</string>
+    <string name="error_no_suitable_target_ce_found">"找不到合適的目標概念禮裝"</string>
+    <string name="error_no_virtual_display">"無法設定螢幕擷取。請重新啟動 FGA 並再次授予螢幕擷取權限。"</string>
+    <string name="error_screen_capture_stopped">"螢幕擷取已停止。當系統或其他應用程式接管螢幕擷取，或顯示畫面變更時，就會發生此情況。請重新啟動 FGA 並再次授予螢幕擷取權限。"</string>
+    <string name="error_shizuku_connection_lost">"FGA 與 Shizuku 服務的連線已中斷。
 
 請在 Shizuku 應用程式中重新啟動服務，然後再試一次。"</string>
     <string name="error_shizuku_not_running">"Shizuku 服務未執行。
@@ -206,13 +207,13 @@
     <string name="overlay_notification_text">"服務啟動中"</string>
     <string name="p_advanced">"進階"</string>
     <string name="p_app_language">"應用程式語言"</string>
-    <string name="p_app_language_summary">"只變更 Laplace 本身的畫面，不影響遊戲伺服器"</string>
+    <string name="p_app_language_summary">"只變更 FGA 本身的畫面，不影響遊戲伺服器"</string>
     <string name="p_auto_choose_target">"自動選取敵人"</string>
     <string name="p_auto_start_service">"自動開啟服務"</string>
-    <string name="p_auto_start_service_summary">"開啟 Laplace 時自動開啟服務"</string>
+    <string name="p_auto_start_service_summary">"開啟 FGA 時自動開啟服務"</string>
     <string name="p_battery_optimization">"電池效能最佳化"</string>
     <string name="p_battery_optimization_action">"關閉電池效能最佳化（系統設定）"</string>
-    <string name="p_battery_optimization_description">"Laplace 需要在關閉電池最佳化的情況下才可正常運作，否則可能會被系統關閉"</string>
+    <string name="p_battery_optimization_description">"FGA 需要在關閉電池最佳化的情況下才可正常運作，否則可能會被系統關閉"</string>
 
     <!-- Fuzzy -->
     <string name="p_battery_optimization_dontkillmyapp">"您可能需要調整更多對於您裝置的效能最佳化選項。請參考 %s"</string>
@@ -341,7 +342,7 @@
     <string name="p_rearrange_cards_summary">"優先性高的卡後出"</string>
     <string name="p_receive_embers">"領取種火"</string>
     <string name="p_record_screen">"螢幕錄影"</string>
-    <string name="p_record_screen_summary">"在腳本執行時錄製螢幕。每段錄影都會存放在 Laplace 的資料夾中，並以開始錄影的日期和時間命名。"</string>
+    <string name="p_record_screen_summary">"在腳本執行時錄製螢幕。每段錄影都會存放在 FGA 的資料夾中，並以開始錄影的日期和時間命名。"</string>
     <string name="p_refill">"自動回體"</string>
 
     <!-- Fuzzy -->
@@ -382,7 +383,7 @@
     <string name="p_stop_on_out_of_command_spell">"令咒已用盡。"</string>
     <string name="p_storage">"資料存放位置"</string>
     <string name="p_story_skip">"跳過劇情"</string>
-    <string name="p_story_skip_summary">"自動跳過劇情。此功能非常不穩定，可能導致 Laplace 無法正常運作，請自行承擔風險。"</string>
+    <string name="p_story_skip_summary">"自動跳過劇情。此功能非常不穩定，可能導致 FGA 無法正常運作，請自行承擔風險。"</string>
     <string name="p_support_class_all">"全部職階（All）"</string>
     <string name="p_support_class_archer">"Archer"</string>
     <string name="p_support_class_assassin">"Assassin"</string>
@@ -405,7 +406,7 @@
     <string name="p_use_shizuku">"使用 Shizuku"</string>
     <string name="p_use_shizuku_summary">"透過 Shizuku 服務進行點擊、滑動和截圖，不需要無障礙服務或螢幕擷取。變更後請重新開啟服務。"</string>
     <string name="p_wait_ap_regen_text">"等待 AP 恢復"</string>
-    <string name="p_welcome">"歡迎使用 Laplace！"</string>
+    <string name="p_welcome">"歡迎使用 FGA！"</string>
     <string name="p_welcome_description">"以下將介紹幾個最重要的初始化設定"</string>
     <string name="p_youtube_guide">"Youtube 教學"</string>
     <string name="p_youtube_guide_action">"至 Youtube 觀看"</string>
@@ -476,7 +477,7 @@
     <string name="settings">"設定"</string>
     <string name="setup_accessibility">"無障礙服務"</string>
     <string name="setup_allow">"允許"</string>
-    <string name="setup_folder">"Laplace 檔案存放資料夾"</string>
+    <string name="setup_folder">"FGA 檔案存放資料夾"</string>
     <string name="setup_overlay">"顯示在其他應用程式上層"</string>
     <string name="setup_shizuku">"Shizuku 服務"</string>
     <string name="setup_shizuku_not_running">"請先在 Shizuku 應用程式中啟動。"</string>
@@ -625,7 +626,7 @@ Order Change"</string>
     <string name="support_imgs_extracting">"支援圖片擷取中"</string>
     <string name="support_list_updated_in">"支援清單在 %s 後刷新"</string>
     <string name="support_menu_extract_default_support_images">"複製預設支援圖片"</string>
-    <string name="support_menu_extract_default_support_images_summary">"將 Laplace 內建的支援圖片重新複製到資料夾中"</string>
+    <string name="support_menu_extract_default_support_images_summary">"將 FGA 內建的支援圖片重新複製到資料夾中"</string>
     <string name="support_selection_manual">"已切換至手動選擇支援從者"</string>
     <string name="support_selection_preferred_not_set">"使用「偏好支援」時請設定偏好從者或偏好禮裝"</string>
     <string name="tapper_service_description">"此無障礙服務會用來幫助未 root 的手機執行點擊與滑動。 也會藉由比對前景執行程式的 APK 名稱自動偵測 FGO 版本（NA/JP/CN/TW/KR）。 服務不正常運作時，可嘗試重啟無障礙服務。 如果服務還是無法運作的話，可能要調整裝置上關於此程式的電源最佳化設定。"</string>

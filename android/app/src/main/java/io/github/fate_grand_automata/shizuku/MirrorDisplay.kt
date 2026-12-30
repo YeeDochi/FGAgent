@@ -21,7 +21,7 @@ class MirrorDisplay private constructor(private val onRelease: () -> Unit) {
     fun release() = onRelease()
 
     companion object {
-        private const val DISPLAY_NAME = "Laplace"
+        private const val DISPLAY_NAME = "FGA"
 
         /**
          * Starts mirroring into [surface], scaled to [width] x [height].

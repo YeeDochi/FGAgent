@@ -35,7 +35,7 @@ jobs:
 
       # Those that need screenshots of a real account are skipped, as these are not in git
       - name: Run all tests
-        run: ./gradlew :scripts:test :app:testCiUnitTest :prefs:testCiUnitTest --continue --no-daemon
+        run: ./gradlew :scripts:test :app:testCiUnitTest :prefs:testCiUnitTest :laplace:testCiUnitTest --continue --no-daemon
 
       - name: Assemble Debug APK
         run: ./gradlew :laplace:assembleDebug --no-daemon

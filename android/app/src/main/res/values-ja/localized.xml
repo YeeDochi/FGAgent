@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_disabled_go_to_settings">"設定を開く"</string>
-    <string name="accessibility_disabled_message">"LaplaceはAndroidのアクセシビリティ機能を使用して、FGOでのタッチスクリーン入力をシミュレートする必要があります。
+    <string name="accessibility_disabled_message">"FGAはAndroidのアクセシビリティ機能を使用して、FGOでのタッチスクリーン入力をシミュレートする必要があります。
 
 システム設定から、このアプリのアクセシビリティをオンにしてください。オンになっている場合は、オフにしてからやり直してください。"</string>
     <string name="accessibility_disabled_title">"アクセシビリティ設定無効"</string>
@@ -92,13 +92,14 @@
     <string name="error_could_not_open_support_file_for_reading">"読み込み用にファイルを開けませんでした: [%1$s] '%2$s'"</string>
     <string name="error_could_not_open_support_file_for_writing">"書き込み用にファイルを開けませんでした: [%1$s] '%2$s'"</string>
     <string name="error_failed_root_permission">"Root権限の取得に失敗しました: %s"</string>
-    <string name="error_game_server_not_detected">"Laplaceは実行中のFGOのサーバーを検出できませんでした。FGOを終了してからもう一度開き、再試行してください。
+    <string name="error_game_server_not_detected">"FGAは実行中のFGOのサーバーを検出できませんでした。FGOを終了してからもう一度開き、再試行してください。
 
 お使いのFGOのバージョンが認識されない場合や、アプリクローナー内で実行している場合は、代わりに %1$s &gt; %2$s &gt; %3$s でサーバーを選択してください。"</string>
-    <string name="error_no_screenshot_received">"画面キャプチャから画像が届きませんでした。Laplaceを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
-    <string name="error_no_virtual_display">"画面キャプチャを開始できませんでした。Laplaceを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
-    <string name="error_screen_capture_stopped">"画面キャプチャが停止されました。システムや他のアプリが画面キャプチャを引き継いだ場合や、ディスプレイが変更された場合に発生します。Laplaceを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
-    <string name="error_shizuku_connection_lost">"LaplaceとShizukuサービスの接続が切れました。
+    <string name="error_no_screenshot_received">"画面キャプチャから画像が届きませんでした。FGAを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
+    <string name="error_no_suitable_target_ce_found">"強化対象にできる概念礼装が見つかりませんでした"</string>
+    <string name="error_no_virtual_display">"画面キャプチャを開始できませんでした。FGAを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
+    <string name="error_screen_capture_stopped">"画面キャプチャが停止されました。システムや他のアプリが画面キャプチャを引き継いだ場合や、ディスプレイが変更された場合に発生します。FGAを再起動し、画面キャプチャの権限をもう一度許可してください。"</string>
+    <string name="error_shizuku_connection_lost">"FGAとShizukuサービスの接続が切れました。
 
 Shizukuアプリでサービスを再起動してから、もう一度お試しください。"</string>
     <string name="error_shizuku_not_running">"Shizukuサービスが実行されていません。
@@ -222,13 +223,13 @@ Shizukuアプリでサービスを開始してください。
     <string name="overlay_notification_text">"オーバーレイサービスの開始"</string>
     <string name="p_advanced">"その他"</string>
     <string name="p_app_language">"アプリ言語"</string>
-    <string name="p_app_language_summary">"Laplace自体の画面だけが変わり、ゲームサーバーは変わりません"</string>
+    <string name="p_app_language_summary">"FGA自体の画面だけが変わり、ゲームサーバーは変わりません"</string>
     <string name="p_auto_choose_target">"ターゲットの自動選択"</string>
     <string name="p_auto_start_service">"自動でサービス開始"</string>
-    <string name="p_auto_start_service_summary">"Laplaceを開いたときにサービスを開始します"</string>
+    <string name="p_auto_start_service_summary">"FGAを開いたときにサービスを開始します"</string>
     <string name="p_battery_optimization">"バッテリー使用の最適化"</string>
     <string name="p_battery_optimization_action">"バッテリー使用最適化が無効"</string>
-    <string name="p_battery_optimization_description">"Laplaceはバッテリー使用最適化設定を「制限なし」にする必要があります。そうしないと、時間が経つとランダムに動作しなくなります。"</string>
+    <string name="p_battery_optimization_description">"FGAはバッテリー使用最適化設定を「制限なし」にする必要があります。そうしないと、時間が経つとランダムに動作しなくなります。"</string>
 
     <!-- Fuzzy -->
     <string name="p_battery_optimization_dontkillmyapp">"また、お使いのデバイス固有の最適化を無効にする必要があるかもしれません。ガイドは%sでご覧いただけます。"</string>
@@ -359,7 +360,7 @@ Shizukuアプリでサービスを開始してください。
     <string name="p_rearrange_cards_summary">"優先順位の高いカードを最後に出してボーナスを高める"</string>
     <string name="p_receive_embers">"種火を受け取る"</string>
     <string name="p_record_screen">"画面録画"</string>
-    <string name="p_record_screen_summary">"スクリプトの実行中に画面を録画します。録画はLaplaceのフォルダに、開始した日時をファイル名にして保存されます。"</string>
+    <string name="p_record_screen_summary">"スクリプトの実行中に画面を録画します。録画はFGAのフォルダに、開始した日時をファイル名にして保存されます。"</string>
     <string name="p_refill">"AP回復アイテム"</string>
 
     <!-- Fuzzy -->
@@ -404,7 +405,7 @@ Shizukuアプリでサービスを開始してください。
     <string name="p_stop_on_out_of_command_spell">"令呪がなくなりました。"</string>
     <string name="p_storage">"ストレージ"</string>
     <string name="p_story_skip">"ストーリースキップ"</string>
-    <string name="p_story_skip_summary">"ストーリーを自動でスキップします。この機能は非常に不安定で、Laplaceが正常に動作しなくなる可能性があります。自己責任でご使用ください。"</string>
+    <string name="p_story_skip_summary">"ストーリーを自動でスキップします。この機能は非常に不安定で、FGAが正常に動作しなくなる可能性があります。自己責任でご使用ください。"</string>
     <string name="p_support_class_all">"All"</string>
     <string name="p_support_class_archer">"Archer"</string>
     <string name="p_support_class_assassin">"Assassin"</string>
@@ -429,7 +430,7 @@ Shizukuアプリでサービスを開始してください。
     <string name="p_use_shizuku">"Shizukuを使用"</string>
     <string name="p_use_shizuku_summary">"ユーザー補助や画面キャプチャを使わず、Shizukuサービスを通じてタップ、スワイプ、スクリーンショットを行います。変更後はサービスを一度停止して再度開始してください。"</string>
     <string name="p_wait_ap_regen_text">"AP回復を待つ"</string>
-    <string name="p_welcome">"Laplaceへようこそ!"</string>
+    <string name="p_welcome">"FGAへようこそ!"</string>
     <string name="p_welcome_description">"この画面では、最も重要なセットアップ手順を説明します。"</string>
     <string name="p_youtube_guide">"Youtube ガイド"</string>
     <string name="p_youtube_guide_action">"ガイドを開く"</string>
@@ -508,7 +509,7 @@ Shizukuアプリでサービスを開始してください。
     <string name="settings">"設定"</string>
     <string name="setup_accessibility">"ユーザー補助サービス"</string>
     <string name="setup_allow">"許可"</string>
-    <string name="setup_folder">"Laplaceのファイル用フォルダ"</string>
+    <string name="setup_folder">"FGAのファイル用フォルダ"</string>
     <string name="setup_overlay">"他のアプリの上に重ねて表示"</string>
     <string name="setup_shizuku">"Shizukuサービス"</string>
     <string name="setup_shizuku_not_running">"先にShizukuアプリで開始してください。"</string>
@@ -666,7 +667,7 @@ Shizukuアプリでサービスを開始してください。
     <string name="support_imgs_extracting">"サポート画像を抽出"</string>
     <string name="support_list_updated_in">"指定されたサーヴァントが見つかりませんでした。サポートリストを %s 秒後に更新します。"</string>
     <string name="support_menu_extract_default_support_images">"デフォルトのサポート画像を抽出"</string>
-    <string name="support_menu_extract_default_support_images_summary">"Laplaceに同梱されているサポート画像をもう一度フォルダにコピーします"</string>
+    <string name="support_menu_extract_default_support_images_summary">"FGAに同梱されているサポート画像をもう一度フォルダにコピーします"</string>
     <string name="support_selection_manual">"サポート選択を手動に設定"</string>
     <string name="support_selection_preferred_not_set">"サポート選択に優先を使用する場合、サーヴァントか概念礼装を1つ以上選択してください。"</string>
     <string name="tapper_service_description">"このアクセシビリティサービスは、rootなしでクリックやスワイプを実行するために使用されます。 また、使用しているアプリのAPK名からFGOのバージョン（NA/JP/CN/TW/KR）を自動判別します。 万が一、不具合が発生した場合は、一度OFFにしてから再度ONにしてみてください。 それでもうまくいかない場合は、デバイスのアプリのバッテリー使用最適化設定を変更する必要があるかもしれません。"</string>

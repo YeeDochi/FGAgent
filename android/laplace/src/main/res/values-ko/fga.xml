@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of FGA that say its name, with ours. The app takes these, as they have the same names. -->
+<resources>
+    <string name="accessibility_disabled_message">"라플라스는 안드로이드의 접근성 기능을 사용하여 FGO 화면을 터치하여 사용자가 선택한 기능을 실행합니다.
+
+시스템 설정에서 접근성 서비스 사용을 활성화 하십시오. 이미 활성화 되어 있다면 비활성화 후 다시 활성화 하십시오."</string>
+    <string name="draw_overlay_disabled_message">"다른 앱 위에 그리기를 허용해주세요. 라플라스의 시작 버튼 배치를 위해 사용됩니다."</string>
+    <string name="error_game_server_not_detected">"라플라스가 실행 중인 FGO 서버를 감지하지 못했습니다. FGO를 나갔다가 다시 연 후 재시도하세요.
+
+FGO 버전이 인식되지 않거나 앱 복제 앱 안에서 실행 중이라면 대신 %1$s &gt; %2$s &gt; %3$s에서 서버를 선택하세요."</string>
+    <string name="error_no_screenshot_received">"화면 캡처에서 이미지를 받지 못했습니다. 라플라스를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
+    <string name="error_no_virtual_display">"화면 캡처를 설정할 수 없습니다. 라플라스를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
+    <string name="error_screen_capture_stopped">"화면 캡처가 중지되었습니다. 시스템이나 다른 앱이 화면 캡처를 가져가거나 디스플레이가 변경되면 발생합니다. 라플라스를 다시 시작하고 화면 캡처 권한을 다시 허용해주세요."</string>
+    <string name="error_shizuku_connection_lost">"라플라스와 Shizuku 서비스의 연결이 끊어졌습니다.
+
+Shizuku 앱에서 서비스를 다시 시작한 후 다시 시도하세요."</string>
+    <string name="p_app_language_summary">"라플라스 자체 화면만 바뀌며, 게임 서버는 바뀌지 않습니다"</string>
+    <string name="p_auto_start_service_summary">"라플라스를 열 때 서비스를 시작합니다"</string>
+    <string name="p_battery_optimization_description">"라플라스를 구동하려면 배터리 설정의 제한을 풀어야합니다. 그러지 않으면 어느순간 갑자기 동작이 멈추게됩니다."</string>
+    <string name="p_record_screen_summary">"스크립트 실행 중 화면을 녹화합니다. 녹화 파일은 라플라스 폴더에 녹화를 시작한 날짜와 시간을 이름으로 하여 저장됩니다."</string>
+    <string name="p_story_skip_summary">"스토리를 자동으로 건너뜁니다. 이 기능은 매우 불안정하며 라플라스에 오류를 발생시킬 수 있습니다. 사용에 따른 책임은 사용자에게 있습니다."</string>
+    <string name="p_welcome">"라플라스에 오신걸 환영합니다!"</string>
+    <string name="p_welcome_description">"라플라스 사용에 필요한 설정법을 안내드리겠습니다."</string>
+    <string name="setup_folder">"라플라스 파일용 폴더"</string>
+    <string name="support_menu_extract_default_support_images_summary">"라플라스에 포함된 서포트 이미지를 폴더에 다시 복사합니다"</string>
+</resources>

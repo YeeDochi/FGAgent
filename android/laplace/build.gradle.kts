@@ -112,4 +112,19 @@ dependencies {
 
     implementation(libs.dagger.hilt.android)
     ksp(libs.dagger.hilt.compiler)
+
+    testImplementation(platform(libs.junit.bom)) {
+        because("kotlin-test comes with conflicting junit versions")
+    }
+    testImplementation(libs.kotlin.test.junit5)
+    testImplementation(libs.willowtreeapps.assertk)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+
+    // FgaNamesTest reads the texts and icons of both
+    listOf("src", "../app/src").forEach { root ->
+        inputs.files(fileTree(root) { include("*/res/**") }).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
 }

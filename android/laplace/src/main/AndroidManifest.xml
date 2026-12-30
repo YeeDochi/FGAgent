@@ -8,8 +8,9 @@
     <!-- Everything else is in the manifest of FGA, which is merged into this one -->
     <application
         android:name=".LaplaceApplication"
+        android:theme="@style/LaplaceTheme"
         android:usesCleartextTraffic="${cleartext}"
-        tools:replace="android:name">
+        tools:replace="android:name,android:theme">
 
         <!-- The pages of the app are its own files, so the browser in it has nothing to report -->
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_disabled_go_to_settings">"Tới cài đặt"</string>
-    <string name="accessibility_disabled_message">"Laplace sẽ cần sử dụng các tính năng trợ năng của Android để mô phỏng chạm màn hình cho bạn trong FGO.
+    <string name="accessibility_disabled_message">"FGA sẽ cần sử dụng các tính năng trợ năng của Android để mô phỏng chạm màn hình cho bạn trong FGO.
 
 Vui lòng bật khả năng truy cập cho ứng dụng này từ cài đặt Hệ thống. Nếu nó đã Bật, hãy TẮT nó và bắt đầu lại."</string>
     <string name="accessibility_disabled_title">"Khả năng truy cập bị vô hiệu hóa"</string>
@@ -62,13 +62,14 @@ Vui lòng bật khả năng truy cập cho ứng dụng này từ cài đặt H�
     <string name="error_could_not_open_support_file_for_reading">"Không thể mở tệp để đọc: [%1$s] '%2$s'"</string>
     <string name="error_could_not_open_support_file_for_writing">"Không thể mở tệp để ghi: [%1$s] '%2$s'"</string>
     <string name="error_failed_root_permission">"Không thể lấy quyền Root: %s"</string>
-    <string name="error_game_server_not_detected">"Laplace không thể xác định máy chủ FGO nào đang chạy. Hãy thoát FGO rồi mở lại, sau đó thử lại.
+    <string name="error_game_server_not_detected">"FGA không thể xác định máy chủ FGO nào đang chạy. Hãy thoát FGO rồi mở lại, sau đó thử lại.
 
 Nếu phiên bản FGO của bạn không được nhận diện hoặc chạy trong ứng dụng nhân bản, hãy chọn máy chủ của bạn tại %1$s &gt; %2$s &gt; %3$s."</string>
-    <string name="error_no_screenshot_received">"Chức năng chụp màn hình không trả về hình ảnh nào. Hãy khởi động lại Laplace và cấp lại quyền chụp màn hình."</string>
-    <string name="error_no_virtual_display">"Không thể thiết lập chụp màn hình. Hãy khởi động lại Laplace và cấp lại quyền chụp màn hình."</string>
-    <string name="error_screen_capture_stopped">"Chức năng chụp màn hình đã bị dừng. Điều này xảy ra khi hệ thống hoặc một ứng dụng khác chiếm quyền chụp màn hình, hoặc khi màn hình hiển thị thay đổi. Hãy khởi động lại Laplace và cấp lại quyền chụp màn hình."</string>
-    <string name="error_shizuku_connection_lost">"Laplace đã mất kết nối với Dịch vụ Shizuku.
+    <string name="error_no_screenshot_received">"Chức năng chụp màn hình không trả về hình ảnh nào. Hãy khởi động lại FGA và cấp lại quyền chụp màn hình."</string>
+    <string name="error_no_suitable_target_ce_found">"Không tìm thấy CE mục tiêu phù hợp"</string>
+    <string name="error_no_virtual_display">"Không thể thiết lập chụp màn hình. Hãy khởi động lại FGA và cấp lại quyền chụp màn hình."</string>
+    <string name="error_screen_capture_stopped">"Chức năng chụp màn hình đã bị dừng. Điều này xảy ra khi hệ thống hoặc một ứng dụng khác chiếm quyền chụp màn hình, hoặc khi màn hình hiển thị thay đổi. Hãy khởi động lại FGA và cấp lại quyền chụp màn hình."</string>
+    <string name="error_shizuku_connection_lost">"FGA đã mất kết nối với Dịch vụ Shizuku.
 
 Hãy khởi động lại Dịch vụ trong ứng dụng Shizuku rồi thử lại."</string>
     <string name="error_shizuku_not_running">"Dịch vụ Shizuku chưa chạy.
@@ -185,13 +186,13 @@ Hoặc tắt \"Dùng Shizuku\" trong Cài đặt → Nâng cao."</string>
     <string name="overlay_notification_text">"Dịch vụ đang chạy"</string>
     <string name="p_advanced">"Nâng cao"</string>
     <string name="p_app_language">"Ngôn ngữ ứng dụng"</string>
-    <string name="p_app_language_summary">"Chỉ thay đổi giao diện của Laplace, không thay đổi máy chủ game"</string>
+    <string name="p_app_language_summary">"Chỉ thay đổi giao diện của FGA, không thay đổi máy chủ game"</string>
     <string name="p_auto_choose_target">"Luôn tự động chọn mục tiêu"</string>
     <string name="p_auto_start_service">"Tự khởi động dịch vụ"</string>
-    <string name="p_auto_start_service_summary">"Khởi động dịch vụ khi bạn mở Laplace"</string>
+    <string name="p_auto_start_service_summary">"Khởi động dịch vụ khi bạn mở FGA"</string>
     <string name="p_battery_optimization">"Tối ưu hóa pin"</string>
     <string name="p_battery_optimization_action">"Vô hiệu hóa tối ưu hóa pin"</string>
-    <string name="p_battery_optimization_description">"Laplace yêu cầu cài đặt không tối ưu hóa pin, nếu không nó sẽ bất chợt ngừng hoạt động sau một thời gian."</string>
+    <string name="p_battery_optimization_description">"FGA yêu cầu cài đặt không tối ưu hóa pin, nếu không nó sẽ bất chợt ngừng hoạt động sau một thời gian."</string>
 
     <!-- Fuzzy -->
     <string name="p_battery_optimization_dontkillmyapp">"Bạn cũng có thể cần phải tắt nhiều tối ưu hóa cụ thể hơn cho thiết bị của mình. Hướng dẫn có sẵn trên %s."</string>
@@ -320,7 +321,7 @@ LƯU Ý: Bạn có thể phải sử dụng 'Hiển thị bộ nhớ trong' tron
     <string name="p_rearrange_cards_summary">"Đánh thẻ ưu tiên cao cuối cùng để nhận thưởng lớn hơn"</string>
     <string name="p_receive_embers">"Thẻ EXP nhận được"</string>
     <string name="p_record_screen">"Quay màn hình"</string>
-    <string name="p_record_screen_summary">"Quay màn hình khi script đang chạy. Mỗi bản ghi được lưu trong thư mục của Laplace, đặt tên theo ngày giờ bắt đầu."</string>
+    <string name="p_record_screen_summary">"Quay màn hình khi script đang chạy. Mỗi bản ghi được lưu trong thư mục của FGA, đặt tên theo ngày giờ bắt đầu."</string>
     <string name="p_refill">"Làm đầy lại"</string>
 
     <!-- Fuzzy -->
@@ -361,7 +362,7 @@ LƯU Ý: Bạn có thể phải sử dụng 'Hiển thị bộ nhớ trong' tron
     <string name="p_stop_on_out_of_command_spell">"Đã hết Command Spell."</string>
     <string name="p_storage">"Kho"</string>
     <string name="p_story_skip">"Bỏ qua cốt truyện"</string>
-    <string name="p_story_skip_summary">"Tự động bỏ qua cốt truyện. Tính năng này rất không ổn định và có thể khiến Laplace bị lỗi, hãy tự chịu rủi ro khi sử dụng."</string>
+    <string name="p_story_skip_summary">"Tự động bỏ qua cốt truyện. Tính năng này rất không ổn định và có thể khiến FGA bị lỗi, hãy tự chịu rủi ro khi sử dụng."</string>
     <string name="p_support_class_all">"Tất cả"</string>
     <string name="p_support_class_archer">"Archer"</string>
     <string name="p_support_class_assassin">"Assassin"</string>
@@ -384,7 +385,7 @@ LƯU Ý: Bạn có thể phải sử dụng 'Hiển thị bộ nhớ trong' tron
     <string name="p_use_shizuku">"Dùng Shizuku"</string>
     <string name="p_use_shizuku_summary">"Chạm, vuốt và chụp màn hình thông qua Dịch vụ Shizuku, không cần trợ năng hay quyền chụp màn hình. Chuyển đổi dịch vụ sau khi thay đổi điều này."</string>
     <string name="p_wait_ap_regen_text">"Chờ AP hồi lại"</string>
-    <string name="p_welcome">"Chào mừng đến với Laplace!"</string>
+    <string name="p_welcome">"Chào mừng đến với FGA!"</string>
     <string name="p_welcome_description">"Màn hình này sẽ hướng dẫn bạn qua các bước thiết lập quan trọng nhất."</string>
     <string name="p_youtube_guide">"Hướng dẫn trên Youtube"</string>
     <string name="p_youtube_guide_action">"Mở hướng dẫn"</string>
@@ -433,7 +434,7 @@ LƯU Ý: Bạn có thể phải sử dụng 'Hiển thị bộ nhớ trong' tron
     <string name="settings">"Cài đặt"</string>
     <string name="setup_accessibility">"Dịch vụ trợ năng"</string>
     <string name="setup_allow">"Cho phép"</string>
-    <string name="setup_folder">"Thư mục chứa tệp của Laplace"</string>
+    <string name="setup_folder">"Thư mục chứa tệp của FGA"</string>
     <string name="setup_overlay">"Hiển thị trên các ứng dụng khác"</string>
     <string name="setup_shizuku">"Dịch vụ Shizuku"</string>
     <string name="setup_shizuku_not_running">"Hãy khởi động nó trong ứng dụng Shizuku trước."</string>
@@ -566,7 +567,7 @@ Master"</string>
     <string name="support_imgs_extracting">"Trích xuất hình ảnh hỗ trợ"</string>
     <string name="support_list_updated_in">"Danh sách hỗ trợ sẽ được cập nhật sau %s"</string>
     <string name="support_menu_extract_default_support_images">"Xuất ra hình ảnh hỗ trợ mặc định"</string>
-    <string name="support_menu_extract_default_support_images_summary">"Sao chép lại các hình ảnh hỗ trợ đi kèm Laplace vào thư mục"</string>
+    <string name="support_menu_extract_default_support_images_summary">"Sao chép lại các hình ảnh hỗ trợ đi kèm FGA vào thư mục"</string>
     <string name="support_selection_manual">"Lựa chọn hỗ trợ được đặt thành Thủ công"</string>
     <string name="support_selection_preferred_not_set">"Khi sử dụng chế độ lựa chọn hỗ trợ 'ưa thích', hãy chỉ định ít nhất một Servanthoặc CE."</string>
     <string name="tapper_service_description">"Dịch vụ trợ năng này được sử dụng để thực hiện các thao tác nhấp và vuốt mà không cần quyền root. Nó cũng cho phép tự động phát hiện phiên bản FGO (NA/JP/CN/TW/KR) bằng cách kiểm tra tên APK của game trước. Trong trường hợp bạn thấy dịch vụ gặp trục trặc, hãy thử TẮT nó rồi BẬT lại. Nếu vẫn không hoạt động, bạn có thể phải điều chỉnh cài đặt Tối ưu hóa pin của thiết bị cho ứng dụng."</string>

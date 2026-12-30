@@ -109,7 +109,7 @@ Windows의 Noto Sans KR 글꼴이 있어야 합니다. 모델은 건드리지 �
 1. 서번트, 전투, 챕터의 수를 적어 둔 시험의 숫자를 새 수로 바꿉니다. 늘어난 만큼만 바꾸고, 줄었으면 이유부터 찾습니다.
    - PC: `test_simulator_fidelity.py`, `test_android_parity.py`, `test_story_db_and_classes.py`, `test_story_party.py`
    - 앱: `StoryFinderTest.kt`, `DeckParityTest.kt`
-2. 시험: `.\.venv\Scripts\python.exe -m pytest -q`, `android` 폴더에서 `.\gradlew.bat spotlessCheck :scripts:test :app:testCiUnitTest`
+2. 시험: `.\.venv\Scripts\python.exe -m pytest -q`, `android` 폴더에서 `.\gradlew.bat spotlessCheck :scripts:test :app:testCiUnitTest :prefs:testCiUnitTest :laplace:testCiUnitTest`
 3. APK: `android` 폴더에서 `.\gradlew.bat :laplace:assembleDebug`
 4. 바뀐 것을 [PATCH_NOTES.md](PATCH_NOTES.md)에 적습니다.
 5. 커밋과 푸시, 배포는 사람이 확인한 뒤에 합니다.

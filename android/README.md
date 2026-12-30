@@ -34,7 +34,7 @@ JDK 21과 Android SDK가 필요합니다. 이 폴더에서 실행합니다.
 
 ```powershell
 .\gradlew.bat :laplace:assembleDebug
-.\gradlew.bat spotlessCheck :scripts:test :app:testCiUnitTest
+.\gradlew.bat spotlessCheck :scripts:test :app:testCiUnitTest :prefs:testCiUnitTest :laplace:testCiUnitTest
 ```
 
 - APK는 `laplace/build/outputs/apk/debug/laplace-debug.apk`에 생깁니다. Kotlin 코드를 고친 뒤에는 `spotlessApply`로 모양을 맞춥니다.
