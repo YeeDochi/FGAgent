@@ -2,6 +2,7 @@ package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.ai.BuffKind
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
+import io.github.fate_grand_automata.scripts.hud.BattleFacts
 import io.github.fate_grand_automata.scripts.hud.BattleHud
 import io.github.fate_grand_automata.scripts.hud.BuffIcon
 import io.github.fate_grand_automata.scripts.hud.EnemyGauge
@@ -31,6 +32,7 @@ class FakeBattle(size: Int = 6) : BattleGame {
     /** Of each small card. Empty if they can't be read */
     var cardStars = emptyList<Int?>()
     var wave: BattleHud.Wave? = BattleHud.Wave(1, 3)
+    var facts = BattleFacts()
 
     /** Member to skill */
     val onCooldown = mutableSetOf<Pair<Int, Int>>()
@@ -63,6 +65,7 @@ class FakeBattle(size: Int = 6) : BattleGame {
             BattleHud(List(3) { 10_000 }, allyNp, enemyHp.toList(), enemies, stars, wave),
             skills,
             cardStars,
+            facts,
         )
     }
 

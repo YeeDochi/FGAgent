@@ -84,6 +84,41 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
             .takeIf { it.current in 1..it.total }
     }
 
+    fun readAllyLevel(screen: Pixels, area: HudArea) =
+        strip(screen, area, ALLY_LEVEL_FONT).textNumber(LEVEL_LEFT, ALLY_LEVEL_PITCH)
+
+    fun readEnemyLevel(screen: Pixels, area: HudArea) =
+        strip(screen, area, ENEMY_LEVEL_FONT).textNumber(LEVEL_LEFT, ENEMY_LEVEL_PITCH)
+
+    /** One of the counters under the waves */
+    fun readCount(screen: Pixels, area: HudArea) = strip(screen, area, COUNT_FONT).let {
+        it.textNumber(it.width - RIGHT, -PITCH)
+    }
+
+    /**
+     * A number that begins or ends at [firstX] and has other text beside it, so nobody can look for halves of digits there.
+     *
+     * The levels are so small that they are less like the templates than the numbers at the gauges.
+     *
+     * @param pitch negative from right to left
+     */
+    private fun GrayImage.textNumber(firstX: Double, pitch: Double): Int? {
+        var x = firstX
+        var text = ""
+
+        while (text.length < TEXT_DIGITS) {
+            val matches = digits.match(this, x, MIDDLE)
+            val (first, second) = matches.withIndex().sortedByDescending { it.value.score }
+            if (first.value.score < TEXT_ABSENT) break
+            if (first.value.score < TEXT_PRESENT || first.value.score - second.value.score < MARGIN) return null
+
+            text = if (pitch > 0) text + DIGITS[first.index] else DIGITS[first.index] + text
+            x = first.value.x + pitch
+        }
+
+        return text.takeIf { it.isNotEmpty() && it[0] != '0' }?.toInt()
+    }
+
     /** The area in gray, scaled so that its characters are as big as the templates. */
     private fun strip(screen: Pixels, area: HudArea, font: Double = 1.0): GrayImage {
         val left = (area.x * SCRIPT_TO_IMAGE).round()
@@ -227,6 +262,21 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
         private const val ENEMY_FONT = 1.1
         private const val STAR_FONT = 0.8
         private const val WAVE_FONT = 1.2
+        private const val COUNT_FONT = 1.24
+        private const val ALLY_LEVEL_FONT = 0.81
+        private const val ENEMY_LEVEL_FONT = 0.65
+
+        // From one digit to the next: 8.7 and 7.4 pixels at 720p
+        private const val ALLY_LEVEL_PITCH = 16.1
+        private const val ENEMY_LEVEL_PITCH = 17.1
+
+        /** From the left end of the area to the middle of the first digit */
+        private const val LEVEL_LEFT = 23.0
+        private const val TEXT_DIGITS = 3
+
+        // The right digit of an enemy's level scored 0.74 or more, that of an ally 0.88. Where there was none, 0.43
+        private const val TEXT_PRESENT = 0.65
+        private const val TEXT_ABSENT = 0.5
 
         // On the calibration screenshots digits score at least 0.74 and lead the next best by 0.04. Places without one
         // reach 0.45. For half a digit the art behind a number reaches 0.61 (the armor of Gilgamesh, turn after turn),

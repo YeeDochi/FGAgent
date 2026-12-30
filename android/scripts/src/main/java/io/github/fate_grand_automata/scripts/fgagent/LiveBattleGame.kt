@@ -85,6 +85,7 @@ class LiveBattleGame @Inject constructor(
             hud.read(screen),
             FieldSlot.list.map { slot -> List(3) { icons.read(screen, hud.layout.skillIcon(slot.index, it)) } },
             if (reads(BattleValue.CardStars)) marks.smallStars(screen, hud.layout.attackButton) else emptyList(),
+            hud.facts(screen, reads),
         )
     }
 

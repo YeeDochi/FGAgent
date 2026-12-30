@@ -46,6 +46,10 @@ data class AiBattleState(
     val remainingWavesHp: List<Int> = emptyList(),
     /** Number of enemies in the next wave, if known */
     val nextWaveEnemyCount: Int = 0,
+    /** Enemies of this wave who still stand, also those who aren't in view yet. 0 = not known */
+    val enemiesLeft: Int = 0,
+    /** 0 to 3, and 0 if it isn't known */
+    val commandSpells: Int = 0,
 ) {
     /** Whether somebody can be swapped right now */
     val canOrderChange: Boolean
@@ -170,6 +174,8 @@ data class AllyState(
     val atk: Int = servant.atk + (craftEssence?.atk ?: 0),
     /** Index in [ServantInfo.nps]. Some skills change the NP. */
     val npInUse: Int = 0,
+    /** 0 = not known, as for those in the reserve who haven't been in front yet */
+    val level: Int = 0,
 ) : BattleUnit {
     init {
         require(minOf(cooldowns.size, skillLevels.size) >= servant.skills.size) {
@@ -201,6 +207,8 @@ data class EnemyState(
     @SerialName("max_actions") val maxActions: Int = 1,
     @SerialName("crit_rate") val critRate: Double = 0.0,
     @SerialName("skill_count") val skillCount: Int = 0,
+    /** 0 = not known */
+    val level: Int = 0,
 ) : BattleUnit {
     override val traits get() = traitsOf(className, attribute)
 

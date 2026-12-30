@@ -79,6 +79,7 @@ class Rehearsal(private val real: BattleGame, private val plan: BattlePlan) : Ba
             view.skills,
             // Nobody knows which cards the other ones would go to
             view.cardStars.takeIf { gainedStars == 0 }.orEmpty(),
+            view.facts,
         )
     }
 

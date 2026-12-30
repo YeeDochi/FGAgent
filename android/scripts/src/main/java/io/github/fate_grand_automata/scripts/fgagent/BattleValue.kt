@@ -12,6 +12,24 @@ enum class BattleValue(val key: String) {
 
     /** The command code on each card. Without it, only what the account says about own servants is known. */
     CardCodes("cardCodes"),
+
+    /** The "Lv." of the servants in front */
+    AllyLevels("allyLevels"),
+
+    /** The "Lv." of the enemies */
+    EnemyLevels("enemyLevels"),
+
+    /** The icon next to the HP of an enemy. Without it, only the class of enemies that are listed is known. */
+    EnemyClasses("enemyClasses"),
+
+    /** The number next to "ENEMY" */
+    EnemiesLeft("enemiesLeft"),
+
+    /** The number next to "TURN". Without it, the turns are counted from where the run has started. */
+    Turn("turn"),
+
+    /** How many Command Spells are left */
+    CommandSpells("commandSpells"),
 }
 
 /** Which of them are read */

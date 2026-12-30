@@ -78,6 +78,27 @@ class BattleHudLayout(
     /** The "1/3" next to "BATTLE", centered on the slash */
     val wave = HudArea(stageCountX + (if (isWide) 1.1 else 8.1), 22.5, 102.4, 52.8)
 
+    /** Up to three digits after the "Lv.", left-aligned. The name begins right behind them. */
+    fun allyLevel(slot: Int) = status(slot, 98.5, 238.0, 80.0, 38.0)
+
+    /** The same over the name of an enemy */
+    fun enemyLevel(slot: Int) = enemy(slot, 162.6, 7.0, 80.0, 30.0)
+
+    /** The upper left corner of the picture in the class icon, without the text below it */
+    fun enemyClass(slot: Int) = enemy(slot, 14.0, 12.0, 0.0, 0.0)
+
+    /** The digits of "앞으로 3명" next to "ENEMY", right-aligned */
+    val enemiesLeft = rightOf(wave, 93.5)
+
+    /** Those of "1턴" next to "TURN" */
+    val turnCount = rightOf(wave, 161.5)
+
+    /** The place in an image at 720p that is at [x], [y] of a 1280x720 screenshot */
+    internal fun commandSpell(x: Int, y: Int) = HudArea(x + (wave.x - WAVE_AT_16_9) / 2, y.toDouble(), 0.0, 0.0)
+
+    /** The middle of the last digit is 65.7 to the right of that of the wave counter. */
+    private fun rightOf(wave: HudArea, y: Double) = HudArea(wave.x + wave.width / 2 - 40.0, y, 132.2, 56.0)
+
     private fun status(slot: Int, x: Double, y: Double, width: Double, height: Double): HudArea {
         val (left, top) = firstSkill(slot)
 
@@ -103,6 +124,9 @@ class BattleHudLayout(
 
         /** From one ally to the next. The places of their first skills are 634 and 636 apart. */
         private const val ALLY_PITCH = 634
+
+        /** Where [wave] begins on a 16:9 screen */
+        private const val WAVE_AT_16_9 = 1762.1
 
         // Measured on screenshots: 63.25 pixels left of the place of the first skill, and 39.6 wide
         private const val ALLY_BUFFS_LEFT = -84.33

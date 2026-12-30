@@ -253,7 +253,7 @@ class TurnPlayer(
     )
 
     private fun AiBattleState.toText() = buildString {
-        append("Turn $turn, wave $wave/$waves")
+        append("Turn $turn, wave $wave/$waves, $enemiesLeft enemies left, $commandSpells Command Spells")
         for ((i, ally) in front.withIndex()) {
             append(" | ")
             if (ally ==
@@ -261,13 +261,13 @@ class TurnPlayer(
             ) {
                 append("-")
             } else {
-                append("${memory.memberAt(i)} ${ally.hp} NP${ally.np.toInt()} ${ally.cooldowns}")
+                append("${memory.memberAt(i)} Lv${ally.level} ${ally.hp} NP${ally.np.toInt()} ${ally.cooldowns}")
             }
         }
         append(" | Master $masterCooldowns")
         for ((i, enemy) in enemies.withIndex()) {
             append(if (i == target) " | *" else " | ")
-            append(enemy?.run { "$className $hp/$maxHp $charge/$maxCharge" } ?: "-")
+            append(enemy?.run { "$className Lv$level $hp/$maxHp $charge/$maxCharge" } ?: "-")
             enemy?.buffs?.map { it.kind }?.distinct()?.forEach { append(" $it") }
         }
     }

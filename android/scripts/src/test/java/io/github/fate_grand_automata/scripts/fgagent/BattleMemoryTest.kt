@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.ai.BuffKind
 import io.github.fate_grand_automata.scripts.ai.EnemyCast
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.fgagent.FakeBattle.Companion.hand
+import io.github.fate_grand_automata.scripts.hud.BattleFacts
 import io.github.fate_grand_automata.scripts.hud.BattleHud
 import io.github.fate_grand_automata.scripts.hud.EnemyGauge
 import java.io.File
@@ -32,13 +33,88 @@ class BattleMemoryTest {
 
     private fun BattleMemory.turn(
         wave: BattleHud.Wave? = BattleHud.Wave(1, 1),
+        facts: BattleFacts = BattleFacts(),
         hud: BattleHud.() -> BattleHud = {
             this
         },
     ) = battle.look().let { view ->
         beginTurn(wave, isSameWave = true)
-        see(BattleView(view.hud.hud(), view.skills, view.cardStars))
+        see(BattleView(view.hud.hud(), view.skills, view.cardStars, facts))
         state(hand)
+    }
+
+    private val facts = BattleFacts(
+        allyLevels = listOf(90, null, 120),
+        enemyLevels = listOf(24, null, 26),
+        enemyClasses = listOf("saber", null, "rider"),
+        enemiesLeft = 5,
+        turn = 4,
+        commandSpells = 2,
+    )
+
+    @Test
+    fun `what is written on the screen`() {
+        val memory = memory()
+        val state = memory.turn(facts = facts)
+        assertEquals(listOf(90, 0, 120), state.front.map { it!!.level })
+        assertEquals(listOf(0, 0), state.reserve.map { it.level })
+        assertEquals(
+            listOf("saber" to 24, "unknown" to 0, "rider" to 26),
+            state.enemies.map {
+                it!!.className to
+                    it.level
+            },
+        )
+        assertEquals(Triple(4, 5, 2), Triple(state.turn, state.enemiesLeft, state.commandSpells))
+
+        // Levels and classes stay, but the counters can have changed since. The turns go on from what was read
+        val later = memory.turn()
+        assertEquals(listOf(90, 0, 120), later.front.map { it!!.level })
+        assertEquals(
+            listOf("saber" to 24, "unknown" to 0, "rider" to 26),
+            later.enemies.map {
+                it!!.className to
+                    it.level
+            },
+        )
+        assertEquals(Triple(5, 0, 0), Triple(later.turn, later.enemiesLeft, later.commandSpells))
+    }
+
+    @Test
+    fun `what can't be true is not taken over`() {
+        val memory = memory()
+        memory.turn()
+        val state = memory.turn(facts = BattleFacts(enemiesLeft = 2, turn = 1))
+
+        // Three enemies stand there, and it is the second turn
+        assertEquals(2 to 0, state.turn to state.enemiesLeft)
+    }
+
+    @Test
+    fun `the class that is listed counts more than the icon`() {
+        val listed = listOf(
+            BattleSetup.Enemy(className = "beastI", maxHp = 30_000),
+            BattleSetup.Enemy(maxHp = 40_000),
+            BattleSetup.Enemy(maxHp = 50_000),
+        )
+        val state = memory(listed).turn(facts = facts)
+
+        assertEquals(listOf("beastI", "unknown", "rider"), state.enemies.map { it!!.className })
+    }
+
+    @Test
+    fun `an enemy who enters does not have the level of the one before`() {
+        val first = BattleSetup.Enemy(className = "caster", maxHp = 500)
+        val second = BattleSetup.Enemy(className = "ruler", maxHp = 900)
+        val story = StoryBattle("1/1", "Two", emptySet(), listOf(StoryBattle.Wave(mapOf(0 to first), listOf(second))))
+        val memory = memory(listed, story = StoryFinder(listOf(story)))
+        fun level(hp: Int, level: Int?) = memory.turn(facts = BattleFacts(enemyLevels = listOf(level, null, null))) {
+            copy(enemyHp = listOf(hp, null, null), enemies = listOf(hp, null, null).map(::gauge))
+        }.enemies.first()!!.let { it.className to it.level }
+
+        assertEquals("caster" to 10, level(500, 10))
+        assertEquals("ruler" to 0, level(900, null))
+        assertEquals("ruler" to 30, level(900, 30))
     }
 
     private fun BattleHud.lastEnemy(gauge: EnemyGauge.() -> EnemyGauge) = copy(

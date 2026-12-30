@@ -6,6 +6,7 @@ import io.github.fate_grand_automata.scripts.ai.Buff
 import io.github.fate_grand_automata.scripts.ai.BuffKind
 import io.github.fate_grand_automata.scripts.ai.EnemyCast
 import io.github.fate_grand_automata.scripts.ai.EnemyState
+import io.github.fate_grand_automata.scripts.hud.BattleFacts
 import io.github.fate_grand_automata.scripts.hud.BattleHud
 import io.github.fate_grand_automata.scripts.hud.EnemyGauge
 import io.github.fate_grand_automata.scripts.hud.GrayImage
@@ -21,6 +22,7 @@ class BattleView(
     val skills: List<List<SkillIcon>>,
     /** Of each card over the Attack button, `null` where they can't be read */
     val cardStars: List<Int?> = emptyList(),
+    val facts: BattleFacts = BattleFacts(),
 )
 
 /**
@@ -55,6 +57,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     private var stars: Int? = null
     private var cardStars = emptyList<Int?>()
     private var foes = Foes(emptyList())
+    private var enemiesLeft: Int? = null
+    private var commandSpells: Int? = null
 
     /** What the story database knows about this wave */
     var found: StoryFinder.Found? = null
@@ -110,12 +114,17 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         for ((slot, member) in front.withIndex()) {
             if (member == null) continue
             allies[member].see(view.hud.allyHp[slot], view.hud.allyNp[slot], view.skills[slot])
+            view.facts.allyLevels[slot]?.let { allies[member].level = it }
         }
+        // A run can start in the middle of a battle, but it never counts too many
+        view.facts.turn?.takeIf { it > turn }?.let { turn = it }
+        commandSpells = view.facts.commandSpells
         stars = view.hud.stars
         cardStars = view.cardStars
         // After the first turn, enemies are hurt and look like those of no battle
         if (foes.turn == 0 && found == null) recognize(view.hud)
-        foes.see(view.hud)
+        foes.see(view.hud, view.facts)
+        enemiesLeft = view.facts.enemiesLeft?.takeIf { it >= foes.standing }
     }
 
     private fun recognize(hud: BattleHud) {
@@ -205,6 +214,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
             orderChangeAllowed = plan.setup.orderChange,
             remainingWavesHp = later.map { enemies -> enemies.sumOf { it.totalHp } },
             nextWaveEnemyCount = later.firstOrNull()?.size ?: 0,
+            enemiesLeft = enemiesLeft ?: 0,
+            commandSpells = commandSpells ?: 0,
         )
     }
 
@@ -241,6 +252,9 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
 
         /** Skills whose cooldown was already a turn shorter, thanks to an append skill */
         private val reloaded = mutableSetOf<Int>()
+
+        /** As the screen has shown it */
+        var level: Int? = null
 
         /** Was in front when a turn ended */
         var hasPlayed = false
@@ -305,6 +319,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
                 skillLevels = member.skillLevels,
                 maxHp = fullHp,
                 atk = (servant.atk * growth).roundToInt() + (craftEssence?.atk ?: 0),
+                level = level ?: 0,
             )
         }
     }
@@ -327,7 +342,16 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         private var chargeReadAt = enteredAt
         private var maxCharge: Int? = null
 
+        // As the screen has shown them
+        private var level: Int? = null
+        private var className: String? = null
+
         val spec = listed ?: guess
+
+        fun see(level: Int?, className: String?) {
+            this.level = level ?: this.level
+            this.className = className ?: this.className
+        }
 
         fun see(gauge: EnemyGauge, turn: Int) {
             if (gauge.breaks != null && gauge.breaks != breaks) {
@@ -363,13 +387,16 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
             return shown.first() to shown.drop(1)
         }
 
+        /** Bosses with a class of their own have the icon of another one, so what is listed counts more. */
+        private fun classShown() = listed?.className?.ifBlank { null } ?: className ?: spec.className
+
         fun state(turn: Int): EnemyState {
             val (bar, breakBars) = bars()
             val hp = this.hp ?: bar
             val most = maxCharge ?: spec.maxCharge
 
             return EnemyState(
-                className = spec.className.ifBlank { UNKNOWN_CLASS },
+                className = classShown().ifBlank { UNKNOWN_CLASS },
                 hp = if (isAlive) hp else 0,
                 maxHp = max(bar, hp),
                 // Gauges fill by one per enemy turn and empty after the NP
@@ -384,6 +411,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
                 maxActions = spec.maxActions,
                 critRate = spec.critRate,
                 skillCount = spec.skillCount,
+                level = level ?: 0,
             )
         }
     }
@@ -414,13 +442,18 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         /** Those who are still to come. An empty place after the first turn means that nobody is left to take it. */
         val waiting get() = if (turn == 0 || isFull) reserve.toList() else emptyList()
 
-        fun see(hud: BattleHud) {
+        val standing get() = list.count { it.isAlive }
+
+        fun see(hud: BattleHud, facts: BattleFacts) {
             val present = (0 until SLOTS).filter { hud.enemies[it].present || hud.enemyHp[it] != null }
             isFull = present.size == SLOTS
             matchSlots(present, hud.enemyHp)
             letReserveIn(hud.enemyHp)
 
-            for (foe in list) foe.see(hud.enemies[foe.slot], turn)
+            for (foe in list) {
+                foe.see(hud.enemies[foe.slot], turn)
+                foe.see(facts.enemyLevels[foe.slot], facts.enemyClasses[foe.slot])
+            }
             list.withIndex().filter { (_, foe) -> hud.enemies[foe.slot].targeted }.singleOrNull()?.let {
                 target =
                     it.index

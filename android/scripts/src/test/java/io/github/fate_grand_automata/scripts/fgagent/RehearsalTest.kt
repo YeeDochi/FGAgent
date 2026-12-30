@@ -10,6 +10,7 @@ import io.github.fate_grand_automata.scripts.contract.FakeModels
 import io.github.fate_grand_automata.scripts.contract.Models
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
 import io.github.fate_grand_automata.scripts.fgagent.AiScript.ExitReason
+import io.github.fate_grand_automata.scripts.hud.BattleFacts
 import io.github.fate_grand_automata.scripts.safety.RehearsalException
 import io.mockk.every
 import io.mockk.mockk
@@ -128,6 +129,7 @@ class RehearsalTest {
     @Test
     fun `stars that skills give are shared by all cards`() {
         battle.cardStars = listOf(10, 2, 0, 0, 0)
+        battle.facts = BattleFacts(turn = 3)
         battle.hand = SeenHand(battle.hand.cards.map { it.copy(stars = 2) })
         val rehearsal = Rehearsal(battle, BattlePlan(BattleSetup(PARTY), tables))
         assertEquals(battle.cardStars, rehearsal.look().cardStars)
@@ -136,6 +138,7 @@ class RehearsalTest {
 
         rehearsal.expect(ScreenChange(List(3) { 0.0 }, stars = 5))
         assertEquals(17, rehearsal.look().hud.stars)
+        assertEquals(battle.facts, rehearsal.look().facts)
         assertEquals(emptyList(), rehearsal.look().cardStars)
         assertTrue(rehearsal.openCards().cards.all { it.stars == null })
     }
