@@ -1077,7 +1077,7 @@ async function open() {
   let live = {};
   // Something has to happen on a tap. What is there already can stay until there is something new
   const waiting = setTimeout(() => {
-    if (mine === turn && name !== opened) screen.replaceChildren(h("div", { class: view.className }, top_(title), group(null, h("p", { class: "empty", role: "status" }, "불러오는 중입니다"))));
+    if (mine === turn && opened && name !== opened) screen.replaceChildren(h("div", { class: view.className }, top_(title), group(null, h("p", { class: "empty", role: "status" }, "불러오는 중입니다"))));
   }, 120);
   try {
     live = await fillScreen(view);
@@ -1121,6 +1121,24 @@ window.laplaceEdges = (...edges) => ["top", "right", "bottom", "left"].forEach((
 // What scrolls by must not mix with the clock of the phone
 addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 6), { passive: true });
 addEventListener("hashchange", open);
-await open();
+
+/** Takes the cover off when all of the first screen has been drawn behind it, so that it comes at once and not piece by piece. */
+async function uncover() {
+  const cover = $("cover"), frame = () => new Promise(requestAnimationFrame), last = performance.now() + 2000;
+  const isThere = (img) => img.complete || img.getBoundingClientRect().top > innerHeight;
+  await Promise.race([document.fonts.ready, new Promise((done) => setTimeout(done, 1000))]);
+  // The pictures of the style sheet come without a word, so it is over when a few frames bring nothing more
+  for (let calm = 0, before = -1; calm < 3 && performance.now() < last;) {
+    await frame();
+    const now = performance.getEntriesByType("resource").length;
+    calm = now === before && [...screen.querySelectorAll("img")].every(isThere) ? calm + 1 : 0;
+    before = now;
+  }
+  document.documentElement.classList.remove("covered");
+  cover.classList.add("done");
+  setTimeout(() => cover.remove(), 400);
+}
+
+try { await open(); } finally { uncover(); }
 // Only now, because nothing moves on its own before
 api("settings").then(({ groups }) => letMove(groups.flatMap((g) => g.items).find((i) => i.key === "animations")?.value ?? true), () => {});

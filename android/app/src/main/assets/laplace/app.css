@@ -46,6 +46,13 @@ h1, h2, h3, .title { font-family: var(--serif); font-weight: 700; line-height: 1
 
 /* -- frame -- */
 main { position: relative; max-width: 620px; margin: auto; padding: calc(var(--top) + 20px) 10px calc(var(--nav) + var(--bottom) + 24px); outline: 0; overflow-x: hidden; overflow-x: clip; }
+/* Until all of the first screen is there. It lets a hundredth through, because the browser leaves out what nobody can see, and
+   drawing something for the first time is what takes a phone the longest */
+#cover { position: fixed; z-index: 9; inset: 0; display: grid; place-items: center; background: var(--ground-top); opacity: .99; transition: opacity .18s; }
+html.covered { overflow: hidden; }
+#cover.done { opacity: 0; pointer-events: none; }
+#cover i { position: relative; width: 56px; height: 56px; border: 3px solid var(--unlit); border-top-color: var(--lit); border-radius: 50%; animation: turn .9s linear infinite; }
+#cover i::before { content: ""; position: absolute; inset: 17px; rotate: 45deg; background: var(--gold); }
 /* What scrolls by does not mix with the clock of the phone */
 body::before { content: ""; position: fixed; z-index: 2; inset: 0 0 auto; height: var(--top); background: var(--ground-top); opacity: 0; transition: opacity .15s; }
 body.scrolled::before { opacity: 1; }

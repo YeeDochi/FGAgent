@@ -2,17 +2,18 @@ package io.github.fate_grand_automata.ui.laplace
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,11 +33,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import io.github.fate_grand_automata.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -107,15 +111,13 @@ class LaplacePage {
 fun LaplaceWeb(page: LaplacePage, phone: Phone, api: LaplaceApi, onLeave: () -> Unit) {
     val scope = rememberCoroutineScope()
     val currentPhone by rememberUpdatedState(phone)
-    val background = if (isSystemInDarkTheme()) DARK else LIGHT
+    val background = colorResource(R.color.laplace_ground)
 
     // The activity is made anew when the phone is turned
     var tab by rememberSaveable { mutableStateOf("account") }
 
     // The system can end the process that draws the pages
     var restarts by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(api) { api.warmUp() }
 
     val edges = systemEdges()
     LaunchedEffect(edges) { page.moveEdges(edges) }
@@ -125,34 +127,41 @@ fun LaplaceWeb(page: LaplacePage, phone: Phone, api: LaplaceApi, onLeave: () -> 
     }
 
     key(restarts) {
-        AndroidView(
-            factory = { context ->
-                page.edges = edges
-                webView(
-                    context,
-                    client = PagesClient(
+        // At night the browser paints its own black until it has the page
+        var isPainted by remember { mutableStateOf(false) }
+
+        Box {
+            AndroidView(
+                factory = { context ->
+                    page.edges = edges
+                    webView(
                         context,
-                        api,
-                        page,
-                        onTab = { tab = it },
-                        onGone = { restarts++ },
-                    ),
-                    bridge = Bridge(page, scope) { path, body -> api.answer(path, body, currentPhone) },
-                ).also {
-                    page.web = it
-                    page.onLoading()
-                    it.loadUrl("$HOME#$tab")
-                }
-            },
-            update = { it.setBackgroundColor(background) },
-            onRelease = {
-                if (page.web == it) page.web = null
-                it.destroy()
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
-        )
+                        client = PagesClient(
+                            context,
+                            api,
+                            page,
+                            onTab = { tab = it },
+                            onPainted = { isPainted = true },
+                            onGone = { restarts++ },
+                        ),
+                        bridge = Bridge(page, scope) { path, body -> api.answer(path, body, currentPhone) },
+                    ).also {
+                        page.web = it
+                        page.onLoading()
+                        it.loadUrl("$HOME#$tab")
+                    }
+                },
+                update = { it.setBackgroundColor(background.toArgb()) },
+                onRelease = {
+                    if (page.web == it) page.web = null
+                    it.destroy()
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding(),
+            )
+            if (!isPainted) Box(Modifier.fillMaxSize().background(background))
+        }
     }
 }
 
@@ -186,6 +195,17 @@ private fun webView(context: Context, client: WebViewClient, bridge: Bridge) = W
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, _ -> WindowInsetsCompat.CONSUMED }
 }
 
+/** Loads the browser while Android still draws the first frame of the app, which takes about as long. Not for the main thread. */
+fun warmUpWeb(context: Context) {
+    try {
+        // Only because it has to load the browser for this
+        WebSettings.getDefaultUserAgent(context)
+    } catch (e: Exception) {
+        // Then the page says it, when it is made
+        Timber.w(e, "The browser can't be loaded")
+    }
+}
+
 /** `window.Laplace` in the pages. The answer goes to `laplaceAnswers`. */
 private class Bridge(
     private val page: LaplacePage,
@@ -209,6 +229,7 @@ private class PagesClient(
     private val api: LaplaceApi,
     private val page: LaplacePage,
     private val onTab: (String) -> Unit,
+    private val onPainted: () -> Unit,
     private val onGone: () -> Unit,
 ) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
@@ -266,6 +287,8 @@ private class PagesClient(
         Uri.parse(url).fragment?.let(onTab)
     }
 
+    override fun onPageCommitVisible(view: WebView, url: String) = onPainted()
+
     override fun onPageFinished(view: WebView, url: String) {
         // They often become known while the page loads, when it can't be told yet
         page.moveEdges(page.edges)
@@ -285,7 +308,3 @@ private const val API = "api/"
 private const val HOST = "appassets.androidplatform.net"
 private const val HOME = "https://$HOST/"
 private const val POLICY = "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'"
-
-/** `--ground-top` of `app.css`, for before the page is there */
-private val DARK = Color.parseColor("#2f80cf")
-private val LIGHT = Color.parseColor("#eaf2f7")

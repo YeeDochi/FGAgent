@@ -22,6 +22,7 @@ import io.github.fate_grand_automata.scripts.enums.GameServers
 import io.github.fate_grand_automata.scripts.fgagent.BattleSetupException
 import io.github.fate_grand_automata.scripts.prefs.IPreferences
 import io.github.fate_grand_automata.ui.laplace.LaplaceApi
+import io.github.fate_grand_automata.ui.laplace.warmUpWeb
 import io.github.fate_grand_automata.util.AndroidAccountFiles
 import io.github.fate_grand_automata.util.AndroidAiFiles
 import io.github.fate_grand_automata.util.StorageProvider
@@ -49,6 +50,10 @@ class MainScreenViewModel @Inject constructor(
     private val resolver = context.contentResolver
 
     init {
+        // For the first page, while Android is still busy with the activity
+        viewModelScope.launch(Dispatchers.Default) { warmUpWeb(context) }
+        viewModelScope.launch { laplace.warmUp() }
+
         // init the perServerConfigs
         CoroutineScope(Dispatchers.IO).launch {
             GameServers.values.filterNot {
