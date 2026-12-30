@@ -2,10 +2,8 @@
 # changed: FGA has another text here. gone: we deleted it. knows: it uses something of Laplace.
 
 changed app/build.gradle.kts
-changed app/proguard-rules.pro
 changed app/src/ci/res/values/strings.xml
 changed app/src/debug/res/values/strings.xml
-changed app/src/main/AndroidManifest.xml
 changed app/src/main/java/io/github/fate_grand_automata/accessibility/AccessibilityGestures.kt
 changed app/src/main/java/io/github/fate_grand_automata/accessibility/TapperService.kt
 changed app/src/main/java/io/github/fate_grand_automata/di/app/AppBindsModule.kt
@@ -99,6 +97,7 @@ changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Skil
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/modules/Withdraw.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/prefs/IPreferences.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/prefs/IServantEnhancementPreferences.kt
+changed settings.gradle.kts
 
 gone app/src/debug/res/mipmap-anydpi-v26/ic_launcher.xml
 gone app/src/debug/res/mipmap-anydpi-v26/ic_launcher_round.xml
@@ -175,7 +174,6 @@ knows app/src/main/java/io/github/fate_grand_automata/ui/launcher/ScriptLauncher
 knows app/src/main/java/io/github/fate_grand_automata/ui/main/MainScreen.kt
 knows app/src/main/java/io/github/fate_grand_automata/ui/main/MainScreenViewModel.kt
 knows app/src/main/java/io/github/fate_grand_automata/ui/runner/ScriptRunnerUI.kt
-knows app/src/main/java/io/github/fate_grand_automata/util/AutomataApplication.kt
 knows app/src/main/java/io/github/fate_grand_automata/util/ExceptionHelpers.kt
 knows app/src/main/java/io/github/fate_grand_automata/util/ImageLoader.kt
 knows app/src/main/java/io/github/fate_grand_automata/util/ScriptMessages.kt

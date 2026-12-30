@@ -38,11 +38,11 @@ jobs:
         run: ./gradlew :scripts:test :app:testCiUnitTest :prefs:testCiUnitTest --continue --no-daemon
 
       - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: ./gradlew :laplace:assembleDebug --no-daemon
 
       - name: Upload Laplace Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Laplace-debug-apk-${{ github.run_number }}
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/laplace/build/outputs/apk/debug/*.apk
           retention-days: 14

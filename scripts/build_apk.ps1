@@ -60,16 +60,16 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
-    Write-Host "[Laplace APK] Building :app:assembleDebug..." -ForegroundColor Cyan
-    .\gradlew.bat :app:assembleDebug --console=plain
+    Write-Host "[Laplace APK] Building :laplace:assembleDebug..." -ForegroundColor Cyan
+    .\gradlew.bat :laplace:assembleDebug --console=plain
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location
 }
 
-$ApkSrc = Get-ChildItem -Path (Join-Path $AndroidDir "app\build\outputs\apk\debug") -Filter "*.apk" | Select-Object -First 1
+$ApkSrc = Get-ChildItem -Path (Join-Path $AndroidDir "laplace\build\outputs\apk\debug") -Filter "*.apk" | Select-Object -First 1
 if (-not $ApkSrc) {
-    throw "APK output not found under android/app/build/outputs/apk/debug"
+    throw "APK output not found under android/laplace/build/outputs/apk/debug"
 }
 
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null

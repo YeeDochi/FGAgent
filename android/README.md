@@ -11,7 +11,8 @@ FGO 스토리를 스스로 미는 휴대폰 앱입니다. PC 없이 휴대폰 �
 |---|---|
 | `scripts/.../scripts/fgagent`, `hud`, `safety` | 하네스: 화면 읽기, 스토리, 파티, 계정, 안전 규칙 |
 | `scripts/.../scripts/ai` | 모델에 넣을 값 계산과 ONNX 실행 |
-| `app` | 앱 화면(`assets/laplace`), 오버레이, 안드로이드 연결 |
+| `laplace` | 우리 앱. 앱 ID, 서명, 버전. FGA의 앱 위에 얹혀 있음 |
+| `app` | FGA의 앱(라이브러리). 아직 우리 앱 화면(`assets/laplace`)과 오버레이도 여기 있음. [옮기는 계획](../docs/FGA_ON_TOP_PLAN.md) |
 | 나머지 `scripts`, `libautomata`, `prefs` | 대부분 FGA 코드 |
 
 ## 새 서번트가 나왔을 때: 초상화 다시 만들기
@@ -32,11 +33,11 @@ FGO 스토리를 스스로 미는 휴대폰 앱입니다. PC 없이 휴대폰 �
 JDK 21과 Android SDK가 필요합니다. 이 폴더에서 실행합니다.
 
 ```powershell
-.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :laplace:assembleDebug
 .\gradlew.bat spotlessCheck :scripts:test :app:testCiUnitTest
 ```
 
-- APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생깁니다. Kotlin 코드를 고친 뒤에는 `spotlessApply`로 모양을 맞춥니다.
-- 모델에 필요 없는 계정 값은 [`gradle.properties`](gradle.properties)의 `laplace.read.*`를 `false`로 바꾸고 빌드하면 읽지 않습니다. 한 번만 해 보려면 `.\gradlew.bat :app:assembleDebug "-Plaplace.read.appendSkills=false"`처럼 씁니다. 모델이 받는 값은 [규약](../docs/HARNESS_MODEL_CONTRACT.md)에 있습니다.
+- APK는 `laplace/build/outputs/apk/debug/laplace-debug.apk`에 생깁니다. Kotlin 코드를 고친 뒤에는 `spotlessApply`로 모양을 맞춥니다.
+- 모델에 필요 없는 계정 값은 [`gradle.properties`](gradle.properties)의 `laplace.read.*`를 `false`로 바꾸고 빌드하면 읽지 않습니다. 한 번만 해 보려면 `.\gradlew.bat :laplace:assembleDebug "-Plaplace.read.appendSkills=false"`처럼 씁니다. 모델이 받는 값은 [규약](../docs/HARNESS_MODEL_CONTRACT.md)에 있습니다.
 - `scripts/src/test/resources`의 `account`, `menus`, `battle-hud`는 실제 계정의 화면에서 잘라 낸 그림이라 git에 없습니다. 그림이 없는 PC에서는 그 시험을 건너뜁니다.
 - 하네스, 시뮬레이터, 모델이 바뀌면 앱이 쓰는 자료를 다시 만들어야 합니다. 명령은 `../harness/README.md`의 앱 부분에 있습니다.

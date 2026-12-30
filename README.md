@@ -152,7 +152,7 @@ start ppo_replay.html
 
 ```powershell
 cd android
-.\gradlew.bat :app:assembleDebug    # 결과: app/build/outputs/apk/debug/
+.\gradlew.bat :laplace:assembleDebug    # 결과: laplace/build/outputs/apk/debug/
 ```
 
 앱을 폰이나 에뮬레이터에 설치하고 게임 위에 뜬 버튼에서 시작합니다.

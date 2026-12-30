@@ -1,7 +1,5 @@
-import com.android.build.gradle.tasks.PackageApplication
-
 plugins {
-    alias(libs.plugins.android.application)
+    alias(libs.plugins.android.library)
     id("kotlin-parcelize")
     alias(libs.plugins.hilt.android)
     alias(libs.plugins.ksp)
@@ -27,15 +25,12 @@ android {
         aidl = true
     }
 
-    androidResources {
-        generateLocaleConfig = true
-    }
-
     defaultConfig {
-        applicationId = "io.github.fate_grand_automata"
         minSdk = 24
-        targetSdk = 36
-        versionCode = System.getenv("FGA_VERSION_CODE")?.toInt() ?: 1
+        // A library has no version, but Shizuku and the support images ask for the one of the app. See laplace/build.gradle.kts.
+        buildConfigField("int", "VERSION_CODE", System.getenv("FGA_VERSION_CODE") ?: "1")
+        val versionName = System.getenv("FGA_VERSION_NAME") ?: System.getenv("FGA_VERSION_CODE") ?: "0.1.0"
+        buildConfigField("String", "VERSION_NAME", "\"$versionName\"")
         // -PgameDataUrl=http://127.0.0.1:8099/ is for tries on this PC, without publishing anything
         val ownUrl = findProperty("gameDataUrl") as String?
         val gameData = ownUrl ?: "https://github.com/YeeDochi/Laplace/releases/download/game-data/"
@@ -48,48 +43,13 @@ android {
             }
             .filterValues { it == "false" }.keys.sorted()
         buildConfigField("String", "ACCOUNT_NOT_READ", "\"${notRead.joinToString(",")}\"")
-        manifestPlaceholders["cleartext"] = (ownUrl != null).toString()
-        versionName = System.getenv("FGA_VERSION_NAME") ?: System.getenv("FGA_VERSION_CODE") ?: "0.1.0"
-    }
-
-    signingConfigs {
-        getByName("debug") {
-            storeFile = file("fgadebug.keystore")
-            storePassword = "123abc"
-            keyAlias = "fgadebug"
-            keyPassword = "123abc"
-        }
-        create("release") {
-            storeFile = file("fgautomata.keystore")
-            storePassword = System.getenv("KEYSTORE_PASS")
-            keyAlias = "fgautomata"
-            keyPassword = System.getenv("KEYSTORE_PASS")
-        }
     }
 
     buildTypes {
-        getByName("debug") {
-            isDebuggable = true
-            applicationIdSuffix = ".test"
-            signingConfig = signingConfigs.getByName("debug")
-        }
         getByName("release") {
-            isMinifyEnabled = true
-            // TODO test app extensively before enabling
-            // isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
         }
         create("ci") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".debug"
-            signingConfig = signingConfigs.getByName("debug")
-
-            ndk {
-                //noinspection ChromeOsAbiSupport
-                abiFilters.add("armeabi-v7a")
-                abiFilters.add("arm64-v8a")
-            }
         }
     }
     lint {
@@ -113,22 +73,6 @@ kotlin {
         optIn.add("androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi")
     }
 }
-
-// The app knows nobody without the portraits of servants and craft essences
-val checkPortraits = tasks.register("checkPortraits") {
-    val portraits = listOf("faces/faces.bin", "faces/ces.bin", "faces/materials.bin", "account/pictures", "Kr/ces")
-        .associateWith { file("src/main/assets/$it") }
-    doLast {
-        val missing = portraits.filterValues { !it.exists() }.keys
-        if (missing.isNotEmpty()) {
-            throw GradleException(
-                "No portraits: $missing. They are in git, and README.md says how to make them.",
-            )
-        }
-    }
-}
-
-tasks.withType<PackageApplication>().configureEach { dependsOn(checkPortraits) }
 
 dependencies {
     implementation(project(":libautomata"))

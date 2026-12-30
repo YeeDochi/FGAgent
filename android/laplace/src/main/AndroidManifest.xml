@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Only for `GameDataUpdates`: to see on GitHub whether there is newer game data, and to download it when the user wants it -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Everything else is in the manifest of FGA, which is merged into this one -->
+    <application
+        android:name=".LaplaceApplication"
+        android:usesCleartextTraffic="${cleartext}"
+        tools:replace="android:name">
+
+        <!-- The pages of the app are its own files, so the browser in it has nothing to report -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+    </application>
+
+</manifest>

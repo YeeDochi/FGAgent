@@ -110,7 +110,7 @@ Windows의 Noto Sans KR 글꼴이 있어야 합니다. 모델은 건드리지 �
    - PC: `test_simulator_fidelity.py`, `test_android_parity.py`, `test_story_db_and_classes.py`, `test_story_party.py`
    - 앱: `StoryFinderTest.kt`, `DeckParityTest.kt`
 2. 시험: `.\.venv\Scripts\python.exe -m pytest -q`, `android` 폴더에서 `.\gradlew.bat spotlessCheck :scripts:test :app:testCiUnitTest`
-3. APK: `android` 폴더에서 `.\gradlew.bat :app:assembleDebug`
+3. APK: `android` 폴더에서 `.\gradlew.bat :laplace:assembleDebug`
 4. 바뀐 것을 [PATCH_NOTES.md](PATCH_NOTES.md)에 적습니다.
 5. 커밋과 푸시, 배포는 사람이 확인한 뒤에 합니다.
 
@@ -131,4 +131,4 @@ Windows의 Noto Sans KR 글꼴이 있어야 합니다. 모델은 건드리지 �
 - 모델도 묶음에 들어가지만, 입력의 크기가 바뀌면 옛 앱이 읽지 못합니다. 그때는 `harness/game_data.py`와 `GameDataStore.kt`의 `SCHEMA`를 함께 올립니다. 옛 앱에는 `새 버전의 앱이 필요합니다`가 뜹니다.
 - `.github/workflows/game-data.yml`이 하루에 한 번 원본을 보고, 새것이 있으면 이슈를 하나 엽니다. `main`에 올라간 뒤부터 돕니다.
 
-아무것도 올리지 않고 이 PC에서 해 보려면 `dist/game-data`에서 `python -m http.server 8099 --bind 127.0.0.1`을 켜고, `adb reverse tcp:8099 tcp:8099`를 한 다음, `:app:assembleDebug -PgameDataUrl=http://127.0.0.1:8099/`로 빌드합니다. 이 APK는 배포하지 않습니다.
+아무것도 올리지 않고 이 PC에서 해 보려면 `dist/game-data`에서 `python -m http.server 8099 --bind 127.0.0.1`을 켜고, `adb reverse tcp:8099 tcp:8099`를 한 다음, `:laplace:assembleDebug -PgameDataUrl=http://127.0.0.1:8099/`로 빌드합니다. 이 APK는 배포하지 않습니다.
