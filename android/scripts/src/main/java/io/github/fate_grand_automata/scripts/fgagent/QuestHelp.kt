@@ -2,6 +2,7 @@ package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.entrypoints.isInSupport
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.AppleWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
@@ -26,7 +27,11 @@ class QuestHelp @Inject constructor(
     private val scanner: AccountScanner,
 ) : HarnessApi by api {
     private val withdrawal by lazy {
-        WithdrawWalk(screen, images[Images.Withdraw].pixels()) { useSameSnapIn { isLeft() } }
+        WithdrawWalk(
+            screen,
+            images[Images.Withdraw].pixels(),
+            pictures[Marks.WithdrawQuestion].takeIf { prefs.gameServer is GameServer.Kr }?.pixels(),
+        ) { useSameSnapIn { isLeft() } }
     }
     private val refill by lazy {
         val ok = listOf(Images.OkKR, Images.Ok).map { images[it].pixels() }

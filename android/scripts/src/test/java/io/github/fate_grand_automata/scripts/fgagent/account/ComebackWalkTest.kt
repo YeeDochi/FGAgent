@@ -724,19 +724,26 @@ class ComebackWalkTest {
      *
      * @param sticks how many taps on the button do nothing
      * @param loads how many looks the black screen takes that follows
+     * @param isHidden whether Cancel lies over the button in a dialog, as with no Command Spells left
      */
-    private class DefeatPhone(var at: String = "defeat", private var sticks: Int = 0, private var loads: Int = 0) :
-        MenuScreen {
+    private class DefeatPhone(
+        var at: String = "defeat",
+        private var sticks: Int = 0,
+        private var loads: Int = 0,
+        private val isHidden: Boolean = false,
+    ) : MenuScreen {
         override val stage = MenuStage(Drawing.WIDTH)
         val done = mutableListOf<String>()
 
         override fun look(): MenuPicture {
             if (at == "message" && loads-- > 0) return Drawing(intArrayOf(2, 2, 2)).toPicture()
             val drawing = Drawing(intArrayOf(40, 30, 30))
-            if (at in listOf("defeat", "question", "revive")) drawing.paste(BUTTON, LEFT, TOP, 1.5)
+            val isAsking = at in listOf("question", "revive")
+            if (at == "defeat" || (isAsking && !isHidden)) drawing.paste(BUTTON, LEFT, TOP, 1.5)
+            if (at == "question" && isHidden) drawing.paste(QUESTION, 888, 219, 1.5)
             val picture = drawing.toPicture()
 
-            return if (at == "defeat" || at !in listOf("question", "revive")) picture else picture.dark()
+            return if (isAsking && !isHidden) picture.dark() else picture
         }
 
         private fun MenuPicture.dark() = MenuPicture(
@@ -775,10 +782,11 @@ class ComebackWalkTest {
 
         override fun swipe(x: Int, fromY: Int, toY: Int) = error("Nothing scrolls here")
         override fun wait(duration: Duration) = Unit
-        fun leave(screen: MenuScreen = this) = WithdrawWalk(screen, BUTTON) { at == "menu" }.leave()
+        fun leave(screen: MenuScreen = this) = WithdrawWalk(screen, BUTTON, QUESTION) { at == "menu" }.leave()
 
         companion object {
             val BUTTON = BattleSamples.asset("Kr/withdraw.png")
+            val QUESTION = BattleSamples.asset("Kr/withdraw_question.png")
             const val LEFT = 500
             const val TOP = 480
         }
@@ -792,6 +800,39 @@ class ComebackWalkTest {
             assertEquals("menu", phone.at)
             assertEquals(listOf("withdraw"), phone.done)
         }
+    }
+
+    @Test
+    fun `the battle is left when the dialog hides the button`() {
+        val phone = DefeatPhone(sticks = 1, isHidden = true).apply { leave() }
+        assertEquals("menu" to listOf("withdraw"), phone.at to phone.done)
+
+        // Another dialog hides it too
+        val revive = DefeatPhone(at = "revive", isHidden = true)
+        assertFailsWith<ScreenLostException> { revive.leave() }
+        assertEquals("revive", revive.at)
+    }
+
+    /** From a battle that was lost with no Command Spells left */
+    @Test
+    fun `the battle is left on the real screens`() {
+        val screens = (0..1).map { AccountSamples.picture("defeat-0$it.png") }
+        val taps = mutableListOf<Point>()
+        val phone = object : MenuScreen {
+            override val stage = screens[0].stage
+            override fun look() = screens[taps.size.coerceAtMost(1)]
+            override fun tap(x: Int, y: Int) {
+                taps += Point(x, y)
+            }
+
+            override fun swipe(x: Int, fromY: Int, toY: Int) = error("Nothing scrolls here")
+            override fun wait(duration: Duration) = Unit
+        }
+        WithdrawWalk(phone, DefeatPhone.BUTTON, DefeatPhone.QUESTION) { taps.size == 2 }.leave()
+
+        assertEquals(2, taps.size)
+        assertTrue(taps[0].isNear(Point(652, 488)), "${taps[0]}")
+        assertEquals(1324 to 540, taps[1].x to taps[1].y)
     }
 
     @Test

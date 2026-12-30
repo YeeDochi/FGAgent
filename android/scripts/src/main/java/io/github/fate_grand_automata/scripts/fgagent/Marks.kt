@@ -25,4 +25,5 @@ enum class Marks(val file: String) {
     ToTitle("to_title.png"),
     TitleLink("title_link.png"),
     ContinueBattle("continue_battle.png"),
+    WithdrawQuestion("withdraw_question.png"),
 }

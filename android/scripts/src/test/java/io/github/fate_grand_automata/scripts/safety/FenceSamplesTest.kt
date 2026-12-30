@@ -25,7 +25,7 @@ class FenceSamplesTest {
         val folders = listOf("battle-hud", "menus", "account").map { File("src/test/resources/$it") }
         folders.forEach { BattleSamples.local(it.resolve("any")) }
         val files = folders.flatMap { it.listFiles { file -> file.extension == "png" }!!.toList() }
-            .filterNot { it.name in AP_WINDOWS }
+            .filterNot { it.name in AP_WINDOWS || it.name in DEFEAT }
 
         val wrong = files.parallelStream().map { file ->
             // Some are gray
@@ -61,6 +61,16 @@ class FenceSamplesTest {
         fenceOver(end).check(middle - 110, 302)
     }
 
+    /** With no Command Spells left, Saint Quartz is offered beside Withdraw, and Cancel hides that button in the dialog. */
+    @Test
+    fun `a real defeat only allows to withdraw`() {
+        val defeat = AccountSamples.picture(DEFEAT[0], RunActivity.NextQuest)
+        for ((x, y) in listOf(1280 to 487, 1324 to 540, 952 to 855)) {
+            assertThrows<ForbiddenTapException> { fenceOver(defeat).check(x, y) }
+        }
+        fenceOver(defeat).check(650, 487)
+    }
+
     private fun fenceOver(picture: MenuPicture) = ScreenFence(
         object : MenuScreen {
             override val stage = picture.stage
@@ -73,6 +83,8 @@ class FenceSamplesTest {
 
     private companion object {
         /** The last one came up over a map. */
+        val DEFEAT = (0..1).map { "defeat-0$it.png" }
+
         val AP_WINDOWS = (0..2).map { "apples-0$it.png" } + "free_quests-07.png"
     }
 }

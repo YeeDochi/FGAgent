@@ -12,13 +12,23 @@ import kotlin.time.Duration.Companion.seconds
  * Leaves a battle that was lost, without anything that would revive the party.
  *
  * On that screen, other buttons offer to go on for Command Spells or Saint Quartz, and their dialogs have OK where the one to
- * withdraw has it. So OK is only tapped after Withdraw was tapped here, and only while a dialog lies over that button.
+ * withdraw has it. So OK is only tapped after Withdraw was tapped here, and only while the dialog has its [title] or lies over
+ * that button. With no Command Spells left, the button is higher, and Cancel hides it.
  *
  * @param button what the button says, from a screen that is 720 pixels high
+ * @param title of the dialog, from such a screen too. `null` on a server where nobody has seen it
  * @param isLeft whether the game is back in its menus
  */
-class WithdrawWalk(private val screen: MenuScreen, button: Pixels, private val isLeft: () -> Boolean) {
-    private val sample = GrayImage.of(button).let {
+class WithdrawWalk(
+    private val screen: MenuScreen,
+    button: Pixels,
+    title: Pixels? = null,
+    private val isLeft: () -> Boolean,
+) {
+    private val sample = button.enlarged()
+    private val question = title?.enlarged()
+
+    private fun Pixels.enlarged() = GrayImage.of(this).let {
         it.resizeCubic((it.width * SAMPLE_SCALE).round(), (it.height * SAMPLE_SCALE).round())
     }
 
@@ -27,8 +37,13 @@ class WithdrawWalk(private val screen: MenuScreen, button: Pixels, private val i
 
     fun leave() {
         repeat(MAX_TAPS) { tries ->
+            val picture = screen.look()
+            if (tries > 0 && picture.asks()) {
+                screen.tap(ACCEPT)
+                return waitForMenus()
+            }
             val button =
-                find(screen.look()) ?: throw ScreenLostException("The button to withdraw is not there any more")
+                find(picture) ?: throw ScreenLostException("The button to withdraw is not there any more")
             if (button.isCovered) {
                 if (tries ==
                     0
@@ -44,7 +59,12 @@ class WithdrawWalk(private val screen: MenuScreen, button: Pixels, private val i
             screen.tap(button.x, button.y)
             screen.wait(AFTER_TAP)
         }
-        if (find(screen.look())?.isCovered != true) throw ScreenLostException("The dialog to withdraw did not open")
+        val last = screen.look()
+        if (!last.asks() &&
+            find(last)?.isCovered != true
+        ) {
+            throw ScreenLostException("The dialog to withdraw did not open")
+        }
 
         screen.tap(ACCEPT)
         waitForMenus()
@@ -68,6 +88,15 @@ class WithdrawWalk(private val screen: MenuScreen, button: Pixels, private val i
     }
 
     private fun MenuPicture.brightness() = crop(AREA_X.first + stage.shift(Side.Middle), 100, 1300, 880).mean()
+
+    /** Whether this is the dialog to withdraw. The one of the menu in a battle has the same title a little lower. */
+    private fun MenuPicture.asks(): Boolean {
+        val title = question ?: return false
+        val left = TITLE_X.first + stage.shift(Side.Middle)
+        val area = crop(left, TITLE_Y.first, TITLE_X.last - TITLE_X.first, TITLE_Y.last - TITLE_Y.first)
+
+        return title.findFast(area, 1)?.let { it.score >= MIN_TITLE_SCORE } == true
+    }
 
     private fun find(picture: MenuPicture): Button? {
         val left = AREA_X.first + picture.stage.shift(Side.Middle)
@@ -95,6 +124,11 @@ class WithdrawWalk(private val screen: MenuScreen, button: Pixels, private val i
         /** The buttons stand elsewhere if there are Command Spells left. */
         val AREA_X = 300..1650
         val AREA_Y = 405..655
+        val TITLE_X = 800..1120
+        val TITLE_Y = 190..320
+
+        /** 1.00 and 0.98 in the two dialogs that ask for it, and at most 0.73 on 289 other screens */
+        const val MIN_TITLE_SCORE = 0.86
         val ACCEPT = Point(1324, 540)
         val CLOSE = Point(952, 855)
         val AFTER_TAP = 1.seconds

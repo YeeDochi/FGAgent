@@ -4,6 +4,7 @@ import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.contract.Ahead
 import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountPart
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
@@ -56,7 +57,11 @@ class StoryComeback @Inject constructor(
     ComebackGame {
     private val comeback by lazy { Comeback(rules(), this) }
     private val withdrawal by lazy {
-        WithdrawWalk(screen, images[Images.Withdraw].pixels()) { useSameSnapIn { isLeft() } }
+        WithdrawWalk(
+            screen,
+            images[Images.Withdraw].pixels(),
+            pictures[Marks.WithdrawQuestion].takeIf { prefs.gameServer is GameServer.Kr }?.pixels(),
+        ) { useSameSnapIn { isLeft() } }
     }
 
     /** From the missions, see [openSummons] */
