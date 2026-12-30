@@ -1,10 +1,10 @@
 # 모델 개발 가이드
 
-FGAgent의 **전투 모델**을 개발하는 사람을 위한 문서입니다. 화면 인식과 탭을 맡는 `harness/`는 읽거나 고칠 필요가 없습니다. 모델과 하네스는 아래 텐서 규격 하나로만 연결됩니다.
+FGAgent의 **전투 모델**을 개발하는 사람을 위한 문서입니다. 화면 인식과 탭을 맡는 하네스는 안드로이드 앱(`android/`)이고, 읽거나 고칠 필요가 없습니다. 하네스와 모델의 규약은 [`HARNESS_MODEL_CONTRACT.md`](HARNESS_MODEL_CONTRACT.md)에 있고, 이 문서는 모델 쪽의 텐서 규격입니다.
 
 ```text
-학습 (laplace.train, laplace.bc_pretrain) → .zip → laplace.export_onnx → .onnx → POST /v1/reload → 실행 중인 브리지 → 하네스
-└──────────────── 모델 담당 ────────────────┘                                          └─ 하네스 담당 ─┘
+학습 (laplace.train, laplace.bc_pretrain) → .zip → laplace.export_onnx → .onnx → 앱의 설정에서 모델 파일로 고르기 → 앱
+                                                                            └→ POST /v1/reload → 실행 중인 브리지 (PC에서 시험할 때)
 ```
 
 2026-12-25에 코드와 대조하고 직접 실행해 확인했습니다. 코드와 문서가 다르면 `env/fgo_sim_env.py`가 맞습니다.
@@ -39,7 +39,7 @@ python -m venv .venv
 # 3) ONNX로 변환. PyTorch와 행동이 같은지도 검사
 .\.venv\Scripts\python.exe -m laplace.export_onnx --model models/fgo_sim_ppo_v10_best.zip --out models/fgo_sim_ppo_v10_best.onnx
 
-# 4) 실행 중인 브리지의 모델 교체. 하네스는 재시작하지 않음
+# 4) 실행 중인 브리지의 모델 교체 (PC에서 시험할 때). 앱의 모델은 바뀌지 않음
 Invoke-RestMethod -Method Post http://127.0.0.1:8765/v1/reload -ContentType application/json -Body '{"model":"models/fgo_sim_ppo_v10_best.onnx"}'
 ```
 
@@ -443,7 +443,7 @@ print(f"{sum(p.numel() for p in model.policy.parameters()):,} parameters")
 1. **기믹 플래그**: 브레이크 게이지 수, 적 클래스, 100%를 넘는 NP, 필드 특성, 보스 전용 상태. 처음 보는 서번트에도 통하므로 먼저 해 보세요.
 2. **캐릭터 임베딩**: 효과 벡터에 작은 ID 임베딩을 더합니다. 효과 벡터로 표현하지 못하는 특성을 보완할 수 있지만, **미학습 서번트 63명의 ID는 학습되지 않습니다.** 학습 중에 ID를 일정 확률로 "모름"으로 바꾸고, 평가할 때도 "모름"을 넣으세요. 그러지 않으면 일반화 성능이 떨어집니다.
 
-관측을 바꾸면 함께 고쳐야 하는 곳입니다. `harness/`는 이미 서번트 이름을 보내므로 고칠 필요가 없습니다.
+관측을 바꾸면 함께 고쳐야 하는 곳입니다. 하네스는 고칠 필요가 없지만, 앱에 들어 있는 모델 쪽 코드(`scripts/ai/laplace/`의 `ObsBuilder338.kt`, `ObsBuilder1611.kt`)는 똑같이 바꾸고 `android/`에서 `./gradlew :scripts:test`의 `ObsParityTest`로 확인합니다.
 
 | 파일 | 고칠 것 |
 |---|---|

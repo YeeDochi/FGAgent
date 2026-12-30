@@ -14,7 +14,7 @@
 <p align="center">
   FGO(Fate/Grand Order) 전투를 시뮬레이션하고, 강화학습·지도학습 모델이 실제 게임 화면을 보며<br/>
   <strong>전투 · 파티 편성 · 프렌드 선택 · 서번트 육성 · 파밍 · 미션</strong>까지 스스로 수행합니다.<br/>
-  PC 하네스(ADB)뿐 아니라 PC·인터넷 없이 스마트폰에서 단독 실행되는 <strong>안드로이드 앱(Laplace)</strong>을 지원합니다.<br/>
+  PC와 인터넷 없이 스마트폰에서 혼자 실행되는 <strong>안드로이드 앱(Laplace)</strong>입니다.<br/>
   <sub>(인터넷은 새 게임 데이터 업데이트를 확인하고 받을 때만 사용합니다 · 한국 서버 전용)</sub>
 </p>
 
@@ -30,7 +30,7 @@
 | 최근 패치노트 (UI · 신규 모드) | [`docs/PATCH_NOTES.md`](docs/PATCH_NOTES.md) |
 | 전투 · 편성 · 육성 모델 개발 가이드 | [`docs/MODEL_DEV_GUIDE.md`](docs/MODEL_DEV_GUIDE.md) |
 | 게임 업데이트 시 데이터 갱신 · 재학습 | [`docs/GAME_UPDATE.md`](docs/GAME_UPDATE.md) |
-| PC 하네스 설정 및 명령어 | [`harness/README.md`](harness/README.md) |
+| 앱 데이터 만들기와 앱 검사 | [`harness/README.md`](harness/README.md) |
 
 ---
 
@@ -86,7 +86,7 @@
 ```mermaid
 flowchart LR
     AA["Atlas Academy DB<br/>(서번트 · 예장 · 스토리 · 사이드 퀘스트)"] -->|game_data update| DB["로컬 게임 DB<br/>(decks · ai · account)"]
-    Screen["실제 게임 화면<br/>(Android Laplace 앱 / PC ADB)"] <-->|화면 인식 & 터치| Harness["하네스 / 앱 엔진"]
+    Screen["실제 게임 화면"] <-->|화면 인식 & 터치| Harness["하네스<br/>(Laplace 앱)"]
     DB --> Sheba
     DB --> Laplace
     DB --> Tris
@@ -105,7 +105,7 @@ flowchart LR
 | **라플라스 (LAPLACE)** | 매 턴 스킬·보구·커맨드 카드 선택을 결정하는 전투 모델 *(단독 실행 안드로이드 앱 이름)* | `models/fgo_sim_token_v1_best.onnx` (1,611d Attention → 56a), `laplace/train_grpo.py`, `laplace/speed_boss_distill.py`, `laplace/lookahead.py` |
 | **시바 (SHEBA)** | 보유 계정으로 전투별 최적 파티(프렌드 자리 포함)와 프렌드 서포트를 평가·추천하는 편성 모델 | `models/deck_net.onnx` (445d → `[win, score]`), `sheba/deck_builder.py`, `sheba/deck_net.py`, `sheba/sheba_token.py` |
 | **트리스메기스투스 (TRISMEGISTUS)** | 현재 계정과 목표 전투를 보고 출전(`FIGHT`)·레벨업·재림·스킬업·파밍을 결정하는 육성 모델 | `models/trismegistus_mlp_v2.onnx` (242d → 42a), `trismegistus/trismegistus_v2.py`, `trismegistus/train_v2.py`, `trismegistus/orchestrator.py` |
-| **하네스 / 앱** | 화면 인식·조작, 계정 스캔, 스토리·프리퀘·일일/주간·막간 자동 진행 및 파티 자동 편성 | `harness/` (PC ADB), `android/` (Laplace 단독 앱) |
+| **하네스 (앱)** | 화면 인식·조작, 계정 스캔, 스토리·프리퀘·일일/주간·막간 자동 진행 및 파티 자동 편성 | `android/` (Laplace 단독 앱) |
 
 ---
 
@@ -146,18 +146,16 @@ start ppo_replay.html
 .\.venv\Scripts\python.exe -m laplace.quest_eval --quest all_story --model models/fgo_sim_token_v1_best.zip
 ```
 
-### 실제 게임 연결 (PC 하네스)
+### 실제 게임에서 쓰기 (안드로이드 앱)
+
+게임은 앱이 합니다. PC에서 게임을 조작하는 프로그램은 없습니다. JDK 21과 안드로이드 SDK가 있으면 앱을 직접 빌드할 수 있습니다.
 
 ```powershell
-# 1. 브리지 서버 실행
-.\.venv\Scripts\python.exe -m server.bridge_server --model models/fgo_sim_token_v1_best.onnx --lookahead --record-dir traces_live
-
-# 2. 하네스 설정 (다른 터미널)
-Copy-Item harness/config.example.json harness_config.json
-.\.venv\Scripts\python.exe -m harness check            # 서버와 기기 확인
-.\.venv\Scripts\python.exe -m harness plan             # 계획만 출력 (터치 안 함)
-.\.venv\Scripts\python.exe -m harness run --execute    # 전투 1회 실행
+cd android
+.\gradlew.bat :app:assembleDebug    # 결과: app/build/outputs/apk/debug/
 ```
+
+앱을 폰이나 에뮬레이터에 설치하고 게임 위에 뜬 버튼에서 시작합니다.
 
 ### 통합 대시보드 & 원클릭 실행
 
@@ -165,13 +163,12 @@ Copy-Item harness/config.example.json harness_config.json
 .\.venv\Scripts\python.exe -m server.dashboard    # http://127.0.0.1:8768
 ```
 
-Windows는 `launch_fgagent.bat`, macOS는 `launch_fgagent.command`로 브리지·뷰어·대시보드를 한 번에 켤 수 있습니다.
+Windows는 `launch_fgagent.bat`, macOS는 `launch_fgagent.command`로 브리지와 대시보드를 한 번에 켤 수 있습니다.
 
 | 포트 | 프로그램 |
 |---|---|
 | `8765` | `server/bridge_server.py` (모델 HTTP 브리지) |
 | `8766` | `server/web_advisor.py` (전투 조언, 기록 보기, 덱 편성) |
-| `8767` | `server/live_viewer.py` (하네스 실시간 인식 화면) |
 | `8768` | `server/dashboard.py` (통합 대시보드) |
 
 ### 모델 학습 (로컬 & Google Colab GPU)
@@ -199,13 +196,13 @@ FGAgent/
 ├── trismegistus/         트리스메기스투스 — 육성 RL 모델 (CampaignEnv, v2, 오케스트레이터)
 ├── simulator/            칼데아스 — 순수 Python+NumPy FGO 전투 엔진, 공식, 퀘스트 파서
 ├── env/                  강화학습 환경 (fgo_sim_env.py: 338d / 1,611d 관측, 56행동)
-├── harness/              PC ADB 하네스, 화면 인식, 게임 데이터 OTA 번들(game_data.py), 패리티 생성
+├── harness/              앱의 데이터 만들기(game_data.py), 앱 검사(checks/), 앱과 비교할 정답
 ├── android/              Laplace 안드로이드 단독 앱 (FGA 기반, 온디바이스 ONNX 추론)
-├── server/               브리지 서버, 웹 조언기, 실시간 뷰어, 통합 대시보드
+├── server/               브리지 서버, 웹 조언기, 통합 대시보드
 ├── scripts/              Atlas Academy DB 수집 및 안드로이드 테이블 내보내기
 ├── data/                 서번트·예장·메인 스토리 전투 DB
 ├── models/               현역 배포 모델 (.zip, .pt, .onnx), 이전 버전은 models/archive/
-├── tests/                단위·패리티 테스트 (3,000+ passed)
+├── tests/                단위·패리티 테스트 (2026-12-30: 1,970 passed. PC 하네스를 지우면서 그 시험도 지워 3,000여 개에서 줄어듦)
 └── docs/                 목표·요구사항, 모델 개발 가이드, 패치노트, 게임 업데이트 절차
 ```
 

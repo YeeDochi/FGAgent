@@ -1,6 +1,6 @@
 # FGAgent (Laplace) 핸드오프
 
-새 세션이나 새 협업자가 작업을 이어받을 때 가장 먼저 읽는 요약 문서입니다. (기준일: **2026-12-27**)
+새 세션이나 새 협업자가 작업을 이어받을 때 가장 먼저 읽는 요약 문서입니다. (기준일: **2026-12-27**, `harness/` 부분은 2026-12-30)
 
 - 저장소: https://github.com/YeeDochi/Laplace (`main`)
 - 프로젝트 개요: [`README.md`](README.md)
@@ -8,9 +8,9 @@
 - 전체 로드맵: [`ROADMAP.md`](ROADMAP.md)
 - 에이전트 간 상세 개발 기록(1~43번): [`docs/GOAL_AND_REQUIREMENTS.md`](docs/GOAL_AND_REQUIREMENTS.md)
 - 모델 개발 가이드: [`docs/MODEL_DEV_GUIDE.md`](docs/MODEL_DEV_GUIDE.md)
-- 하네스 가이드: [`harness/README.md`](harness/README.md)
+- 앱 데이터 만들기와 검사: [`harness/README.md`](harness/README.md)
 
-**목표: 새 계정에서 메인 스토리를 0부터 혼자 밀기.** 전투(라플라스), 편성·프렌드(시바), 육성·파밍·소환(트리스메기스투스)을 PC 하네스뿐 아니라 **PC·인터넷 없는 단독 안드로이드 앱(`android/`, 앱 이름 Laplace)**에서 온디바이스 ONNX로 실행합니다. 인터넷은 새 게임 데이터를 확인하고 받을 때만 씁니다([`docs/GAME_UPDATE.md`](docs/GAME_UPDATE.md)). **한국 서버 전용**이고, 일본 서버는 맨 나중입니다.
+**목표: 새 계정에서 메인 스토리를 0부터 혼자 밀기.** 전투(라플라스), 편성·프렌드(시바), 육성·파밍·소환(트리스메기스투스)을 **PC·인터넷 없는 단독 안드로이드 앱(`android/`, 앱 이름 Laplace)**에서 온디바이스 ONNX로 실행합니다. 인터넷은 새 게임 데이터를 확인하고 받을 때만 씁니다([`docs/GAME_UPDATE.md`](docs/GAME_UPDATE.md)). **한국 서버 전용**이고, 일본 서버는 맨 나중입니다.
 
 ---
 
@@ -22,9 +22,9 @@
 | `laplace/` | **라플라스 (LAPLACE)** | 전투 RL 모델 (`token_policy.py`, `train.py`, `bc_pretrain.py`, `lookahead.py`, `eval.py`, `quest_eval.py`, `export_onnx.py`) |
 | `sheba/` | **시바 (SHEBA)** | 편성·프렌드 모델 (`deck_builder.py`, `deck_net.py`, `sheba_token.py`, `draft_env.py`, `scout_redeck.py`, `servant_lookup.py`) |
 | `trismegistus/` | **트리스메기스투스 (TRISMEGISTUS)** | 육성 모델·오케스트레이터 (`trismegistus.py`, `orchestrator.py`) |
-| `server/` | **서버·도구** | `bridge_server.py`, `advisor.py`, `dashboard.py`, `live_viewer.py`, `web_advisor.py` |
-| `harness/` | **PC 하네스** | ADB 화면 인식·조작, 스토리 자동 진행, 육성·소환, MCP 서버, PC↔앱 패리티 생성(`port_decks`, `port_growth`) |
-| `android/` | **Laplace 단독 앱** | FGA(MIT 라이선스, `android/LICENSE`) 기반 온디바이스 앱. *(옆 폴더 `../FGA`는 구 백업이므로 수정 금지)* |
+| `server/` | **서버·도구** | `bridge_server.py`, `advisor.py`, `dashboard.py`, `web_advisor.py` |
+| `harness/` | **앱의 데이터와 검사** | 앱 데이터 만들기(`game_data`), 앱의 기록 검사(`checks/`), PC↔앱 패리티 생성(`port_decks`, `port_growth`). 게임을 조작하던 PC 하네스는 2026-12-30에 지움 |
+| `android/` | **Laplace 단독 앱 (하네스)** | FGA(MIT 라이선스, `android/LICENSE`) 기반 온디바이스 앱. *(옆 폴더 `../FGA`는 구 백업이므로 수정 금지)* |
 | `data/` | **게임 DB** | Atlas Academy 서번트·예장·스토리 DB + `servant_rankup_mats.json` (421명 재료, 258명 강화퀘 전/후) |
 | `models/` | **현역 모델** | 배포 중인 5개 모델(10파일). 구버전 41개는 `models/archive/`에 보관 |
 
@@ -45,8 +45,8 @@
 ## 3. 실전 연동 완료 상태
 
 - **스토리 자동 돌파:** 후유키 끝까지(흑화 세이버 1턴 클리어) + 오를레앙 6절까지 앱 단독 연속 돌파 검증 완료.
-- **패배 → 육성 자율 루프:** 패배 시 철수 → 종화 강화·영기재림·스킬 강화·종화/QP/클래스별 수련장 파밍·FP/성정석 소환(`ratePickups`) → 스토리 자동 복귀까지 PC·앱 연결 완료.
-- **테스트 기준선:** 전체 `pytest` **3,051 passed, 0 failed**, Android Gradle `DeckParityTest` **183 passed**, `GrowthParityTest` **57 passed**.
+- **패배 → 육성 자율 루프:** 패배 시 철수 → 종화 강화·영기재림·스킬 강화·종화/QP/클래스별 수련장 파밍·FP/성정석 소환(`ratePickups`) → 스토리 자동 복귀까지 앱에서 연결 완료.
+- **테스트 기준선:** 전체 `pytest` **1,970 passed, 14 skipped, 0 failed** (2026-12-30. 전에는 3,051. 게임을 조작하던 PC 하네스를 지우면서 그 시험도 지워 줄었음. 건너뛴 것은 이 PC에 자료가 없는 시험), Android Gradle `DeckParityTest` **183 passed**, `GrowthParityTest` **57 passed**.
 - **코랩 GPU 학습:** [`colab_train.ipynb`](colab_train.ipynb) 최신화 + `googlecolab/colab-mcp` 등록 완료 (로컬 PC 부하 없이 클라우드 GPU 학습 가능).
 
 ---

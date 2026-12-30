@@ -52,7 +52,7 @@
 
 - 강화 재료 쓰기 (`story_raises`, `story_materials`)
 - 소환과 성정석 소환 (`story_summons`, `story_quartz_summons`)
-- 먹을 사과 수 (`free_quest_apples_*`)
+- 먹을 사과 수 (`free_quest_apples_*`, `story_apples_*`)와 스토리의 마지막 장 (`story_last_chapter`)
 
 추천 파티를 넣을 자리(`recommended_party`)도 계정마다 다를 수 있어 같이 옮깁니다. 첫 번째 계정은 지금 설정을 그대로 물려받습니다.
 

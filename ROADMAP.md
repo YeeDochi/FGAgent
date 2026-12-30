@@ -29,7 +29,7 @@
 
 ## Phase 5: 트리스메기스투스(TRISMEGISTUS) 육성 모델 & 자율 루프 *(v2 RL 적용)*
 - [x] v1 (212d → 28a, 107 KB ONNX, 검증 정확도 91.7%, PC·앱 52계정 100% 패리티)
-- [x] PC 하네스 & 단독 앱(`android/`)에 종화 강화·영기재림·스킬 강화·종화/QP/수련장 파밍·FP/성정석 소환·스토리 자동 복귀 연결 완료
+- [x] 단독 앱(`android/`)에 종화 강화·영기재림·스킬 강화·종화/QP/수련장 파밍·FP/성정석 소환·스토리 자동 복귀 연결 완료
 - [x] 저장소 4대 모듈 패키지 정리 (`laplace/`, `sheba/`, `trismegistus/`, `server/`, `android/`) 및 Laplace 앱 아이콘 적용
 - [x] **v2:** `CampaignEnv` 강화학습 모델을 하네스와 앱에 적용 (242d → 42a, 캠페인 클리어율 18% → 56%)
 - [ ] v2의 `RANK_UP(slot)`, `SUMMON_FP`/`SUMMON_SQ`를 실제로 묻기 (강화퀘 클리어 여부, FP 수 스캔이 먼저 필요)

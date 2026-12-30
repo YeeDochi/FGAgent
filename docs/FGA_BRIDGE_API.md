@@ -1,6 +1,8 @@
 # FGA ↔ FGAgent Bridge API Specification (`v1.0`)
 
-> **하네스와 모델의 규약은 [`HARNESS_MODEL_CONTRACT.md`](HARNESS_MODEL_CONTRACT.md)입니다.** 이 문서는 파이썬 PC 하네스의 전투 전용 형식이고, PC 하네스와 함께 없어집니다.
+> **하네스와 모델의 규약은 [`HARNESS_MODEL_CONTRACT.md`](HARNESS_MODEL_CONTRACT.md)입니다.** 이 문서는 2026-12-30에 지운 파이썬 PC 하네스의 전투 전용 형식입니다.
+>
+> 지금은 `server/bridge_server.py`가 이 형식으로 답합니다. 통합 대시보드(`server/dashboard.py`)는 `/v1/health`와 `/v1/reload`만 부릅니다. `/v1/decide`와 `/v1/recommend-support`를 부르는 것은 저장소의 시험뿐이고, 앱(`android/`)은 이 서버를 쓰지 않습니다.
 
 Fate-Grand-Automata (FGA, Android/Kotlin) 하네스와 **FGAgent** 정책 엔진(ONNX / MaskablePPO)이 서로 통신하기 위한 공식 계약 문서입니다.
 
@@ -252,7 +254,7 @@ Lookahead로 결정한 응답에는 `"lookahead_used": true`가 추가됩니다.
 - 전체 웨이브 수는 `total_waves`와 `wave + remaining_waves 길이` 중 큰 값입니다. 모자란 웨이브는 위의 약한 적으로 채웁니다.
 - **`buffs`도 함께 보내세요.** 요청은 매번 독립적으로 계산되므로, 앞 턴이나 같은 턴의 앞선 요청에서 건 버프는 [`buffs`](#13-활성-버프-buffs)로 알려야 합니다. 생략하면 화력을 과소평가해 스킬을 더 쓰거나 3턴 클리어를 놓칠 수 있습니다.
 - 빈 웨이브(`[[]]`)나 목록이 아닌 값은 `422`입니다.
-- `harness`는 설정의 `waves`에서 이 값을 자동으로 채웁니다. `append2`, `append5`, `ces`, `bridge.lookahead`도 `harness_config.json`에서 설정합니다.
+- 지운 PC 하네스는 이 값과 `append2`, `append5`, `ce`, `lookahead`를 `harness_config.json`에서 채웠습니다. 지금은 부르는 쪽이 직접 넣습니다.
 
 ### 1.3 활성 버프 (`buffs`)
 `party[]`, `reserve[]`, `enemies[]`의 각 유닛에 **지금 걸려 있는** 버프/디버프입니다. `lookahead`를 쓰지 않아도 반영됩니다.
@@ -277,7 +279,7 @@ Lookahead로 결정한 응답에는 `"lookahead_used": true`가 추가됩니다.
 - **넣지 않는 것:** 클래스/패시브 스킬과 개념예장(`ce`) 효과는 서버가 직접 계산하므로 중복해서 보내지 마세요. `"passive": true`인 항목은 조용히 무시합니다.
 - **드문 조건(선택):** `versus_all`, `states`, `grants`(`TRAIT_*`, `FIELD_*`), `on`, `while_field`, `while_has`, `while_hp`, `hp_scale`, `per_state`는 `simulator.models.Buff`의 같은 이름 필드입니다.
 - **무시되는 것(`warnings` 표시):** 모르는 `type`, 즉시 효과(`NP_CHARGE` 등), 다른 효과를 발동시키는 `TRIGGER_*`, 이미 끝난 버프, 형식이 잘못된 값. 나머지 버프는 그대로 적용합니다.
-- **`harness`는 자동으로 채웁니다.** 사용한 서번트/마스터 스킬의 효과를 시뮬레이터 데이터에서 찾아 기록하고, 매 턴 1턴씩 줄이며, 후열 서번트의 버프는 멈춰 둡니다. 성공 확률이 50%를 넘는 효과는 걸린 것으로 봅니다. 추적하지 않는 것: 보구 효과, 적이 건 버프/디버프, `TRIGGER_*`. 적의 공격으로 소모된 회피·무적·거츠 횟수도 화면에서 알 수 없어 턴이 끝날 때까지 남은 것으로 봅니다.
+- **지운 PC 하네스는 이렇게 채웠습니다.** 지금은 부르는 쪽이 직접 넣습니다. 사용한 서번트/마스터 스킬의 효과를 시뮬레이터 데이터에서 찾아 기록하고, 매 턴 1턴씩 줄이며, 후열 서번트의 버프는 멈춰 뒀습니다. 성공 확률이 50%를 넘는 효과는 걸린 것으로 봤습니다. 추적하지 않은 것: 보구 효과, 적이 건 버프/디버프, `TRIGGER_*`. 적의 공격으로 소모된 회피·무적·거츠 횟수도 화면에서 알 수 없어 턴이 끝날 때까지 남은 것으로 봤습니다.
 
 ---
 
