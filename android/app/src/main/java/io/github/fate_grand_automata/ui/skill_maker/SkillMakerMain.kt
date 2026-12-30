@@ -47,6 +47,7 @@ private val ATTACK_BUTTON_SIZE = 104.dp
 @Composable
 fun SkillMakerMain(
     vm: SkillMakerViewModel,
+    onCommandSpell: () -> Unit,
     onMasterSkills: () -> Unit,
     onAtk: () -> Unit,
     onSkill: (Skill.Servant) -> Unit,
@@ -73,10 +74,24 @@ fun SkillMakerMain(
                 onSelectedChange = { vm.setEnemyTarget(it) },
             )
 
+            // FGO groups the Command Spell and Master Skill buttons by the battle/turn counter.
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val commandSpellRemaining by vm.commandSpellRemaining
+
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = colorResource(R.color.colorCommandSpell)),
+                    onClick = onCommandSpell,
+                ) {
+                    Text(
+                        stringResource(R.string.skill_maker_command_spell_button, commandSpellRemaining),
+                        textAlign = TextAlign.Center,
+                        color = Color.White,
+                    )
+                }
+
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = colorResource(R.color.colorMasterSkill)),
                     onClick = onMasterSkills,

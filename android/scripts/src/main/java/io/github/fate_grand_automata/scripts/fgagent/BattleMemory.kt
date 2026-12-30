@@ -333,6 +333,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
                 maxHp = fullHp,
                 atk = (servant.atk * growth).roundToInt() + (craftEssence?.atk ?: 0),
                 level = level ?: 0,
+                isMaxHpGuess = maxHp == null,
             )
         }
     }

@@ -60,7 +60,7 @@ private fun AiBattleState.commandSpells() = if (commandSpells > 0) {
 
         listOfNotNull(
             AiAction.Spell.NobleGauge.takeIf { ally.np < NobleGauge.most(ally.npLevel) },
-            AiAction.Spell.FullHp.takeIf { ally.hp < ally.maxHp },
+            AiAction.Spell.FullHp.takeIf { ally.hp < ally.maxHp && !ally.isMaxHpGuess },
         ).map { AiAction.CommandSpell(it, slot) }
     }
 } else {

@@ -112,6 +112,7 @@ fun SkillMakerUI(vm: SkillMakerViewModel, exit: () -> Unit) {
             SkillMakerNav.Main -> {
                 SkillMakerMain(
                     vm = vm,
+                    onCommandSpell = { vm.initCommandSpell() },
                     onMasterSkills = { navigate(SkillMakerNav.MasterSkills) },
                     onAtk = { navigate(SkillMakerNav.Atk) },
                     onSkill = { vm.initSkill(it) },

@@ -176,6 +176,8 @@ data class AllyState(
     val npInUse: Int = 0,
     /** 0 = not known, as for those in the reserve who haven't been in front yet */
     val level: Int = 0,
+    /** The screen shows no max HP, so [maxHp] is from the tables until it is sure that somebody was seen with full HP. */
+    val isMaxHpGuess: Boolean = false,
 ) : BattleUnit {
     init {
         require(minOf(cooldowns.size, skillLevels.size) >= servant.skills.size) {

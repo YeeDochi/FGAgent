@@ -207,6 +207,9 @@ class LegalActionsTest {
             AiAction.CommandSpell(AiAction.Spell.FullHp, 1),
             AiAction.NoblePhantasm(1),
         )
+        // Somebody of a low level can have full HP and still less than the tables say
+        val unsure = hurt.copy(front = hurt.front.map { it?.copy(isMaxHpGuess = true) })
+        assertTrue(unsure.legalActions().none { it == AiAction.CommandSpell(AiAction.Spell.FullHp, 1) })
         assertTrue(hurt.copy(commandSpells = 0).legalActions().none { it is AiAction.CommandSpell })
         assertTrue(hurt.copy(selected = listOf(Card.Face.A)).legalActions().none { it is AiAction.CommandSpell })
     }

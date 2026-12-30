@@ -23,8 +23,6 @@ changed app/src/main/java/io/github/fate_grand_automata/ui/main/MainScreenViewMo
 changed app/src/main/java/io/github/fate_grand_automata/ui/main/Route.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/runner/ScriptRunnerUI.kt
 changed app/src/main/java/io/github/fate_grand_automata/ui/settings/BattleGroup.kt
-changed app/src/main/java/io/github/fate_grand_automata/ui/skill_maker/SkillMakerActivity.kt
-changed app/src/main/java/io/github/fate_grand_automata/ui/skill_maker/SkillMakerMain.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/AutomataApplication.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/ExceptionHelpers.kt
 changed app/src/main/java/io/github/fate_grand_automata/util/KnownException.kt

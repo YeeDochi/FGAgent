@@ -1,6 +1,6 @@
 # 하네스와 모델의 규약
 
-**규약 버전: 2**
+**규약 버전: 3**
 
 하네스와 모델은 이 문서에 적힌 질문과 답으로만 만납니다. 코틀린 타입의 원본은 `android/scripts/src/main/java/io/github/fate_grand_automata/scripts/contract/Models.kt`입니다. 문서와 코드가 다르면 버그입니다.
 
@@ -84,8 +84,8 @@
   - **남은 적(`enemiesLeft`):** "앞으로 N명". 이번 웨이브에서 아직 서 있는 적이고, 지금 보이는 적도 셉니다.
   - **영주(`commandSpells`):** 0~3획. 0은 "없음"이거나 "모름"입니다.
   - 스위치는 `laplace.read.battle.`에 `allyLevels`, `enemyLevels`, `enemyClasses`, `turn`, `enemiesLeft`, `commandSpells`를 붙인 것입니다.
-- **영주 쓰기(`CommandSpell`, 버전 2에서 추가):** 한 획으로 아군 한 명의 NP를 100% 채우거나(`NobleGauge`) HP를 모두 채웁니다(`FullHp`).
-  - 획이 남았다고 읽었고, 그 아군의 NP나 HP가 덜 찼을 때만 `legal`에 있습니다. 모델이 모르는 행동이면 무시해도 됩니다. 지금 모델은 무시합니다.
+- **영주 쓰기(`CommandSpell`, 버전 3에서 추가):** 한 획으로 아군 한 명의 NP를 100% 채우거나(`NobleGauge`) HP를 모두 채웁니다(`FullHp`).
+  - 획이 남았다고 읽었고, 그 아군의 NP나 HP가 덜 찼을 때만 `legal`에 있습니다. 최대 HP를 표에서 어림한 아군(`isMaxHpGuess`)에게는 `FullHp`를 내놓지 않습니다. 모델이 모르는 행동이면 무시해도 됩니다. 지금 모델은 무시합니다.
   - 게임이 받아 주지 않으면 그 전투에서는 더 내놓지 않습니다.
   - `laplace.read.battle.commandSpells`를 끄면 획수를 0으로 주므로 모델은 영주를 쓰지 않습니다.
 - **기절한 아군:** 카드가 기절로 보이면 그 서번트의 `buffs`에 `STUN`이 있습니다. 카드는 낼 수 있지만 아무 일도 하지 않습니다(학습 때와 같음). 카드 화면을 한 번도 열지 않은 턴에는 모를 수 있습니다.
@@ -207,13 +207,13 @@
 아직 통신 코드는 없습니다. 필요해지면 `Models`를 구현한 어댑터가 아래 JSON으로 주고받습니다. 하네스는 바뀌지 않습니다.
 
 ```json
-{"contract": 2, "question": "party", "...": "코틀린 타입의 필드"}
+{"contract": 3, "question": "party", "...": "코틀린 타입의 필드"}
 ```
 ```json
-{"contract": 2, "answer": {"friend": {"servant": 284, "level": 90}, "members": [{"servant": 12, "level": 50}, {"servant": 1, "level": 40}]}}
+{"contract": 3, "answer": {"friend": {"servant": 284, "level": 90}, "members": [{"servant": 12, "level": 50}, {"servant": 1, "level": 40}]}}
 ```
 ```json
-{"contract": 2, "error": "이 계정으로는 파티를 짤 수 없음"}
+{"contract": 3, "error": "이 계정으로는 파티를 짤 수 없음"}
 ```
 
 - 필드 이름은 코틀린 속성 이름입니다. 이미 직렬화 이름이 있는 타입은 그 이름을 씁니다.

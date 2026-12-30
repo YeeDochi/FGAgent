@@ -12,6 +12,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** What isn't covered by the pictures of [ScreenParityTest]. */
 class BattleMemoryTest {
@@ -91,6 +92,18 @@ class BattleMemoryTest {
         assertEquals(listOf(2, 0, 2, 1), listOf(3, null, 2, 1).map(::left))
         memory.turnOffCommandSpells()
         assertEquals(0, left(1))
+    }
+
+    @Test
+    fun `full HP are only known of those who were there at the start or for a turn`() {
+        val memory = memory()
+        assertEquals(listOf(false, false, false), memory.turn().front.map { it!!.isMaxHpGuess })
+        assertTrue(memory.turn().reserve.all { it.isMaxHpGuess })
+
+        // Started in the middle of a battle
+        val late = memory()
+        assertTrue(late.turn(wave = BattleHud.Wave(2, 3)).front.all { it!!.isMaxHpGuess })
+        assertTrue(late.turn(wave = BattleHud.Wave(2, 3)).front.none { it!!.isMaxHpGuess })
     }
 
     @Test
