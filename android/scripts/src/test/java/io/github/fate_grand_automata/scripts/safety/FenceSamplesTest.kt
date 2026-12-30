@@ -69,6 +69,13 @@ class FenceSamplesTest {
             assertThrows<ForbiddenTapException> { fenceOver(defeat).check(x, y) }
         }
         fenceOver(defeat).check(650, 487)
+
+        // In the story, there are also buttons for Command Spells and for the stones that only revive
+        val story = AccountSamples.picture(DEFEAT[2], RunActivity.NextQuest)
+        for ((x, y) in listOf(496 to 456, 966 to 456, 1434 to 456, 1324 to 540, 952 to 855)) {
+            assertThrows<ForbiddenTapException>("$x, $y") { fenceOver(story).check(x, y) }
+        }
+        fenceOver(story).check(966, 598)
     }
 
     private fun fenceOver(picture: MenuPicture) = ScreenFence(
@@ -83,7 +90,7 @@ class FenceSamplesTest {
 
     private companion object {
         /** The last one came up over a map. */
-        val DEFEAT = (0..1).map { "defeat-0$it.png" }
+        val DEFEAT = (0..2).map { "defeat-0$it.png" }
 
         val AP_WINDOWS = (0..2).map { "apples-0$it.png" } + "free_quests-07.png"
     }
