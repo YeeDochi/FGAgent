@@ -133,7 +133,10 @@ internal class BattlePhone(
     val log get() = fake.log
     override val messages = fake.messages
     override val talk = fake.talk
-    override val pictures = mockk<Pictures>()
+    override val places = places(size)
+    override val pictures = mockk<Pictures> {
+        every { this@mockk[any()] } answers { Picture(firstArg<Marks>()) }
+    }
     override val locations = locations(size, withBattle = true)
     private val middle = with(locations) { Location().xFromCenter().x }
     private val end = with(locations) { Location().xFromRight().x }
@@ -190,7 +193,7 @@ internal class BattlePhone(
         At.Confirm -> battle() + Drawn(Images.SkillUse, fromMiddle(0, 362))
 
         // The Attack button can be seen behind it
-        At.Question -> battle() + Drawn(Images.DialogClose, closeButton())
+        At.Question -> battle() + Drawn(Marks.DialogClose, closeButton())
 
         At.Details -> listOf(Drawn(face(details), locations.battle.servantDetailsFaceCardRegion.center))
 
@@ -239,13 +242,13 @@ internal class BattlePhone(
                 Drawn(Images.Support, fromMiddle(x + 110, 870)).takeIf { card.hasRibbon },
             ) + card.slots.map { (slot, score) -> Drawn(face(slot), fromMiddle(x, 850), score) }
         } + nps.map { (slot, score) -> Drawn(face(slot), fromMiddle(NPS[slot], 300), score) } +
-            Drawn(if (isFast) Images.BattleSpeedDouble else Images.BattleSpeedNormal, speedButton)
+            Drawn(if (isFast) Marks.BattleSpeedDouble else Marks.BattleSpeedNormal, speedButton)
     }
 
     private fun face(slot: Int) = "Face of ${front[slot]?.let { looks[it] }}"
     private fun fromMiddle(x: Int, y: Int) = Location(middle + x, y)
     private fun closeButton() = if (asked.first().hasPortraits) fromMiddle(916, 302) else fromMiddle(938, 360)
-    private val speedButton = locations.attack.speedRegion.center
+    private val speedButton = places.speedRegion.center
 
     // What a tap does
 

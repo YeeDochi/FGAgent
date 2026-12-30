@@ -10,6 +10,7 @@ import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.FriendChooser
 import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
+import io.github.fate_grand_automata.scripts.fgagent.Marks
 import io.github.fate_grand_automata.scripts.fgagent.NextQuest
 import io.github.fate_grand_automata.scripts.fgagent.PartyCards
 import io.github.fate_grand_automata.scripts.fgagent.PartyFinder
@@ -65,7 +66,11 @@ class StoryParties @Inject constructor(
     private val costs by lazy { PartyCosts(accounts.catalog) }
     private val walk by lazy {
         val battleParty = LiveBattlePartyReader(
-            listOf(Images.StartQuest, Images.StartQuestSmall, Images.StartBattle).map { images[it].pixels() },
+            listOf(
+                images[Images.StartQuest],
+                pictures[Marks.StartQuestSmall],
+                pictures[Marks.StartBattle],
+            ).map { it.pixels() },
             finder.partyScreen,
         )
         val readers = PartyReaders.of(scanner.readers, pictures.folder("item_digits").pixels(), battleParty, shown)

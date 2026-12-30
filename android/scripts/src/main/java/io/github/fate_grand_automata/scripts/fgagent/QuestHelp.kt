@@ -96,8 +96,8 @@ class QuestHelp @Inject constructor(
     fun leaveParty() {
         repeat(MAX_BACK) {
             // After a scene the game asks whether to stop the quest, and says that this costs no AP
-            if (useSameSnapIn { images[Images.StopQuestion] in locations.stopQuestionRegion }) {
-                locations.stopYesClick.click()
+            if (useSameSnapIn { pictures[Marks.StopQuestion] in places.stopQuestionRegion }) {
+                places.stopYesClick.click()
             } else {
                 screen.tap(BACK)
             }
@@ -111,7 +111,7 @@ class QuestHelp @Inject constructor(
     private fun isOutOfAp() = images[Images.Stamina] in locations.staminaScreenRegion
 
     private fun isLeft() = images[Images.Menu] in locations.menuScreenRegion ||
-        images[Images.NoticeClose] in locations.noticeCloseRegion
+        pictures[Marks.NoticeClose] in places.noticeCloseRegion
 
     fun log(text: String) = talk.say(text)
 

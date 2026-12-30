@@ -20,7 +20,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class QuestStartTest {
-    private var shown = setOf<Images>()
+    private var shown = setOf<Enum<*>>()
     private val taps = mutableListOf<Location>()
     private var onTap = {}
     private val screens = FakeScreens().also {
@@ -84,7 +84,7 @@ class QuestStartTest {
     /** They would be about what the window asks. The party can be seen behind it. */
     @Test
     fun `nothing is tapped if there is a window over the party`() {
-        for (window in listOf(Images.NoticeClose, Images.AutoParty)) {
+        for (window in listOf(Marks.NoticeClose, Marks.AutoParty)) {
             shown = setOf(Images.StartQuest, window)
 
             assertNull(start.start(setup))
@@ -108,7 +108,7 @@ class QuestStartTest {
             parties.put(true)
             parties.put(false)
         }
-        assertEquals(listOf(FIRST, BACK, FIRST, screens.locations.startQuestRegion.center), taps)
+        assertEquals(listOf(FIRST, BACK, FIRST, screens.places.startQuestRegion.center), taps)
     }
 
     /** The way back would leave the quest. */
@@ -116,11 +116,11 @@ class QuestStartTest {
     fun `it does not go back after a scene`() {
         wantsAnother = true
         pickFirst()
-        shown = setOf(Images.StartBattle)
+        shown = setOf(Marks.StartBattle)
         onTap = { shown = emptySet() }
 
         assertNotNull(start.start(setup))
-        assertEquals(listOf(FIRST, screens.locations.startQuestRegion.center), taps)
+        assertEquals(listOf(FIRST, screens.places.startQuestRegion.center), taps)
     }
 
     private companion object {

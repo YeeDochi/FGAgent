@@ -20,17 +20,18 @@ internal class FakeScreens(
         every { gameServer } returns GameServer.Kr
     },
 ) : HarnessApi {
-    /** What can be seen now */
-    var shown: () -> Set<Images> = { emptySet() }
+    /** What can be seen now, of [Images] and [Marks] */
+    var shown: () -> Set<Enum<*>> = { emptySet() }
     var onTap: (Location) -> Unit = {}
     val log = mutableListOf<String>()
 
     /** A part of the screen can be found again as long as this picture is there. */
-    var part: Images? = null
+    var part: Enum<*>? = null
 
-    private class Picture(val image: Images) : Pattern by mockk(relaxed = true)
+    private class Picture(val image: Enum<*>) : Pattern by mockk(relaxed = true)
 
     override val locations = locations(Size(1920, 1080))
+    override val places = places(Size(1920, 1080))
     override val images = mockk<IImageLoader> {
         every { this@mockk[any(), any()] } answers { Picture(firstArg()) }
     }
@@ -42,7 +43,9 @@ internal class FakeScreens(
 
         override fun unclearCards(count: Int) = Unit
     }
-    override val pictures = mockk<Pictures>()
+    override val pictures = mockk<Pictures> {
+        every { this@mockk[any()] } answers { Picture(firstArg()) }
+    }
 
     override fun Region.exists(image: Pattern, timeout: Duration, similarity: Double?) =
         (image as Picture).image in shown()

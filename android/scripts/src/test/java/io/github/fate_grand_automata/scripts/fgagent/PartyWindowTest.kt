@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 class PartyWindowTest {
     private enum class Mark(
         val file: String,
-        val region: Locations.() -> Region,
+        val region: LaplaceLocations.(Locations) -> Region,
         val minSimilarity: Double = MIN_SIMILARITY,
     ) {
         Start("start_battle", { startQuestRegion }),
@@ -28,7 +28,7 @@ class PartyWindowTest {
         StartScene("start_scene_question", { startQuestionRegion }, MIN_START_QUESTION),
 
         // Also the news about missions, after the title
-        InterludeEnd("close", { interludeEndScreenClose }),
+        InterludeEnd("close", { it.interludeEndScreenClose }),
         ToTitle("to_title", { toTitleRegion }),
         ContinueBattle("continue_battle", { continueBattleRegion }),
         Title("title_link", { titleLinkRegion }),
@@ -41,10 +41,11 @@ class PartyWindowTest {
             RunActivity.Party,
         )
         val size = Size(screen.width, screen.height)
+        val places = places(size)
         val locations = locations(size)
 
         val seen = Mark.entries.filter { mark ->
-            val score = screen.score(BattleSamples.asset("Kr/${mark.file}.png"), mark.region(locations))
+            val score = screen.score(BattleSamples.asset("Kr/${mark.file}.png"), mark.region(places, locations))
 
             score > mark.minSimilarity
         }

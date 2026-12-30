@@ -138,7 +138,7 @@ class StoryMenu @Inject constructor(
 
             quest == null && (back != null || isAtGlobe(screen)) -> {
                 talk.say("No quest is marked as the next one here; going back")
-                locations.menuBackClick.click()
+                places.menuBackClick.click()
             }
 
             // The Terminal opens at the chapter that was left last. The next quest can also be further up.
@@ -158,7 +158,7 @@ class StoryMenu @Inject constructor(
         isChosen = false
         if (++stepsBack > MAX_STEPS_BACK) return if (isPastLast) Step.PastLast else Step.NoQuest
         talk.say("Back to the Terminal, to see which chapter is the next one")
-        locations.menuBackClick.click()
+        places.menuBackClick.click()
         prefs.waitBeforeTurn.wait()
 
         return Step.Going
@@ -186,7 +186,7 @@ class StoryMenu @Inject constructor(
     /** Goes back from a quest list or a map. On other screens it does nothing. */
     fun goBack() {
         val screen = hud.screenshot()
-        if (reader.wayBack(screen) != null || isAtGlobe(screen)) locations.menuBackClick.click()
+        if (reader.wayBack(screen) != null || isAtGlobe(screen)) places.menuBackClick.click()
     }
 
     companion object {

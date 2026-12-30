@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
-import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuFinder
@@ -17,7 +16,7 @@ import kotlin.time.Duration.Companion.seconds
 @ScriptScope
 class WindowCloser @Inject constructor(api: HarnessApi, private val screen: LiveMenuScreen) : HarnessApi by api {
     private val menus by lazy { MenuFinder(pictures.folder("account").pixels()) }
-    private val words by lazy { TouchWords(images[Images.TouchScreen].pixels()) }
+    private val words by lazy { TouchWords(pictures[Marks.TouchScreen].pixels()) }
 
     /**
      * To the Terminal, if the game is in a menu without quests. A run can be started from there.

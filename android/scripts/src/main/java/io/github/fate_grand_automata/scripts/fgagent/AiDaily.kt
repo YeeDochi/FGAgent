@@ -51,7 +51,7 @@ class AiDaily @Inject constructor(
         val goesOn = if (isWeekly) weekly.isSameNext else round.isSame(plan.next)
         if (!isOver && goesOn) {
             notes.again()
-            tap(Images.Repeat, locations.continueRegion)
+            tap(images[Images.Repeat], locations.continueRegion)
             2.seconds.wait()
         } else {
             closeRepeat()

@@ -118,12 +118,6 @@ class BattleScreenLocations @Inject constructor(
 
     fun imageRegion(skill: Skill.Servant) = Region(22, 28, 30, 30) + locate(skill)
 
-    /** Another tab of the same dialog. It lists the buffs. */
-    val servantDetailsBuffsClick = Location(-100, 140).xFromCenter()
-
-    /** In the middle of the list of buffs, whoever they belong to */
-    val buffListSwipeFrom = Location(0, 1080).xFromCenter()
-
     val servantDetailsInfoClick = Location(-660, 110).xFromCenter()
 
     val servantDetailsFaceCardRegion = Region(-685, 410, 110, 60).xFromCenter()

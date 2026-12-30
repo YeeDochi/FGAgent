@@ -47,7 +47,7 @@ class AiRaise @Inject constructor(
         count()
         if (!isOver && raising.isSameNext) {
             notes.again()
-            tap(Images.Repeat, locations.continueRegion)
+            tap(images[Images.Repeat], locations.continueRegion)
             2.seconds.wait()
         } else {
             super.onRepeat()

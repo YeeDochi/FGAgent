@@ -660,7 +660,8 @@ class ComebackRecordingTest {
             every { images } returns mockk<IImageLoader> {
                 every { get(any(), any()) } returns pattern(PICTURE)
             }
-            every { pictures } returns mockk<Pictures> {
+            every { pictures } returns mockk<Pictures> pictures@{
+                every { this@pictures[any()] } returns pattern(PICTURE)
                 every { folder(any(), any()) } answers {
                     PICTURES.getValue(firstArg()).associateWith { pattern(PICTURE) }
                 }

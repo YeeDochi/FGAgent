@@ -38,9 +38,9 @@ class LiveBattleGame @Inject constructor(
     BattleGame,
     AutoCloseable {
     private val icons by lazy {
-        SkillIconReader(listOf(Images.SkillFrame, Images.SkillFrameLit).map { images[it].pixels() })
+        SkillIconReader(listOf(Marks.SkillFrame, Marks.SkillFrameLit).map { pictures[it].pixels() })
     }
-    private val smallCards by lazy { SmallCardReader(images[Images.SupportSmall].pixels()) }
+    private val smallCards by lazy { SmallCardReader(pictures[Marks.SupportSmall].pixels()) }
 
     private var lastScreen: Pixels? = null
     private var waveCounter: Pattern? = null
@@ -96,7 +96,7 @@ class LiveBattleGame @Inject constructor(
             swipe.hold(locations.battle.locate(EnemyTarget.list[owner.slot]))
         } else {
             locations.battle.servantOpenDetailsClick(FieldSlot.list[owner.slot]).click()
-            locations.battle.servantDetailsBuffsClick.click()
+            places.servantDetailsBuffsClick.click()
         }
 
         val buffs = listedBuffs(place, icons)
@@ -121,7 +121,7 @@ class LiveBattleGame @Inject constructor(
         var stood = 0
         // The game ignores a swipe now and then
         while (page.isFull && !pages.hasAll(icons) && stood < 2) {
-            val from = locations.battle.buffListSwipeFrom
+            val from = places.buffListSwipeFrom
             swipe(from, from - Location(0, BuffWindowReader.PITCH * 2 * 9 / 10))
             page = listPage(place) ?: return null
             val hasMoved = pages.add(page) ?: return null
@@ -219,9 +219,9 @@ class LiveBattleGame @Inject constructor(
     /** At the normal speed everything in a battle takes longer, and nobody is there to press the button. */
     private fun speedUp() {
         if (isSpeedSet || prefs.isRehearsal) return
-        val region = locations.attack.speedRegion
-        if (images[Images.BattleSpeedDouble] !in region) {
-            val button = region.find(images[Images.BattleSpeedNormal]) ?: return
+        val region = places.speedRegion
+        if (pictures[Marks.BattleSpeedDouble] !in region) {
+            val button = region.find(pictures[Marks.BattleSpeedNormal]) ?: return
             button.region.click()
             talk.say("The battle speed was normal, now it is double")
         }
@@ -335,7 +335,7 @@ class LiveBattleGame @Inject constructor(
 
     /** Only the card screen has the button for the speed. */
     private fun hasAttackStarted() =
-        locations.attack.speedRegion.waitVanish(images[Images.BattleSpeedDouble], ATTACK_STARTS_WITHIN)
+        places.speedRegion.waitVanish(pictures[Marks.BattleSpeedDouble], ATTACK_STARTS_WITHIN)
 
     override fun useSkill(slot: Int, skill: Int, target: Int?, choice: SkillChoice?): Boolean {
         val field = FieldSlot.list[slot]

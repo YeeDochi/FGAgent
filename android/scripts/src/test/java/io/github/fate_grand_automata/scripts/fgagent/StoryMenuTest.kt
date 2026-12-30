@@ -32,6 +32,7 @@ class StoryMenuTest {
     ).also { it.onTap = { (x, y) -> done += "tap $x $y" } }
     private val screens = object : HarnessApi by fake {
         override val pictures = mockk<Pictures> {
+            every { this@mockk[any()] } answers { fake.pictures[firstArg()] }
             every { folder("marks", any()) } returns MARKS.mapValues { Picture(it.value) }
             every { folder("banners", any()) } returns BANNERS.mapValues { Picture(it.value) }
             every { folder("account", any()) } returns MENUS.mapValues { Picture(it.value) }
@@ -74,7 +75,7 @@ class StoryMenuTest {
         },
     )
 
-    private val back = fake.locations.menuBackClick.run { "tap $x $y" }
+    private val back = fake.places.menuBackClick.run { "tap $x $y" }
 
     /** @param marks what is on a screen that is 720 pixels high, by its upper left corner */
     private fun screen(vararg marks: Pair<String, Pair<Int, Int>>): Pixels {

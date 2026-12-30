@@ -22,8 +22,8 @@ import kotlin.time.TimeSource
 internal const val MIN_START_QUESTION = 0.5
 
 /** Whether the game asks if a quest should start. It uses other words if the quest has no battle. */
-internal fun HarnessApi.isAskedToStart() = listOf(Images.StartQuestion, Images.StartSceneQuestion).any {
-    locations.startQuestionRegion.exists(images[it], similarity = MIN_START_QUESTION)
+internal fun HarnessApi.isAskedToStart() = listOf(Marks.StartQuestion, Marks.StartSceneQuestion).any {
+    places.startQuestionRegion.exists(pictures[it], similarity = MIN_START_QUESTION)
 }
 
 /**
@@ -51,20 +51,20 @@ class QuestStart @Inject constructor(
 
     fun isSupportList() = isInSupport()
 
-    fun isParty() = startButtons.map { images[it] } in locations.startQuestRegion
+    fun isParty() = startButtons in places.startQuestRegion
 
     /** What this quest wants of the party. That comes a moment later than the party. */
     private fun hasWindow() = isKorean && useSameSnapIn {
-        images[Images.NoticeClose] in locations.rulesCloseRegion ||
-            images[Images.AutoParty] in locations.autoPartyRegion
+        pictures[Marks.NoticeClose] in places.rulesCloseRegion ||
+            pictures[Marks.AutoParty] in places.autoPartyRegion
     }
 
     private val isKorean get() = prefs.gameServer is GameServer.Kr
 
     /** After a scene that comes before the party is chosen, the button only starts the battle. There is only a Korean sample. */
     private val startButtons
-        get() = listOf(Images.StartQuest, Images.StartQuestSmall) +
-            listOfNotNull(Images.StartBattle.takeIf { isKorean })
+        get() = listOf(images[Images.StartQuest], pictures[Marks.StartQuestSmall]) +
+            listOfNotNull(Marks.StartBattle.takeIf { isKorean }?.let { pictures[it] })
 
     /** @return `false` if there is nobody to pick */
     fun pickSupport(): Boolean {
@@ -112,7 +112,7 @@ class QuestStart @Inject constructor(
         }
         // After a scene, the way back leaves the quest
         val canGoBack = cameFromSupports && !hasGoneBack &&
-            !(isKorean && images[Images.StartBattle] in locations.startQuestRegion)
+            !(isKorean && pictures[Marks.StartBattle] in places.startQuestRegion)
         if (parties.put(canGoBack)) {
             goBack()
             return null
@@ -139,7 +139,7 @@ class QuestStart @Inject constructor(
         cameFromSupports = false
         hasGoneBack = false
         // If it is gone, the next look says what to do
-        locations.startQuestRegion.find(startButtons.map { images[it] })?.region?.click()
+        places.startQuestRegion.find(startButtons)?.region?.click()
         waitWhile { isParty() }
 
         return seen

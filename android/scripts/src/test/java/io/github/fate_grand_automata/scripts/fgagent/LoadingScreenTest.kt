@@ -41,8 +41,8 @@ class LoadingScreenTest {
         val seen = folder.listFiles { file -> file.extension == "png" }!!.filter { file ->
             val screen = BattleSamples.load(file)
             screen.height >= 720 && screen.find(
-                Images.LoadingTips,
-                locations(Size(screen.width, screen.height)).loadingTipsRegion,
+                Marks.LoadingTips,
+                places(Size(screen.width, screen.height)).loadingTipsRegion,
             ) != null
         }
 

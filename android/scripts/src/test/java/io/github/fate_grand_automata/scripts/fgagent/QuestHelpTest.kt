@@ -53,6 +53,7 @@ class QuestHelpTest {
             }
         }
         override val pictures = mockk<Pictures> {
+            every { this@mockk[any()] } answers { fake.pictures[firstArg()] }
             every { folder("apples", any()) } returns APPLES.mapValues { Picture(it.value) }
         }
     }
@@ -171,7 +172,7 @@ class QuestHelpTest {
     @Test
     fun `from the party back to the menus`() {
         val taps = mutableListOf<Location>()
-        val way = ArrayDeque(listOf(setOf(Images.StartQuest), setOf(Images.StopQuestion), setOf(Images.Menu)))
+        val way = ArrayDeque(listOf(setOf(Images.StartQuest), setOf(Marks.StopQuestion), setOf(Images.Menu)))
         fake.shown = { way.first() }
         fake.onTap = {
             taps += it
@@ -179,7 +180,7 @@ class QuestHelpTest {
         }
         help.leaveParty()
 
-        assertEquals(listOf(BACK, fake.locations.stopYesClick), taps)
+        assertEquals(listOf(BACK, fake.places.stopYesClick), taps)
     }
 
     @Test

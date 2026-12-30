@@ -12,6 +12,7 @@ import io.github.fate_grand_automata.scripts.safety.RehearsalException
 import io.github.lib_automata.EntryPoint
 import io.github.lib_automata.ExitManager
 import io.github.lib_automata.Location
+import io.github.lib_automata.Pattern
 import io.github.lib_automata.Region
 import io.github.lib_automata.ScriptAbortException
 import io.github.lib_automata.dagger.ScriptScope
@@ -397,12 +398,12 @@ abstract class AiScript(
 
         Screen.AutoParty -> {
             parts.questStart.leaveToGame()
-            click(locations.autoPartyClick)
+            click(places.autoPartyClick)
             null
         }
 
         Screen.AutoPartyDone -> {
-            press(Images.ConfirmParty, locations.startQuestRegion)
+            press(pictures[Marks.ConfirmParty], places.startQuestRegion)
             null
         }
 
@@ -412,13 +413,13 @@ abstract class AiScript(
         }
 
         Screen.ToTitle -> {
-            click(locations.toTitleClick)
+            click(places.toTitleClick)
             null
         }
 
         Screen.ContinueBattle -> {
             log("The game was closed in a battle, which goes on now")
-            click(locations.continueBattleClick)
+            click(places.continueBattleClick)
             5.seconds.wait()
             null
         }
@@ -542,15 +543,15 @@ abstract class AiScript(
             Screen.InterludeEnd -> locations.interludeCloseClick.click()
 
             // This costs AP and nothing else
-            Screen.StartQuestion -> press(Images.StartYes, locations.startYesRegion)
+            Screen.StartQuestion -> press(pictures[Marks.StartYes], places.startYesRegion)
 
-            Screen.Notice -> press(Images.NoticeClose, locations.noticeCloseRegion)
+            Screen.Notice -> press(pictures[Marks.NoticeClose], places.noticeCloseRegion)
 
-            Screen.PartyRules -> press(Images.NoticeClose, locations.rulesCloseRegion)
+            Screen.PartyRules -> press(pictures[Marks.NoticeClose], places.rulesCloseRegion)
 
-            Screen.News -> press(Images.NewsClose, locations.newsCloseRegion)
+            Screen.News -> press(pictures[Marks.NewsClose], places.newsCloseRegion)
 
-            Screen.Help -> press(Images.HelpClose, locations.helpCloseRegion)
+            Screen.Help -> press(pictures[Marks.HelpClose], places.helpCloseRegion)
 
             else -> error("$screen is the same in all runs")
         }
@@ -561,7 +562,7 @@ abstract class AiScript(
         2.seconds.wait()
     }
 
-    private fun press(button: Images, region: Region) {
+    private fun press(button: Pattern, region: Region) {
         tap(button, region)
         2.seconds.wait()
     }
@@ -569,7 +570,7 @@ abstract class AiScript(
     /** @return `false` if the question is gone already */
     protected fun closeRepeat(): Boolean {
         val repeat = locations.continueRegion.find(images[Images.Repeat]) ?: return false
-        locations.continueCloseClick(repeat.region).click()
+        places.continueCloseClick(repeat.region).click()
         2.seconds.wait()
 
         return true
@@ -640,11 +641,11 @@ abstract class AiScript(
     private fun currentScreen() = Screen.entries.firstOrNull { it in screens && isShown(it) }
 
     private fun isShown(screen: Screen) = when (screen) {
-        Screen.ToTitle -> isKorean && images[Images.ToTitle] in locations.toTitleRegion
+        Screen.ToTitle -> isKorean && pictures[Marks.ToTitle] in places.toTitleRegion
 
-        Screen.ContinueBattle -> isKorean && images[Images.ContinueBattle] in locations.continueBattleRegion
+        Screen.ContinueBattle -> isKorean && pictures[Marks.ContinueBattle] in places.continueBattleRegion
 
-        Screen.Title -> isKorean && images[Images.TitleLink] in locations.titleLinkRegion
+        Screen.Title -> isKorean && pictures[Marks.TitleLink] in places.titleLinkRegion
 
         Screen.Battle -> parts.caster.isIdle()
 
@@ -673,25 +674,25 @@ abstract class AiScript(
         Screen.InterludeEnd -> images[Images.Close] in locations.interludeEndScreenClose
 
         // There are only samples of the Korean ones
-        Screen.Notice -> isKorean && images[Images.NoticeClose] in locations.noticeCloseRegion
+        Screen.Notice -> isKorean && pictures[Marks.NoticeClose] in places.noticeCloseRegion
 
-        Screen.News -> isKorean && locations.newsCloseRegion.exists(images[Images.NewsClose], similarity = MIN_X)
+        Screen.News -> isKorean && places.newsCloseRegion.exists(pictures[Marks.NewsClose], similarity = MIN_X)
 
-        Screen.Help -> isKorean && locations.helpCloseRegion.exists(images[Images.HelpClose], similarity = MIN_X)
+        Screen.Help -> isKorean && places.helpCloseRegion.exists(pictures[Marks.HelpClose], similarity = MIN_X)
 
         // The party stands behind it
-        Screen.PartyRules -> isKorean && images[Images.NoticeClose] in locations.rulesCloseRegion &&
+        Screen.PartyRules -> isKorean && pictures[Marks.NoticeClose] in places.rulesCloseRegion &&
             parts.questStart.isParty()
 
-        Screen.AutoParty -> isKorean && images[Images.AutoParty] in locations.autoPartyRegion
+        Screen.AutoParty -> isKorean && pictures[Marks.AutoParty] in places.autoPartyRegion
 
-        Screen.AutoPartyDone -> isKorean && images[Images.ConfirmParty] in locations.startQuestRegion
+        Screen.AutoPartyDone -> isKorean && pictures[Marks.ConfirmParty] in places.startQuestRegion
 
         Screen.StartQuestion -> isKorean && isAskedToStart()
 
         Screen.Touch ->
             isKorean &&
-                locations.touchScreenRegion.exists(images[Images.TouchScreen], similarity = MIN_TOUCH)
+                places.touchScreenRegion.exists(pictures[Marks.TouchScreen], similarity = MIN_TOUCH)
 
         Screen.Menu -> images[Images.Menu] in locations.menuScreenRegion
 
@@ -711,7 +712,7 @@ abstract class AiScript(
     private val isKorean get() = prefs.gameServer is GameServer.Kr
 
     /** Taps [image], which [isShown] has just found there. */
-    protected fun tap(image: Images, region: Region) = region.find(images[image])?.region?.click()
+    protected fun tap(image: Pattern, region: Region) = region.find(image)?.region?.click()
 
     protected fun log(text: String) = talk.say(text)
 

@@ -60,9 +60,6 @@ class AttackScreenLocations @Inject constructor(scriptAreaTransforms: IScriptAre
 
     fun supportCheckRegion(card: CommandCard.Face) = affinityRegion(card) + Location(-50, 100)
 
-    /** Around the BATTLE SPEED button, wherever the shape of the screen puts it */
-    val speedRegion = Region(-660, 30, 560, 200).xFromRight()
-
     val backClick =
         (
             if (isWide) {

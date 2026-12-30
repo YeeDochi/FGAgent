@@ -27,7 +27,7 @@ class LiveBattleGameTest {
     )
 
     /** @param needed how many taps it takes, because the game is busy */
-    private fun open(needed: Int, afterwards: Set<Images> = battle, before: Set<Images> = cards) {
+    private fun open(needed: Int, afterwards: Set<Enum<*>> = battle, before: Set<Enum<*>> = cards) {
         screens.shown = { if (taps < needed) before else afterwards }
         screens.onTap = {
             assertEquals(back, it)

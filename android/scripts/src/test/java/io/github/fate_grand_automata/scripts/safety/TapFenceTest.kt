@@ -4,6 +4,7 @@ import io.github.fate_grand_automata.scripts.IFgoAutomataApi
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
 import io.github.fate_grand_automata.scripts.fgagent.locations
+import io.github.fate_grand_automata.scripts.fgagent.places
 import io.github.fate_grand_automata.scripts.models.CommandCard
 import io.github.fate_grand_automata.scripts.models.EnemyTarget
 import io.github.fate_grand_automata.scripts.models.FieldSlot
@@ -56,7 +57,7 @@ class TapFenceTest {
             every { isRehearsal } returns false
             every { scriptMode } returns ScriptModeEnum.AiBattle
         }
-        val rehearsal = RehearsalFence(prefs) { places }
+        val rehearsal = RehearsalFence(prefs, { places }, { places(size) })
 
         val button = with(places) { Region(-150, 640, 300, 60).xFromCenter() }
         val quartz = with(places) { Region(-590, 300, 100, 100).xFromCenter() }

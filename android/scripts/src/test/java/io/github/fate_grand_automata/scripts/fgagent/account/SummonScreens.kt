@@ -33,6 +33,7 @@ internal class SummonScreens(
         }
     }
     override val pictures = mockk<Pictures> {
+        every { this@mockk[any()] } answers { fake.pictures[firstArg()] }
         every { folder(any(), any()) } answers {
             AccountSamples.pictures(firstArg()).mapValues { (_, pixels) -> Picture(pixels) }
         }

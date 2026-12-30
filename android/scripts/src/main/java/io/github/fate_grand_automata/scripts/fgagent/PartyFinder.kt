@@ -18,7 +18,7 @@ import kotlin.time.Duration.Companion.milliseconds
 class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFiles, private val hud: BattleHudReader) :
     HarnessApi by api {
     private val marks by lazy { pictures("marks") }
-    private val places by lazy { PartyPlaces(marks.getValue("party_cost"), marks.getValue("party_mystic_code")) }
+    private val cardPlaces by lazy { PartyPlaces(marks.getValue("party_cost"), marks.getValue("party_mystic_code")) }
 
     /** To recognise Mystic Codes */
     val mysticCodes by lazy { MysticCodeBook(pictures("mystic_codes")) }
@@ -28,12 +28,12 @@ class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFile
             craftEssences = pictures("ces"),
             mysticCodes,
             limitBreak = marks.getValue("limit_break"),
-            places,
+            cardPlaces,
         )
     }
 
     /** Reads the places and levels on the party screen */
-    val partyScreen by lazy { PartyScreenReader(pictures("party_digits"), places) }
+    val partyScreen by lazy { PartyScreenReader(pictures("party_digits"), cardPlaces) }
     private val figures by lazy {
         BattleFigures(
             FigureFinder(files.faces, FigureFinder.BATTLE),
@@ -62,7 +62,7 @@ class PartyFinder @Inject constructor(api: HarnessApi, private val files: AiFile
     }
 
     /** The middle of the button for the Master Equipment on a party screen. `null` if there is none, as while a party is changed */
-    fun equipmentButton(picture: MenuPicture) = places.equipmentButton(picture)
+    fun equipmentButton(picture: MenuPicture) = cardPlaces.equipmentButton(picture)
 
     /** The one of the party on the party [screen]. `null` if it isn't certain, or the model doesn't know it */
     fun mysticCode(screen: Pixels) = cards.mysticCode(screen)

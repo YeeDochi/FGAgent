@@ -160,7 +160,7 @@ class AiStoryTest {
         val end = end(At.Supports, At.Supports)
 
         assertEquals(ExitReason.NoStoryQuest to 2, end.reason to end.wins)
-        val close = game.screens.locations.run { continueCloseClick(continueRegion) }
+        val close = game.screens.run { places.continueCloseClick(locations.continueRegion) }
         assertEquals(List(2) { close }, game.taps.filter { (at, _) -> at == At.Repeat }.map { it.second })
     }
 

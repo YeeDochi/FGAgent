@@ -7,6 +7,7 @@ import javax.inject.Inject
 
 /** What the scripts of Laplace can do: everything that those of FGA can, and what FGA does not know. */
 interface HarnessApi : IFgoAutomataApi {
+    val places: LaplaceLocations
     val talk: RunTalk
     val pictures: Pictures
 }
@@ -14,6 +15,7 @@ interface HarnessApi : IFgoAutomataApi {
 @ScriptScope
 class RealHarnessApi @Inject constructor(
     api: IFgoAutomataApi,
+    override val places: LaplaceLocations,
     override val talk: RunTalk,
     override val pictures: Pictures,
 ) : HarnessApi,
@@ -28,16 +30,20 @@ interface RunTalk {
     fun unclearCards(count: Int)
 }
 
-/** Pictures of the game that only Laplace has. The caller has to close them. */
+/** Pictures of the game that only Laplace has */
 interface Pictures {
+    /** It is kept for all who ask for it, so nobody may close it. */
+    operator fun get(mark: Marks): Pattern
+
     /**
-     * The template of a character in the numbers of the battle screen, as big as on a 1080p screenshot.
+     * The template of a character in the numbers of the battle screen, as big as on a 1080p screenshot. The caller has to close it.
      *
      * @param char one of [NumberReader.DIGITS][io.github.fate_grand_automata.scripts.hud.NumberReader.DIGITS] or
      * [NumberReader.SIGNS][io.github.fate_grand_automata.scripts.hud.NumberReader.SIGNS]
      */
     fun glyph(char: Char): Pattern
 
-    /** All pictures in a folder for the Korean server, by their names without ".png". They keep their size. */
+    /** All pictures in a folder for the Korean server, by their names without ".png". They keep their size.
+     * The caller has to close them. */
     fun folder(name: String, isColor: Boolean = false): Map<String, Pattern>
 }

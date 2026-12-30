@@ -47,8 +47,6 @@ changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoServantLevel.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/entrypoints/AutoSkillUpgrade.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/enums/ScriptModeEnum.kt
-changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/AttackScreenLocations.kt
-changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/BattleScreenLocations.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/FPLocations.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/IScriptAreaTransforms.kt
 changed scripts/src/main/java/io/github/fate_grand_automata/scripts/locations/Locations.kt

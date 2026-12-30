@@ -117,7 +117,7 @@ class SkillCaster @Inject constructor(
     }
 
     private fun dialog(): Dialog? {
-        val closeButton = CLOSE_BUTTON_REGION.xFromCenter().find(images[Images.DialogClose])?.region ?: return null
+        val closeButton = CLOSE_BUTTON_REGION.xFromCenter().find(pictures[Marks.DialogClose])?.region ?: return null
 
         return if (closeButton.center.y < CLOSE_BUTTON_LIMIT) Dialog.Portraits else Dialog.Buttons
     }

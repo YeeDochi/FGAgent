@@ -47,6 +47,9 @@ internal fun locations(size: Size, withBattle: Boolean = false): Locations {
     )
 }
 
+/** Where only the scripts of Laplace look on a Korean screen of this size */
+internal fun places(size: Size) = LaplaceLocations(transforms(size))
+
 /** Where a picture of the app is on this screen, 720 pixels high, and how much alike it is. In script coordinates */
 internal fun Pixels.match(picture: Pixels, place: Region): Pair<Region, Double>? {
     val scale = height / 1440.0

@@ -36,7 +36,7 @@ class LiveSupportList @Inject constructor(
             digits = pictures.folder("list_digits").mapValues { (_, picture) -> picture.use(Pattern::pixels) },
             setupButton = images[Images.SupportConfirmSetupButton].pixels(),
             guestMark = images[Images.Guest].pixels(),
-            allIcon = images[Images.SupportAll].pixels(),
+            allIcon = pictures[Marks.SupportAll].pixels(),
             extraIcon = images[Images.SupportExtra].pixels(),
             findServant = files.tables::find,
         )

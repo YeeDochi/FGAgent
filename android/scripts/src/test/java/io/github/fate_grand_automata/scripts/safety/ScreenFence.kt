@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.safety
 
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.fgagent.Marks
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.locations
 import io.github.fate_grand_automata.scripts.hud.BattleSamples
@@ -19,11 +20,11 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 private val PICTURES by lazy {
-    mapOf(
+    mapOf<Enum<*>, String>(
         Images.Withdraw to "Kr/withdraw.png",
         Images.Retry to "Kr/retry.png",
         Images.Stamina to "En/stamina.png",
-        Images.LoadingTips to "En/loading_tips.png",
+        Marks.LoadingTips to "En/loading_tips.png",
     ).mapValues { (_, file) -> BattleSamples.asset(file) }
 }
 
@@ -51,7 +52,7 @@ internal class ScreenFence(private val screen: MenuScreen) {
 }
 
 /** What the fence sees of this picture on a screen */
-internal fun Pixels.find(image: Images, place: Region): Seen? {
+internal fun Pixels.find(image: Enum<*>, place: Region): Seen? {
     // The pictures are for a screen 720 pixels high
     val scale = height / 720.0
     val part = GrayImage.of(

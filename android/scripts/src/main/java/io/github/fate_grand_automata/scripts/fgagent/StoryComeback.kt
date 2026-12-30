@@ -170,7 +170,7 @@ class StoryComeback @Inject constructor(
 
     /** All of these are looked for again before anything is done with them. */
     private fun isLeft() = images[Images.Menu] in locations.menuScreenRegion ||
-        images[Images.NoticeClose] in locations.noticeCloseRegion ||
+        pictures[Marks.NoticeClose] in places.noticeCloseRegion ||
         locations.menuStorySkipRegion.exists(images[Images.StorySkip], similarity = 0.7)
 
     override fun ask(

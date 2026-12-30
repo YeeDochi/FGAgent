@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.safety
 
 import io.github.fate_grand_automata.scripts.enums.ScriptModeEnum
+import io.github.fate_grand_automata.scripts.fgagent.LaplaceLocations
 import io.github.fate_grand_automata.scripts.locations.Locations
 import io.github.fate_grand_automata.scripts.models.EnemyTarget
 import io.github.fate_grand_automata.scripts.models.FieldSlot
@@ -22,6 +23,7 @@ class RehearsalFence @Inject constructor(
     private val prefs: IPreferences,
     // They need the Clicker themselves
     private val places: Provider<Locations>,
+    private val ours: Provider<LaplaceLocations>,
 ) {
     private val battle get() = places.get().battle
 
@@ -30,7 +32,7 @@ class RehearsalFence @Inject constructor(
     private val taps by lazy {
         FieldSlot.list.map { battle.servantOpenDetailsClick(it) }.toSet() + setOf(
             battle.servantDetailsInfoClick,
-            battle.servantDetailsBuffsClick,
+            ours.get().servantDetailsBuffsClick,
             battle.extraInfoWindowCloseClick,
             battle.attackClick,
             places.get().attack.backClick,
@@ -45,7 +47,7 @@ class RehearsalFence @Inject constructor(
 
     fun checkHold(at: Location) = check(at, isAllowed = { at in holds })
 
-    fun checkSwipe(from: Location) = check(from, isAllowed = { from == battle.buffListSwipeFrom })
+    fun checkSwipe(from: Location) = check(from, isAllowed = { from == ours.get().buffListSwipeFrom })
 
     private fun check(at: Location, isAllowed: () -> Boolean) {
         if (isOn && !isAllowed()) throw RehearsalException("Nothing is done in a rehearsal, so $at was not touched")
