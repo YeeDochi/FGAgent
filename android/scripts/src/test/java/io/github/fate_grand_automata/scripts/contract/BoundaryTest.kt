@@ -55,6 +55,7 @@ class BoundaryTest {
             "ai.onnxruntime",
             "scripts.ai.laplace", "scripts.ai.sheba", "scripts.ai.trismegistus",
             "Models", "CurrentModels", "ModelFiles", "NetFiles",
+            "ModelSlot", "BattleModel", "PartyModel", "GrowthModel",
             "openPolicy", "openDeckNet", "openGrowthNet",
         )
 
@@ -63,6 +64,7 @@ class BoundaryTest {
             "/scripts/ai/sheba/",
             "/scripts/ai/trismegistus/",
             "/scripts/ai/CurrentModels.kt",
+            "/scripts/ai/ModelSlots.kt",
             "/scripts/ai/NetFiles.kt",
             "/scripts/contract/",
         )

@@ -16,7 +16,8 @@ import io.github.fate_grand_automata.scripts.fgagent.party.SeenParty
  * Everything that decides, see `docs/HARNESS_MODEL_CONTRACT.md`. The harness can't see how many models there are, or how they do
  * it, and only talks to them through [CheckedModels].
  *
- * One for each run. The answer comes from the question alone: whatever is remembered only makes it quicker or steadier.
+ * One for each run. The answer comes from the question alone: whatever is remembered only makes it quicker or steadier. Only [act]
+ * may also go by what it was asked since [begin].
  *
  * An [IllegalArgumentException] means that there is no answer, and its message goes to the log. Any other exception means that a
  * model is broken. That ends the run, except in [act], where the battle goes on without it.
@@ -24,6 +25,13 @@ import io.github.fate_grand_automata.scripts.fgagent.party.SeenParty
 interface Models : AutoCloseable {
     /** Before anything is tapped. Throws if a model can't be used, with a message for the player */
     fun prepare() {}
+
+    /**
+     * The next [act] is about another battle, so nothing that was remembered of the last one counts any more. It may be under way
+     * already. A battle that goes on after a [Revival] is still the same one, but one that goes on after the game has restarted
+     * begins again.
+     */
+    fun begin() {}
 
     /**
      * What now?
@@ -105,6 +113,9 @@ class PartyAnswer(
  * [NextStep.Fight] means that nothing more can be done for it
  * @param revival the screen of the defeat is there, and the battle can go on: every step but [NextStep.Revive] means that it
  * is not worth it, and is not carried out. `null` = that is not possible, or the player has not allowed it
+ * @param defeats of this battle in this run. Unlike [losses], they stay when somebody was raised or summoned
+ * @param upcoming the battles of the main story after [battle], in order, up to the last one that is known. That is what somebody who is
+ * raised now is for. Empty = [battle] is the last one, or not in the story
  */
 data class NextQuestion(
     val account: Account,
@@ -119,6 +130,8 @@ data class NextQuestion(
     val banners: List<List<Int>>? = null,
     val ahead: Ahead? = null,
     val revival: Revival? = null,
+    val defeats: Int = 0,
+    val upcoming: List<DeckQuest> = emptyList(),
 )
 
 /**

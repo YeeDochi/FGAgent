@@ -517,6 +517,8 @@ abstract class AiScript(
             picked = if (isNewSupport) parts.questStart.support?.servant else null,
         )
         val plan = BattlePlan(setup, parts.files.tables)
+        // After it was revived, the party is still in the same battle
+        if (before == null) parts.models.begin()
         val player = TurnPlayer(plan, parts.models, game(plan), story, isGimmick) { log(mark + it) }
         parts.game.start(setup.party)
         before?.let(player::goesOnFrom)

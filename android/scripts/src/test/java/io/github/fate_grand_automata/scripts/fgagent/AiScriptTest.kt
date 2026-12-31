@@ -78,6 +78,19 @@ class AiScriptTest {
         // Somebody else may be in front now
         verify(exactly = 3) { game.parts.party.inBattle(any(), any()) }
         verify(exactly = 3) { game.parts.game.start(any()) }
+        assertEquals(listOf(0), game.models.begun)
+    }
+
+    @Test
+    fun `the model hears of every battle that begins`() {
+        val game = FakeRun(At.Battle)
+        game.after = { if (it < 3) listOf(At.Results, At.Battle) else listOf(At.Results, At.Menu) }
+
+        assertEquals(3, game.end().wins)
+        // Before it is asked anything about that battle
+        val turns = game.models.asked.size / 3
+        assertTrue(turns > 0)
+        assertEquals(listOf(0, turns, 2 * turns), game.models.begun)
     }
 
     @Test

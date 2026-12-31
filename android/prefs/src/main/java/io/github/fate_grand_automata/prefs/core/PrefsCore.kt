@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.prefs.core
 import android.content.Context
 import com.fredporciuncula.flow.preferences.Serializer
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.fate_grand_automata.scripts.ai.AiModel
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.GameServers
 import io.github.fate_grand_automata.scripts.enums.RefillResourceEnum
@@ -26,6 +27,9 @@ class PrefsCore @Inject constructor(
         const val CURRENT_ONBOARDING_VERSION = 2
 
         private const val NO_PARTY_PICK = -100
+
+        /** Never the key of a model of the app */
+        const val OWN_MODEL = "own"
     }
 
     val onboardingCompletedVersion = maker.int("onboarding_completed_version")
@@ -120,6 +124,9 @@ class PrefsCore @Inject constructor(
     val isRehearsal = maker.bool("is_rehearsal")
     val fillsWeeklyMissions = maker.bool("fills_weekly_missions", true)
     val receivesMissionRewards = maker.bool("receives_mission_rewards", true)
+
+    /** Which model of each kind plays: the key of a `BundledModel`, or [OWN_MODEL]. Empty = nobody has chosen */
+    val models = AiModel.entries.associateWith { maker.string("laplace_model_${it.name.lowercase()}") }
 
     /** Of our own screens and of what lies over the game */
     val animations = maker.bool("laplace_animations", true)

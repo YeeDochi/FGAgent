@@ -85,6 +85,7 @@ internal class FakeRun(first: At, private val setup: BattleSetup = BattleSetup(l
         every { start(any()) } returns null
     }
 
+    val models = FakeModels()
     val parts = AiParts(
         files = mockk {
             every { setup() } returns setup
@@ -92,7 +93,7 @@ internal class FakeRun(first: At, private val setup: BattleSetup = BattleSetup(l
             every { faces } returns mockk()
             every { storyBattles } returns emptyList()
         },
-        models = CheckedModels(FakeModels()),
+        models = CheckedModels(models),
         game = mockk(relaxUnitFun = true) {
             every { look() } answers { battle.look() }
             every { members() } answers { battle.members() }

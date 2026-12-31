@@ -26,6 +26,7 @@ class NetFilesTest {
     /** Nets of the right size that know nothing */
     private val good = mapOf(
         NetFiles.BATTLE to battleNet(ObsBuilder1611.SIZE),
+        BundledModel.LaplaceV9.path to battleNet(ObsBuilder338.SIZE),
         NetFiles.PARTIES to tinyNet("out", "x" to DeckEncoder.SIZE),
         NetFiles.GROWTH to tinyNet("out", "obs" to GrowthState.OBS_SIZE, "action_mask" to GrowthState.ACTIONS),
     )
@@ -72,7 +73,8 @@ class NetFilesTest {
         )
 
         prepare(nets(mapOf(AiModel.Battle to battleNet(ObsBuilder338.SIZE))))
-        for ((model, path) in mapOf(AiModel.Battle to NetFiles.BATTLE, AiModel.Parties to NetFiles.PARTIES)) {
+        for (model in AiModel.entries) {
+            val path = BundledModel.usual(model).path
             val problem =
                 assertFailsWith<BattleSetupException> { prepare(nets(mapOf(model to wrong.getValue(path)))) }
 
@@ -81,11 +83,45 @@ class NetFilesTest {
     }
 
     @Test
+    fun `another model of the app plays if it is chosen`() {
+        val nets = NetFiles(
+            opener(good),
+            chosen = { if (it == AiModel.Battle) BundledModel.LaplaceV9 else BundledModel.usual(it) },
+        )
+
+        prepare(nets)
+        nets.openPolicy().use { assertEquals(ObsBuilder338.SIZE, it.obsSize) }
+        NetFiles(opener(good)).openPolicy().use { assertEquals(ObsBuilder1611.SIZE, it.obsSize) }
+    }
+
+    /** The settings know them by these. */
+    @Test
+    fun `the models of the app`() {
+        assertEquals(
+            mapOf(
+                AiModel.Battle to listOf("token_v1", "v9"),
+                AiModel.Parties to listOf("deck_net"),
+                AiModel.Growth to listOf("mlp_v2"),
+            ),
+            AiModel.entries.associateWith { kind -> BundledModel.of(kind).map { it.key } },
+        )
+    }
+
+    /** Even if nobody has chosen it yet */
+    @Test
+    fun `new game data has to work with each model of the app`() {
+        val broken = good + (BundledModel.LaplaceV9.path to battleNet(ObsBuilder338.SIZE + 1))
+
+        assertFailsWith<BattleSetupException> { checkModels(TABLES, opener(broken)) }
+    }
+
+    @Test
     fun `which model the user has picked`() {
         assertEquals(AiModel.Battle, NetFiles.kindOf(battleNet(ObsBuilder338.SIZE)))
         assertEquals(AiModel.Battle, NetFiles.kindOf(battleNet(ObsBuilder1611.SIZE)))
         assertEquals(AiModel.Parties, NetFiles.kindOf(good.getValue(NetFiles.PARTIES)))
-        for (other in wrong.values + good.getValue(NetFiles.GROWTH) + "not a model".toByteArray()) {
+        assertEquals(AiModel.Growth, NetFiles.kindOf(good.getValue(NetFiles.GROWTH)))
+        for (other in wrong.values + "not a model".toByteArray()) {
             assertFailsWith<Exception> { NetFiles.kindOf(other) }
         }
     }

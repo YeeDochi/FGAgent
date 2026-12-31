@@ -154,6 +154,8 @@ class StoryComeback @Inject constructor(
             prefs.storyMaterials,
             comeback.nextSummon(battle),
             revival = Revival(left, lastState),
+            defeats = comeback.defeatsOf(battle) + 1,
+            upcoming = decks.deckStories.after(battle),
         ),
     )
 
@@ -254,6 +256,8 @@ class StoryComeback @Inject constructor(
             mayUseMaterials,
             summon,
             banners,
+            defeats = comeback.defeatsOf(battle),
+            upcoming = decks.deckStories.after(battle),
         ),
     )
 
@@ -269,6 +273,7 @@ class StoryComeback @Inject constructor(
             mayRaise = true,
             mayUseMaterials = true,
             ahead = ahead,
+            upcoming = decks.deckStories.after(battle),
         ),
     )
 

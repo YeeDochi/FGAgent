@@ -4,7 +4,7 @@
     <string name="ai_battle_title">AI 전투</string>
     <string name="ai_battle_bad_model">이 파일은 라플라스가 쓸 수 있는 모델이 아닙니다. 전에 쓰던 모델을 그대로 씁니다</string>
     <string name="ai_battle_broken_model">앱에 든 AI 모델(%1$s)을 쓸 수 없습니다. 앱을 새 버전으로 업데이트해 주세요.</string>
-    <string name="ai_battle_broken_own_model">직접 고른 %1$s 파일을 쓸 수 없습니다. 앱 설정에서 ‘앱에 든 %1$s로 되돌리기’를 누르거나 다른 파일을 골라 주세요.</string>
+    <string name="ai_battle_broken_own_model">직접 고른 %1$s 파일을 쓸 수 없습니다. 앱 설정의 ‘AI 모델’에서 앱에 든 %1$s 모델을 고르거나 다른 파일을 더해 주세요.</string>
     <string name="ai_battle_party_too_small">%1$d번 파티의 전열에 내 서번트가 2명이 안 돼서 출격할 수 없습니다. 게임에서 채우거나, 실행 창에서 다른 파티를 고르세요.</string>
     <string name="ai_battle_shown_party_too_small">떠 있는 파티의 전열에 내 서번트가 2명이 안 돼서 출격할 수 없습니다. 게임에서 채우거나, 실행 창에서 다른 파티를 고르세요.</string>
     <string name="ai_battle_sees_party">누가 싸우는지는 게임 화면에서 알아봅니다. 이미 시작한 전투의 파티는 그대로입니다.</string>

@@ -14,6 +14,13 @@ class FakeModels(
     /** [AiBattleState], [PartyQuestion] and [NextQuestion], in order */
     val asked = mutableListOf<Any>()
 
+    /** For every battle that has begun, how much was [asked] before that */
+    val begun = mutableListOf<Int>()
+
+    override fun begin() {
+        begun += asked.size
+    }
+
     override fun act(state: AiBattleState, legal: List<AiAction>): BattleAnswer {
         asked += state
 

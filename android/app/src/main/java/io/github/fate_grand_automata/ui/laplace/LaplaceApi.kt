@@ -320,9 +320,7 @@ class LaplaceApi @Inject constructor(
     /** `done` = there is something new to show already, and `say` = what to tell the user */
     private suspend fun doAction(key: String, phone: Phone): JsonObject {
         when (key) {
-            BUNDLED_MODEL -> files.useBundledModel(AiModel.Battle)
-
-            BUNDLED_DECK_MODEL -> files.useBundledModel(AiModel.Parties)
+            in DELETE_MODEL -> files.deleteOwn(DELETE_MODEL.getValue(key))
 
             CHECK_DATA -> {
                 try {
@@ -358,7 +356,30 @@ class LaplaceApi @Inject constructor(
         putJsonArray("locked") { LOCKED.forEach { add(JsonPrimitive(it)) } }
     }
 
-    private fun source(model: AiModel) = if (files.hasOwn(model)) "직접 고른 파일을 씁니다" else "앱에 든 모델을 씁니다"
+    /** A battle model plays from the next run on. The others are opened for each question, so they do at once. */
+    private fun modelChoice(model: AiModel) = ChoiceSetting(
+        "model.${model.name.lowercase()}",
+        MODEL_TEXTS.getValue(model).first,
+        MODEL_TEXTS.getValue(model).second,
+        { files.choices(model).associate { it.key to it.name } },
+        { files.chosen(model) },
+        prefs.models.getValue(model)::set,
+    )
+
+    /** The user can put a file beside those of the app. Which model it is for can be seen from the file. */
+    private fun modelSettings() = AiModel.entries.flatMap { model ->
+        val name = MODEL_TEXTS.getValue(model).first
+
+        listOfNotNull(
+            modelChoice(model),
+            ActionSetting(
+                DELETE_MODEL.entries.first { it.value == model }.key,
+                "$name: 고른 파일 지우기",
+                "앱에 든 모델만 남깁니다",
+                "지우기",
+            ).takeIf { files.hasOwn(model) },
+        )
+    } + ActionSetting(MODEL, "모델 파일 더하기", "어느 모델인지는 파일을 보고 압니다. 고른 파일을 바로 씁니다", "파일 고르기")
 
     private fun versions() = files.modelVersions.let {
         listOf(
@@ -372,21 +393,7 @@ class LaplaceApi @Inject constructor(
 
     private fun groups(ofPhone: List<PhoneSetting>) = listOfNotNull(
         SettingGroup("버전", "app", versions()),
-        SettingGroup(
-            "AI 모델",
-            "app",
-            listOfNotNull(
-                ActionSetting(MODEL, "라플라스", "전투를 합니다. ${source(AiModel.Battle)}", "파일 고르기"),
-                ActionSetting(BUNDLED_MODEL, "앱에 든 라플라스로 되돌리기", "고른 파일을 지웁니다", "되돌리기").takeIf {
-                    files.hasOwn(AiModel.Battle)
-                },
-                // Which one it is can be seen from the file
-                ActionSetting(MODEL, "시바", "파티를 짜고 키울 서번트를 고릅니다. ${source(AiModel.Parties)}", "파일 고르기"),
-                ActionSetting(BUNDLED_DECK_MODEL, "앱에 든 시바로 되돌리기", "고른 파일을 지웁니다", "되돌리기").takeIf {
-                    files.hasOwn(AiModel.Parties)
-                },
-            ),
-        ),
+        SettingGroup("AI 모델", "app", modelSettings()),
         SettingGroup(
             "게임 데이터",
             "app",
@@ -425,7 +432,8 @@ class LaplaceApi @Inject constructor(
         val known = (
             partySettings(
                 prefs,
-            ) + accountSettings(prefs) + lookSettings(prefs) + delaySettings(prefs)
+            ) + accountSettings(prefs) + lookSettings(prefs) + delaySettings(prefs) +
+                AiModel.entries.map(::modelChoice)
             ).associateBy {
             it.key
         }
@@ -436,8 +444,20 @@ class LaplaceApi @Inject constructor(
 
     companion object {
         const val MODEL = "model"
-        const val BUNDLED_MODEL = "model_reset"
-        const val BUNDLED_DECK_MODEL = "deck_model_reset"
+
+        /** The buttons that delete the file of the user */
+        private val DELETE_MODEL = mapOf(
+            "model_reset" to AiModel.Battle,
+            "deck_model_reset" to AiModel.Parties,
+            "growth_model_reset" to AiModel.Growth,
+        )
+
+        /** What each of them is called, and what it does */
+        private val MODEL_TEXTS = mapOf(
+            AiModel.Battle to ("라플라스" to "전투를 합니다"),
+            AiModel.Parties to ("시바" to "파티를 짭니다. 트리스메기스투스도 시바에게 승률을 묻습니다"),
+            AiModel.Growth to ("트리스메기스투스" to "키우고 모을 것을 고릅니다"),
+        )
         const val CHECK_DATA = "check_data"
         const val EXPORT_ACCOUNT = "export_account"
         const val FGA_IMPORT = "fga_import"

@@ -186,6 +186,8 @@ async function saveSetting(name, value) {
   try {
     await api("settings", { changes: { [name]: value } });
     if (name === "animations") letMove(value);
+    // The versions are shown above
+    if (name.startsWith("model.")) await open();
     return true;
   } catch (error) {
     say(error.message);

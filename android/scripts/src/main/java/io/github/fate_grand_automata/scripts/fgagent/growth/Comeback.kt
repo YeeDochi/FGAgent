@@ -88,6 +88,9 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
     /** Defeats since somebody was raised, also those after which the party was revived */
     private val losses = mutableMapOf<String, Int>()
 
+    /** The same, but nothing takes them away */
+    private val allLosses = mutableMapOf<String, Int>()
+
     /** What all of this is for. `null` while the story goes on */
     private var battle: String? = null
 
@@ -119,13 +122,21 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
     /** Defeats in this battle since somebody was raised */
     fun lossesOf(battle: String) = losses[battle] ?: 0
 
+    /** All defeats in this battle */
+    fun defeatsOf(battle: String) = allLosses[battle] ?: 0
+
     /** What could be summoned next for this battle, if the player allows any of it */
     fun nextSummon(battle: String) = summoning.next(battle)
 
     /** It was lost, but goes on. So that was no try of its own. */
     fun onRevived(battle: String) {
         defeats++
-        losses[battle] = lossesOf(battle) + 1
+        count(battle)
+    }
+
+    private fun count(lost: String) {
+        losses[lost] = lossesOf(lost) + 1
+        allLosses[lost] = defeatsOf(lost) + 1
     }
 
     /**
@@ -150,7 +161,7 @@ class Comeback(private val rules: ComebackRules, private val game: ComebackGame)
             return End.Stays
         }
         tries[lost] = tried + 1
-        losses[lost] = lossesOf(lost) + 1
+        count(lost)
         game.log("Lost $lost, try ${tried + 1} of ${rules.maxDefeats}")
         // Not before it is clear that this leads on: afterwards the player can't revive the party any more
         val answer = plan(lost)

@@ -374,6 +374,17 @@ class CheckedModelsTest {
         assertSame(broken, assertFailsWith<IllegalStateException> { models.next(nextQuestion) })
     }
 
+    @Test
+    fun `the model hears of every battle`() {
+        val models = FakeModels()
+        CheckedModels(models).run {
+            begin()
+            begin()
+        }
+
+        assertEquals(listOf(0, 0), models.begun)
+    }
+
     /** Without it, a model that is not ready would only be noticed as turns without an answer. */
     @Test
     fun `the model is prepared and closed`() {

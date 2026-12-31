@@ -31,6 +31,19 @@ class PhoneSettingsTest {
     }
 
     @Test
+    fun onlyOneOfTheOptionsCanBeChosen() {
+        var now = "a"
+        val setting = ChoiceSetting("x", "모델", "", { mapOf("a" to "A", "b" to "B") }, { now }, { now = it })
+
+        setting.change(JsonPrimitive("b"))
+        assertThat(setting.toJson().getValue("value").jsonPrimitive.content).isEqualTo("b")
+        for (wrong in listOf(JsonPrimitive("c"), JsonPrimitive(1), JsonNull, null)) {
+            assertFailsWith<LaplaceException> { setting.change(wrong) }
+        }
+        assertThat(now).isEqualTo("b")
+    }
+
+    @Test
     fun aChangeIsStoredAsFgaDoes() {
         setting.change(JsonPrimitive(0.55))
         assertThat(stored).isEqualTo(550)

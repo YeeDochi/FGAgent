@@ -24,6 +24,9 @@ class NoAnswerException(message: String, cause: Exception) : Exception(message, 
 class CheckedModels @Inject constructor(private val models: Models) : AutoCloseable {
     fun prepare() = models.prepare()
 
+    /** Before the first [act] of each battle */
+    fun begin() = models.begin()
+
     /** A battle can't wait, so here a broken model is no answer either. */
     fun act(state: AiBattleState, legal: List<AiAction>): BattleAnswer = try {
         require(legal.isNotEmpty()) { "Nothing is legal" }

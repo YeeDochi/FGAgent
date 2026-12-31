@@ -15,6 +15,7 @@ import io.github.fate_grand_automata.runner.OverlayButton
 import io.github.fate_grand_automata.util.AndroidAccountFiles
 import io.github.fate_grand_automata.util.AndroidAiFiles
 import io.github.fate_grand_automata.util.MemorySettings
+import io.github.fate_grand_automata.util.ModelPicks
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -35,7 +36,7 @@ class LaplaceApiTest {
         val book = AccountBook(folder) { emptyMap<String, Any>() }
         val prefs = PrefsCore(PrefMaker(stored), book, context)
         val data = GameData(context)
-        val files = AndroidAiFiles(context, data, book)
+        val files = AndroidAiFiles(context, data, book, ModelPicks(context, prefs))
         val accounts = AndroidAccountFiles(context, data, book)
         val button = OverlayButton()
         val mock = MockBattle(files, accounts, prefs, data)

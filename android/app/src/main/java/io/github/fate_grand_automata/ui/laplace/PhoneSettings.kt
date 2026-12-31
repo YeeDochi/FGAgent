@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.prefs.core.PrefsCore
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
@@ -71,6 +72,38 @@ class SwitchSetting(
     override fun change(value: JsonElement?) {
         val new = (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
             ?: throw LaplaceException("$label: 쓸 수 없는 값입니다")
+        write(new)
+    }
+}
+
+/** One of several. @param options what is stored for each of them, and what it is called */
+class ChoiceSetting(
+    override val key: String,
+    private val label: String,
+    private val summary: String,
+    private val options: () -> Map<String, String>,
+    private val read: () -> String,
+    private val write: (String) -> Unit,
+) : ChangeableSetting {
+    override fun toJson() = buildJsonObject {
+        put("key", key)
+        put("kind", "choice")
+        put("label", label)
+        put("summary", summary)
+        putJsonArray("options") {
+            options().forEach { (value, name) ->
+                addJsonObject {
+                    put("value", value)
+                    put("label", name)
+                }
+            }
+        }
+        put("value", read())
+    }
+
+    override fun change(value: JsonElement?) {
+        val new = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (new == null || new !in options()) throw LaplaceException("$label: 쓸 수 없는 값입니다")
         write(new)
     }
 }

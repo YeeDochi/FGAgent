@@ -264,6 +264,19 @@ class DeckParityTest {
     }
 
     @Test
+    fun `the battles that come after one`() {
+        val keys = Decks.stories.wars.sortedBy { it.id }.flatMap { it.battles }.map { it.key }
+        fun after(key: String) = Decks.stories.after(key).map { it.key }
+
+        assertEquals(keys.drop(1), after(keys.first()))
+        // From one chapter into the next one
+        val last = Decks.stories.wars.first().battles.last().key
+        assertEquals(Decks.stories.wars[1].battles.first().key, after(last).first())
+        assertEquals(emptyList(), after(keys.last()))
+        assertEquals(emptyList(), after("no such battle"))
+    }
+
+    @Test
     fun `every servant and battle can be used`() {
         assertEquals(12, Decks.book.bosses.size)
         assertEquals(27, Decks.stories.wars.size)

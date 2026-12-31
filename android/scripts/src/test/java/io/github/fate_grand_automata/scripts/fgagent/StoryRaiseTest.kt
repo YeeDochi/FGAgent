@@ -319,6 +319,31 @@ class StoryRaiseTest {
         assertTrue(log.any { "try 1 of 3" in it }, "$log")
     }
 
+    /** Raising somebody makes the battle another one for [NextQuestion.losses], but not for [NextQuestion.defeats]. */
+    @Test
+    fun `a model gets to know all defeats and what comes next`() {
+        val models = models()
+        val story = story(models)
+        assertNull(story.onDefeat(BATTLE))
+        assertNull(story.prepare())
+        assertNull(story.onDefeat(BATTLE))
+
+        val asked = models.asked.map { it as NextQuestion }
+        assertEquals(listOf(1 to 1, 1 to 1, 0 to 1, 0 to 1, 1 to 2), asked.map { it.losses to it.defeats })
+        val coming = Decks.stories.after(BATTLE.key).map { it.key }
+        assertTrue(coming.isNotEmpty())
+        asked.forEach { question -> assertEquals(coming, question.upcoming.map { it.key }) }
+
+        // Nobody is left to be raised, so nothing takes the last one away
+        assertNull(story.prepare())
+        stones = 1
+        assertFalse(story.revives(BATTLE, last = null))
+        story.ask(BATTLE.key, Ahead(emptyList(), emptySet()))
+        val (revival, ahead) = models.asked.takeLast(2).map { it as NextQuestion }
+        assertEquals(2 to 3, revival.losses to revival.defeats)
+        assertEquals(0 to coming, ahead.defeats to ahead.upcoming.map { it.key })
+    }
+
     @Test
     fun `nobody is asked where no stone can be used`() {
         val models = FakeModels(next = { NextStep.Revive })

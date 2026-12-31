@@ -6,7 +6,9 @@ import io.github.fate_grand_automata.R
 import io.github.fate_grand_automata.data.GameData
 import io.github.fate_grand_automata.data.GameParts
 import io.github.fate_grand_automata.prefs.core.AccountBook
+import io.github.fate_grand_automata.prefs.core.PrefsCore
 import io.github.fate_grand_automata.scripts.ai.AiModel
+import io.github.fate_grand_automata.scripts.ai.BundledModel
 import io.github.fate_grand_automata.scripts.ai.ModelFiles
 import io.github.fate_grand_automata.scripts.ai.NetFiles
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
@@ -23,16 +25,15 @@ import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private fun aiFolder(context: Context) = File(context.getExternalFilesDir(null), "fgagent").apply { mkdirs() }
-
-/** `null` if the user hasn't chosen a file */
-private fun ownModel(context: Context, model: AiModel) = File(aiFolder(context), model.file).takeIf { it.isFile }
+/** @param key as [PrefsCore.models] has it */
+data class ModelChoice(val key: String, val name: String)
 
 /** Tells the user what to do about a model that can't be used. @param own `null` if it is [path] of the app */
 private fun modelProblem(context: Context, path: String, own: AiModel?): String {
     val name = when (own) {
         AiModel.Battle -> R.string.laplace_model_laplace
         AiModel.Parties -> R.string.laplace_model_sheba
+        AiModel.Growth -> R.string.laplace_model_trismegistus
         null -> return context.getString(R.string.ai_battle_broken_model, path)
     }
 
@@ -51,10 +52,12 @@ class AndroidAiFiles @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val data: GameData,
     private val accounts: AccountBook,
+    private val picks: ModelPicks,
 ) : AiFiles,
     ModelFiles by NetFiles(
         data::open,
-        own = { ownModel(context, it) },
+        own = picks::own,
+        chosen = picks::bundled,
         problem = { path, own -> modelProblem(context, path, own) },
     ),
     DeckFiles {
@@ -82,33 +85,29 @@ class AndroidAiFiles @Inject constructor(
 
     private val modelBook by data.made { parts.modelBook }
 
-    private val bundledVersions by data.made {
-        fun version(path: String) =
-            modelBook.find(data.read(path))?.text ?: context.getString(R.string.laplace_model_unknown)
+    private val bundledVersions by data.made { BundledModel.entries.associateWith { nameOf(data.read(it.path)) } }
 
-        ModelVersions(
-            laplace = version(NetFiles.BATTLE),
-            sheba = version(NetFiles.PARTIES),
-            trismegistus = version(NetFiles.GROWTH),
-        )
-    }
+    private fun nameOf(model: ByteArray) =
+        modelBook.find(model)?.text ?: context.getString(R.string.laplace_model_unknown)
 
-    /** `null` if the user hasn't chosen a file */
-    private fun ownVersion(model: AiModel) = ownModel(context, model)?.let {
-        context.getString(
-            R.string.laplace_model_own,
-            modelBook.find(it.readBytes())?.text ?: context.getString(R.string.laplace_model_unknown),
-        )
-    }
+    private fun nameOf(own: File) = context.getString(R.string.laplace_model_own, nameOf(own.readBytes()))
+
+    private fun version(model: AiModel) =
+        picks.own(model)?.let(::nameOf) ?: bundledVersions.getValue(picks.bundled(model))
 
     /** Reads the whole files, so it isn't for the main thread. */
     override val modelVersions
-        get() = bundledVersions.let {
-            it.copy(
-                laplace = ownVersion(AiModel.Battle) ?: it.laplace,
-                sheba = ownVersion(AiModel.Parties) ?: it.sheba,
-            )
-        }
+        get() = ModelVersions(version(AiModel.Battle), version(AiModel.Parties), version(AiModel.Growth))
+
+    /** Between which models the user can choose, also not for the main thread */
+    fun choices(model: AiModel) = BundledModel.of(model).map { ModelChoice(it.key, bundledVersions.getValue(it)) } +
+        listOfNotNull(picks.added(model)?.let { ModelChoice(PrefsCore.OWN_MODEL, nameOf(it)) })
+
+    /** Whether the user has put a file beside those of the app */
+    fun hasOwn(model: AiModel) = picks.added(model) != null
+
+    /** Which of the [choices] plays */
+    fun chosen(model: AiModel) = picks.key(model)
 
     override val questLetters by data.made { parts.questLetters }
 
@@ -124,10 +123,9 @@ class AndroidAiFiles @Inject constructor(
 
     override val growthCosts by data.made { parts.growthCosts }
 
-    /** Whether the user has replaced this one */
-    fun hasOwn(model: AiModel) = ownModel(context, model) != null
-
     /**
+     * It plays from now on.
+     *
      * @return what kind of model this is
      * @throws BattleSetupException if it is none of them. The one from before stays then.
      */
@@ -136,7 +134,7 @@ class AndroidAiFiles @Inject constructor(
         try {
             open().use { from -> new.outputStream().use { from.copyTo(it) } }
             val kind = NetFiles.kindOf(new.readBytes())
-            if (!new.renameTo(File(folder, kind.file))) throw IOException("Can't save the model")
+            picks.add(kind, new)
 
             return kind
         } catch (e: Exception) {
@@ -147,9 +145,8 @@ class AndroidAiFiles @Inject constructor(
         }
     }
 
-    fun useBundledModel(model: AiModel) {
-        ownModel(context, model)?.delete()
-    }
+    /** One of the app plays again, if this one did. */
+    fun deleteOwn(model: AiModel) = picks.delete(model)
 
     override fun setup() = setupFile.takeIf { it.isFile }?.let { BattleSetup.parse(it.readText()) }
 

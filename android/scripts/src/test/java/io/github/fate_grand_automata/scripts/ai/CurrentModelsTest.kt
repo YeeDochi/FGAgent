@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.scripts.ai
 import io.github.fate_grand_automata.scripts.ai.sheba.Decks
 import io.github.fate_grand_automata.scripts.ai.trismegistus.GrowthNet
 import io.github.fate_grand_automata.scripts.ai.trismegistus.NetAdviser
+import io.github.fate_grand_automata.scripts.contract.FakeModels
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
 import io.github.fate_grand_automata.scripts.contract.NextStep
 import io.github.fate_grand_automata.scripts.contract.PartyQuestion
@@ -121,6 +122,39 @@ class CurrentModelsTest {
         assertEquals("", over.note)
     }
 
+    /** A new one can come for each of them, while the others stay. */
+    @Test
+    fun `each question goes to the model that it is for`() {
+        val calls = mutableListOf<String>()
+        val fakes = FakeModels()
+        val battles = object : BattleModel {
+            override fun prepare() = calls.plusAssign("prepare")
+            override fun begin() = calls.plusAssign("begin")
+            override fun act(state: AiBattleState, legal: List<AiAction>) = fakes.act(state, legal)
+            override fun close() = calls.plusAssign("close")
+        }
+        val parties = object : PartyModel {
+            override fun lookFor(question: PartyQuestion) = fakes.lookFor(question)
+            override fun party(question: PartyQuestion) = fakes.party(question)
+        }
+        val growth = object : GrowthModel {
+            override fun next(question: NextQuestion) = fakes.next(question)
+        }
+        val state = mockk<AiBattleState>()
+        val asked = next(question.account)
+
+        CurrentModels(battles, parties, growth).use {
+            it.prepare()
+            it.begin()
+            assertEquals(CARD, it.act(state, listOf(CARD)).action)
+            it.lookFor(question)
+            assertEquals(question.friends.first(), it.party(question)?.friend)
+            assertEquals(NextStep.Fight, it.next(asked).step)
+        }
+        assertEquals(listOf("prepare", "begin", "close"), calls)
+        assertEquals(listOf<Any>(state, question, question, asked), fakes.asked)
+    }
+
     /** They were never taught that. So the harness withdraws, whatever the player allows. */
     @Test
     fun `whether to go on with a lost battle is not known`() {
@@ -159,6 +193,7 @@ class CurrentModelsTest {
     }
 
     private companion object {
+        val CARD = AiAction.CommandCard(0)
         const val MASH = 1
         const val ARASH = 16
         const val ARCUEID = 351

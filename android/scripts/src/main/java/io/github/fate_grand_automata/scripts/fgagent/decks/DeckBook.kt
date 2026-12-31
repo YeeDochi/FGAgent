@@ -312,7 +312,17 @@ class DeckWar(val id: Int, val name: String, val battles: List<DeckStoryBattle>)
 /** From the same source as [DeckBook] */
 @Serializable
 class DeckStories(val wars: List<DeckWar>, private val enemies: List<DeckEnemy>) {
+    /** All of them, in the order in which they are played */
+    private val order by lazy { wars.sortedBy { it.id }.flatMap { it.battles }.map(::quest) }
+
     fun battle(key: String) = wars.firstNotNullOfOrNull { war -> war.battles.find { it.key == key } }
+
+    /** What comes after this one, up to the last chapter that is known. Empty if this one is not in the story */
+    fun after(key: String): List<DeckQuest> {
+        val at = order.indexOfFirst { it.key == key }
+
+        return if (at < 0) emptyList() else order.drop(at + 1)
+    }
 
     fun quest(battle: DeckStoryBattle) = DeckQuest(
         battle.key,
