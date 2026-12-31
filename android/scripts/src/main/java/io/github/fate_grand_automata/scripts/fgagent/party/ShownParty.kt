@@ -40,7 +40,7 @@ data class SeenParty(val members: List<PartyMember>, val front: Int, val isCompl
 /** So many places are in the front line. */
 internal const val FRONT = 3
 
-private val PartyMember.shown get() = ShownMember(servant, craftEssence)
+internal val PartyMember.shown get() = ShownMember(servant, craftEssence)
 
 /**
  * Which of these members are in the party already, by place. Any place in the front line is as good as another, and so is any in
@@ -53,17 +53,20 @@ internal fun List<PartyMember>.staying(
     support: Int,
     known: List<PartyMember>,
 ): Map<Int, PartyMember> {
-    val limitBreaks = known.associate { it.shown to it.isFull }
     val front = if (support < FRONT) FRONT - 1 else FRONT
 
     return (shown - support).mapNotNull { (place, who) ->
         val group = if (place < FRONT) take(front) else drop(front)
 
-        group.firstOrNull {
-            it.shown == who && (it.craftEssence == null || limitBreaks[who] in listOf(null, it.isFull))
-        }
-            ?.let { place to it }
+        group.firstOrNull { who?.isRight(it, known) == true }?.let { place to it }
     }.toMap()
+}
+
+/** Whether this is the [member] with the same Craft Essence. See [staying] for [known] */
+internal fun ShownMember.isRight(member: PartyMember, known: List<PartyMember>): Boolean {
+    val wasFull = known.lastOrNull { it.shown == this }?.isFull
+
+    return this == member.shown && (craftEssence == null || wasFull == null || wasFull == member.isFull)
 }
 
 /**
@@ -95,8 +98,15 @@ internal fun ShownParty.filledFrom(known: List<PartyMember>, support: Int): Show
  *
  * @param known the party that was put in last
  * @param readable those that the reader knows, by whether they have all limit breaks
+ * @param isAnywhere also if they have gone to the other part of the party, where the game takes the Craft Essence along. That is a
+ * guess, which needs the cost to prove it
  */
-internal fun ShownParty.wearing(known: List<PartyMember>, support: Int, readable: Set<DeckCeKey>): ShownParty {
+internal fun ShownParty.wearing(
+    known: List<PartyMember>,
+    support: Int,
+    readable: Set<DeckCeKey>,
+    isAnywhere: Boolean = false,
+): ShownParty {
     val front = if (support < FRONT) FRONT - 1 else FRONT
     val hidden = known.withIndex().filter { (_, who) ->
         who.craftEssence != null && DeckCeKey(who.craftEssence, who.isFull) !in readable
@@ -105,7 +115,7 @@ internal fun ShownParty.wearing(known: List<PartyMember>, support: Int, readable
     return toSortedMap().mapValues { (place, who) ->
         if (place == support || who == null || who.craftEssence != null) return@mapValues who
         val before = hidden.firstOrNull { (i, member) ->
-            member.servant == who.servant && (i < front) == (place < FRONT)
+            member.servant == who.servant && (isAnywhere || (i < front) == (place < FRONT))
         }
         hidden.remove(before)
 

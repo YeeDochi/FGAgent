@@ -4,6 +4,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
 import io.github.fate_grand_automata.scripts.fgagent.account.CardListPhone
 import io.github.fate_grand_automata.scripts.fgagent.account.Drawing
 import io.github.fate_grand_automata.scripts.fgagent.account.ListLayout
+import io.github.fate_grand_automata.scripts.fgagent.account.ListWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.MapScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuPicture
@@ -11,7 +12,9 @@ import io.github.fate_grand_automata.scripts.fgagent.account.MenuStage
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuWord
 import io.github.fate_grand_automata.scripts.fgagent.account.Point
 import io.github.fate_grand_automata.scripts.fgagent.account.Side
+import io.github.fate_grand_automata.scripts.fgagent.account.SortDialog
 import io.github.fate_grand_automata.scripts.fgagent.account.Tile
+import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import io.github.fate_grand_automata.scripts.hud.BattleSamples
 import io.github.lib_automata.Pixels
 import kotlin.math.abs
@@ -34,7 +37,7 @@ class PartyPhone(
     private val limit: Int = 75,
     start: Screen = Screen.Terminal,
     support: Int? = 2,
-    private var grid: Int = 6,
+    private var grid: Int = 8,
     private val costs: PartyCosts,
     private val isBattle: Boolean = false,
     width: Int = Drawing.WIDTH,
@@ -97,8 +100,27 @@ class PartyPhone(
     /** Whether the news cover the screen, as they do once a day on the Terminal */
     var hasNews = false
 
+    /** What the player has chosen for both lists: their order, whether they begin with the lowest, and whether a filter hides cards */
+    internal var sorting = ListWalk.Sorting(ListWalk.BY_LEVEL)
+    var isUp = false
+    var isFiltered = false
+    private val orders = mutableMapOf<Screen, ListWalk.Sorting>()
+    private val turned = mutableMapOf<Screen, Boolean>()
+    private var dialog: SortDialog? = null
+    private var hasFilters = false
+
+    /** How often the settings for the order were opened */
+    var sortings = 0
+        private set
+
     /** The place of somebody whom nobody recognises */
     var stranger: Int? = null
+
+    /** Whether nobody recognises the Craft Essences that are shown */
+    var hidesCraftEssences = false
+
+    /** Those that the reader of the party screen knows */
+    var readable = emptySet<DeckCeKey>()
 
     /** The places that somebody was taken out of, in this order */
     val emptied = mutableListOf<Int>()
@@ -136,9 +158,12 @@ class PartyPhone(
         shown = {
             check(screen == Screen.Party && !isChanged)
             members.mapValues { (place, worn) ->
-                worn.toMember().takeIf { place != stranger }?.let { ShownMember(it.servant, it.craftEssence) }
+                worn.toMember().takeIf {
+                    place != stranger
+                }?.let { ShownMember(it.servant, it.craftEssence.takeUnless { hidesCraftEssences }) }
             } + listOfNotNull(support?.let { it to ShownMember(2) })
         },
+        readable = { readable },
     )
 
     private fun Tile.read(layout: ListLayout): Tile {
@@ -150,7 +175,11 @@ class PartyPhone(
         val about = AccountSamples.catalog.run { if (screen == Screen.Servants) servants else craftEssences }
 
         check(isInParty == isTaken(index)) { "Card $index" }
-        return copy(card = about.getValue(card.number), level = card.level, maxLevel = card.maxLevel)
+        return copy(
+            card = about.getValue(card.number),
+            level = card.level.takeIf { isByLevel },
+            maxLevel = card.maxLevel.takeIf { isByLevel },
+        )
     }
 
     /** Members, and other cards of the same servants */
@@ -163,6 +192,8 @@ class PartyPhone(
     // -- drawing ----------------------------------------------------------------------------------
 
     override fun look(): MenuPicture {
+        dialog?.let { return it.look() }
+        if (hasFilters) return Drawing(intArrayOf(90, 90, 90), stage).apply { paste(MenuMark.FilterDialog) }.toPicture()
         list?.let { return it.look() }
         val drawing = Drawing(intArrayOf(120, 90, 40), stage)
         when (screen) {
@@ -183,7 +214,10 @@ class PartyPhone(
     }
 
     private fun Drawing.party() {
-        for (place in members.keys) paste(MenuWord.PartyCost, placed(place, 907).let { it.copy(x = it.x - 99) })
+        for ((place, worn) in members) {
+            paste(MenuWord.PartyCost, placed(place, 907).let { it.copy(x = it.x - 99) })
+            if (worn.craftEssence == null) paste(MenuWord.NoCraftEssence, placed(place, 710))
+        }
         for (place in PLACES) {
             if (place == support) {
                 if (!isBattle) paste(MenuWord.Support, placed(place, 457))
@@ -222,24 +256,39 @@ class PartyPhone(
     private fun open(screen: Screen) {
         this.screen = screen
         val layout = if (screen == Screen.Servants) ListLayout.PartyServants else ListLayout.PartyCraftEssences
+        val count = if (isFiltered) 2 else cards.size
         val own = parties[shown].takeIf { !isChanged }?.get(place) ?: changed?.get(place)
         list = CardListPhone(
             layout,
-            rows = (cards.size + layout.columns - 1) / layout.columns,
-            cards = cards.size,
+            rows = (count + layout.columns - 1) / layout.columns,
+            cards = count,
             isTaken = ::isTaken,
             width = stage.width,
             off = at.off,
             extra = { corner ->
                 if (screen == Screen.Servants && own != null) {
                     val (x, y) = corner(own.servant)
-                    if (y in 200..800) paste(MenuWord.TakeOut, Point(x + 123, y + 135 + 90))
+                    if (y in 200..870) paste(MenuWord.TakeOut, Point(x + 92, y + 168))
                 }
                 paste(if (screen == Screen.Servants) MenuMark.TitleChooseServant else MenuMark.TitleChooseCraftEssence)
                 paste(listOf(MenuWord.SixInRow, MenuWord.SevenInRow, MenuWord.EightInRow)[grid - 6], at.grid)
+                if (isByLevel) paste(MenuMark.SortedByLevel)
+                if (turned[screen] ?: !isUp) paste(MenuMark.HighestOriginFirst)
+                val filter = ListWalk.FILTER
+                val left = stage.x(filter)
+                if (isFiltered) fill(left - 50..left + 50, filter.y - 34..filter.y + 34, 20, 120, 230)
             },
         )
     }
+
+    private val places
+        get() = if (screen == Screen.Servants) ListWalk.SERVANT_SORTING else ListWalk.CRAFT_ESSENCE_SORTING
+
+    /** [sorting] is given as in the dialog for servants */
+    private val shownOrder
+        get() = orders[screen]
+            ?: sorting.copy(key = if (sorting.key == ListWalk.BY_LEVEL) places.byLevel else places.keys[1])
+    private val isByLevel get() = shownOrder.key == places.byLevel
 
     private fun close() {
         screen = Screen.Party
@@ -316,6 +365,35 @@ class PartyPhone(
             }
 
             Screen.Servants, Screen.CraftEssences -> when {
+                dialog != null -> dialog!!.tap(x, y)?.let {
+                    orders[screen] = it
+                    dialog = null
+                    open(screen)
+                }
+
+                hasFilters -> when {
+                    isAt(ListWalk.FILTER_RESET) -> isFiltered = false
+
+                    isAt(ListWalk.FILTER_OK) -> {
+                        hasFilters = false
+                        open(screen)
+                    }
+
+                    else -> error("Filter: $x, $y")
+                }
+
+                isAt(ListWalk.FILTER) -> hasFilters = true
+
+                isAt(ListWalk.SORT) -> {
+                    sortings++
+                    dialog = SortDialog(stage, places).apply { open(shownOrder) }
+                }
+
+                isAt(ListWalk.DIRECTION) -> {
+                    turned[screen] = !(turned[screen] ?: !isUp)
+                    open(screen)
+                }
+
                 isAt(CLOSE) -> close()
 
                 isOn(at.grid) -> {
@@ -329,8 +407,8 @@ class PartyPhone(
                 }
 
                 else -> {
-                    check(grid == 6)
-                    pick(cards.indices.first { i -> list!!.corner(i).let { x - it.x in 1..245 && y - it.y in 1..270 } })
+                    check(grid == 8)
+                    pick(cards.indices.first { i -> list!!.corner(i).let { x - it.x in 1..184 && y - it.y in 1..201 } })
                 }
             }
         }
@@ -359,9 +437,17 @@ class PartyPhone(
             change(members - place)
             emptied += place
         } else {
-            check(!isTaken(card)) { "Servant $card is in the party" }
-            // The Craft Essence belongs to the place
-            change(members + (place to Worn(card, members[place]?.craftEssence)))
+            val from = members.entries.find { it.value.servant == card }?.key
+            check(from != null || !isTaken(card)) { "Another card of servant $card is in the party" }
+            // Two members change their places with their Craft Essences. That of somebody who leaves stays there for the new one
+            change(
+                if (from == null) {
+                    members + (place to Worn(card, members[place]?.craftEssence))
+                } else {
+                    members - from + listOfNotNull(members[place]?.let { from to it }) +
+                        (place to members.getValue(from))
+                },
+            )
         }
         close()
     }

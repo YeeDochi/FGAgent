@@ -479,6 +479,8 @@ private fun PartyNews.text(): String {
 
         is PartyNews.Fixed -> win?.let { stringResource(R.string.run_party_fixed_win, name, percent(it)) }
             ?: stringResource(R.string.run_party_fixed, name)
+
+        is PartyNews.Instead -> stringResource(R.string.run_party_instead, wanted, name)
     }
 }
 

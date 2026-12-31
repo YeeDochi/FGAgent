@@ -170,8 +170,10 @@ internal val PLACE_X = listOf(200, 500, 800, 1122, 1422, 1722)
 /** Where it can say SELECT or SUPPORT, and where the cost of somebody can be. A longer screen has them further up. */
 private val WORD_ROWS = 380..500
 private val COST_ROWS = 830..940
+private val CRAFT_ESSENCE_ROWS = 600..780
 private const val WORD_WIDTH = 260
 private const val COST_WIDTH = 130
+private const val CRAFT_ESSENCE_WIDTH = 160
 
 /** From the word for the cost of somebody to the middle of the card, where an empty place says SELECT */
 private const val COST_TO_X = 99
@@ -180,10 +182,13 @@ private const val COST_TO_Y = -450
 /** The middle of a word in a place of the party screen. @param place from 0 */
 private fun MenuFinder.findInPlace(picture: MenuPicture, word: MenuWord, place: Int): Point? {
     val x = picture.stage.x(Point(PLACE_X[place], 0))
-    if (word != MenuWord.PartyCost) return find(picture, word, WORD_ROWS, x - WORD_WIDTH / 2..x + WORD_WIDTH / 2)
-    val cost = x - COST_TO_X
+    val (middle, rows, width) = when (word) {
+        MenuWord.PartyCost -> Triple(x - COST_TO_X, COST_ROWS, COST_WIDTH)
+        MenuWord.NoCraftEssence -> Triple(x, CRAFT_ESSENCE_ROWS, CRAFT_ESSENCE_WIDTH)
+        else -> Triple(x, WORD_ROWS, WORD_WIDTH)
+    }
 
-    return find(picture, word, COST_ROWS, cost - COST_WIDTH / 2..cost + COST_WIDTH / 2)
+    return find(picture, word, rows, middle - width / 2..middle + width / 2)
 }
 
 /** @param place of the party screen, from 0 */

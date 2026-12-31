@@ -354,7 +354,7 @@ class ComebackWalkTest {
         }
     }
 
-    private fun RaisePhone.walk() = RaiseWalk(this, readers, BUTTONS, EXECUTE)
+    private fun RaisePhone.walk() = RaiseWalk(Sortable(this) { at == "list" }, readers, BUTTONS, EXECUTE)
     private fun RaisePhone.raise(servant: Int, level: Int) = walk().raise(servant, level)
 
     /** The pictures don't change, so the level from before is a lower one here. */
@@ -455,9 +455,19 @@ class ComebackWalkTest {
         assertFailsWith<ScreenLostException> { phone.raise(47, 15) }
     }
 
+    private fun levels() = CardListPhone(
+        ListLayout.Levels,
+        4,
+        extra = {
+            for (mark in listOf(MenuMark.TitleLevels, MenuMark.SortedByLevel, MenuMark.HighestFirst)) {
+                paste(AccountSamples.pictures("account").getValue(mark.file), mark.at!!)
+            }
+        },
+    )
+
     @Test
     fun `nothing is enhanced if the servant is not there`() {
-        val phone = RaisePhone(list = CardListPhone(ListLayout.Levels, 4))
+        val phone = RaisePhone(list = levels())
         val walk = phone.walk()
 
         assertFalse(walk.raise(47, 15))
@@ -546,7 +556,7 @@ class ComebackWalkTest {
 
                 "empty" -> titled("levels-00.png")
 
-                "list" -> AccountSamples.picture(if (isSkill) "lists-13.png" else "levels-01.png")
+                "list" -> if (isSkill) AccountSamples.picture("lists-13.png") else titled("levels-01.png")
 
                 "dialog" -> titled(if (isSkill) "raises-08.png" else "raises-04.png")
 
@@ -626,7 +636,7 @@ class ComebackWalkTest {
 
         override fun swipe(x: Int, fromY: Int, toY: Int) = Unit
         override fun wait(duration: Duration) = Unit
-        fun walk() = RaiseWalk(this, readers, BUTTONS, EXECUTE)
+        fun walk() = RaiseWalk(Sortable(this) { at == "list" }, readers, BUTTONS, EXECUTE)
 
         private companion object {
             const val QP = 29_085_090

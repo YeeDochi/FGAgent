@@ -4,8 +4,10 @@ import io.github.fate_grand_automata.scripts.fgagent.RunActivity
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
 import io.github.fate_grand_automata.scripts.fgagent.account.Drawing
+import io.github.fate_grand_automata.scripts.fgagent.account.ListWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuStage
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuWord
+import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyPhone.Screen
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyPhone.Worn
 import io.github.fate_grand_automata.scripts.hud.BattleSamples
@@ -119,7 +121,9 @@ class PartyWalkTest {
             val phone = phone(party)
             phone.put(FIVE.take(3))
 
-            assertEquals(listOf(0, 1, 3).zip(FIVE).toMap(), phone.members())
+            assertEquals(FIVE.take(3).toSet(), phone.members().values.toSet())
+            // Any place in the front line is as good as another
+            assertEquals(FIVE.take(2).toSet(), phone.members().filterKeys { it < 3 }.values.toSet())
         }
     }
 
@@ -138,10 +142,10 @@ class PartyWalkTest {
             "front and back",
             mapOf(0 to Worn(1, 1), 1 to Worn(4), 3 to Worn(0), 4 to Worn(23)),
             FIVE,
-            listOf(1, 3),
+            emptyList(),
             mapOf(0 to 12, 1 to 351, 3 to 15, 4 to 64, 5 to 1),
         ),
-        Change("a craft essence", FULL + (0 to Worn(1)), FIVE.take(3), listOf(0, 4), mapOf(0 to 12, 1 to 351, 3 to 15)),
+        Change("a craft essence", FULL + (0 to Worn(1)), FIVE.take(3), listOf(4), mapOf(0 to 12, 1 to 351, 3 to 15)),
         Change(
             "somebody with a craft essence",
             FULL + (5 to Worn(11, 2)),
@@ -161,12 +165,83 @@ class PartyWalkTest {
         }
     }
 
+    /** 12-31 19:18: the player had the servants by bond. Their cards don't show the level then, and nobody was found. */
+    @TestFactory
+    fun `the lists are arranged before somebody is looked for`() = listOf(1920, 2340).flatMap { width ->
+        listOf<Pair<String, PartyPhone.() -> Unit>>(
+            "by bond" to { sorting = ListWalk.Sorting(ListWalk.SERVANT_SORTING.keys[1]) },
+            "some of them first" to { sorting = sorting.copy(switches = ListWalk.SERVANT_SORTING.switches.toSet()) },
+            "the lowest first" to { isUp = true },
+            "a filter" to { isFiltered = true },
+        ).map { (name, change) ->
+            dynamicTest("$name $width") {
+                val phone = phone(mapOf(0 to Worn(0, 0)), width = width).apply(change)
+                phone.put(FIVE)
+
+                assertEquals(FIVE.toSet(), phone.members().values.toSet())
+                // Once for each list
+                assertEquals(2, phone.sortings)
+            }
+        }
+    }
+
     @Test
-    fun `everybody is put in again if somebody is not known`() {
+    fun `somebody new goes right to the place although a Craft Essence is not known`() {
+        // The game shows 12 for a Craft Essence that nobody recognises
+        val phone = phone(mapOf(0 to Worn(4, 0), 3 to Worn(24)), isBattle = true)
+        val members = listOf(PartyMember(12, 50, 48), PartyMember(351, 90))
+        phone.hidesCraftEssences = true
+        phone.readable = setOf(DeckCeKey(48, full = false))
+        phone.putHere(members)
+
+        assertEquals(members.toSet(), phone.members().values.toSet())
+        // Only the one whose place gets no new Craft Essence: it could have one that isn't seen
+        assertEquals(listOf(3), phone.emptied)
+    }
+
+    /** The list says who wears a Craft Essence, right over its picture. */
+    @Test
+    fun `members of the party change their places`() {
+        // Both in the front line go to the reserve, and the other way round
+        val phone = phone(mapOf(0 to Worn(4), 1 to Worn(23), 3 to Worn(1, 1), 4 to Worn(0)), isBattle = true)
+        phone.putHere(FIVE.take(4))
+
+        assertEquals(FIVE.take(4).toSet(), phone.members().values.toSet())
+        assertEquals(FIVE.take(2).toSet(), phone.members().filterKeys { it < 3 }.values.toSet())
+        assertEquals(emptyList(), phone.emptied)
+    }
+
+    /** The game takes them along. That they are still the same is proved by the cost. */
+    @Test
+    fun `the Craft Essences from before are known although the player has changed the places`() {
+        val before = listOf(PartyMember(12, 50, 48), PartyMember(351, 90), PartyMember(15, 1, 28), PartyMember(64, 1))
+        val phone = phone(mapOf(0 to Worn(4, 3), 1 to Worn(23), 3 to Worn(1, 2), 4 to Worn(0)), isBattle = true)
+        phone.hidesCraftEssences = true
+        PartyWalk(phone, phone.readers, costs) {}.putHere(PARTIES, before) { before }
+
+        assertEquals(before.toSet(), phone.members().values.toSet())
+        assertEquals(emptyList(), phone.emptied)
+    }
+
+    @Test
+    fun `whoever wears a Craft Essence that is wanted is taken out first`() {
+        val members = listOf(PartyMember(12, 50, 48), PartyMember(351, 90))
+        for (isHidden in listOf(false, true)) {
+            val phone = phone(mapOf(0 to Worn(4, 2), 3 to Worn(24)), isBattle = true)
+            phone.hidesCraftEssences = isHidden
+            phone.putHere(members)
+
+            assertEquals(members.toSet(), phone.members().values.toSet())
+            assertEquals(listOf(0, 3), phone.emptied)
+        }
+    }
+
+    @Test
+    fun `whoever is known and wears the right thing stays although somebody is not known`() {
         val phone = phone(FULL).apply { stranger = 4 }
         phone.put(FIVE.take(3))
 
-        assertEquals(listOf(0, 1, 3, 4), phone.emptied)
+        assertEquals(listOf(4), phone.emptied)
         assertEquals(listOf(0, 1, 3).zip(FIVE).toMap(), phone.members())
     }
 
@@ -198,7 +273,7 @@ class PartyWalkTest {
         // The game shows the cost of another one
         val other = phone(FULL + (4 to Worn(2)), isBattle = true).apply { stranger = 4 }
         PartyWalk(other, other.readers, costs) {}.putHere(PARTIES, before) { before }
-        assertEquals(listOf(0, 1, 3, 4), other.emptied)
+        assertEquals(listOf(4), other.emptied)
         assertEquals(before.toSet(), other.members().values.toSet())
     }
 

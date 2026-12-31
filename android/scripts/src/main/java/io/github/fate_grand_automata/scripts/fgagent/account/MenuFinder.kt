@@ -179,6 +179,9 @@ enum class MenuWord(
     /** The place of a party that is kept for the support */
     Support("slot_support"),
 
+    /** The mark in the place for the Craft Essence of somebody who wears none, on the party screen */
+    NoCraftEssence("slot_bare"),
+
     /** The button on the card that is in the place now */
     TakeOut("take_out"),
 

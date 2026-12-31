@@ -4,15 +4,16 @@ import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.account.CE_MAX_LEVELS
 import io.github.fate_grand_automata.scripts.fgagent.account.ListLayout
 import io.github.fate_grand_automata.scripts.fgagent.account.ListScroller
+import io.github.fate_grand_automata.scripts.fgagent.account.ListWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.MapScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CancelChanges
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.ConfirmCancel
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.HighestOriginFirst
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleChooseCraftEssence
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleChooseServant
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleFormation
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleParty
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuPicture
-import io.github.fate_grand_automata.scripts.fgagent.account.MenuWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuWord
 import io.github.fate_grand_automata.scripts.fgagent.account.Point
 import io.github.fate_grand_automata.scripts.fgagent.account.Side
@@ -38,8 +39,12 @@ enum class PartyProblem {
     NotInList,
 }
 
-/** @param number of the servant or Craft Essence that it is about */
-class PartyException(val problem: PartyProblem, val number: Int? = null) : Exception("$problem ${number ?: ""}".trim())
+/**
+ * @param number of the servant or Craft Essence that it is about
+ * @param isCraftEssence which of both
+ */
+class PartyException(val problem: PartyProblem, val number: Int? = null, val isCraftEssence: Boolean = false) :
+    Exception("$problem ${if (isCraftEssence) "CE " else ""}${number ?: ""}".trim())
 
 /**
  * Puts servants and Craft Essences into a party of the game, on the party screen of the menu or on the one before a battle.
@@ -55,13 +60,16 @@ class PartyWalk(
     private val readers: PartyReaders,
     private val costs: PartyCosts,
     private val say: (String) -> Unit,
-) : MenuWalk(map, readers.menus) {
+) : ListWalk(map, readers.menus) {
     /** The party screen before a battle has no title that is known. */
     override fun isKnown(picture: MenuPicture) = super.isKnown(picture) || picture.shows(CancelChanges) ||
         picture.shows(ConfirmCancel) || readers.beforeBattle?.isShown(picture) == true
 
     /** Whether the party screen that was seen last is the one before a battle */
     private var isBeforeBattle = false
+
+    /** The lists that were arranged since the party screen was opened. The player may have changed them before. */
+    private val arranged = mutableSetOf<ListLayout>()
 
     /** Opens the party screen of the menu from any screen that is known here, and replaces a party there. See [putHere]. */
     fun put(party: Int, membersFor: (limit: Int) -> List<PartyMember>): PartyCost {
@@ -87,6 +95,7 @@ class PartyWalk(
         membersFor: (limit: Int) -> List<PartyMember>,
     ): PartyCost {
         requireParty(party)
+        arranged.clear()
         show(party)
         bringSupportToFront(party)
         val before = unchanged()
@@ -101,13 +110,13 @@ class PartyWalk(
         if (members.size < FRONT - (if (support < FRONT) 1 else 0)) throw PartyException(PartyProblem.TooFewServants)
         if (costs.of(members) > now.limit) throw PartyException(PartyProblem.TooExpensive)
 
-        val there = if (taken.isEmpty()) There() else whoIsThere(members, support, known, now.used)
+        val there = if (taken.isEmpty()) There() else whoIsThere(members, support, known, now)
         val stay = there.stay
         if (stay.isNotEmpty()) say("그대로 둘 서번트 ${stay.size}명, 바꿀 서번트 ${members.size - stay.size}명")
-        var cost = orTakeBack(party) { replace(members, support, taken, there) }
+        var cost = orTakeBack(party) { replace(members, support, taken, there, known, now.limit) }
         if (cost.isFailure && there.isKnown) {
             say("파티를 처음부터 다시 넣음: ${cost.exceptionOrNull()?.message}")
-            cost = orTakeBack(party) { replace(members, support, taken, There()) }
+            cost = orTakeBack(party) { replace(members, support, taken, There(), known, now.limit) }
         }
 
         return cost.getOrThrow().also { save(party) }
@@ -167,63 +176,98 @@ class PartyWalk(
      *
      * @param stay those who are also in the new party
      * @param others those who are not, or who have to go to another place
+     * @param isCertain whether they cost what the game shows. If not, [others] may wear Craft Essences that aren't recognised
+     * @param bare the places of those who surely wear none
      */
-    private class There(val stay: Map<Int, PartyMember> = emptyMap(), val others: Map<Int, ShownMember> = emptyMap()) {
+    private class There(
+        val stay: Map<Int, PartyMember> = emptyMap(),
+        val others: Map<Int, ShownMember> = emptyMap(),
+        val isCertain: Boolean = true,
+        val bare: Set<Int> = emptySet(),
+    ) {
         val isKnown get() = stay.isNotEmpty() || others.isNotEmpty()
     }
 
-    /** Nobody if the game shows another cost than that of the servants and Craft Essences that were recognised. */
-    private fun whoIsThere(members: List<PartyMember>, support: Int, known: List<PartyMember>, cost: Int): There {
+    /** Nobody stays if the game shows another cost than that of the servants and Craft Essences that were recognised. */
+    private fun whoIsThere(members: List<PartyMember>, support: Int, known: List<PartyMember>, cost: PartyCost): There {
         val read = readers.shown ?: return There()
+        var others = emptyMap<Int, ShownMember>()
+        var bare = emptySet<Int>()
         repeat(SHOWN_LOOKS) { look ->
             // The pictures of the servants may still be loading
             if (look > 0) screen.wait(1.seconds)
+            val picture = unchanged()
+            bare = PLACES.filter { picture.has(MenuWord.NoCraftEssence, it) }.toSet()
+            fun ShownParty.withoutBare() =
+                mapValues { (place, who) -> if (place in bare) who?.copy(craftEssence = null) else who } - support
+            val seen = read(picture)
             // The cost tells whether those who aren't recognised are the ones from before
-            val shown = read(unchanged()).wearing(known, support, readers.readable()).filledFrom(known, support)
-            val own = (shown - support).mapNotNull { (place, who) -> who?.let { place to it } }.toMap()
-            if (own.size == (shown - support).size && own.values.sumOf(::costOf) == cost) {
+            val shown = seen.wearing(known, support, readers.readable(), isAnywhere = true)
+                .filledFrom(known, support)
+                .withoutBare()
+            val own = shown.mapNotNull { (place, who) -> who?.let { place to it } }.toMap()
+            if (own.size == shown.size && own.values.sumOf(::costOf) == cost.used) {
                 val stay = members.staying(shown, support, known)
                 return There(stay, own - stay.keys)
             }
+            // Only what is on the screen counts then
+            others = seen.withoutBare().mapNotNull { (place, who) -> who?.let { place to it } }.toMap()
         }
 
-        return There()
+        return There(others = others, isCertain = false, bare = bare)
     }
 
     private fun costOf(who: ShownMember) = costs.of(who.servant, who.craftEssence)
 
     /**
-     * Takes out who doesn't stay, and puts in who is missing. Somebody new can go right to the place of another one, which saves
-     * half of the way. Not if the old one is needed elsewhere, or has a Craft Essence: that would stay in the place.
+     * Puts in who is missing. Somebody new goes right to the place of another one, and members of the party change their places. Only
+     * those with whom that isn't possible are taken out before, see [Replacing].
      *
      * @param taken the places where somebody is
      */
-    private fun replace(members: List<PartyMember>, support: Int, taken: List<Int>, there: There): PartyCost {
+    private fun replace(
+        members: List<PartyMember>,
+        support: Int,
+        taken: List<Int>,
+        there: There,
+        known: List<PartyMember>,
+        limit: Int,
+    ): PartyCost {
         val stay = there.stay
-        val front = if (support < FRONT) FRONT - 1 else FRONT
-        val (freeFront, freeReserve) = (PLACES - support - stay.keys).partition { it < FRONT }
-        val new = freeFront.zip(members.take(front) - stay.values.toSet()) +
-            freeReserve.zip(members.drop(front) - stay.values.toSet())
-        val servants = members.map { it.servant }
-        val left = there.others.filter { (place, who) ->
-            who.craftEssence == null && who.servant !in servants && new.any { it.first == place }
-        }.toMutableMap()
-        val inside = stay.values.toMutableList()
+        val plan = Replacing(
+            members,
+            support,
+            stay,
+            there.others,
+            known,
+            there.isCertain,
+            there.bare,
+            readers.readable(),
+            costs,
+        )
 
-        takeOut(taken - stay.keys - left.keys)
-        // Whoever makes the party cheaper goes first. So it never costs more on the way than before or after, which the game would
-        // allow until OK, but show in red.
-        val order = new.sortedBy { (place, member) -> costs.of(listOf(member)) - (left[place]?.let(::costOf) ?: 0) }
-        order.forEachIndexed { i, (place, member) ->
-            say("편성 ${i + 1}/${new.size}")
-            open(place, ListLayout.PartyServants)
-            checkCost(costs.of(inside) + left.values.sumOf(::costOf))
-            put(place, member)
-            left -= place
-            inside += member
+        // Also those whom nobody recognised
+        takeOut(taken - stay.keys - (there.others.keys - plan.emptied))
+        plan.steps.forEachIndexed { i, step ->
+            val (place, member) = step.place to step.member
+            say("편성 ${i + 1}/${plan.steps.size}")
+            // The same servant only gets another Craft Essence
+            if (!step.isThere) {
+                open(place, ListLayout.PartyServants)
+                val expected = costs.of(stay.values.toList()) + step.costBefore
+                // The game shows too much in red, which the reader doesn't know, and allows it until OK
+                if (there.isCertain && expected <= limit) checkCost(expected)
+                choose(ListLayout.PartyServants, member.servant, member.level, step.isMoving) {
+                    it.level == member.level
+                }
+                if (afterChange().first.has(MenuWord.Select, place)) {
+                    throw ScreenLostException("Place ${place + 1} is still empty")
+                }
+            }
+            if (!step.isWearing) wear(place, member)
         }
         // The list shows the cost of all of them
-        open((stay.keys + new.map { it.first }).max(), ListLayout.PartyServants)
+        open((stay.keys + plan.steps.map { it.place }).max(), ListLayout.PartyServants)
 
         return checkCost(costs.of(members)).also { tap(CLOSE) }
     }
@@ -339,20 +383,30 @@ class PartyWalk(
 
     // -- one place --------------------------------------------------------------------------------
 
-    /** The list for a place, with six cards in a row */
+    /** The list for a place, with eight cards in a row and always in the same order */
     private fun open(place: Int, layout: ListLayout) {
         val card = seen("Place ${place + 1}") { menus.findPlace(it, place) }
         tapFound(if (layout == ListLayout.PartyServants) card else card.copy(y = card.y + TO_CRAFT_ESSENCE))
         waitFor(if (layout == ListLayout.PartyServants) TitleChooseServant else TitleChooseCraftEssence)
         repeat(GRID_SIZES + 1) {
             val (isRight, button) = seen("The button for the size of the cards") { picture ->
-                menus.findGrid(picture)?.let { menus.isAt(picture, MenuWord.SixInRow, it.x, it.y) to it }
+                menus.findGrid(picture)?.let { menus.isAt(picture, MenuWord.EightInRow, it.x, it.y) to it }
             }
-            if (isRight) return
+            if (isRight) {
+                if (layout !in arranged) arrange(layout)
+                arranged += layout
+                return
+            }
             tapFound(button)
         }
 
-        throw ScreenLostException("The list does not show six cards in a row")
+        throw ScreenLostException("The list does not show eight cards in a row")
+    }
+
+    private fun arrange(layout: ListLayout) = if (layout == ListLayout.PartyServants) {
+        arrange(TitleChooseServant, SERVANT_SORTING, HighestOriginFirst)
+    } else {
+        arrange(TitleChooseCraftEssence, CRAFT_ESSENCE_SORTING, HighestOriginFirst)
     }
 
     private fun cost(): PartyCost {
@@ -391,14 +445,38 @@ class PartyWalk(
         ((y + TILE_HEIGHT / 2.0) * layout.zoom).round(),
     )
 
+    private fun Tile.light(picture: MenuPicture, layout: ListLayout): Double {
+        fun part(from: Int, length: Int) = (from * layout.zoom).round()..((from + length) * layout.zoom).round()
+
+        return picture.color(part(x, TILE_WIDTH), part(y, TILE_HEIGHT)).average()
+    }
+
     /** Whether a Craft Essence has all limit breaks */
     private fun Tile.isFull() = card != null && maxLevel == CE_MAX_LEVELS[card.rarity]?.last()
 
-    /** Taps a card of the open list. Those that are in the party already are not taken again. */
-    private fun choose(layout: ListLayout, number: Int, isRight: (Tile) -> Boolean) {
+    /**
+     * Taps a card of the open list.
+     *
+     * @param level that it has, if that is known. The list goes down from the highest one, so it needn't be looked at to its end
+     * @param isMember whether it is one that is in the party already
+     */
+    private fun choose(
+        layout: ListLayout,
+        number: Int,
+        level: Int? = null,
+        isMember: Boolean = false,
+        isRight: (Tile) -> Boolean,
+    ) {
+        var isBelow = false
         fun tapIn(picture: MenuPicture): Boolean {
-            val tile = readers.cards(picture, layout)
-                .firstOrNull { it.card?.number == number && !it.isInParty && !it.isMaterial && isRight(it) }
+            val cards = readers.cards(picture, layout)
+            val levels = cards.map { it.level }
+            // One that was read wrong is not enough
+            isBelow = level != null && levels.size >= layout.columns && levels.all { it != null && it < level }
+            // Other cards of a member can't be chosen, and the game shows them dark
+            val tile = cards
+                .filter { it.card?.number == number && it.isInParty == isMember && !it.isMaterial && isRight(it) }
+                .let { found -> if (isMember) found.maxByOrNull { it.light(picture, layout) } else found.firstOrNull() }
             tile?.tap(layout)
 
             return tile != null
@@ -410,23 +488,22 @@ class PartyWalk(
             list.forEachPage { _, picture ->
                 isFound = tapIn(picture)
 
-                !isFound
+                !isFound && !isBelow
             }
         }
-        if (!isFound) throw PartyException(PartyProblem.NotInList, number)
+        if (!isFound) {
+            throw PartyException(
+                PartyProblem.NotInList,
+                number,
+                isCraftEssence =
+                layout == ListLayout.PartyCraftEssences,
+            )
+        }
         screen.wait(AFTER_TAP)
     }
 
     /** The list of servants for [place] is open already. */
-    private fun put(place: Int, member: PartyMember) {
-        choose(ListLayout.PartyServants, member.servant) { it.level == member.level }
-        if (afterChange().first.has(
-                MenuWord.Select,
-                place,
-            )
-        ) {
-            throw ScreenLostException("Place ${place + 1} is still empty")
-        }
+    private fun wear(place: Int, member: PartyMember) {
         val craftEssence = member.craftEssence ?: return
         open(place, ListLayout.PartyCraftEssences)
         choose(ListLayout.PartyCraftEssences, craftEssence) { it.isFull() == member.isFull }
@@ -463,7 +540,12 @@ class PartyWalk(
     private fun takeOutButton(): Point? {
         var before: Point? = null
         repeat(4) {
-            val now = menus.find(shot(), MenuWord.TakeOut, ListLayout.PartyServants.view)
+            val picture = shot()
+            val view = ListLayout.PartyServants.view
+            // The first look goes over a quarter of the pixels, and misses so small a button right between two of them
+            val now = listOf(0, 2).firstNotNullOfOrNull {
+                menus.find(picture, MenuWord.TakeOut, view.first + it..view.last)
+            }
             if (now != null && before.let { it != null && abs(it.x - now.x) <= 2 && abs(it.y - now.y) <= 2 }) return now
             before = now
             screen.wait(LOOK_WAIT)
@@ -487,7 +569,7 @@ class PartyWalk(
         val CHOOSE_CRAFT_ESSENCE = Point(1700, 454)
 
         /** The button that takes a servant out is so far below the middle of the card. */
-        const val TAKE_OUT_Y = 90
+        const val TAKE_OUT_Y = 66
         const val TILE_WIDTH = 184
         const val TILE_HEIGHT = 201
     }

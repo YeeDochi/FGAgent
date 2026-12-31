@@ -184,6 +184,7 @@ class RaiseWalk(
         toMenu(MenuMark.TitleEnhance, ENHANCE)
         openEntry(entry)
         openServants(title, layout)
+        arrange(title, ENHANCE_SORTING, MenuMark.HighestFirst)
 
         return choose(title, layout, servant, level)
     }

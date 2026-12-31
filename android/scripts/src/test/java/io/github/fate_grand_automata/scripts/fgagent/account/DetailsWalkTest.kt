@@ -99,8 +99,8 @@ class DetailsWalkTest {
             fill(key.x - 100..key.x - 71, key.y - 15..key.y + 14, 255)
         }.toPicture()
 
-        private val byLevel = dialog(AccountWalk.BY_LEVEL)
-        private val byDate = dialog(AccountWalk.BY_DATE)
+        private val byLevel = dialog(ListWalk.BY_LEVEL)
+        private val byDate = dialog(ListWalk.BY_DATE)
 
         override fun look() = when (shown) {
             Shown.Origins -> if (isSorting) byLevel else origins.map { it.look() }[if (isAgain) 1 else 0]
@@ -113,9 +113,9 @@ class DetailsWalkTest {
         override fun tap(x: Int, y: Int) {
             val isList = shown == Shown.Origins || shown == Shown.List
             when {
-                isSorting -> isSorting = Point(x, y) != AccountWalk.SORT_OK
+                isSorting -> isSorting = Point(x, y) != ListWalk.SORT_OK
 
-                isList && x == AccountWalk.SORT.x && y == AccountWalk.SORT.y -> isSorting = true
+                isList && x == ListWalk.SORT.x && y == ListWalk.SORT.y -> isSorting = true
 
                 y == 63 && shown == Shown.Details && deafCloses > 0 -> deafCloses--
 

@@ -147,6 +147,9 @@ class StoryParties @Inject constructor(
      */
     private var inRecommended = emptySet<Int>()
 
+    /** Craft Essences that the list of the game did not show in this run, by collection number */
+    private val absentCraftEssences = mutableSetOf<Int>()
+
     /**
      * Whether the [models] have left a party that somebody else has put there. Then that one goes, and not the one
      * that was put in last.
@@ -322,7 +325,13 @@ class StoryParties @Inject constructor(
      * Without those whom the list of the game does not show. Whoever is in the party already is not looked for there, so they
      * may stay. Without them the model could not compare the party of now with others.
      */
-    private fun accountToChange() = missing.present(besides = inRecommended)
+    private fun accountToChange() = missing.present(besides = inRecommended).run {
+        if (absentCraftEssences.isEmpty()) {
+            this
+        } else {
+            copy(craftEssences = craftEssences.filter { it.number !in absentCraftEssences })
+        }
+    }
 
     /** Who was in front in the last battle, or else who was put in last. `null` if nobody knows either */
     private fun lastFront(): SeenParty? {
@@ -583,7 +592,21 @@ class StoryParties @Inject constructor(
             }
             log("Putting the chosen party into party $party: ${plan.members.joinToString { "No.${it.servant}" }}")
             var put = plan.members
-            walk.putHere(party, known) { limit -> members(question, plan, limit).also { put = it } }
+            var tries = 0
+            while (true) {
+                val chosenNow = plan
+                try {
+                    walk.putHere(party, known) { limit -> members(question, chosenNow, limit).also { put = it } }
+                    break
+                } catch (e: PartyException) {
+                    if (e.problem != PartyProblem.NotInList || ++tries > OTHER_PARTIES) throw e
+                    leaveOut(e)
+                    val other = tryFor(chosen.title) { models.party(question.copy(account = accountToChange()), costs) }
+                    plan = other?.takeIf { it.members.isNotEmpty() } ?: throw e
+                    log("Another party instead: ${plan.members.joinToString { "No.${it.servant}" }}")
+                    tell(plan.news(party, question))
+                }
+            }
             inRecommended = put.map { it.servant }.toSet()
             hasPut(put)
         } catch (e: PartyException) {
@@ -637,11 +660,26 @@ class StoryParties @Inject constructor(
         PartyNews.Changed(number, winNow, win)
     }
 
+    /** Whoever is not in the list of the game is not offered again in this run. */
+    private fun leaveOut(problem: PartyException) {
+        val number = problem.number ?: return
+        val account = accounts.account()
+        if (problem.isCraftEssence) {
+            absentCraftEssences += number
+        } else {
+            account.servants.find { it.number == number }?.let(missing::note)
+            inRecommended -= number
+        }
+        val name = if (problem.isCraftEssence) accounts.catalog.craftEssences[number]?.name else nameOf(number)
+        log("${name ?: "No.$number"}: 게임 목록에서 찾지 못해 빼고 다시 고름")
+    }
+
     /** The one from before goes, if the party screen is still there. */
     private fun keep(party: Int, reason: Exception) {
         log("The chosen party was not put in, so the one of before goes: ${reason.message}")
         walk.show(party)
-        tell(PartyNews.Fixed(party, win = null))
+        val wanted = prefs.recommendedParty
+        tell(if (party == wanted) PartyNews.Fixed(party, win = null) else PartyNews.Instead(party, wanted))
     }
 
     /** @param limit what the game allows. It grows with the level of the Master */
@@ -668,5 +706,8 @@ class StoryParties @Inject constructor(
 
     private companion object {
         const val FRONT_LINE = 3
+
+        /** How often another party is chosen if somebody is not in the list. Each search takes up to two minutes. */
+        const val OTHER_PARTIES = 2
     }
 }

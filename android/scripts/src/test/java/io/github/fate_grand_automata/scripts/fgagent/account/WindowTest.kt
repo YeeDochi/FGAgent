@@ -283,9 +283,9 @@ class WindowTest {
      */
     private inner class SortPhone(
         private val beforeTap: Int? = null,
-        private var key: Point = AccountWalk.BY_LEVEL,
+        private var key: Point = ListWalk.BY_LEVEL,
         private val list: Map<Point, MenuPicture> = emptyMap(),
-        private val places: AccountWalk.SortPlaces = AccountWalk.ENHANCE_SORTING,
+        private val places: ListWalk.SortPlaces = ListWalk.ENHANCE_SORTING,
     ) : MenuScreen {
         override val stage = MenuStage(Drawing.WIDTH)
         private val switch = places.switches.first()
@@ -323,13 +323,13 @@ class WindowTest {
                 ++taps == beforeTap -> pages = 2
 
                 !isOpen -> {
-                    check(isNear(AccountWalk.SORT))
+                    check(isNear(ListWalk.SORT))
                     isOpen = true
                     key = saved.first
                     isSmart = saved.second
                 }
 
-                isNear(AccountWalk.SORT_OK) -> {
+                isNear(ListWalk.SORT_OK) -> {
                     isOpen = false
                     saved = key to isSmart
                 }
@@ -346,16 +346,16 @@ class WindowTest {
 
     @TestFactory
     fun `the list is sorted whenever a window comes up`() = listOf(
-        "servants" to AccountWalk.ENHANCE_SORTING,
-        "Craft Essences" to AccountWalk.CRAFT_ESSENCE_SORTING,
+        "servants" to ListWalk.ENHANCE_SORTING,
+        "Craft Essences" to ListWalk.CRAFT_ESSENCE_SORTING,
     ).flatMap { (name, places) ->
         val (byLevel, other) = places.keys.first() to places.keys[places.keys.size - 2]
 
         (0..5).map { beforeTap ->
             dynamicTest("$name $beforeTap") {
                 val phone = SortPhone(beforeTap, byLevel, places = places)
-                val before = Walk(phone).sort(MenuMark.TitleSkills, AccountWalk.Sorting(other), places)
-                assertEquals(AccountWalk.Sorting(byLevel, setOf(places.switches.first())), before)
+                val before = Walk(phone).sort(MenuMark.TitleSkills, ListWalk.Sorting(other), places)
+                assertEquals(ListWalk.Sorting(byLevel, setOf(places.switches.first())), before)
                 assertEquals(other to false, phone.saved)
                 assertTrue(!phone.isOpen)
             }
@@ -373,16 +373,16 @@ class WindowTest {
     @Test
     fun `a list that is sorted by date is read by level`() {
         val lists = mapOf(
-            AccountWalk.BY_LEVEL to wholeList("lists-08.png"),
-            AccountWalk.BY_DATE to wholeList("lists-09.png"),
+            ListWalk.BY_LEVEL to wholeList("lists-08.png"),
+            ListWalk.BY_DATE to wholeList("lists-09.png"),
         )
-        val dated = AccountSamples.readers.lists.read(lists.getValue(AccountWalk.BY_DATE), ListLayout.Skills)
+        val dated = AccountSamples.readers.lists.read(lists.getValue(ListWalk.BY_DATE), ListLayout.Skills)
         assertTrue(dated.size == 10 && dated.all { it.card != null && it.level == null })
 
-        val phone = SortPhone(key = AccountWalk.BY_DATE, list = lists)
+        val phone = SortPhone(key = ListWalk.BY_DATE, list = lists)
         val cards = Walk(phone).all(MenuMark.TitleSkills, ListLayout.Skills)
         assertEquals(List(5) { 1 }, cards.values.map { it.level })
-        assertEquals(AccountWalk.BY_DATE to true, phone.saved)
+        assertEquals(ListWalk.BY_DATE to true, phone.saved)
         assertTrue(!phone.isOpen)
     }
 

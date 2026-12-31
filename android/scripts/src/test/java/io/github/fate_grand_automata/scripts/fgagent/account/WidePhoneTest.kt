@@ -82,7 +82,7 @@ class WidePhoneTest {
         override fun wait(duration: Duration) = Unit
 
         fun walk() = RaiseWalk(
-            this,
+            Sortable(this) { at == "list" },
             AccountSamples.readers,
             RaiseButtons(
                 listOf("ok-kr", "ok").map {

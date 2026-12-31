@@ -487,11 +487,11 @@ class StoryPartiesModelsTest {
     }
 
     /**
-     * The player has taken them out of the party since the last run, and maybe burned them. If the model could name them again after a
-     * defeat, the list would be searched in vain, and the party that has lost would go every time.
+     * The player has taken them out of the party since the last run, and maybe burned them. The model chooses again without them. Before,
+     * the party went that was shown first, and that was one of the player.
      */
     @Test
-    fun `whoever is only in the saved party is not offered after a defeat`() {
+    fun `another party is chosen if somebody is not in the list`() {
         every { anyConstructed<PartyWalk>().putHere(any(), any(), any()) } answers {
             val members = thirdArg<(Int) -> List<PartyMember>>()(limit)
             if (members.any { it.servant == 2 }) throw PartyException(PartyProblem.NotInList, 2)
@@ -499,30 +499,48 @@ class StoryPartiesModelsTest {
 
             PartyCost(0, limit)
         }
-        // Another party, and one with somebody in the place of No.2 who is not recognised
-        for (there in listOf(shown(members(1, 6)), shown(before) + (1 to null))) {
-            put = null
-            missing = MissingServants(accounts)
-            account = account.withStoryParty(STORY_PARTY, before)
-            inGame = there
-            val models = FakeModels(
-                party = { asked ->
-                    PartyAnswer(FRIEND, if (asked.account.servants.any { it.number == 2 }) before else members(1, 5))
-                },
-            )
-            val parties = parties(models)
-            parties.pickFriend()
-            assertFalse(parties.put(canGoBack = true))
-            assertNull(put)
-            assertEquals(before, account.storyParty)
-
-            parties.onLost(KEY)
-            missing.note(OwnedServant(2, LEVEL))
-            parties.pickFriend()
+        inGame = shown(members(1, 6))
+        val models = FakeModels(
+            party = { asked ->
+                PartyAnswer(FRIEND, if (asked.account.servants.any { it.number == 2 }) before else members(1, 5))
+            },
+        )
+        parties(models).run {
+            pickFriend()
+            assertFalse(put(canGoBack = true))
             assertEquals(listOf(1, 3, 4, 5, 6), models.questions.last().servants)
-            assertFalse(parties.put(canGoBack = true))
             assertEquals(members(1, 5), put)
+            assertEquals(members(1, 5), account.storyParty)
+
+            onLost(KEY)
+            pickFriend()
         }
+        assertEquals(listOf(1, 3, 4, 5, 6), models.questions.last().servants)
+    }
+
+    /** Each search goes through the whole list, so it ends after a few. The player reads that another party goes. */
+    @Test
+    fun `the party of before goes if nobody is ever in the list`() {
+        var searches = 0
+        every { anyConstructed<PartyWalk>().number() } returns 13
+        every { anyConstructed<PartyWalk>().putHere(any(), any(), any()) } answers {
+            searches++
+            throw PartyException(PartyProblem.NotInList, thirdArg<(Int) -> List<PartyMember>>()(limit).last().servant)
+        }
+        inGame = shown(members(1, 6))
+        val models = FakeModels(
+            party = { asked ->
+                PartyAnswer(FRIEND, members(*asked.account.servants.take(2).map { it.number }.toIntArray()))
+            },
+        )
+        parties(models).run {
+            pickFriend()
+            assertFalse(put(canGoBack = true))
+        }
+
+        assertEquals(3, searches)
+        assertEquals(PartyNews.Instead(13, STORY_PARTY), news.last())
+        assertEquals(before, account.storyParty)
     }
 
     /** Nobody is put in by the answer, and without them there would be none about their own party. */

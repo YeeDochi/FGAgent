@@ -135,7 +135,7 @@ internal class AccountPhone(
 
     private fun list(layout: ListLayout, order: Order): MenuPicture {
         val sorted = when (order.key) {
-            AccountWalk.BY_LEVEL -> servants.sortedByDescending { it.level }
+            ListWalk.BY_LEVEL -> servants.sortedByDescending { it.level }
             BY_NP -> servants.sortedByDescending { it.np }
             else -> servants
         }
@@ -147,14 +147,14 @@ internal class AccountPhone(
                 mark(MenuMark.TitleOrigins)
                 // The open tab
                 fill(33..62, 158..227, 40, 180, 220)
-                val filter = AccountWalk.FILTER
+                val filter = ListWalk.FILTER
                 val y = filter.y - 40..filter.y + 40
                 if (isFiltered) {
                     fill(filter.x - 70..filter.x + 70, y, 16, 120, 233)
                 } else {
                     fill(filter.x - 70..filter.x + 70, y, 227, 100, 9)
                 }
-                if (order.key == AccountWalk.BY_LEVEL) mark(MenuMark.SortedByLevel)
+                if (order.key == ListWalk.BY_LEVEL) mark(MenuMark.SortedByLevel)
                 if (order.key == BY_NP) mark(MenuMark.SortedByNp)
             } else {
                 mark(if (layout == ListLayout.Skills) MenuMark.TitleSkills else MenuMark.TitleAppends)
@@ -162,7 +162,7 @@ internal class AccountPhone(
             if (!order.isUp) {
                 mark(
                     when {
-                        order.key == AccountWalk.BY_DATE -> MenuMark.NewestFirst
+                        order.key == ListWalk.BY_DATE -> MenuMark.NewestFirst
                         layout == ListLayout.Origins -> MenuMark.HighestOriginFirst
                         else -> MenuMark.HighestFirst
                     },
@@ -206,14 +206,14 @@ internal class AccountPhone(
         val chosen = dialog
         when {
             chosen != null -> dialog = when {
-                isAt(AccountWalk.SORT_OK) -> null.also { orders[at] = chosen }
+                isAt(ListWalk.SORT_OK) -> null.also { orders[at] = chosen }
                 at != At.Origins && isAt(SMART) -> chosen.copy(isSmart = !chosen.isSmart)
-                else -> chosen.copy(key = AccountWalk.ENHANCE_SORTING.keys.first(::isAt))
+                else -> chosen.copy(key = ListWalk.ENHANCE_SORTING.keys.first(::isAt))
             }
 
-            hasFilters && isAt(AccountWalk.FILTER_RESET) -> isReset = true
+            hasFilters && isAt(ListWalk.FILTER_RESET) -> isReset = true
 
-            hasFilters && isAt(AccountWalk.FILTER_OK) -> {
+            hasFilters && isAt(ListWalk.FILTER_OK) -> {
                 hasFilters = false
                 if (isReset && !keepsFilter) isFiltered = false
             }
@@ -243,9 +243,9 @@ internal class AccountPhone(
 
             at == At.Appends && isAt(CHOOSE_SERVANT) -> at = At.AppendList
 
-            at in LISTS && isAt(AccountWalk.SORT) -> dialog = orders.getValue(at)
+            at in LISTS && isAt(ListWalk.SORT) -> dialog = orders.getValue(at)
 
-            at == At.Origins && isAt(AccountWalk.FILTER) -> hasFilters = true
+            at == At.Origins && isAt(ListWalk.FILTER) -> hasFilters = true
 
             at in LISTS && isAt(DIRECTION) -> orders.computeIfPresent(at) { _, order -> order.copy(isUp = !order.isUp) }
 
@@ -269,8 +269,8 @@ internal class AccountPhone(
         /** None that the scan ever chooses */
         private val BY_RARITY = Point(798, 286)
         private val BY_NP = Point(1116, 286)
-        private val NAMES = mapOf(AccountWalk.BY_LEVEL to "Level", BY_NP to "Np", AccountWalk.BY_DATE to "Date")
-        private val SMART = AccountWalk.ENHANCE_SORTING.switches.first()
+        private val NAMES = mapOf(ListWalk.BY_LEVEL to "Level", BY_NP to "Np", ListWalk.BY_DATE to "Date")
+        private val SMART = ListWalk.ENHANCE_SORTING.switches.first()
 
         private val MENU = Point(1845, 975)
         private val CLOSE = Point(137, 63)

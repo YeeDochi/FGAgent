@@ -41,7 +41,7 @@ class ListScroller(
 
     /** The longest swipe that shows every row in full at least once, and a little less */
     private val by = min(
-        (layout.view.last - layout.view.first - ROW_HEIGHT * layout.zoom) * SPARE,
+        layout.view.last - layout.view.first - ROW_HEIGHT * layout.zoom - SLIDE,
         2 * PITCH_Y * layout.zoom * SPARE,
     ).round()
 
@@ -315,6 +315,9 @@ class ListScroller(
         /** Of a card, at the size at which they were measured */
         private const val ROW_HEIGHT = 201
         private const val SPARE = 0.90
+
+        /** How much further than the finger a list may go. It was about 27 on a phone (2026-12-31, over 44 pages), so twice that */
+        private const val SLIDE = 60
 
         /** Where a swipe starts, above the end of the list */
         private const val FROM_BOTTOM = 80

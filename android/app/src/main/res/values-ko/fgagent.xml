@@ -218,6 +218,7 @@
     <string name="run_party_changed">%1$s 새로 짬</string>
     <string name="run_party_changed_win">%1$s 새로 짬 · 승률 %2$s</string>
     <string name="run_party_fixed">%1$s 고정</string>
+    <string name="run_party_instead">%1$d번에 못 넣음 · %2$s으로</string>
     <string name="run_party_fixed_win">%1$s 고정 · 승률 %2$s</string>
     <string name="run_support">프렌드 고르는 중</string>
     <string name="run_talk">이야기 넘기는 중</string>

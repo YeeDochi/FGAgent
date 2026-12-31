@@ -218,6 +218,7 @@
     <string name="run_party_changed">%1$s changes</string>
     <string name="run_party_changed_win">%1$s changes · %2$s to win</string>
     <string name="run_party_fixed">%1$s is fixed</string>
+    <string name="run_party_instead">Party %1$d failed · %2$s goes</string>
     <string name="run_party_fixed_win">%1$s is fixed · %2$s to win</string>
     <string name="run_support">Choosing a friend</string>
     <string name="run_talk">Skipping the talk</string>

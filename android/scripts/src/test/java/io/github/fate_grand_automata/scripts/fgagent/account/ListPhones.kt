@@ -336,3 +336,66 @@ class ItemListPhone(
         }
     }
 }
+
+/** The dialog for the order of a list. A tap that is not on a button is an error. */
+internal class SortDialog(private val stage: MenuStage, private val places: ListWalk.SortPlaces) {
+    /** What is chosen in it. `null` while it is closed */
+    var chosen: ListWalk.Sorting? = null
+        private set
+    private val drawn = mutableMapOf<ListWalk.Sorting, MenuPicture>()
+
+    fun open(order: ListWalk.Sorting) {
+        chosen = order
+    }
+
+    fun look() = drawn.getOrPut(chosen!!) {
+        val (key, switches) = chosen!!
+        Drawing(intArrayOf(90, 90, 90), stage).apply {
+            paste(AccountSamples.pictures("account").getValue(MenuMark.SortDialog.file), MenuMark.SortDialog.at!!)
+            val x = stage.x(key)
+            fill(x - 120..x + 120, key.y - 40..key.y + 40, 240)
+            for (switch in switches) {
+                val middle = stage.x(switch)
+                fill(middle - 42..middle + 42, switch.y - 30..switch.y + 30, 20, 160, 250)
+            }
+        }.toPicture()
+    }
+
+    /** @return the order of the list if the dialog was closed with that */
+    fun tap(x: Int, y: Int): ListWalk.Sorting? {
+        fun isAt(point: Point) = abs(x - stage.x(point)) < 30 && abs(y - point.y) < 30
+        val now = chosen!!
+        if (isAt(ListWalk.SORT_OK)) {
+            chosen = null
+            return now
+        }
+        val switch = places.switches.find(::isAt)
+        chosen = if (switch == null) {
+            now.copy(key = places.keys.first(::isAt))
+        } else {
+            now.copy(switches = if (switch in now.switches) now.switches - switch else now.switches + switch)
+        }
+
+        return null
+    }
+}
+
+/** A [phone] whose list also has the dialog for its order. What the list shows doesn't depend on that. */
+internal class Sortable(
+    private val phone: MenuScreen,
+    var order: ListWalk.Sorting = ListWalk.Sorting(ListWalk.BY_LEVEL, setOf(ListWalk.ENHANCE_SORTING.switches.first())),
+    private val isList: () -> Boolean,
+) : MenuScreen by phone {
+    private val dialog = SortDialog(phone.stage, ListWalk.ENHANCE_SORTING)
+
+    override fun look() = if (dialog.chosen != null) dialog.look() else phone.look()
+
+    override fun tap(x: Int, y: Int) {
+        val button = ListWalk.SORT
+        when {
+            dialog.chosen != null -> dialog.tap(x, y)?.let { order = it }
+            isList() && abs(x - stage.x(button)) < 30 && abs(y - button.y) < 30 -> dialog.open(order)
+            else -> phone.tap(x, y)
+        }
+    }
+}

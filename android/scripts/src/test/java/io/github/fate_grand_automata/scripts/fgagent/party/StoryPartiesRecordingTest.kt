@@ -659,6 +659,7 @@ class StoryPartiesRecordingTest {
             is PartyNews.Kept -> "kept: party $number, win ${text(win)}"
             is PartyNews.Changed -> "changed: party $number, win ${text(win)}, now ${text(before)}"
             is PartyNews.Fixed -> "fixed: party $number, win ${text(win)}"
+            is PartyNews.Instead -> "instead of party $wanted: party $number"
         }
     }
 }

@@ -43,6 +43,9 @@ sealed interface PartyNews {
 
     /** Nobody changes it. @param win `null` if the battle isn't known, or the model doesn't say it */
     data class Fixed(override val number: Int?, val win: Float?) : PartyNews
+
+    /** The chosen one could not be put into party [wanted], so this one goes, which was there before. */
+    data class Instead(override val number: Int, val wanted: Int) : PartyNews
 }
 
 /** @param shape what the line has to look like then, as it may not cover what is read from this screen */

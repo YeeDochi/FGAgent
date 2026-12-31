@@ -51,15 +51,18 @@ enum class ListLayout(
     /** The same for append skills */
     Appends(6, 1.3418, 141, 292..1080, 1852..1871, 312..1027, covered = 82..114, skills = 5),
 
-    /** To choose a servant for a place of a party, with the largest cards */
+    /**
+     * To choose a servant for a place of a party, with eight in a row. It had the largest cards at first, which took more than twice
+     * as many pages, and showed less than two rows of the Craft Essences.
+     */
     PartyServants(
-        6, 1.3418, 141, 270..1080, 1852..1871, 283..1059,
+        8, 1.0, 141, 270..1080, 1852..1871, 283..1059,
         covered = 114..140, barSide = Side.Right, isParty = true,
     ),
 
     /** The same for its Craft Essence */
     PartyCraftEssences(
-        6, 1.3418, 145, 538..1080, 1852..1871, 548..1057,
+        8, 1.0, 145, 538..1080, 1852..1871, 548..1057,
         covered = 100..180, barSide = Side.Right, isParty = true,
     ),
     ;
