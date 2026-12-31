@@ -1,5 +1,7 @@
 # FGAgent (Laplace) TODO
 
+> **요구사항은 [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)가 기준입니다.** 이 문서는 할 일 목록입니다.
+
 최종 갱신: 2026-12-27 (`main` 기준)  
 원칙: **성능·안정성 최우선 → UI/UX 마감 → 배포**
 

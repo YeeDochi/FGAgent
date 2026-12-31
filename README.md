@@ -24,6 +24,7 @@
 
 | 목적 | 바로가기 |
 |---|---|
+| **요구사항 (기준 문서)** | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) |
 | 프로젝트 목표 · 4대 모듈 명명 · 개발 기록 | [`docs/GOAL_AND_REQUIREMENTS.md`](docs/GOAL_AND_REQUIREMENTS.md) |
 | 현재 상태 및 인수인계 요약 | [`HANDOFF.md`](HANDOFF.md) |
 | 우선순위 작업 목록 (TODO) | [`TODO.md`](TODO.md) |

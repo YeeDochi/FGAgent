@@ -1,5 +1,7 @@
 # FGAgent (Laplace) Roadmap
 
+> **요구사항은 [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)가 기준입니다.** 이 문서는 지난 계획입니다.
+
 새 계정에서 FGO 메인 스토리를 **전투·파티 편성·프렌드 선택·서번트 육성·소환**까지 AI가 스스로 돌파하고, PC 없이 **단독 안드로이드 앱(Laplace)**으로 실행하는 전체 로드맵입니다.
 
 세부 남은 작업은 [`TODO.md`](TODO.md), 에이전트 간 협업 상세 기록은 [`docs/GOAL_AND_REQUIREMENTS.md`](docs/GOAL_AND_REQUIREMENTS.md)를 참고하세요.
