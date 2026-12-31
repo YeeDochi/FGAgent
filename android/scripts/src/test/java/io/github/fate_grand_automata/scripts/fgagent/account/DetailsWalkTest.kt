@@ -19,13 +19,17 @@ class DetailsWalkTest {
      * A phone whose lists have these cards. It opens what is tapped, and always shows the same details.
      *
      * @param hasTotal whether the tab says how many cards there are
+     * @param deafCloses so many taps on the button that closes the details do nothing
+     * @param startsInDetails whether somebody is open already
      */
     private class Phone(
         private val cards: List<Card> = listOf(sure(5), doubt(77)),
         private val hasTotal: Boolean = false,
+        private var deafCloses: Int = 0,
+        startsInDetails: Boolean = false,
     ) : MenuScreen {
         override val stage = MenuStage(Drawing.WIDTH)
-        private var shown = Shown.Origins
+        private var shown = if (startsInDetails) Shown.Details else Shown.Origins
         private var isSorting = false
         private var isAgain = false
 
@@ -48,7 +52,7 @@ class DetailsWalkTest {
             }
         }
         private val servants = list(ListLayout.Skills, MenuMark.TitleSkills, MenuMark.NewestFirst)
-        private val details = Drawing(GRAY).toPicture()
+        private val details = DetailCanvas().apply { skill(1, 600, 9, isOwn = true) }.picture
         private val menu = Drawing(GRAY).apply {
             mark(MenuMark.TitleEnhance)
             paste(pictures.getValue(MenuMark.EntrySkills.file), ENTRY)
@@ -113,6 +117,8 @@ class DetailsWalkTest {
 
                 isList && x == AccountWalk.SORT.x && y == AccountWalk.SORT.y -> isSorting = true
 
+                y == 63 && shown == Shown.Details && deafCloses > 0 -> deafCloses--
+
                 // The button that leaves a screen
                 y == 63 -> shown = if (shown == Shown.Details) Shown.Origins else Shown.Menu
 
@@ -161,6 +167,22 @@ class DetailsWalkTest {
         assertEquals(2, phone.opened)
         assertEquals(listOf(5 to 90, 77 to 90), now.servants.map { it.number to it.level })
         assertEquals(emptyList(), now.unclear)
+    }
+
+    @Test
+    fun `the details are closed again when the game did not take the tap`() {
+        val phone = Phone(deafCloses = 2)
+        val now = walk(answered, phone)
+
+        assertEquals(2, phone.opened)
+        assertEquals(listOf(5 to 90, 77 to 90), now.servants.map { it.number to it.level })
+    }
+
+    @Test
+    fun `a scan can begin where somebody is open`() {
+        val phone = Phone(startsInDetails = true)
+
+        assertEquals(listOf(5 to 90, 77 to 90), walk(answered, phone).servants.map { it.number to it.level })
     }
 
     @Test

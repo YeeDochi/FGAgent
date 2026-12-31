@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
 import io.github.fate_grand_automata.scripts.IImageLoader
+import io.github.fate_grand_automata.scripts.ai.BundledModel
 import io.github.fate_grand_automata.scripts.ai.CurrentModels
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckNet
@@ -214,10 +215,21 @@ class StoryPartiesRecordingTest {
             decks,
             scanner = mockk { every { readers } returns mockk(relaxed = true) },
             finder = mockk { every { partyScreen.supportPlace(any(), any()) } answers { supportPlace } },
-            shown = mockk { every { read(any()) } answers { inGame } },
+            shown = mockk {
+                every { read(any()) } answers { inGame }
+                every { readable } returns Decks.readable
+            },
             button = button,
             models = CheckedModels(
-                CurrentModels(nets = mockk { every { openDeckNet() } returns net }, files, decks, accounts),
+                CurrentModels(
+                    nets = mockk {
+                        every { formatOf(any()) } answers { BundledModel.usual(firstArg()).format }
+                        every { openDeckNet() } returns net
+                    },
+                    files,
+                    decks,
+                    accounts,
+                ),
             ),
             missing = MissingServants(accounts),
         )

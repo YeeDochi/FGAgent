@@ -103,8 +103,9 @@ class Obs1611ParityTest {
                     .format(dimPct) +
                     "end-to-end token_v1 action agreement: $sameActions/$totalActions",
             )
-            // Not all: the tables have skills and NPs as they are against a foe without traits or field
-            assertTrue(dimPct >= 99.9, "Expected >=99.9%% rich dim parity, got %.2f%%".format(dimPct))
+            // Not all: the tables have skills and NPs as they are against a foe without traits or field. How many that is depends on
+            // who was drawn for the battles: 41 of 36,917 with one set of servants, and 54 with one more in it
+            assertTrue(dimPct >= 99.8, "Expected >=99.8%% rich dim parity, got %.2f%%".format(dimPct))
             assertTrue(
                 otherActions.size <= 1,
                 "Expected <=1 borderline action diff from precomputed rich_code, got ${otherActions.size}: $otherActions",

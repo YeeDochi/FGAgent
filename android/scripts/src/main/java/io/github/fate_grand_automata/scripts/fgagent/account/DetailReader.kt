@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.hud.MatchTemplate
 import io.github.fate_grand_automata.scripts.hud.findTops
 import io.github.fate_grand_automata.scripts.hud.round
 import io.github.lib_automata.Pixels
+import kotlin.math.roundToInt
 
 /**
  * Where [columns] of the box with the details of a servant can be on this screen, which are those of 16:9. On a longer screen
@@ -44,9 +45,16 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
         val np = menus.find(picture, MenuWord.DetailNp, HEAD_ROWS, picture.stage.width / 2..picture.stage.width)
             ?: return null
 
+        // The Fous of a Grand Servant are in a row between them. They have no slash, so they can't be taken for the others
+        val (hp, atk) = listOf(FOU_Y, FOU_Y - GRAND_ROW).firstNotNullOfOrNull { y ->
+            fou(picture, np.x + FOU_HP_X, np.y + y)?.let { hp ->
+                fou(picture, np.x + FOU_ATK_X, np.y + y)?.let { atk -> hp to atk }
+            }
+        } ?: return null
+
         return Head(
-            fou(picture, np.x + FOU_HP_X, np.y + FOU_Y) ?: return null,
-            fou(picture, np.x + FOU_ATK_X, np.y + FOU_Y) ?: return null,
+            hp,
+            atk,
             done(picture, np.x + NP_QUEST_X, np.y, MOST_NP_QUESTS),
             done(picture, np.x + SKILL_QUEST_X, np.y, MOST_QUESTS),
         )
@@ -141,6 +149,14 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
         template.height + 2 * SLACK,
     )
 
+    /** The same in a part of the picture */
+    private fun GrayImage.around(template: MatchTemplate, x: Int, y: Int): GrayImage {
+        val left = (x - template.width / 2 - SLACK).coerceIn(0, width)
+        val top = (y - template.height / 2 - SLACK).coerceIn(0, height)
+
+        return part(left, top, template.width + 2 * SLACK, template.height + 2 * SLACK)
+    }
+
     /** For each upgrade there is a red triangle behind the name. Those in the text below it say which effects are new. */
     private fun skills(picture: MenuPicture): List<Skill> {
         val columns = picture.inBox(LABEL_X)
@@ -187,11 +203,32 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
         if (name.values.isEmpty()) return null
         val light = name.values.sorted()[name.values.size * 995 / 1000]
         if (light < DARK_NAME) return 0
-        val word = levelWord.findIn(name)?.takeIf { it.score >= MIN_GLYPH } ?: return null
-        val digitX = left + word.x + LEVEL_DIGIT_X
-        val digitY = top + word.y + levels[0].height / 2
-        val first = best(levels, picture.around(levels[0], digitX, digitY))?.let { it + 1 } ?: return null
-        val hasZero = (zero.findIn(picture.around(zero, digitX + LEVEL_PITCH, digitY))?.score ?: 0.0) >= MIN_GLYPH
+        levelWord.findIn(name)?.takeIf { it.score >= MIN_GLYPH }?.let { word ->
+            return levelBehind(left + word.x, top + word.y) { template, x, y -> picture.around(template, x, y) }
+        }
+        // The game makes a name narrower that would be too long, so that it ends where the longest others do
+        val end = picture.crop(
+            x + LONG_NAME_END,
+            top - SLACK,
+            LEVEL_X.last - LONG_NAME_END + 1,
+            name.height + 2 * SLACK,
+        )
+        if (end.width == 0) return null
+        val (wide, word) = NARROW.map { end.resizeCubic((end.width / it).roundToInt(), end.height) }
+            .mapNotNull { wide -> levelWord.findIn(wide)?.let { wide to it } }
+            .maxByOrNull { (_, word) -> word.score } ?: return null
+
+        if (word.score < MIN_GLYPH) return null
+
+        return levelBehind(word.x, word.y) { template, x, y -> wide.around(template, x, y) }
+    }
+
+    /** @param x and [y] the upper left corner of "Lv." @param around the picture where a template should have its middle */
+    private fun levelBehind(x: Int, y: Int, around: (MatchTemplate, Int, Int) -> GrayImage): Int? {
+        val digitX = x + LEVEL_DIGIT_X
+        val digitY = y + levels[0].height / 2
+        val first = best(levels, around(levels[0], digitX, digitY))?.let { it + 1 } ?: return null
+        val hasZero = (zero.findIn(around(zero, digitX + LEVEL_PITCH, digitY))?.score ?: 0.0) >= MIN_GLYPH
 
         return when {
             !hasZero -> first
@@ -215,8 +252,9 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
     }
 
     private companion object {
-        /** It scrolls, so the word is only there while the box at the top is */
-        val HEAD_ROWS = 540..620
+        /** It scrolls, so the word is only there while the box at the top is. A Grand Servant has one row more above it. */
+        val HEAD_ROWS = 540..670
+        const val GRAND_ROW = 47
 
         // From the middle of "보구"
         const val FOU_HP_X = 48.75
@@ -260,6 +298,10 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
         // more than 225 when they aren't
         val LEVEL_X = 330..1062
         const val LEVEL_EXTRA = 6
+
+        // A name of 23 letters was 0.94 times as wide as its letters are elsewhere, and ended at 1030. "Lv.10" is 100 wide.
+        const val LONG_NAME_END = 900
+        val NARROW = (1..10).map { 1 - 0.03 * it }
         const val DARK_NAME = 170
 
         // From the left end of "Lv." to the middle of the digit behind it, and on to that of the next one

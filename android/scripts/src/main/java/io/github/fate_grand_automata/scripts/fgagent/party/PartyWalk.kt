@@ -179,7 +179,7 @@ class PartyWalk(
             // The pictures of the servants may still be loading
             if (look > 0) screen.wait(1.seconds)
             // The cost tells whether those who aren't recognised are the ones from before
-            val shown = read(unchanged()).filledFrom(known, support)
+            val shown = read(unchanged()).wearing(known, support, readers.readable()).filledFrom(known, support)
             val own = (shown - support).mapNotNull { (place, who) -> who?.let { place to it } }.toMap()
             if (own.size == (shown - support).size && own.values.sumOf(::costOf) == cost) {
                 val stay = members.staying(shown, support, known)

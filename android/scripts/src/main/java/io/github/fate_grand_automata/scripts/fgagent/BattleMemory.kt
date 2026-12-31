@@ -61,6 +61,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     private var foes = Foes(emptyList())
     private var enemiesLeft: Int? = null
     private var commandSpells: Int? = null
+    private val deck = CardDeck()
     private var spellsAtMost = Int.MAX_VALUE
 
     /** Whether the wave is still that of the battle before the party was revived, see [goesOnFrom] */
@@ -171,12 +172,14 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     fun skillUsed(slot: Int, skill: Int, isRefused: Boolean) {
         val member = front[slot] ?: return
         allies[member].skillUsed(skill, isRefused)
+        if (!isRefused && allies[member].shufflesCards(skill)) deck.shuffled()
     }
 
     fun masterSkillUsed(skill: Int) {
         val cooldown =
             plan.mysticCode?.skills?.getOrNull(skill)?.cooldown(MASTER_SKILL_LEVEL) ?: UNKNOWN_MASTER_COOLDOWN
         masterCooldowns = masterCooldowns.mapIndexed { i, it -> if (i == skill) cooldown else it }
+        if (plan.mysticCode?.skills?.getOrNull(skill)?.isCardShuffle == true) deck.shuffled()
     }
 
     fun commandSpellUsed() {
@@ -256,7 +259,22 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
             nextWaveEnemyCount = later.firstOrNull()?.size ?: 0,
             enemiesLeft = enemiesLeft ?: 0,
             commandSpells = commandSpells ?: 0,
+            waveTurn = if (wave == 1) turn else foes.turn + 1,
+            cardsLeft = deck.left(turn, front.filterNotNull()),
+            later = knownWaves().map { enemies -> enemies.map { it?.let(::unseen) } },
         )
+    }
+
+    /** As they will be when their wave begins */
+    private fun unseen(enemy: BattleSetup.Enemy) = Foe(enemy, slot = 0, enemy, guessedHp = null).state(turn = 0)
+
+    /** One for each wave that is still to come, as the game counts them. Empty where nobody knows who is in it. */
+    private fun knownWaves(): List<List<BattleSetup.Enemy?>> {
+        val left = max(waves, wave) - wave
+        val known =
+            found?.later?.map { wave -> List(SLOTS) { wave.front[it] } + wave.reserve } ?: plan.setup.waves.drop(wave)
+
+        return List(left) { known.getOrElse(it) { emptyList() } }
     }
 
     /**
@@ -334,6 +352,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
                 icon.picture.mean() >= SAME_BRIGHTNESS * max(ready.mean(), 1.0)
             cooldowns[skill] = if (isReady) 0 else max(cooldowns[skill], 1)
         }
+
+        fun shufflesCards(skill: Int) = member.servant.skills.getOrNull(skill)?.isCardShuffle == true
 
         fun skillUsed(skill: Int, isRefused: Boolean) {
             val cooldown = member.cooldown(skill)
@@ -459,7 +479,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
                 // Gauges fill by one per enemy turn and empty after the NP
                 charge = if (most > 0) (charge + turn - chargeReadAt) % (most + 1) else 0,
                 maxCharge = most,
-                buffs = spec.buffs,
+                buffs = spec.buffs.map { it.copy(isInnate = true) },
                 attribute = spec.attribute,
                 atk = spec.atk,
                 breakBars = breakBars,

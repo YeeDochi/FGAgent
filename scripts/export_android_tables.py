@@ -23,6 +23,7 @@ import math
 import sys
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -31,19 +32,21 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from env import fgo_sim_env  # noqa: E402
 from env.fgo_sim_env import (  # noqa: E402
     ATLAS_NA_PATH, FRONT_BASE_DIM, MAX_TURNS, MAX_WAVES, NP_FEAT_DIM, NUM_ACTIONS, OBS_DIM, TRAINING_FIELD_TRAITS,
     FGOSimEnv, _encode_effects, get_servant_pool,
 )
 from env.rich_obs import _encode as _encode_rich_effects  # noqa: E402
 from env.rich_obs import rich_features  # noqa: E402
+from harness import atlas_cards  # noqa: E402
 from sheba.servant_lookup import ALIASES, STORY_ALIASES, find_servant  # noqa: E402
 from simulator import (  # noqa: E402
     CRAFT_ESSENCES, MYSTIC_CODES, BattleEngine, Buff, CardType, CommandCard, Effect, EffectType as E, Enemy, NoblePhantasm,
     Servant, Skill, TargetType as T, equip_ce,
 )
 from simulator.engine import _buff  # noqa: E402
-from simulator.formulas import CLASS_AFFINITY  # noqa: E402
+from simulator.formulas import CLASS_AFFINITY, CLASS_ATK_MOD  # noqa: E402
 from simulator.models import BUFF_STATE, INSTANT, Combatant, incoming_traits, is_debuff  # noqa: E402
 from simulator.servant_pool import _PRESETS, STORY_FORMS, parse_servant, read_servant_data  # noqa: E402
 
@@ -72,10 +75,44 @@ BUFF_CONDITIONS = ("while_field", "while_has", "while_hp", "hp_scale", "per_stat
 NOT_SACRIFICED = "cantBeSacrificed"
 
 
+@lru_cache(maxsize=1)
+def owned_records() -> tuple[dict[str, Any], ...]:
+    """Everybody of `harness.atlas_cards`, with what they can do in Korea, and those who are only in Atlas NA: enemies.
+
+    The simulator learns about them too, so that the battles for the tests have the same servants. Names are the English ones
+    where there are some, because that is what nicknames and setups are written with."""
+    others = read_servant_data(ROOT / ATLAS_NA_PATH)  # several of them have the number 0
+    english = {d["collectionNo"]: d["name"] for d in others}
+    ours = {n: atlas_cards.with_upgrades(d, atlas_cards.korea(d)) | {"name": english.get(n, d["name"])}
+            for d in atlas_cards.load(atlas_cards.SERVANTS) for n in [d["collectionNo"]]}
+    records = [ours.get(d["collectionNo"], d) for d in others] + [d for n, d in ours.items() if n not in english]
+    fgo_sim_env._ATLAS_CACHE[str(ATLAS_NA_PATH.resolve())] = [parse_servant(d) for d in simulated(records)]
+    return tuple(records)
+
+
+def simulated(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Without those of classes that the simulator has no rules for"""
+    return [d for d in records if d["className"] in CLASS_ATK_MOD]
+
+
 def table_records() -> list[dict[str, Any]]:
-    """The servants of the tables: all of Atlas NA, then the story forms. Those share the number of the final form, and
-    whoever looks for a number has to get the first one."""
-    return [*read_servant_data(ROOT / ATLAS_NA_PATH), *STORY_FORMS.values()]
+    """The servants of the tables: all whom somebody can own, then the story forms. Those share the number of the final form,
+    and whoever looks for a number has to get the first one."""
+    return [*owned_records(), *STORY_FORMS.values()]
+
+
+def build_servant(record: dict[str, Any], **growth: Any) -> Servant:
+    return atlas_cards.own_class(parse_servant(record, **growth))
+
+
+def versions_of(record: dict[str, Any]) -> tuple[dict[int, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """The record with every version of each skill that has some, by place, and with every one of the Noble Phantasm"""
+    if "korea" not in record:
+        return {}, []
+    now = atlas_cards.korea(record)
+    skills = {i: [atlas_cards.with_upgrades(record, now.with_skill(i, done)) for done in range(count)]
+              for i, count in atlas_cards.skill_versions(record).items()}
+    return skills, [atlas_cards.with_upgrades(record, replace(now, np=done)) for done in range(len(record["npVersions"]))]
 
 
 # ---------- tables ----------
@@ -134,6 +171,8 @@ def skill_entry(versions: Sequence[Skill], lasting: _SkillBuffs, owner: Servant 
         entry["needs_ally"] = True
     if any(ef.effect_type is E.ORDER_CHANGE for ef in versions[0].effects):
         entry["order_change"] = True
+    if any(ef.effect_type is E.CARD_SHUFFLE for ef in versions[0].effects):
+        entry["card_shuffle"] = True
     for key in ("min_np", "min_stars"):
         if any(needed := [getattr(sk, key) for sk in versions]):
             entry[key] = by_level(needed)
@@ -228,9 +267,10 @@ class _StartingBuffs:
     """The passives and CE effects that matter to the app: what the engine puts on the party when a battle starts."""
 
     def __init__(self, records: Sequence[dict[str, Any]]) -> None:
-        self.everyone = {d["id"]: parse_servant(d) for d in records}
-        self.asked = marks_asked_for(e for s in self.everyone.values() for e in all_effects(s)).union(
-            *((*e.needs, *e.forbids) for s in self.everyone.values() for e in all_effects(s) if e.effect_type in BUFFS))
+        self.everyone = {d["id"]: build_servant(d) for d in records}
+        others = [build_servant(d) for record in records for skills, nps in [versions_of(record)] for d in (*sum(skills.values(), []), *nps)]
+        effects = [e for s in (*self.everyone.values(), *others) for e in all_effects(s)]
+        self.asked = marks_asked_for(effects).union(*((*e.needs, *e.forbids) for e in effects if e.effect_type in BUFFS))
 
     def entries(self, effects: Sequence[Effect], owner: Servant) -> list[dict[str, Any]]:
         entries = []
@@ -301,12 +341,13 @@ class _SkillBuffs:
         Not in here: what is over before anybody looks at the battle again, and what needs an instant death, because that
         is less likely than not."""
         split = len(versions[0].pre_effects)
+        is_last = any(e.effect_type is E.FORCE_DEATH and e.target is T.SELF for e in versions[0].effects)
         grid = [[(*o.pre_effects, *o.effects) for level in OVERCHARGE_LEVELS for o in [n.at_overcharge(level)]] for n in versions]
         surer = [self._surer(row[0], owner) for row in grid]
         parts: tuple[list, list] = [], []
         for i, e in enumerate(grid[0][0]):
             full = grid[0][0][split:] if i >= split else grid[0][0][:split]
-            if e.effect_type in INSTANT or 0 < e.turns <= 1 or (
+            if e.effect_type in INSTANT or 0 < e.turns <= 1 or is_last and e.target is T.SELF or (
                     (e.after_func or 0) > 0 and full[e.after_func - 1].effect_type is E.INSTANT_DEATH):
                 continue
             entry = self._entry(e, [row[i] for row in surer], full, owner)
@@ -329,9 +370,14 @@ class _SkillBuffs:
 
     @staticmethod
     def _surer(effects: Sequence[Effect | None], owner: Servant | None) -> list[Effect | None]:
-        """With the chances that debuffs have after the same skill has raised the user's success rate (Hyde's stun)."""
-        found, user = [], owner and replace(owner, buffs=[])
+        """With the chances that debuffs have after the same skill has raised the user's success rate (Hyde's stun), or has made
+        the user immune to the next one, which then is a debuff of their own."""
+        found, user, immune = [], owner and replace(owner, buffs=[]), 0
         for e in effects:
+            if user and e and e.effect_type is E.DEBUFF_IMMUNE and e.target is T.SELF and e.probability >= 1:
+                immune += e.times or 0
+            elif immune and e and is_debuff(e) and e.effect_type not in INSTANT and e.target is T.SELF:
+                immune, e = immune - 1, replace(e, probability=0.0)
             if user and e and e.effect_type is E.DEBUFF_CHANCE and e.target is T.SELF and e.reaches(user):
                 user.buffs.append(_buff(e, -1))
             elif user and user.buffs and e and is_debuff(e) and e.effect_type not in INSTANT:
@@ -371,6 +417,8 @@ class _SkillBuffs:
             entry["hpScale"] = by_level([[number(v) for v in x.hp_scale] for x in known])
         if e.choice is not None:
             entry["choice"] = e.choice
+        if e.effect_type is E.FIELD_ADD:
+            entry["addsField"] = list(e.grants)
         if e.min_stars:
             entry["minStars"] = e.min_stars
         for key, listed in {
@@ -412,24 +460,43 @@ class _SkillBuffs:
 def servant_entry(
     record: dict[str, Any], probe: _NpProbe, starting: _StartingBuffs, lasting: _SkillBuffs,
 ) -> dict[str, Any]:
-    versions = [parse_servant(record, np_level=min(level, NP_LEVELS[-1]), skill_levels=(level,) * 3)
-                for level in SKILL_LEVELS]
+    def by_levels(d: dict[str, Any]) -> list[Servant]:
+        return [build_servant(d, np_level=min(level, NP_LEVELS[-1]), skill_levels=(level,) * 3) for level in SKILL_LEVELS]
+
+    def phantasms(levels: Sequence[Servant]) -> dict[str, Any]:
+        """Its own NP, then those that skills can change it to"""
+        found: dict[str, Any] = {"np_gain": number(levels[0].np_gain)}
+        if card_np := {CARDS[c]: number(v) for c, v in levels[0].card_np_gain.items() if c in CARDS}:
+            found["card_np_gain"] = card_np
+        return found | {"nps": [probe.entry(n, levels[0]) for n in zip(*((v.noble_phantasm, *v.np_variants) for v in levels[:len(NP_LEVELS)]))]}
+
+    versions = by_levels(record)
     s = versions[0]
-    nps = zip(*((v.noble_phantasm, *v.np_variants) for v in versions[:len(NP_LEVELS)]))
     entry: dict[str, Any] = {
         "id": record["id"], "no": record["collectionNo"], "name": s.name, "class": s.class_name,
         "rarity": record["rarity"], "hp": s.max_hp, "atk": s.atk, "deck": [CARDS[c] for c in s.deck],
-        "star_weight": number(s.star_weight), "np_gain": number(s.np_gain),
+        "star_weight": number(s.star_weight), **phantasms(versions),
         "card_hits": {CARDS[c]: len(h) for c, h in s.hits.items() if c in CARDS},
         "skills": [skill_entry(k, lasting, s) for k in zip(*(v.skills for v in versions))],
-        "nps": [probe.entry(n, s) for n in nps],  # its own one, then those that skills can change it to
         "passives": starting.entries(s.passives, s),
     }
     if s.attribute:
         entry["attribute"] = s.attribute
-    if card_np := {CARDS[c]: number(v) for c, v in s.card_np_gain.items() if c in CARDS}:
-        entry["card_np_gain"] = card_np
+    skills, nps = versions_of(record)
+    if skills:
+        entry["skill_versions"] = {str(i): [skill_entry([v.skills[i] for v in levels], lasting, levels[0]) for levels in map(by_levels, some)]
+                                   for i, some in skills.items()}
+    if nps:
+        entry["np_versions"] = [phantasms(by_levels(d)) for d in nps]
     return entry
+
+
+def class_table() -> dict[str, dict[str, float]]:
+    """With the classes of servants that the simulator has no rules for"""
+    new = atlas_cards.load(atlas_cards.CLASSES)
+    return CLASS_AFFINITY | {
+        a: CLASS_AFFINITY.get(a, {}) | {d: v for d, v in row.items() if a in new["attack"] or d in new["attack"]}
+        for a, row in new["affinity"].items()}
 
 
 def alias_entries(records: Sequence[dict[str, Any]]) -> dict[str, int]:
@@ -454,7 +521,7 @@ def build_tables() -> dict[str, Any]:
     return {
         # The app refuses tables that were made for another model input
         "obs_dim": OBS_DIM, "num_actions": NUM_ACTIONS, "max_turns": MAX_TURNS, "max_waves": MAX_WAVES,
-        "class_affinity": CLASS_AFFINITY,  # attacker -> defender; 1 for pairs that are not listed
+        "class_affinity": class_table(),  # attacker -> defender; 1 for pairs that are not listed
         "mystic_codes": {key: {"name": mc.name, "skills": [skill_entry([sk], lasting, None) for sk in mc.skills]}
                          for key, mc in MYSTIC_CODES.items()},
         "craft_essences": {
@@ -472,7 +539,7 @@ class Roster:
     """Servants for the test battles that still know their Atlas id, which the simulator does not keep."""
 
     def __init__(self) -> None:
-        self.records = read_servant_data(ROOT / ATLAS_NA_PATH)  # what random parties are made of
+        self.records = simulated(owned_records())  # what random parties are made of
         self._by_id = {d["id"]: d for d in table_records()}
         self._ids: dict[int, tuple[int, Servant]] = {}
         for record, s in zip(self.records, get_servant_pool("atlas_na_all"), strict=True):
@@ -731,7 +798,8 @@ def buff_case(eng: BattleEngine, parts: Sequence[Sequence[Effect]], user: int | 
     field = [t for t in fields if rng.random() < 0.5]
     options = 1 + max((e.choice for effects in parts for e in effects if e.choice is not None), default=0)
     ally, target, choice, stars = (int(rng.integers(n)) for n in (FRONT_SIZE, FRONT_SIZE, options, 51))
-    eng.field_traits, eng.rng = set(field), _LikelyDice()
+    # A skill that changes the field starts from what it was at first
+    eng._base_field, eng.field_traits, eng.rng = frozenset(field), set(field), _LikelyDice()
     eng.hand = [CommandCard(0, CardType.BUSTER, stars)]
     front = list(eng.party)  # a copy, so that nothing is done to the cards
     for s in front:
@@ -769,7 +837,7 @@ def build_skill_cases(seed: int = 0) -> dict[str, Any]:
     cases = []
 
     def battle(ids: Sequence[int], level: int, code: str | None = None) -> None:
-        party = [replace(parse_servant(records[i], np_level=NP_LEVELS[-1], skill_levels=(level,) * 3), passives=())
+        party = [replace(build_servant(records[i], np_level=NP_LEVELS[-1], skill_levels=(level,) * 3), passives=())
                  for i in ids]
         eng.reset(party, waves, seed=0, mystic_code=MYSTIC_CODES.get(code))
 
@@ -777,7 +845,7 @@ def build_skill_cases(seed: int = 0) -> dict[str, Any]:
         others = [int(k) for k in rng.choice(len(records), size=FRONT_SIZE - 1, replace=False)]
         user, level = i % FRONT_SIZE, SKILL_LEVELS[i % len(SKILL_LEVELS)]
         ids = [*others[:user], i, *others[user:]]
-        for k in range(len(parse_servant(record).skills)):
+        for k in range(len(build_servant(record).skills)):
             battle(ids, level)
             cases.append({"name": f"{record['name']}, skill {k + 1}", "front": [records[j]["id"] for j in ids], "user": user,
                           "skill": k, "level": level} | buff_case(eng, [eng.party[user].skills[k].effects], user, asked, rng))
@@ -804,7 +872,7 @@ def build_np_cases(seed: int = 0) -> dict[str, Any]:
         others = [int(k) for k in rng.choice(len(records), size=FRONT_SIZE - 1, replace=False)]
         user, level = i % FRONT_SIZE, NP_LEVELS[i % len(NP_LEVELS)]
         ids = [*others[:user], i, *others[user:]]
-        party = [replace(parse_servant(records[j], np_level=level), passives=()) for j in ids]
+        party = [replace(build_servant(records[j], np_level=level), passives=()) for j in ids]
         for k, np_ in enumerate((party[user].noble_phantasm, *party[user].np_variants)):
             eng.reset(party, waves, seed=0)
             overcharge = int(rng.choice(OVERCHARGE_LEVELS))

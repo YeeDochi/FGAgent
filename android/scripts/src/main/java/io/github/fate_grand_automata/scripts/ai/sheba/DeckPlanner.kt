@@ -1,11 +1,13 @@
 package io.github.fate_grand_automata.scripts.ai.sheba
 
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
+import io.github.fate_grand_automata.scripts.fgagent.account.AccountValue
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckBook
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckGrowth
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckQuest
+import io.github.fate_grand_automata.scripts.fgagent.decks.DeckRankUps
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckServant
 import kotlin.math.max
 
@@ -49,8 +51,8 @@ class DeckRoster internal constructor(
                 servants = known.mapNotNull { book.servant(it.number, it.growth()) },
                 craftEssences = account.craftEssences.flatMap { ce ->
                     listOf(
-                        DeckCeKey(ce.number, true) to ce.fullCopies,
-                        DeckCeKey(ce.number, false) to ce.copies - ce.fullCopies,
+                        DeckCeKey(ce.number, true, ce.level) to ce.fullCopies,
+                        DeckCeKey(ce.number, false, ce.level) to ce.copies - ce.fullCopies,
                     )
                         .filter { (key, _) -> book.craftEssence(key) != null }
                         .flatMap { (key, count) -> List(count) { key } }
@@ -65,7 +67,13 @@ class DeckRoster internal constructor(
             skills = skills,
             lockedSkills = lockedSkills,
             append2 = appends.getOrElse(1) { 0 },
+            append3 = appends.getOrElse(2) { 0 },
+            append4 = appends.getOrElse(3) { 0 },
             append5 = appends.getOrElse(4) { 0 },
+            fouAtk = details?.fouAtk ?: 0,
+            fouHp = details?.fouHp ?: 0,
+            rankUps = details?.takeIf { AccountValue.RankUps !in it.unread }
+                ?.let { DeckRankUps(it.skillUpgrades, it.npUpgrades) },
         )
     }
 }

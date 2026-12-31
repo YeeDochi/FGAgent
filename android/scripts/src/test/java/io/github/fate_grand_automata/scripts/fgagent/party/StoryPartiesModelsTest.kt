@@ -20,6 +20,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.CardInfo
 import io.github.fate_grand_automata.scripts.fgagent.account.Catalog
+import io.github.fate_grand_automata.scripts.fgagent.account.OwnedCraftEssence
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
 import io.github.fate_grand_automata.scripts.fgagent.account.ScanReport
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckEnemy
@@ -94,7 +95,7 @@ class StoryPartiesModelsTest {
         every { account() } answers { account }
         every { catalog } returns Catalog(
             servants = (1..7).associateWith { CardInfo(it, "Servant $it", rarity = 3) },
-            craftEssences = emptyMap(),
+            craftEssences = mapOf(CE to CardInfo(CE, "A Craft Essence", rarity = 3)),
             materials = emptyList(),
             items = emptyMap(),
         )
@@ -131,7 +132,10 @@ class StoryPartiesModelsTest {
         },
         scanner = mockk { every { readers } returns mockk(relaxed = true) },
         finder = mockk { every { partyScreen.supportPlace(any(), any()) } returns SUPPORT },
-        shown = mockk { every { read(any()) } answers { inGame } },
+        shown = mockk {
+            every { read(any()) } answers { inGame }
+            every { readable } returns emptySet()
+        },
         button = button,
         models = CheckedModels(models),
         missing = missing,
@@ -310,6 +314,21 @@ class StoryPartiesModelsTest {
             assertEquals(expected, news.last())
             assertNull(put)
         }
+    }
+
+    /** The party screen has no picture of most of them, so it looks as if they were gone. */
+    @Test
+    fun `whoever wears a Craft Essence that can not be read is still the same party`() {
+        val dressed = before.mapIndexed { i, who -> if (i == 1) who.copy(craftEssence = CE) else who }
+        account =
+            account.copy(craftEssences = listOf(OwnedCraftEssence(CE, 1, limitBreaks = 0, level = 1, fullCopies = 0)))
+                .withStoryParty(STORY_PARTY, dressed)
+        val parties = parties(answering(dressed))
+
+        assertEquals(FRIEND, parties.pickFriend())
+        assertFalse(parties.put(canGoBack = true))
+        assertNull(put, "$log")
+        assertTrue(log.none { "Somebody has changed" in it }, "$log")
     }
 
     /** With members, only that friend and the party that is there now count. Without them, that party goes. */
@@ -542,6 +561,7 @@ class StoryPartiesModelsTest {
 
         /** The place of the support */
         const val SUPPORT = 2
+        const val CE = 771
         const val LEVEL = 50
         const val LIMIT = 30
         const val LOW_LIMIT = 10

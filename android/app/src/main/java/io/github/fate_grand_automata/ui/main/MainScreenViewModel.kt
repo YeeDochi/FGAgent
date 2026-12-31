@@ -105,9 +105,9 @@ class MainScreenViewModel @Inject constructor(
                     aiFiles.useModel { resolver.openInputStream(file) ?: throw IOException("Can't open $file") }
                 }
                 when (kind) {
-                    AiModel.Battle -> "이제 이 모델로 싸웁니다"
-                    AiModel.Parties -> "이제 이 모델로 파티를 짭니다"
-                    AiModel.Growth -> "이제 이 모델로 키울 서번트를 고릅니다"
+                    AiModel.Battle -> "다음 실행부터 이 모델로 싸웁니다"
+                    AiModel.Parties -> "다음 실행부터 이 모델로 파티를 짭니다"
+                    AiModel.Growth -> "다음 실행부터 이 모델로 키울 서번트를 고릅니다"
                 }
             } catch (e: BattleSetupException) {
                 Timber.w(e, "Not a model")

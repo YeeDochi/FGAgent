@@ -82,7 +82,7 @@ class GrowthParityTest {
                     number.jsonPrimitive.int,
                     copies = 1,
                     limitBreaks = 4 * copies,
-                    level = 1,
+                    level = 100,
                     fullCopies = copies,
                 )
             },

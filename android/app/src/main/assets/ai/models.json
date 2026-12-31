@@ -1,9 +1,12 @@
 [
+ {"model": "라플라스", "version": "v2 시험", "date": "2026-12-30", "sha256": "7899d0c632d9e7767533f8106fc8a4ef0fdce2391e8b9aca29ca45a0bb4ca82b"},
  {"model": "라플라스", "version": "GRPO R3", "date": "2026-12-28", "sha256": "b90156d7eeef9a184e5120498e080fafcaa5fcee2f5ec0a993175f1ee5dfd528"},
  {"model": "라플라스", "version": "GRPO R2", "date": "2026-12-27", "sha256": "172127a2e487338aec5fc638ec1abf7a2a9264d7f334a6c961a288e4a930f138"},
  {"model": "라플라스", "version": "v9", "date": "2026-12-25", "sha256": "d411cae718c056560d6beff5d9767da72e69ca636b6ee674cad7c3409f7d0ba2"},
+ {"model": "시바", "version": "v2 시험", "date": "2026-12-30", "sha256": "bbde18566548e124eebd8480d6c6a888984e11abeb548221c37bcb1d1d53a689"},
  {"model": "시바", "version": "v4 Cal R2", "date": "2026-12-28", "sha256": "d91bc1ef888c0dfeaa61e762d97e93173816ee7a959c066710f280f947234aec"},
  {"model": "시바", "version": "v5", "date": "2026-12-28", "sha256": "6968813c41b720010f1a731b5babf85d961e86107f36bc11a43003dbbc2de272"},
  {"model": "시바", "version": "v4 MSE", "date": "2026-12-27", "sha256": "d71227d34601817a38578d4e8dab2aabd17179571bbd0b7b354b2b9a4933db1c"},
+ {"model": "트리스메기스투스", "version": "v3 시험", "date": "2026-12-31", "sha256": "c2364ac335128a9f68aeabe8e69de0d0c9ccf8af5d83319be6b4108669e857ed"},
  {"model": "트리스메기스투스", "version": "v2", "date": "2026-12-26", "sha256": "39da24e84b9499e3906958952cde12310140c0e1528eb73340b4c808a2597757"}
 ]

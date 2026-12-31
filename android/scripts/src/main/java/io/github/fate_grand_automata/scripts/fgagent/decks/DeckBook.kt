@@ -7,13 +7,14 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
-import kotlin.math.round
 
 /**
  * Something that a skill, a Noble Phantasm or a Craft Essence does. The names are those of the simulator of FGAgent.
@@ -104,12 +105,18 @@ class DeckBoss(
     val quest get() = DeckQuest(key, field, waves)
 }
 
+/** How many Rank Up quests a servant has done for each of the three skills, and for the Noble Phantasm */
+data class DeckRankUps(val skills: List<Int>, val np: Int)
+
 /**
  * How far a servant was raised.
  *
  * @param level grails count too
  * @param lockedSkills from 1
- * @param append2 and [append5] are the levels of these append skills, 0 = not unlocked
+ * @param append2 and the others are the levels of these append skills, 0 = not unlocked. Nothing looks at Extra attacks, which
+ * the first one is for
+ * @param fouAtk and [fouHp] what Fous have added
+ * @param rankUps `null` = nobody has read them. Then all that Korea has count as done
  */
 data class DeckGrowth(
     val level: Int,
@@ -118,6 +125,11 @@ data class DeckGrowth(
     val lockedSkills: List<Int> = emptyList(),
     val append2: Int = 0,
     val append5: Int = 0,
+    val fouAtk: Int = 0,
+    val fouHp: Int = 0,
+    val rankUps: DeckRankUps? = null,
+    val append3: Int = 0,
+    val append4: Int = 0,
 )
 
 class DeckSkill(val cooldown: Int, val effects: List<DeckEffect>)
@@ -162,11 +174,54 @@ class DeckServant internal constructor(
     fun npGain(card: String) = cardNpGain[card] ?: npGain
 }
 
-/** @param full whether it has all four limit breaks */
-data class DeckCeKey(val number: Int, val full: Boolean)
+/**
+ * @param full whether it has all four limit breaks
+ * @param level `null` = nobody knows. Then it counts as raised to the highest one
+ */
+data class DeckCeKey(val number: Int, val full: Boolean, val level: Int? = null)
 
+/** @param only collection numbers of the servants for whom it does something besides its [atk] and [hp]. Empty = all */
+class DeckCe(
+    private val np: Double,
+    val atk: Int,
+    val hp: Int,
+    private val effects: List<DeckEffect>,
+    private val only: List<Int> = emptyList(),
+) {
+    fun worksFor(servant: Int) = only.isEmpty() || servant in only
+
+    /** NP at the start, in percent */
+    fun np(servant: Int) = if (worksFor(servant)) np else 0.0
+
+    fun effects(servant: Int) = if (worksFor(servant)) effects else emptyList()
+}
+
+/** What a Craft Essence does without or with all limit breaks */
 @Serializable
-class DeckCe(val np: Double, val atk: Int, val hp: Int, val effects: List<DeckEffect>)
+private class DeckCeSkill(val np: Double, val effects: List<DeckEffect>)
+
+/** @param atk and [hp] at level 1, and at [lvMax] */
+@Serializable
+private class DeckCeRow(
+    val number: Int,
+    val keys: List<String>,
+    val lvMax: Int,
+    val atk: List<Int>,
+    val hp: List<Int>,
+    val usual: DeckCeSkill,
+    val full: DeckCeSkill,
+    val only: List<Int> = emptyList(),
+) {
+    fun at(key: DeckCeKey): DeckCe {
+        val level = (key.level ?: lvMax).coerceIn(1, lvMax)
+
+        // Atlas has the values of every level: none is further than 3 points from this line
+        fun stat(ends: List<Int>) = ends[0] + ((ends[1] - ends[0]) * (level - 1.0) / (lvMax - 1)).toInt()
+        val skill = if (key.full) full else usual
+
+        return DeckCe(skill.np, stat(atk), stat(hp), skill.effects, only)
+    }
+}
 
 /**
  * Everything that is needed to rate parties. `python -m harness.port_decks assets` in FGAgent makes the file.
@@ -175,22 +230,11 @@ class DeckBook private constructor(private val json: JsonObject) {
     private val servants = json.getValue("servants").jsonArray.map { it.jsonObject }
         .associateBy { it.getValue("number").jsonPrimitive.int }
     private val naturalLevels: Map<Int, Int> = read("naturalLevel")
-    private val firstShares: Map<Int, Double> = read("level1Share")
 
-    private val craftEssences = json.getValue("craftEssences").jsonArray.flatMap { row ->
-        val number = row.jsonObject.getValue("number").jsonPrimitive.int
-
-        listOf("usual" to false, "full" to true).mapNotNull { (name, full) ->
-            row.jsonObject.getValue(name).takeIf { it != JsonNull }?.let {
-                DeckCeKey(number, full) to
-                    format.decodeFromJsonElement<DeckCe>(it)
-            }
-        }
-    }.toMap()
-
-    private val craftEssenceNumbers = json.getValue("craftEssences").jsonArray.map { it.jsonObject }.flatMap { row ->
-        row.getValue("keys").jsonArray.map { it.jsonPrimitive.content to row.getValue("number").jsonPrimitive.int }
-    }.toMap()
+    private val craftEssences = read<List<DeckCeRow>>("craftEssences").associateBy { it.number }
+    private val craftEssenceNumbers =
+        craftEssences.values.flatMap { row -> row.keys.map { it to row.number } }.toMap()
+    private val knownCes = ConcurrentHashMap<DeckCeKey, DeckCe>()
 
     val rules = DeckRules(read("attack"), read("affinity"), read("attributes"))
 
@@ -204,18 +248,32 @@ class DeckBook private constructor(private val json: JsonObject) {
 
     fun knows(servant: Int) = servant in servants
 
-    /** Collection numbers of the servants with so many stars, in order */
-    fun servants(rarity: Int) =
-        servants.filterValues { it.getValue("rarity").jsonPrimitive.int == rarity }.keys.sorted()
+    /** Collection numbers of the servants with so many stars, in order. Without those who are not in Korea yet */
+    fun servants(rarity: Int) = servants.filterValues {
+        it.getValue("rarity").jsonPrimitive.int == rarity && it.getValue("isInKorea").jsonPrimitive.boolean
+    }.keys.sorted()
 
     /** @return `null` if the simulator doesn't know this servant */
     fun className(servant: Int) = servants[servant]?.getValue("className")?.jsonPrimitive?.content
 
-    /** @return `null` if the simulator has no numbers of it, e.g. of most that aren't fully limit broken */
-    fun craftEssence(key: DeckCeKey) = craftEssences[key]
+    /** @return `null` if nothing is known about it, because it is new */
+    fun craftEssence(key: DeckCeKey) = craftEssences[key.number]?.let { row -> knownCes.getOrPut(key) { row.at(key) } }
 
     /** @param key its name in the simulator. There is another one for those with all limit breaks. */
     fun craftEssenceNumber(key: String) = craftEssenceNumbers[key]
+
+    /**
+     * Those that the party screen can be read for. Some only have a name with all limit breaks.
+     *
+     * @param pictures keys before and after all limit breaks with a "+" between them, as `PartyCardReader` gets them
+     */
+    fun readableCraftEssences(pictures: Collection<String>): Set<DeckCeKey> = pictures.flatMap { keys ->
+        val parts = keys.split('+')
+
+        listOf(parts.first() to false, parts.last() to true).mapNotNull { (key, isFull) ->
+            craftEssenceNumber(key)?.let { DeckCeKey(it, isFull) }
+        }
+    }.toSet()
 
     /** Without grails */
     fun naturalLevel(rarity: Int) = naturalLevels.getValue(rarity)
@@ -223,27 +281,32 @@ class DeckBook private constructor(private val json: JsonObject) {
     /** @return `null` if the simulator doesn't know this servant */
     fun servant(number: Int, growth: DeckGrowth): DeckServant? {
         val row = servants[number] ?: return null
-        val rarity = row.getValue("rarity").jsonPrimitive.int
-        val scale = scale(growth.level, rarity)
+        val phantasm = growth.rankUps?.let { row["npVersions"]?.jsonArray?.version(it.np)?.jsonObject } ?: row
+        val upgraded = row["skillVersions"]?.jsonObject
 
-        fun stat(name: String) = round(row.getValue(name).jsonPrimitive.int * scale).toInt()
-        fun <T> atNp(name: String, read: (JsonElement) -> T) = read(row.getValue(name).at(growth.np))
+        // The curve of Mash ends at level 90
+        fun stat(name: String) =
+            row.getValue(name).jsonArray.let { it[growth.level.coerceIn(1, it.size) - 1] }.jsonPrimitive.int
+        fun <T> atNp(name: String, read: (JsonElement) -> T) = read(phantasm.getValue(name).at(growth.np))
 
         return DeckServant(
             number = number,
-            rarity = rarity,
+            rarity = row.getValue("rarity").jsonPrimitive.int,
             className = row.getValue("className").jsonPrimitive.content,
             attribute = row.getValue("attribute").takeIf { it != JsonNull }?.jsonPrimitive?.content,
             traits = format.decodeFromJsonElement(row.getValue("traits")),
             growth = growth,
-            atk = stat("atk"),
-            hp = stat("hp").coerceAtLeast(1),
+            atk = stat("atkByLevel") + growth.fouAtk,
+            hp = stat("hpByLevel") + growth.fouHp,
             deck = format.decodeFromJsonElement(row.getValue("deck")),
             hits = format.decodeFromJsonElement(row.getValue("hits")),
             npGain = atNp("npGain") { format.decodeFromJsonElement(it) },
             cardNpGain = atNp("cardNpGain") { format.decodeFromJsonElement(it) },
             skills = row.getValue("skills").jsonArray.mapIndexed { i, skill ->
-                val now = skill.at(growth.skills[min(i, 2)]).jsonObject
+                val version = growth.rankUps?.let {
+                    upgraded?.get("${i + 1}")?.jsonArray?.version(it.skills[min(i, 2)])
+                }
+                val now = (version ?: skill).at(growth.skills[min(i, 2)]).jsonObject
                 val isLocked = i + 1 in growth.lockedSkills
 
                 DeckSkill(
@@ -252,25 +315,28 @@ class DeckBook private constructor(private val json: JsonObject) {
                 )
             },
             np = atNp("np") { format.decodeFromJsonElement(it) },
-            passives = format.decodeFromJsonElement(row.getValue("passives")),
+            passives =
+            effects(row.getValue("passives")) + appends(row, "3", growth.append3) +
+                appends(row, "4", growth.append4),
         )
     }
 
-    /** What the stats of the highest level without grails are multiplied with. They grow about evenly from level 1. */
-    private fun scale(level: Int, rarity: Int): Double {
-        val first = firstShares.getValue(rarity)
+    private fun effects(json: JsonElement): List<DeckEffect> = format.decodeFromJsonElement(json)
 
-        return min(first + (1 - first) * (level - 1) / (naturalLevel(rarity) - 1), MAX_SCALE)
-    }
+    /** These work like passive skills. */
+    private fun appends(row: JsonObject, number: String, level: Int) =
+        if (level == 0) emptyList() else effects(row.getValue("appends").jsonObject.getValue(number).at(level))
 
     companion object {
-        private const val MAX_SCALE = 1.25
         private val format = Json { ignoreUnknownKeys = true }
 
         /** Something that isn't the same at all levels is a list that starts with this. */
         private val BY_LEVEL = JsonPrimitive("=")
 
         fun parse(text: String) = DeckBook(Json.parseToJsonElement(text).jsonObject)
+
+        /** After so many upgrades. Korea may have one more than this data, until the next update */
+        private fun JsonArray.version(rankUps: Int) = get(rankUps.coerceIn(indices))
 
         private fun JsonElement.at(level: Int): JsonElement = when (this) {
             is JsonArray -> if (firstOrNull() ==

@@ -10,6 +10,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/** The simulator only keeps those that its models look at. */
+internal fun asInPython(buffs: List<Buff>) =
+    buffs.filter { it.kind != BuffKind.OTHER || it.marks.isNotEmpty() || it.hasSubEffects }
+        .map { if (it.kind == BuffKind.OTHER) it.copy(value = 0.0, times = null, type = "") else it }
+
 /**
  * Every skill has to leave the same buffs on the same units as in FGAgent's simulator, where these cases come from
  * (`python scripts/export_android_tables.py`).
@@ -25,7 +30,7 @@ class SkillBuffParityTest {
         val wrong = cases.mapNotNull { case ->
             val state = case.state()
             val after = SimpleBuffTracker().apply { onUsed(case.action, state, case.choice) }.addTo(state)
-            val buffs = after.front.map { it!!.buffs } to after.enemies.map { it!!.buffs }
+            val buffs = after.front.map { asInPython(it!!.buffs) } to after.enemies.map { asInPython(it!!.buffs) }
 
             val expected = case.frontBuffs to case.enemyBuffs
             if (buffs == expected) null else "${case.name}:\n  expected $expected\n  but got  $buffs"
@@ -67,7 +72,7 @@ class SkillBuffParityTest {
             AllyState(
                 servant,
                 hp = servant.hp,
-                np = 0.0,
+                np = 100.0,
                 cooldowns = List(3) { 0 },
                 buffs = emptyList(),
                 skillLevels = List(3) { level },

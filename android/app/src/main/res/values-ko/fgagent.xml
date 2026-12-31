@@ -142,6 +142,7 @@
     <string name="account_unclear">확실하지 않은 카드 %1$d장은 빼고 저장했습니다. 라플라스 앱의 ‘내 계정’에서 맞는지 확인해 주세요.</string>
     <string name="account_other_server">한국 서버만 읽을 수 있습니다.</string>
     <string name="account_other_account">게임에 있는 계정이 저장된 ‘%1$s’과(와) 다릅니다. 저장된 계정은 그대로 두었습니다. 라플라스의 ‘내 계정’에서 맨 위의 계정 이름을 눌러 이 계정을 고르거나, ‘새 계정’을 만들어 읽으세요.</string>
+    <string name="account_filtered">게임 목록에 필터가 켜져 있어 일부 카드가 보이지 않습니다. 영기일람의 주황색 ‘필터’ 버튼을 눌러 끈 뒤 다시 시작해 주세요.</string>
     <string name="account_unreadable">확실하지 않은 것이 있어 이 부분은 저장하지 않았습니다. 다시 시도해 주세요. %1$s</string>
     <string name="account_stopped_at">멈춘 곳: %1$s</string>
     <string name="account_servants">서번트 %1$d기</string>

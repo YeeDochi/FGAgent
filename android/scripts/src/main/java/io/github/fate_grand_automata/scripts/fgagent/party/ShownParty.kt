@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.scripts.fgagent.party
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.PartyFinder
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
+import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import io.github.lib_automata.Pixels
 import io.github.lib_automata.dagger.ScriptScope
@@ -88,6 +89,30 @@ internal fun ShownParty.filledFrom(known: List<PartyMember>, support: Int): Show
         .associate { (place, who) -> place to who.shown }
 }
 
+/**
+ * Fills in the Craft Essences that the screen can't be read for: who was put in with one and is still in the same part of the party
+ * counts as wearing it. If the player has taken it off by hand, nobody notices.
+ *
+ * @param known the party that was put in last
+ * @param readable those that the reader knows, by whether they have all limit breaks
+ */
+internal fun ShownParty.wearing(known: List<PartyMember>, support: Int, readable: Set<DeckCeKey>): ShownParty {
+    val front = if (support < FRONT) FRONT - 1 else FRONT
+    val hidden = known.withIndex().filter { (_, who) ->
+        who.craftEssence != null && DeckCeKey(who.craftEssence, who.isFull) !in readable
+    }.toMutableList()
+
+    return toSortedMap().mapValues { (place, who) ->
+        if (place == support || who == null || who.craftEssence != null) return@mapValues who
+        val before = hidden.firstOrNull { (i, member) ->
+            member.servant == who.servant && (i < front) == (place < FRONT)
+        }
+        hidden.remove(before)
+
+        before?.value?.shown ?: who
+    }
+}
+
 /** Why these own servants don't count as the ones in the party, for the log. */
 internal fun List<PartyMember>.differenceTo(shown: ShownParty, support: Int?, known: List<PartyMember>): String {
     if (support == null) return "the place of the support is not clear"
@@ -158,6 +183,9 @@ class ShownPartyReader @Inject constructor(
     private val files: AiFiles,
     private val decks: DeckFiles,
 ) {
+    /** See [wearing] */
+    val readable by lazy { decks.deckBook.readableCraftEssences(finder.craftEssenceKeys) }
+
     /** @param screen 720 pixels high, in color */
     fun read(screen: Pixels): ShownParty {
         val places = finder.partyScreen.read(screen, centerX = screen.width).places

@@ -6,6 +6,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseList
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseMenu
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseNews
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.CloseNotice
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.FilterDialog
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.GoBack
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.SortDialog
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleEnhance
@@ -101,7 +102,7 @@ abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: M
 
     /** Whether this is one of the screens on the way, so that nothing covers it */
     protected open fun isKnown(picture: MenuPicture): Boolean {
-        val mark = (listOfNotNull(lastTitle) + MenuMark.titles + SortDialog + CloseMenu + WAYS_BACK).firstOrNull {
+        val mark = (listOfNotNull(lastTitle) + MenuMark.titles + DIALOGS + CloseMenu + WAYS_BACK).firstOrNull {
             picture.shows(it)
         }
         if (mark?.isTitle == true) lastTitle = mark
@@ -293,6 +294,7 @@ abstract class MenuWalk(protected val screen: MenuScreen, protected val menus: M
         /** Every so many looks for something that should be there, two look for a window over it. */
         const val STUCK_AFTER = 6
 
+        private val DIALOGS = listOf(SortDialog, FilterDialog)
         val WAYS_BACK = listOf(ToTerminal, CloseList, GoBack)
         val WITH_MENU = listOf(TitleFormation, TitleEnhance, TitleMyRoom, TitleTerminal)
         val CLOSE = Point(137, 63, Side.Left)

@@ -2,6 +2,7 @@ package io.github.fate_grand_automata.scripts.fgagent.account
 
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.TestFactory
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -68,6 +69,40 @@ class MetalTest {
 
             assertEquals(List(24, metal), tiles.map { it.metal })
             assertTrue(tiles.none { it.isInParty })
+        }
+    }
+
+    /**
+     * A scan on a phone of 2340x1080 stopped after 215 servants, at the first silver cards. The list stood still, so every other
+     * look at it failed as well. The colours and the frame of a silver card are from its last picture.
+     */
+    @TestFactory
+    fun `silver cards do not hide the list of a longer screen`() = (0..42 step 2).map { off ->
+        dynamicTest("$off to the right") {
+            val silver = setOf(4, 12, 15)
+            val phone = CardListPhone(
+                ListLayout.Origins,
+                3,
+                metal = { if (it in silver) Metal.Silver else Metal.Gold },
+                width = 2340,
+                off = off,
+            ) { corner ->
+                for (card in 0 until 24) {
+                    val (left, top) = corner(card)
+                    for (x in 0..40) {
+                        val color = when {
+                            card !in silver -> intArrayOf(57 - 4 * x / 5, 174 + x / 4, 210 + 3 * x / 5)
+                            x < 6 -> intArrayOf(143, 143, 143)
+                            else -> IntArray(3) { 171 + x / 4 }
+                        }
+                        fill(left + x..left + x, top + 181..top + 198, *color)
+                    }
+                }
+            }
+            val tiles = AccountSamples.readers.lists.findTiles(phone.look(), ListLayout.Origins)
+
+            assertEquals(24, tiles.size)
+            assertTrue(tiles.all { abs(it.x - phone.corner(it.row * 8 + it.column).x) <= 2 }, "${tiles.map { it.x }}")
         }
     }
 }

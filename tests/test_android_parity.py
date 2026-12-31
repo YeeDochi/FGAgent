@@ -12,6 +12,7 @@ import pytest
 from env.fgo_sim_env import (
     FRONT_BASE_DIM, FRONT_DIM, NP_FEAT_DIM, NUM_ACTIONS, OBS_DIM, SKILL_FEAT_DIM, _encode_effects,
 )
+from harness import atlas_cards
 from scripts import export_android_tables as export
 from sheba.servant_lookup import find_servant
 from simulator import MYSTIC_CODES, CardType, EffectType as E, TargetType as T
@@ -42,8 +43,8 @@ def cases(files):
 
 @pytest.fixture(scope="module")
 def records():
-    """Atlas NA, then the forms that servants only have for a part of the story."""
-    return json.loads((export.ROOT / export.ATLAS_NA_PATH).read_text(encoding="utf-8")) + list(STORY_FORMS.values())
+    """Everybody whom somebody can own, then the forms that servants only have for a part of the story."""
+    return export.table_records()
 
 
 def at(values, level):
@@ -63,12 +64,12 @@ def skill_vector(skill, level, field=()):
 
 
 def test_every_servant_is_there(files, tables, records):
-    assert files[0].stat().st_size < 1_500_000
+    assert files[0].stat().st_size < 2_500_000
     assert (tables["obs_dim"], tables["num_actions"]) == (OBS_DIM, NUM_ACTIONS) == (338, 56)
-    assert len(records) == 424 + 1 and len({d["id"] for d in records}) == len(records)
+    assert len(records) >= 479 + 1 and {441, 440, 417, 377} <= {d["collectionNo"] for d in records} and len({d["id"] for d in records}) == len(records)
     keys = ("id", "collectionNo", "name", "className", "rarity", "hpMax", "atkMax")
     assert [[s[k] for k in ("id", "no", "name", "class", "rarity", "hp", "atk")] for s in tables["servants"]] == [
-        [d[k] for k in keys] for d in records]
+        [d[k] if k != "className" else export.build_servant(d).class_name for k in keys] for d in records]
     for s in tables["servants"]:
         assert len(s["deck"]) == 5 and set(s["deck"]) <= {"Buster", "Arts", "Quick"}
         assert s["class"] in tables["class_affinity"] and s["nps"]
@@ -102,6 +103,8 @@ def test_applied_buffs_at_every_level(tables, records, level):
         skills += [(skill, sk) for key, code in tables["mystic_codes"].items()
                    for skill, sk in zip(code["skills"], MYSTIC_CODES[key].skills, strict=True)]
     for skill, sk in skills:
+        if any(e.effect_type is E.DEBUFF_IMMUNE and e.target is T.SELF and e.times for e in sk.effects):
+            continue  # the user is immune to the next debuff of the same skill, which gets a chance of 0
         # Those with a chance of 0 only come at a higher level
         buffs = [b for b in skill.get("appliedBuffs", ()) if at(b.get("chance", [1]), level)]
         lasting = [e for e in sk.effects if e.effect_type not in INSTANT]
@@ -141,6 +144,15 @@ def test_who_gets_a_buff(tables, records):
     stuns = {s["id"]: b["chance"][-1] for s in tables["servants"] if s["id"] in (600700, 600710)
              for b in s["skills"][1]["appliedBuffs"] if b["type"] == "STUN"}
     assert stuns == {600700: pytest.approx(0.25), 600710: pytest.approx(1.6)}
+
+
+def test_every_version_of_a_skill_is_there(tables, records):
+    """The app takes the one of the account. What counts without that is what there is in Korea."""
+    entry, record = (next(s for s in some if s[key] == 11) for some, key in ((tables["servants"], "no"), (records, "collectionNo")))
+    now = atlas_cards.korea(record)
+    assert {i: len(v) for i, v in entry["skill_versions"].items()} == {"0": 2, "1": 2, "2": 3} and len(entry["np_versions"]) == 2
+    assert entry["skills"] == [entry["skill_versions"][str(i)][done] for i, done in enumerate(now.skills)]
+    assert entry["nps"] == entry["np_versions"][now.np]["nps"] != entry["np_versions"][0]["nps"]
 
 
 def test_nicknames(tables, records):
@@ -193,6 +205,8 @@ def test_mash_of_part_1_in_the_tables(tables):
 def test_classes_craft_essences_and_mystic_codes(tables):
     for attacker, rates in tables["class_affinity"].items():
         for defender in tables["class_affinity"]:
+            if {attacker, defender} & atlas_cards.load(atlas_cards.CLASSES)["attack"].keys():
+                continue  # the simulator has no rules for these
             assert rates.get(defender, 1) == class_advantage(attacker, defender)
     assert {"combat_uniform", "chaldea"} <= tables["mystic_codes"].keys()
     assert [bool(k.get("order_change")) for k in tables["mystic_codes"]["combat_uniform"]["skills"]] == [False, False, True]

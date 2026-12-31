@@ -50,6 +50,18 @@ data class AiBattleState(
     val enemiesLeft: Int = 0,
     /** 0 to 3, and 0 if it isn't known */
     val commandSpells: Int = 0,
+    /** 1-based, since the wave has begun. 0 = not known */
+    val waveTurn: Int = 0,
+    /**
+     * How many cards of the servants in front come before all of them are dealt anew, without the [hand]. 0 = none, or not known: only
+     * who has seen the battle from the start can count them.
+     */
+    val cardsLeft: Int = 0,
+    /**
+     * The enemies of each wave that is still to come: the first three places are those in front, `null` for an empty one, and then
+     * comes the reserve. Empty for a wave that nobody knows. Unlike [waves], this has as many as the game counts.
+     */
+    val later: List<List<EnemyState?>> = emptyList(),
 ) {
     /** Whether somebody can be swapped right now */
     val canOrderChange: Boolean
@@ -98,7 +110,8 @@ data class AiBattleState(
             (buff.whileHas.isEmpty() || unit.countMarks(buff.whileHas) > 0) &&
             (buff.whileHp.isEmpty() || hpShare(unit) in buff.whileHp[0]..buff.whileHp[1])
 
-    private fun worth(unit: BattleUnit, buff: Buff): Double {
+    /** What the value of a buff is right now, for those that depend on something */
+    fun worth(unit: BattleUnit, buff: Buff): Double {
         val value = if (buff.perState.isEmpty()) buff.value else buff.value * unit.countMarks(buff.perState)
         if (buff.hpScale.isEmpty()) return value
 
@@ -273,7 +286,7 @@ enum class BuffKind {
     /** The NP takes the life of an ally (Chen Gong) */
     NP_NEEDS_ALLY,
 
-    /** Any other buff or debuff that has to be there because of its [Buff.marks] */
+    /** Any other buff or debuff, see [Buff.type] */
     OTHER,
 }
 
@@ -287,6 +300,10 @@ data class Buff(
     val turns: Double = -1.0,
     /** Remaining hits/uses, `null` = no limit */
     val times: Int? = null,
+    /** What the tables call it, if [kind] is only [BuffKind.OTHER], e.g. "NP_GAIN_UP" */
+    val type: String = "",
+    /** From a passive skill or a Craft Essence, so it was there when the battle began */
+    @SerialName("is_innate") val isInnate: Boolean = false,
     /** Whether this buff carries triggered sub-effects */
     @SerialName("has_sub_effects") val hasSubEffects: Boolean = false,
     /** The battlefield has one of these traits */
@@ -313,6 +330,8 @@ data class Buff(
      */
     val marks: List<String> = emptyList(),
 ) {
+    val name get() = type.ifEmpty { kind.name }
+
     companion object {
         /** On an ally whose life can't be used for the NP of [BuffKind.NP_NEEDS_ALLY] */
         const val NOT_SACRIFICED = "cantBeSacrificed"

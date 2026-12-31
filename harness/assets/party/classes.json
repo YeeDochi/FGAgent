@@ -1,0 +1,191 @@
+{
+ "attack": {
+  "beast": 1.0,
+  "beastEresh": 1.0,
+  "unBeastOlgaMarie": 1.0
+ },
+ "affinity": {
+  "alterEgo": {
+   "archer": 0.5,
+   "assassin": 1.5,
+   "beast": 2.0,
+   "beastEresh": 0.5,
+   "beastIIIL": 1.2,
+   "beastIIIR": 1.2,
+   "berserker": 2.0,
+   "caster": 1.5,
+   "foreigner": 2.0,
+   "lancer": 0.5,
+   "pretender": 0.5,
+   "rider": 1.5,
+   "saber": 0.5
+  },
+  "archer": {
+   "beast": 0.5,
+   "berserker": 2.0,
+   "lancer": 0.5,
+   "ruler": 0.5,
+   "saber": 2.0,
+   "unBeastOlgaMarie": 0.5
+  },
+  "assassin": {
+   "beast": 0.5,
+   "beastI": 2.0,
+   "berserker": 2.0,
+   "caster": 0.5,
+   "demonGodPillar": 2.0,
+   "rider": 2.0,
+   "ruler": 0.5,
+   "unBeastOlgaMarie": 0.5
+  },
+  "avenger": {
+   "beast": 2.0,
+   "beastEresh": 2.0,
+   "berserker": 2.0,
+   "moonCancer": 0.5,
+   "ruler": 2.0,
+   "unBeastOlgaMarie": 2.0
+  },
+  "beast": {
+   "alterEgo": 0.5,
+   "archer": 1.5,
+   "assassin": 1.5,
+   "avenger": 0.5,
+   "berserker": 2.0,
+   "caster": 1.5,
+   "foreigner": 0.5,
+   "lancer": 1.5,
+   "moonCancer": 0.5,
+   "pretender": 0.5,
+   "rider": 1.5,
+   "ruler": 0.5,
+   "saber": 1.5
+  },
+  "beastEresh": {
+   "alterEgo": 1.5,
+   "avenger": 0.5,
+   "foreigner": 1.5,
+   "moonCancer": 1.5,
+   "pretender": 1.5,
+   "ruler": 1.5
+  },
+  "beastI": {
+   "archer": 2.0,
+   "avenger": 0.5,
+   "berserker": 2.0,
+   "lancer": 2.0,
+   "saber": 2.0,
+   "unBeastOlgaMarie": 1.5
+  },
+  "berserker": {
+   "alterEgo": 1.5,
+   "archer": 1.5,
+   "assassin": 1.5,
+   "avenger": 1.5,
+   "beast": 0.5,
+   "beastI": 1.5,
+   "berserker": 1.5,
+   "caster": 1.5,
+   "demonGodPillar": 1.5,
+   "foreigner": 0.5,
+   "lancer": 1.5,
+   "moonCancer": 1.5,
+   "pretender": 1.5,
+   "rider": 1.5,
+   "ruler": 1.5,
+   "saber": 1.5,
+   "unBeastOlgaMarie": 1.5
+  },
+  "caster": {
+   "assassin": 2.0,
+   "beast": 0.5,
+   "beastI": 2.0,
+   "berserker": 2.0,
+   "demonGodPillar": 2.0,
+   "rider": 0.5,
+   "ruler": 0.5,
+   "unBeastOlgaMarie": 0.5
+  },
+  "demonGodPillar": {
+   "archer": 2.0,
+   "avenger": 0.5,
+   "berserker": 2.0,
+   "lancer": 2.0,
+   "saber": 2.0,
+   "unBeastOlgaMarie": 1.5
+  },
+  "foreigner": {
+   "alterEgo": 0.5,
+   "beast": 2.0,
+   "beastEresh": 0.5,
+   "beastIIIL": 1.2,
+   "berserker": 2.0,
+   "foreigner": 2.0,
+   "pretender": 2.0,
+   "unBeastOlgaMarie": 2.0
+  },
+  "lancer": {
+   "archer": 2.0,
+   "beast": 0.5,
+   "berserker": 2.0,
+   "ruler": 0.5,
+   "saber": 0.5,
+   "unBeastOlgaMarie": 0.5
+  },
+  "moonCancer": {
+   "avenger": 2.0,
+   "beast": 2.0,
+   "beastEresh": 0.5,
+   "beastIIIR": 1.2,
+   "berserker": 2.0,
+   "ruler": 0.5,
+   "unBeastOlgaMarie": 0.5
+  },
+  "pretender": {
+   "alterEgo": 2.0,
+   "archer": 1.5,
+   "assassin": 0.5,
+   "beast": 2.0,
+   "beastEresh": 0.5,
+   "berserker": 2.0,
+   "caster": 0.5,
+   "foreigner": 0.5,
+   "lancer": 1.5,
+   "rider": 0.5,
+   "saber": 1.5
+  },
+  "rider": {
+   "assassin": 0.5,
+   "beast": 0.5,
+   "beastI": 2.0,
+   "berserker": 2.0,
+   "caster": 2.0,
+   "demonGodPillar": 2.0,
+   "ruler": 0.5,
+   "unBeastOlgaMarie": 0.5
+  },
+  "ruler": {
+   "avenger": 0.5,
+   "beast": 2.0,
+   "beastEresh": 0.5,
+   "berserker": 2.0,
+   "moonCancer": 2.0
+  },
+  "saber": {
+   "archer": 0.5,
+   "beast": 0.5,
+   "berserker": 2.0,
+   "lancer": 2.0,
+   "ruler": 0.5,
+   "unBeastOlgaMarie": 0.5
+  },
+  "unBeastOlgaMarie": {
+   "avenger": 0.5,
+   "beastI": 0.5,
+   "berserker": 2.0,
+   "demonGodPillar": 0.5,
+   "foreigner": 2.0,
+   "moonCancer": 2.0
+  }
+ }
+}

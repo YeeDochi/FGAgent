@@ -43,6 +43,7 @@ class Face:
     class_name: str
     rarity: int
     file: str  # e.g. "f_1001000.png"
+    is_bond: bool = False  # a craft essence that a servant gives at bond level 10. The game does not count it on the tab of its list
 
     @property
     def spec(self) -> str:
@@ -85,7 +86,7 @@ def materials_of(index: list[dict[str, Any]]) -> list[Face]:
 
 def ces_of(index: list[dict[str, Any]]) -> list[Face]:
     """All craft essences, also those that only give experience."""
-    return [Face(row["collectionNo"], row["name"], "", row["rarity"], row["face"].rsplit("/", 1)[1])
+    return [Face(row["collectionNo"], row["name"], "", row["rarity"], row["face"].rsplit("/", 1)[1], row.get("flag") == "svtEquipFriendShip")
             for row in index if row["collectionNo"]]
 
 

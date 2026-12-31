@@ -62,6 +62,19 @@ class DetailReaderTest {
         assertNull(reader.head(DetailCanvas().picture))
     }
 
+    /** Real ones have a row "그랜드 강화 1,000" more, which moves all below it by 47. */
+    @Test
+    fun `the Fous of a Grand Servant are in the row above`() {
+        val canvas = DetailCanvas()
+        canvas.put(BattleSamples.asset("Kr/account/detail_np.png"), 1140.0, 605.0)
+        canvas.number("1,000/2,000", 1218.75)
+        canvas.number("990/1,000", 1512.0)
+        for (x in listOf(1315.0, 1610.0)) canvas.number("1,000", x, 577.4)
+        canvas.fill(1525..1565, 607..647, 54, 195, 230)
+
+        assertEquals(DetailReader.Head(1000, 990, 0, 1), reader.head(canvas.picture))
+    }
+
     private fun skills(canvas: DetailCanvas) = reader.page(canvas.picture).skills.map {
         Triple(it.number, it.isOwn, it.level)
     }
@@ -73,6 +86,19 @@ class DetailReaderTest {
                 val canvas = DetailCanvas().apply { skill(2, 500, level, isOwn = true, end) }
 
                 assertEquals(listOf(Triple(2, true, level)), skills(canvas), "$level at $end")
+            }
+        }
+    }
+
+    @Test
+    fun `the level behind a name that was made narrower`() {
+        for (level in 1..10) {
+            for (share in listOf(0.96, 0.94, 0.89, 0.83, 0.75)) {
+                val canvas = DetailCanvas()
+                canvas.skill(3, 700, null, isOwn = true)
+                canvas.narrowLevel(level, 700, share)
+
+                assertEquals(level, reader.page(canvas.picture).skills.single().level, "$level, $share")
             }
         }
     }

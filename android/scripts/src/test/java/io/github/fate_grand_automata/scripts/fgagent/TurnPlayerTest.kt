@@ -4,6 +4,7 @@ import io.github.fate_grand_automata.scripts.ai.AiAction
 import io.github.fate_grand_automata.scripts.ai.AiBattleState
 import io.github.fate_grand_automata.scripts.ai.Buff
 import io.github.fate_grand_automata.scripts.ai.BuffKind
+import io.github.fate_grand_automata.scripts.ai.BundledModel
 import io.github.fate_grand_automata.scripts.ai.CurrentModels
 import io.github.fate_grand_automata.scripts.ai.ModelFiles
 import io.github.fate_grand_automata.scripts.ai.ServantTables
@@ -77,7 +78,10 @@ class TurnPlayerTest {
     private fun modelsWith(policy: PolicyInference): Models {
         val files = mockk<AiFiles> { every { tables } returns TurnPlayerTest.tables }
 
-        val nets = mockk<ModelFiles>(relaxed = true) { every { openPolicy() } returns policy }
+        val nets = mockk<ModelFiles>(relaxed = true) {
+            every { formatOf(any()) } answers { BundledModel.usual(firstArg()).format }
+            every { openPolicy() } returns policy
+        }
 
         return CurrentModels(nets, files, decks = mockk(), accounts = mockk()).apply { prepare() }
     }

@@ -167,8 +167,19 @@ def made(rng: np.random.Generator, quests: Sequence[dict[str, Any]], id: int) ->
 
 def _link_game_data(folder: Path) -> int:
     """@return the number of the first file of quests that is free"""
+    import subprocess
     for file in GAME.iterdir():
-        os.symlink(file, folder / file.name)
+        dst = folder / file.name
+        try:
+            os.symlink(file, dst)
+        except OSError:
+            if file.is_dir():
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(dst), str(file)], check=True, stdout=subprocess.DEVNULL)
+            else:
+                try:
+                    os.link(file, dst)
+                except OSError:
+                    shutil.copy2(file, dst)
     return 1 + len(list(GAME.glob("questPhases.*.json")))
 
 

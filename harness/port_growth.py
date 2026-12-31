@@ -67,11 +67,16 @@ def _roster(sample: dict[str, Any]) -> dict[str, Any]:
 
 
 def samples(seed: int = 0) -> list[dict[str, Any]]:
+    with pd.real_growth():
+        return _samples(seed)
+
+
+def _samples(seed: int) -> list[dict[str, Any]]:
     from trismegistus import trismegistus_v2 as tm
 
     rng, rarity = np.random.default_rng(seed), pd.orc._rarities()
     playable = {face.collection_no for face in default_matcher().faces}  # the others have no cost
-    known = [n for n in sorted(rarity) if n in playable and pd._source(n)]
+    known = [n for n in sorted(rarity) if n in playable]
     keys = [(number, i == 1) for number, pair in pd.SIMULATED_CES.items() for i, key in enumerate(pair) if key and (i or key != pair[1])]
     battles = [b["key"] for war in pd.story_battles() for b in war["battles"]]
     quests = [boss["key"] for boss in pd.quests()] + [battles[int(i)] for i in rng.choice(len(battles), size=QUESTS, replace=False)]

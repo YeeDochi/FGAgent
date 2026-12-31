@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent.growth
 
 import io.github.fate_grand_automata.scripts.IImageLoader
+import io.github.fate_grand_automata.scripts.ai.BundledModel
 import io.github.fate_grand_automata.scripts.ai.CurrentModels
 import io.github.fate_grand_automata.scripts.ai.ModelFiles
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckLimit
@@ -704,6 +705,7 @@ class ComebackRecordingTest {
                 every { growthCosts } returns COSTS
             }
             val nets = mockk<ModelFiles> {
+                every { formatOf(any()) } answers { BundledModel.usual(firstArg()).format }
                 every { openDeckNet() } returns deckNet
                 every { openGrowthNet() } returns growthNet
             }

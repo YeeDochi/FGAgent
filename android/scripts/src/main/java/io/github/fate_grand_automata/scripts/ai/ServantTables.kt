@@ -40,7 +40,9 @@ class ServantTables(
     private val byName = servants.asReversed().associateBy { it.name.lowercase() }
 
     @Transient
-    private val byPlainName = servants.asReversed().associateBy { plain(it.name) }
+    private val byPlainName = servants.asReversed().filter {
+        plain(it.name).isNotEmpty()
+    }.associateBy { plain(it.name) }
 
     /** Damage multiplier by class. Neutral for an [attacker] or [defender] that isn't in the tables. */
     fun classAdvantage(attacker: String, defender: String) =
@@ -105,8 +107,57 @@ class ServantInfo(
     /** The servant's own NP, then the ones that skills can change it to */
     val nps: List<NoblePhantasmInfo>,
     val passives: List<StartingBuff>,
+    /** Place in [skills] -> what it is after so many Rank Up quests. Only of those that have some. */
+    @SerialName("skill_versions") private val skillVersions: Map<Int, List<SkillInfo>> = emptyMap(),
+    /** The same for the Noble Phantasm, empty if it has none */
+    @SerialName("np_versions") private val npVersions: List<NpVersion> = emptyList(),
 ) {
+    @Serializable
+    class NpVersion(
+        @SerialName("np_gain") val npGain: Double = 0.0,
+        @SerialName("card_np_gain") val cardNpGain: Map<CardTypeEnum, Double> = emptyMap(),
+        val nps: List<NoblePhantasmInfo>,
+    )
+
+    /**
+     * This servant as somebody has raised them. Without that, all have done as many Rank Up quests as there are in Korea.
+     *
+     * @param rankUps how many are done for each of the three skills, then for the Noble Phantasm. Empty = nobody has read it
+     */
+    fun after(rankUps: List<Int>): ServantInfo {
+        if (rankUps.size != RANK_UPS || (skillVersions.isEmpty() && npVersions.isEmpty())) return this
+        // The game may have one more than this data, until the next update
+        fun <T> List<T>.version(done: Int) = getOrNull(done.coerceIn(0, lastIndex.coerceAtLeast(0)))
+        val phantasm = npVersions.version(rankUps.last())
+
+        return ServantInfo(
+            id = id,
+            collectionNo = collectionNo,
+            name = name,
+            className = className,
+            rarity = rarity,
+            hp = hp,
+            atk = atk,
+            deck = deck,
+            attribute = attribute,
+            starWeight = starWeight,
+            npGain = phantasm?.npGain ?: npGain,
+            cardNpGain = phantasm?.cardNpGain ?: cardNpGain,
+            cardHits = cardHits,
+            skills = skills.mapIndexed { i, skill -> skillVersions[i]?.version(rankUps[i]) ?: skill },
+            nps = phantasm?.nps ?: nps,
+            passives = passives,
+            skillVersions = skillVersions,
+            npVersions = npVersions,
+        )
+    }
+
     override fun toString() = "$name ($className)"
+
+    companion object {
+        /** Three skills and the Noble Phantasm */
+        const val RANK_UPS = 4
+    }
 }
 
 @Serializable
@@ -164,6 +215,8 @@ class SkillInfo(
     /** Whether the player has to pick an ally */
     @SerialName("needs_ally") val needsAlly: Boolean = false,
     @SerialName("order_change") val isOrderChange: Boolean = false,
+    /** Whether all cards go back into the deck, and a new hand comes */
+    @SerialName("card_shuffle") val isCardShuffle: Boolean = false,
     @SerialName("min_np") private val minNp: List<Double> = listOf(0.0),
     @SerialName("min_stars") private val minStars: List<Int> = listOf(0),
     /** What the effects ask of the battlefield, each time one of several traits */
@@ -242,6 +295,8 @@ class SkillBuffEffect(
     val hasSubEffects: Boolean = false,
     /** Atlas traits. The battlefield needs one of them when the skill is used. */
     val whileField: List<String> = emptyList(),
+    /** Atlas traits that the battlefield gets, which later effects of the same skill can ask for */
+    val addsField: List<String> = emptyList(),
     /** By level, 1 = 100%. More than that beats resistance. */
     private val chance: List<Double> = listOf(1.0),
     /** The skill rolls one number from 0 to 1 for all of its effects. This one needs it to be in here (from, until). */
@@ -328,7 +383,17 @@ class SkillBuffEffect(
     /** What the one who is reached carries afterwards, as far as the model or another buff looks at it */
     fun toBuff(level: Int = SkillInfo.MAX_LEVEL, overcharge: Int = 1): Buff {
         val turns = turns?.toDouble() ?: -1.0
-        if (kind == BuffKind.OTHER) return Buff(kind, turns = turns, hasSubEffects = hasSubEffects, marks = marks)
+        if (kind == BuffKind.OTHER) {
+            return Buff(
+                kind = kind,
+                value = value(level, overcharge),
+                turns = turns,
+                times = times(overcharge),
+                type = type,
+                hasSubEffects = hasSubEffects,
+                marks = marks,
+            )
+        }
 
         return Buff(
             kind = kind,
@@ -383,7 +448,7 @@ fun startingBuffs(party: List<Pair<ServantInfo, CraftEssenceInfo?>>): List<List<
 
     return party.mapIndexed { member, (servant, _) ->
         (passives.withIndex() + craftEssences.withIndex()).flatMap { (owner, buffs) ->
-            buffs.filter { it.reaches(servant, isOwner = owner == member) }.map { it.buff }
+            buffs.filter { it.reaches(servant, isOwner = owner == member) }.map { it.buff.copy(isInnate = true) }
         }
     }
 }

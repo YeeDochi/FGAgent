@@ -29,6 +29,8 @@ data class ServantLevels(
     val append5: Int? = null,
     /** Of the command codes on the five cards. Only the account knows them, too. */
     val codes: List<Int>? = null,
+    /** How many Rank Up quests are done for each skill, then for the NP. Only the account knows that, too. */
+    val rankUps: List<Int>? = null,
     /** Of the servant. This and the next two are only read from the party screen, see [PartyNumberReader]. */
     val level: Int? = null,
     /** With Fous and the Craft Essence */
@@ -45,6 +47,7 @@ data class ServantLevels(
         append2 ?: other?.append2,
         append5 ?: other?.append5,
         codes ?: other?.codes,
+        rankUps ?: other?.rankUps,
         level ?: other?.level,
         hp ?: other?.hp,
         atk ?: other?.atk,

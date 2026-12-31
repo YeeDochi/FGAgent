@@ -1,7 +1,10 @@
 package io.github.fate_grand_automata.scripts.ai.trismegistus
 
+import io.github.fate_grand_automata.scripts.ai.AiModel
 import io.github.fate_grand_automata.scripts.ai.GrowthModel
 import io.github.fate_grand_automata.scripts.ai.ModelFiles
+import io.github.fate_grand_automata.scripts.ai.ModelFormat
+import io.github.fate_grand_automata.scripts.ai.ModelParts
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckLimits
 import io.github.fate_grand_automata.scripts.contract.NextAnswer
 import io.github.fate_grand_automata.scripts.contract.NextQuestion
@@ -28,5 +31,18 @@ class GrowthTrismegistus(private val nets: ModelFiles, files: AiFiles, decks: De
         require(question.revival == null) { "The models don't know yet when to go on with a lost battle" }
 
         return decider.next(question)
+    }
+
+    companion object Format : ModelFormat {
+        override val kind get() = AiModel.Growth
+
+        override fun open(model: ByteArray) = GrowthNet(model)
+
+        override fun check(files: ModelFiles) = files.openGrowthNet().use {
+            it.decide(FloatArray(GrowthState.OBS_SIZE), BooleanArray(GrowthState.ACTIONS) { true })
+            Unit
+        }
+
+        override fun slot(parts: ModelParts) = GrowthTrismegistus(parts.nets, parts.files, parts.decks, parts.accounts)
     }
 }

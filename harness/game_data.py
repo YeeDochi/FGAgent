@@ -32,7 +32,7 @@ ASSETS = ROOT / "android" / "app" / "src" / "main" / "assets"
 OUT = ROOT / "dist" / "game-data"  # not in git
 CACHE = ROOT / "harness_cache" / "atlas"
 
-SCHEMA = 2
+SCHEMA = 3
 STAMP = "game_data.json"  # which version the files are. Also in the app, for the files that come with it
 VERSION = "version.json"
 REPOSITORY, TAG = "YeeDochi/Laplace", "game-data"
@@ -103,6 +103,7 @@ def steps(assets: Path) -> list[tuple[str, list[str]]]:
         ("Faces for the app", ["-m", "harness.port_menus", "faces", f"{out}/faces/faces.bin"]),
         ("Pictures for the app", ["-m", "harness.port_menus", "pictures", f"{out}/Kr"]),
         ("Lists for the app", ["-m", "harness.port_account", "assets", out]),
+        ("Servants and craft essences for parties", ["-m", "harness.atlas_cards"]),
         ("Parties for the app", ["-m", "harness.port_decks", "assets", out]),
         ("Battle tables for the app", ["scripts/export_android_tables.py", "--tables", f"{out}/ai/fgo_android_tables.json"]),
         # What Python makes of the new files. The tests of the app have to get the same
@@ -131,11 +132,12 @@ def fetch_wars() -> None:
 def update(assets: Path, start: int = 1) -> None:
     source = upstream()
     CACHE.mkdir(parents=True, exist_ok=True)
-    for region in ("KR", "NA", SERVER_WITH_ALL):
-        file = servants_of(region)
+    wanted = [(region, "nice_servant", servants_of(region)) for region in ("KR", "NA", SERVER_WITH_ALL)]
+    wanted += [(SERVER_WITH_ALL, name, CACHE / f"{name}.json") for name in ("nice_equip", "NiceClassRelation", "NiceClassAttackRate")]
+    for region, name, file in wanted:
         if start == 1 or not file.exists():
-            print(f"Downloading the servants of {region} ...", flush=True)
-            request = urllib.request.Request(f"{API}/export/{region}/nice_servant.json", headers={"User-Agent": AGENT})
+            print(f"Downloading {name} of {region} ...", flush=True)
+            request = urllib.request.Request(f"{API}/export/{region}/{name}.json", headers={"User-Agent": AGENT})
             with urllib.request.urlopen(request, timeout=300) as answer:
                 file.write_bytes(answer.read())
     todo = steps(assets)

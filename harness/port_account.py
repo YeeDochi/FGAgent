@@ -63,7 +63,7 @@ def catalog(servants: dict[int, tuple[Face, Path]], ces: dict[int, tuple[Face, P
 
     return "{" + ",\n".join([
         rows("servants", [[n, f.name, f.class_name.lower(), f.rarity, f.file.removesuffix(".png")] for n, (f, _) in servants.items()]),
-        rows("ces", [[n, f.name, f.rarity, f.file.removesuffix(".png")] for n, (f, _) in ces.items()]),
+        rows("ces", [[n, f.name, f.rarity, f.file.removesuffix(".png"), int(f.is_bond)] for n, (f, _) in ces.items()]),
         rows("materials", [[f.name, "fou" if "포우" in f.name else "ember", f.rarity] for f, _ in materials]),
         rows("items", [[key, name] for key, name in item_names().items()]),
     ]) + "}\n"

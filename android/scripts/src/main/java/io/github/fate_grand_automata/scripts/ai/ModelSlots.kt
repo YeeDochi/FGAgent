@@ -10,7 +10,7 @@ import io.github.fate_grand_automata.scripts.contract.PartyQuestion
 
 /**
  * One of the three that [CurrentModels] is made of. Each can be replaced without the others: a model with other inputs or answers
- * gets a class of its own that translates between them and the contract.
+ * gets a class of its own that translates between them and the contract, and a [ModelFormat] that says when to use it.
  */
 interface ModelSlot : AutoCloseable {
     /** See [Models.prepare] */

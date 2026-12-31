@@ -161,7 +161,7 @@ class GameDataStore(
 
     companion object {
         /** Which form the files have. Goes up together with the one in `harness/game_data.py` */
-        const val SCHEMA = 2
+        const val SCHEMA = 3
         private const val STAMP = "game_data.json"
         private const val MAX_SIZE = 400_000_000L
 

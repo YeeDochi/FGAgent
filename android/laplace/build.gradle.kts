@@ -51,7 +51,9 @@ android {
 
     buildTypes {
         getByName("debug") {
-            isDebuggable = true
+            // Android runs whatever is debuggable without optimizing it, and reading a screen is all calculation.
+            // -Plaplace.debuggable=true is for a debugger
+            isDebuggable = providers.gradleProperty("laplace.debuggable").orNull == "true"
             applicationIdSuffix = ".test"
             signingConfig = signingConfigs.getByName("debug")
         }

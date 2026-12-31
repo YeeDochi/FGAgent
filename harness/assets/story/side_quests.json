@@ -533,7 +533,7 @@
 {"id":91500101,"kind":"Interlude","name":"마녀의 모형 정원","level":50,"phases":3,"battles":[1,2,3]},
 {"id":91500501,"kind":"Interlude","name":"인간 관찰","level":45,"phases":3,"battles":[1,2,3]},
 {"id":91500701,"kind":"Interlude","name":"커튼콜","level":60,"phases":3,"battles":[1,2,3]},
-{"id":91500901,"kind":"Interlude","name":"그 곳에는 만능의 손이라도 닿지 않는다","level":60,"phases":2,"battles":[1,2]},
+{"id":91500901,"kind":"Interlude","name":"그곳에는 만능의 손이라도 닿지 않는다","level":60,"phases":2,"battles":[1,2]},
 {"id":91500902,"kind":"Interlude","name":"작은 악마로부터의 선물","level":70,"phases":2,"battles":[1,2]},
 {"id":91501101,"kind":"Interlude","name":"강철 기동전기 C 배비지","level":50,"phases":2,"battles":[1,2]},
 {"id":91501201,"kind":"Interlude","name":"파라오 니토크리스","level":60,"phases":1,"battles":[1]},

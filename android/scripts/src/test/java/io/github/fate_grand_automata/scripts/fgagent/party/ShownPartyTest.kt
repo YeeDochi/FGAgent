@@ -1,8 +1,10 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
+import io.github.fate_grand_automata.scripts.ai.sheba.Decks
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedCraftEssence
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
+import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -98,6 +100,47 @@ class ShownPartyTest {
         assertEquals(all, all.filledFrom(party, support = 2))
     }
 
+    /** The reader has pictures of a few only, but a party can wear all that the account has. */
+    @Test
+    fun `a Craft Essence that can not be read is the one from before`() {
+        val party =
+            listOf(PartyMember(12, 50, 771), PartyMember(351, 90, 34), PartyMember(15, 1, 900), PartyMember(64, 1))
+        val shown = mapOf(
+            0 to ShownMember(351, 34),
+            1 to ShownMember(12),
+            friend,
+            3 to ShownMember(64),
+            5 to ShownMember(15),
+        )
+        fun ShownParty.dressed() = wearing(party, support = 2, READABLE)
+
+        assertFalse(party.areIn(shown, support = 2, party))
+        assertTrue(party.areIn(shown.dressed(), support = 2, party))
+        assertNull(shown.dressed().changedFrom(party, support = 2, Account()))
+        // One that could be read is not there, somebody else is, or the same servant in another part of the party
+        assertFalse(party.areIn((shown + (0 to ShownMember(351))).dressed(), support = 2, party))
+        assertEquals(ShownMember(17), (shown + (1 to ShownMember(17))).dressed()[1])
+        assertEquals(ShownMember(12), (shown + (4 to ShownMember(12)) - 1).dressed()[4])
+        // What was read counts more, and nobody knows about the support
+        assertEquals(ShownMember(12, 48), (shown + (1 to ShownMember(12, 48))).dressed()[1])
+        assertEquals(ShownMember(15), (shown + (2 to ShownMember(15))).dressed()[2])
+    }
+
+    /** Its name in the simulator only says what it does with all limit breaks. */
+    @Test
+    fun `golden sumo can only be read with all limit breaks`() {
+        val readable = Decks.readable
+        assertTrue(DeckCeKey(261, full = true) in readable)
+        assertFalse(DeckCeKey(261, full = false) in readable)
+        assertTrue(DeckCeKey(34, full = false) in readable)
+
+        val shown = mapOf(0 to ShownMember(351), friend)
+        fun dressed(isFull: Boolean) =
+            shown.wearing(listOf(PartyMember(351, 90, 261, isFull)), support = 2, readable)[0]?.craftEssence
+        assertEquals(261, dressed(isFull = false))
+        assertNull(dressed(isFull = true))
+    }
+
     @Test
     fun `the log says what is different`() {
         val all = front + reserve
@@ -130,6 +173,7 @@ class ShownPartyTest {
             },
             wait = { },
             log = { log += it },
+            readable = { READABLE },
         )
 
         return Triple(check.ask(), count, log)
@@ -182,5 +226,10 @@ class ShownPartyTest {
 
         assertTrue(full.areIn(front + reserve, 2, known = full))
         assertFalse(full.areIn(front + reserve, 2, known = party))
+    }
+
+    private companion object {
+        /** Craft Essences that the reader has a picture of */
+        val READABLE = setOf(34, 48).flatMap { listOf(DeckCeKey(it, full = false), DeckCeKey(it, full = true)) }.toSet()
     }
 }

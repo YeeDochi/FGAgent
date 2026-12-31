@@ -145,11 +145,12 @@ class SimpleBuffTracker {
         }
     }
 
-    /** What is remembered of the ally in this slot */
-    fun ofAlly(slot: Int): List<Buff> = front.getOrNull(slot)?.buffs.orEmpty().map { it.buff }
+    /** What is remembered of the ally in this slot, as far as the screen can be compared with it */
+    fun ofAlly(slot: Int): List<Buff> =
+        front.getOrNull(slot)?.buffs.orEmpty().map { it.buff }.filterNot { it.hasOnlyName }
 
-    /** What is remembered of the enemy with this position in [AiBattleState.enemies] */
-    fun ofEnemy(position: Int): List<Buff> = enemies[position].orEmpty().map { it.buff }
+    /** The same for the enemy with this position in [AiBattleState.enemies] */
+    fun ofEnemy(position: Int): List<Buff> = enemies[position].orEmpty().map { it.buff }.filterNot { it.hasOnlyName }
 
     /**
      * Call it with everything that the game lists for this ally. What was remembered without being there is forgotten, and what
@@ -193,7 +194,11 @@ class SimpleBuffTracker {
         given: List<Buff>,
         casts: List<Buff>,
     ): List<Remembered> {
-        val left = remembered.toMutableList()
+        // Their icon can be the same as that of a buff that has a kind, and would be taken for it
+        val (others, left) = remembered.partition { it.buff.hasOnlyName }.let { (named, rest) ->
+            named to
+                rest.toMutableList()
+        }
         val known = given.toMutableList()
         val result = arrayOfNulls<Remembered>(shown.size)
         val open = shown.indices.toMutableList()
@@ -220,7 +225,7 @@ class SimpleBuffTracker {
             result[i] = shown[i].explainedBy(casts)?.let { Remembered(it, it.times) }
         }
 
-        return result.filterNotNull() + left.filter { it.buff.kind !in visible }
+        return result.filterNotNull() + left.filter { it.buff.kind !in visible } + others
     }
 
     /** Each full gauge counts, the NPs [earlier] in this turn, and buffs. */
@@ -252,13 +257,12 @@ class SimpleBuffTracker {
         level: Int = SkillInfo.MAX_LEVEL,
         overcharge: Int = 1,
     ) {
+        var field = state.field
         for (effect in effects) {
-            if (!isLikely(effect, state, choice, effect.chance(level, overcharge))) continue
+            if (!isLikely(effect, state.copy(field = field), choice, effect.chance(level, overcharge))) continue
+            field = field + effect.addsField
 
             val buff = effect.toBuff(level, overcharge)
-            // Nothing ever looks at those
-            if (buff.kind == BuffKind.OTHER && buff.marks.isEmpty() && !buff.hasSubEffects) continue
-
             for (slot in reached(effect, state, user, picked)) {
                 val new = Remembered(buff, effect.times(overcharge))
                 if (effect.target.isEnemy) {
@@ -319,7 +323,7 @@ class SimpleBuffTracker {
             val value = effect.value(level)
             when (effect.type) {
                 "NP_CHARGE" -> slots.forEach { np[it] += value }
-                "NP_LOSS" -> slots.forEach { np[it] -= value }
+                "NP_LOSS" -> slots.forEach { np[it] = maxOf(np[it] - value, -(state.front[it]?.np ?: 0.0)) }
                 "STAR_GAIN" -> if (slots.isNotEmpty() || effect.needs.isEmpty()) stars += value.toInt()
                 "STAR_LOSS" -> if (slots.isNotEmpty() || effect.needs.isEmpty()) stars -= value.toInt()
             }
@@ -395,11 +399,18 @@ class SimpleBuffTracker {
     private fun AllyState.withBuffsOf(carrier: Carrier) =
         copy(buffs = buffs.mapNotNull { it.after(carrier.turnsInFront) } + carrier.buffs.map { it.buff })
 
-    private fun EnemyState.withBuffsOf(position: Int) = copy(buffs = buffs + ofEnemy(position))
+    private fun EnemyState.withBuffsOf(position: Int) = copy(
+        buffs = buffs + enemies[position].orEmpty().map {
+            it.buff
+        },
+    )
 
     private fun Buff.after(passed: Int) = if (turns < 0) this else copy(turns = turns - passed).takeIf { it.turns > 0 }
 
     private fun Remembered.after(passed: Int) = buff.after(passed)?.let { copy(buff = it) }
+
+    /** Of these nothing is known but [Buff.type]. They only go away when their turns are over. */
+    private val Buff.hasOnlyName get() = kind == BuffKind.OTHER && marks.isEmpty() && !hasSubEffects
 
     private fun List<Double>.range() = this[0]..this[1]
 

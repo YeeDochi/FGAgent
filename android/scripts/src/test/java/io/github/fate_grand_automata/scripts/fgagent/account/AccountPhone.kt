@@ -13,6 +13,8 @@ import kotlin.time.Duration
  * @param isUp whether all lists begin with the lowest level at first
  * @param qp what the screen for skills shows, `null` = nothing
  * @param bag the items of My Room
+ * @param isFiltered whether a filter hides all but the first card at first, and its button is orange
+ * @param keepsFilter whether it stays on whatever is tapped
  * @param opens how many servants can be opened. After that, the screen shows nothing that is known
  */
 internal class AccountPhone(
@@ -21,6 +23,8 @@ internal class AccountPhone(
     private val qp: Int? = null,
     private val bag: ItemListPhone? = null,
     private val opens: Int = Int.MAX_VALUE,
+    private var isFiltered: Boolean = false,
+    private val keepsFilter: Boolean = false,
 ) : MenuScreen {
     enum class At {
         Terminal,
@@ -47,6 +51,10 @@ internal class AccountPhone(
 
     /** What is chosen in the open sort dialog */
     private var dialog: Order? = null
+
+    /** Whether the dialog of the filter is open, and whether all of it was reset there */
+    private var hasFilters = false
+    private var isReset = false
     val orders = LISTS.keys.associateWith { Order(BY_RARITY, isUp, isSmart = it != At.Origins) }.toMutableMap()
 
     /** The lists that were seen in an order of the scan, with the highest or newest first, e.g. "SkillList Level" */
@@ -66,7 +74,13 @@ internal class AccountPhone(
         }
         if (at == At.Items) return items()
 
-        return drawn.getOrPut(listOf(at, hasBar, dialog, order)) { if (dialog != null) sorting() else draw() }
+        return drawn.getOrPut(listOf(at, hasBar, dialog, order, isFiltered, hasFilters)) {
+            when {
+                dialog != null -> sorting()
+                hasFilters -> Drawing(GRAY).apply { mark(MenuMark.FilterDialog) }.toPicture()
+                else -> draw()
+            }
+        }
     }
 
     private fun items(): MenuPicture {
@@ -125,13 +139,21 @@ internal class AccountPhone(
             BY_NP -> servants.sortedByDescending { it.np }
             else -> servants
         }
-        val cards = if (order.isUp) sorted.reversed() else sorted
+        val all = if (order.isUp) sorted.reversed() else sorted
+        val cards = if (isFiltered && layout == ListLayout.Origins) all.take(1) else all
 
         return CardListPhone(layout, rows = 1, cards = cards.size, metal = { Metal.Gold }) { corner ->
             if (layout == ListLayout.Origins) {
                 mark(MenuMark.TitleOrigins)
                 // The open tab
                 fill(33..62, 158..227, 40, 180, 220)
+                val filter = AccountWalk.FILTER
+                val y = filter.y - 40..filter.y + 40
+                if (isFiltered) {
+                    fill(filter.x - 70..filter.x + 70, y, 16, 120, 233)
+                } else {
+                    fill(filter.x - 70..filter.x + 70, y, 227, 100, 9)
+                }
                 if (order.key == AccountWalk.BY_LEVEL) mark(MenuMark.SortedByLevel)
                 if (order.key == BY_NP) mark(MenuMark.SortedByNp)
             } else {
@@ -189,6 +211,13 @@ internal class AccountPhone(
                 else -> chosen.copy(key = AccountWalk.ENHANCE_SORTING.keys.first(::isAt))
             }
 
+            hasFilters && isAt(AccountWalk.FILTER_RESET) -> isReset = true
+
+            hasFilters && isAt(AccountWalk.FILTER_OK) -> {
+                hasFilters = false
+                if (isReset && !keepsFilter) isFiltered = false
+            }
+
             hasBar -> {
                 hasBar = false
                 at = ICONS.entries.first { (point, _) -> isAt(point) }.value
@@ -215,6 +244,8 @@ internal class AccountPhone(
             at == At.Appends && isAt(CHOOSE_SERVANT) -> at = At.AppendList
 
             at in LISTS && isAt(AccountWalk.SORT) -> dialog = orders.getValue(at)
+
+            at == At.Origins && isAt(AccountWalk.FILTER) -> hasFilters = true
 
             at in LISTS && isAt(DIRECTION) -> orders.computeIfPresent(at) { _, order -> order.copy(isUp = !order.isUp) }
 

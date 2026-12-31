@@ -1,5 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
+import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
+
 /**
  * Finds out whether a party is in the game already, on the party screen before a battle.
  *
@@ -10,6 +12,8 @@ internal class PartyCheck(
     private val look: () -> Seen,
     private val wait: () -> Unit,
     private val log: (String) -> Unit,
+    /** See [wearing] */
+    private val readable: () -> Set<DeckCeKey>,
 ) {
     /** @param support its place, `null` if that isn't clear */
     class Seen(val party: ShownParty, val support: Int?) {
@@ -23,6 +27,7 @@ internal class PartyCheck(
      * @param known the party that was put in last
      */
     fun insteadOf(members: List<PartyMember>, known: List<PartyMember>): Seen? {
+        fun look() = this.look().run { support?.let { Seen(party.wearing(known, it, readable()), it) } ?: this }
         var seen = look()
         for (i in 1..LOOKS) {
             val (party, support) = seen.run { party to support }

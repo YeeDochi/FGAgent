@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from harness import atlas_cards
 from harness import port_decks as pd
 from simulator import CardType, Effect, EffectType, TargetType
 from fake_screens import needs_faces
@@ -38,13 +39,12 @@ def test_only_the_first_option_of_a_choice_counts():
 
 
 def test_a_servant():
-    build = pd._source(2)
-    altria = pd.servant(2, 5, build)
+    altria = pd.servant(2)
     assert (altria["className"], altria["rarity"], len(altria["skills"]), len(altria["deck"])) == ("saber", 5, 3, 5)
     assert set(altria["hits"]) == {c.name for c in pd.ALL}
     atk = next(e for e in altria["skills"][0]["effects"] if e["type"] == "ATK_UP")
     for level in (1, 6, 10):
-        [there] = [e for e in build(skill_levels=[level] * 3).skills[0].effects if e.effect_type is EffectType.ATK_UP]
+        [there] = [e for e in pd._build(2, skill_levels=(level,) * 3).skills[0].effects if e.effect_type is EffectType.ATK_UP]
         assert atk["value"][level] == pytest.approx(there.value)
     # Her Noble Phantasm grows with its own level only
     assert altria["np"]["card"] == CardType.BUSTER.name and altria["np"]["aoe"] and len(altria["np"]["mult"]) == 6
@@ -53,6 +53,32 @@ def test_a_servant():
 def test_craft_essences_with_and_without_all_limit_breaks():
     kaleidoscope = next(ce for ce in pd.craft_essences() if ce["number"] == 34)
     assert (kaleidoscope["usual"]["np"], kaleidoscope["full"]["np"]) == (80, 100)
+
+
+def test_a_servant_before_and_after_each_rank_up():
+    emiya = pd.servant(11)
+    assert [len(v) for v in emiya["skillVersions"].values()] == [2, 2, 3] and len(emiya["npVersions"]) == 2
+    korea = atlas_cards.korea(pd._records()[11])
+    assert emiya["skills"] == [emiya["skillVersions"][str(i + 1)][done] for i, done in enumerate(korea.skills)]
+    assert emiya["np"] == emiya["npVersions"][korea.np]["np"] != emiya["npVersions"][0]["np"]
+    assert len(emiya["atkByLevel"]) == len(emiya["hpByLevel"]) == 120 and emiya["atkByLevel"][79] == emiya["atk"]
+
+
+def test_versions_by_the_number_of_upgrades():
+    def versions(*rows):
+        return atlas_cards.upgrades({"priority": p, "strengthStatus": s, "condQuestId": q, "id": i} for i, (p, s, q) in enumerate(rows))
+
+    assert [v["id"] for v in versions((1, 0, 0)).values()] == [0]
+    assert {n: v["id"] for n, v in versions((1, 1, 0), (2, 99, 5)).items()} == {0: 0, 1: 1}
+    assert {n: v["id"] for n, v in versions((1, 2, 0), (2, 1, 5), (3, 99, 6)).items()} == {0: 0, 1: 1, 2: 2}
+    # Forms: the last one counts. What Mash only has with a costume does not
+    assert {n: v["id"] for n, v in versions((1, 1, 0), (2, 1, 0), (3, 99, 5)).items()} == {0: 1, 1: 2}
+    assert {n: v["id"] for n, v in versions((1, 0, 0), (2, 0, 7), (7, 0, 0)).items()} == {0: 1}
+
+
+def test_a_craft_essence_of_a_bond_names_its_servant():
+    [castle] = [ce for ce in pd.craft_essences() if ce["number"] == 197]
+    assert castle["only"] == [47] and castle["full"]["effects"]
 
 
 def test_traits_that_matter_to_nobody_are_left_out():

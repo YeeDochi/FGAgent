@@ -8,6 +8,9 @@ open class ScanException(message: String) : Exception(message)
 /** The game shows another account than the saved one. The two would be mixed up. */
 class OtherAccountException : ScanException("The game shows another account than the saved one")
 
+/** The list leaves cards out, and only the user knows why. It is seen at once, and not after everything was read twice. */
+class FilterException : ScanException("A filter is on in the list of the game")
+
 /** The details of no servant so far could be read, so those of the others can't be either. The lists still can. */
 class DetailsUnreadableException(message: String) : ScanException(message)
 

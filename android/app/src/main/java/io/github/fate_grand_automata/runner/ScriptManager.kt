@@ -659,6 +659,8 @@ class ScriptManager @Inject constructor(
 
             AiAccount.ExitReason.OtherServer -> context.getString(R.string.account_other_server)
 
+            AiAccount.ExitReason.Filtered -> context.getString(R.string.account_filtered)
+
             AiAccount.ExitReason.OtherAccount -> context.getString(
                 R.string.account_other_account,
                 accountFiles.chosen.name,

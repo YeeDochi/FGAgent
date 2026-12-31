@@ -25,7 +25,7 @@ class NpBuffParityTest {
             tracker.onUsed(AiAction.NoblePhantasm(case.user), state)
             tracker.onTurnEnd()
             val after = tracker.addTo(state)
-            val buffs = after.front.map { it!!.buffs } to after.enemies.map { it!!.buffs }
+            val buffs = after.front.map { asInPython(it!!.buffs) } to after.enemies.map { asInPython(it!!.buffs) }
 
             val expected = case.frontBuffs to case.enemyBuffs
             if (buffs == expected) null else "${case.name}:\n  expected $expected\n  but got  $buffs"

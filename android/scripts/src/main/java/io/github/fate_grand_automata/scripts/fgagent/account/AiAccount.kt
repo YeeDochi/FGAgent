@@ -39,6 +39,9 @@ class AiAccount @Inject constructor(
         /** The lists look different on the other servers. */
         data object OtherServer : ExitReason()
         data object OtherAccount : ExitReason()
+
+        /** A filter hides cards from the list, and it could not be switched off */
+        data object Filtered : ExitReason()
         class ScreenLost(cause: Exception) : ExitReason(cause)
         class Unreadable(cause: Exception) : ExitReason(cause)
         class Unexpected(cause: Exception) : ExitReason(cause)
@@ -74,6 +77,8 @@ class AiAccount @Inject constructor(
             ExitReason.Abort
         } catch (_: OtherAccountException) {
             ExitReason.OtherAccount
+        } catch (_: FilterException) {
+            ExitReason.Filtered
         } catch (e: ScreenLostException) {
             ExitReason.ScreenLost(e)
         } catch (e: ScanException) {

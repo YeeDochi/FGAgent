@@ -19,50 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** What gets into the file of the account, and what counts as read there */
-class AccountScannerTest {
-    private class Picture(private val pixels: Pixels) : Pattern by mockk(relaxed = true) {
-        override fun pixels() = pixels
-        override fun close() = Unit
-    }
-
-    private val saves = mutableListOf<Account>()
-    private var account = Account()
-    private val app = FakeScreens().apply {
-        every { pictures.folder(any(), any()) } answers {
-            PICTURES.getOrPut(firstArg()) { load(firstArg(), isColor = secondArg()) }
-                .mapValues { (_, pixels) -> Picture(pixels) }
-        }
-    }
-    private val button = object : RunButton {
-        override var status: RunStatus? = null
-        override var scan: ScanReport? = null
-    }
-
-    private fun scanner(phone: MenuScreen, read: Set<AccountValue> = emptySet()) = AccountScanner(
-        app,
-        screen = mockk(relaxUnitFun = true) {
-            every { stage } returns phone.stage
-            every { look() } answers { phone.look() }
-            every { tap(any(), any()) } answers { phone.tap(firstArg(), secondArg()) }
-        },
-        files = mockk {
-            every { catalog } returns AccountSamples.catalog
-            every { craftEssenceFaces } returns mockk<FaceBook>()
-            every { materialFaces } returns mockk<FaceBook>()
-            every { values } returns read
-            every { account() } answers { account }
-            every { save(any()) } answers {
-                account = firstArg()
-                saves += account
-            }
-        },
-        mockk<AiFiles> { every { faces } returns AccountSamples.faces },
-        button,
-        finder = mockk(),
-    )
-
-    private val servants = listOf(OwnedServant(5, 90, 90), OwnedServant(77, 60, 90), OwnedServant(2, 40, 90))
-
+internal class AccountScannerTest : ScannerTest() {
     @Test
     fun `everybody is read the first time, and then only what changed`() {
         val first = AccountPhone(servants)
@@ -129,16 +86,5 @@ class AccountScannerTest {
 
         assertFailsWith<OtherAccountException> { scanner(AccountPhone(servants)).readChanges() }
         assertEquals(emptyList(), saves)
-    }
-
-    private companion object {
-        val PICTURES = mutableMapOf<String, Map<String, Pixels>>()
-
-        fun load(folder: String, isColor: Boolean) = if (isColor) {
-            File("../app/src/main/assets/Kr/$folder").listFiles()!!
-                .associate { it.nameWithoutExtension to BattleSamples.load(it) }
-        } else {
-            AccountSamples.pictures(folder)
-        }
     }
 }

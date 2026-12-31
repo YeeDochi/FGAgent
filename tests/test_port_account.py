@@ -17,7 +17,7 @@ from harness.face_cache import Face
 def faces(tmp_path, monkeypatch):
     """Two servants, one of them with two portraits, a craft essence with a large number, and an ember."""
     of = {"servants": [Face(2, "알트리아", "Saber", 5, "f_2.png"), Face(2, "알트리아", "Saber", 5, "f_2b.png"), Face(1, "마슈", "Shielder", 4, "f_1.png")],
-          "ces": [Face(34, "컬라이더스코프", "", 5, "f_ce34.png"), Face(70001, "콜라보", "", 4, "f_ce70001.png")],
+          "ces": [Face(34, "컬라이더스코프", "", 5, "f_ce34.png"), Face(70001, "콜라보", "", 4, "f_ce70001.png", is_bond=True)],
           "materials": [Face(0, "종화", "", 3, "f_m1.png"), Face(0, "별의 포우", "", 3, "f_m2.png")]}
     shade = 0
     for rows in of.values():
@@ -36,7 +36,7 @@ def test_what_the_app_gets(faces, tmp_path):
 
     names = json.loads((out / "account" / "catalog.json").read_text(encoding="utf-8"))
     assert names["servants"] == [[1, "마슈", "shielder", 4, "f_1"], [2, "알트리아", "saber", 5, "f_2"]]
-    assert names["ces"] == [[34, "컬라이더스코프", 5, "f_ce34"], [70001, "콜라보", 4, "f_ce70001"]]
+    assert names["ces"] == [[34, "컬라이더스코프", 5, "f_ce34", 0], [70001, "콜라보", 4, "f_ce70001", 1]]
     assert [kind for _, kind, _ in names["materials"]] == ["ember", "fou"]
     assert {p.name for p in (out / "account" / "pictures").iterdir()} == {"f_1.webp", "f_2.webp", "f_ce34.webp", "f_ce70001.webp"}
     # The numbers are places in the catalog, because they are too large themselves

@@ -11,6 +11,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.OriginListReader
 import io.github.fate_grand_automata.scripts.fgagent.account.Point
 import io.github.fate_grand_automata.scripts.fgagent.account.Side
 import io.github.fate_grand_automata.scripts.fgagent.account.Tile
+import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import io.github.fate_grand_automata.scripts.hud.Glyphs
 import io.github.fate_grand_automata.scripts.hud.GrayImage
 import io.github.fate_grand_automata.scripts.hud.connectedParts
@@ -36,6 +37,8 @@ class PartyReaders(
     val beforeBattle: BattlePartyReader? = null,
     /** Who is in the party. `null` = nobody can tell, so everybody is taken out for another party */
     val shown: ((picture: MenuPicture) -> ShownParty)? = null,
+    /** See [wearing] */
+    val readable: () -> Set<DeckCeKey> = { emptySet() },
 ) {
     companion object {
         /** @param digits those of item counts */
@@ -57,6 +60,7 @@ class PartyReaders(
             cost = PartyCostReader(digits)::read,
             beforeBattle,
             shown = shown?.let { reader -> { reader.read(it.screen) } },
+            readable = { shown?.readable.orEmpty() },
         )
     }
 }

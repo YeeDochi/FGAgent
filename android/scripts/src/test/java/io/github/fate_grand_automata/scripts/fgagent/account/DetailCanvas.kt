@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
 import io.github.fate_grand_automata.scripts.hud.BattleSamples
+import io.github.fate_grand_automata.scripts.hud.GrayImage
 import io.github.lib_automata.Pixels
 import kotlin.math.roundToInt
 
@@ -24,7 +25,7 @@ internal class DetailCanvas(private val width: Int = 1920, private val height: I
 
     val picture get() = MenuPicture(Pixels(width, height, data))
 
-    fun number(text: String, x: Double) {
+    fun number(text: String, x: Double, y: Double = 530.4) {
         var middle = x
         for (char in text) {
             if (char == ',') {
@@ -32,7 +33,7 @@ internal class DetailCanvas(private val width: Int = 1920, private val height: I
                 continue
             }
             val glyph = digits.getValue(if (char == '/') "slash" else "$char")
-            put(glyph, middle - (glyph.width - 1) / 2.0, 530.4 - (glyph.height - 1) / 2.0)
+            put(glyph, middle - (glyph.width - 1) / 2.0, y - (glyph.height - 1) / 2.0)
             middle += 21.15
         }
     }
@@ -64,6 +65,17 @@ internal class DetailCanvas(private val width: Int = 1920, private val height: I
         if (level == null || level == 0) return
         word(digits.getValue("level"), 790 + end, y)
         "$level".forEachIndexed { i, digit -> word(digits.getValue("level_$digit"), 790 + end + 54 + 23 * i, y) }
+    }
+
+    /** The end of a name that would be too long: the game makes it narrower, to [share] of its width. */
+    fun narrowLevel(level: Int, y: Int, share: Double) {
+        val text = DetailCanvas(54 + 23 * "$level".length, 38)
+        text.word(digits.getValue("level"), 0, 0)
+        "$level".forEachIndexed { i, digit -> text.word(digits.getValue("level_$digit"), 54 + 23 * i, 0) }
+        val gray = GrayImage.of(text.picture.screen)
+        val narrow = gray.resizeCubic((gray.width * share).roundToInt(), gray.height)
+        val values = ByteArray(narrow.values.size) { narrow.values[it].toInt().toByte() }
+        put(Pixels(narrow.width, narrow.height, values), 790.0 + 1030 - narrow.width, y.toDouble())
     }
 
     /** In colour, where black is transparent. The codes hang over the upper right corners of the cards. */

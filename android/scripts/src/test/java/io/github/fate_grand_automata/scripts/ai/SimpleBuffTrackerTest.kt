@@ -51,6 +51,16 @@ class SimpleBuffTrackerTest {
     }
 
     @Test
+    fun `an enemy also gets what has only a name`() {
+        val state = battle.copy(front = listOf(ally("353"), mash, cu))
+        tracker.onUsed(AiAction.ServantSkill(servantIdx = 0, skillIdx = 2, allyTargetIdx = 0), state)
+
+        assertTrue(tracker.addTo(state).enemies.all { enemy -> enemy!!.buffs.any { it.type == "TRAIT_ADD" } })
+        // There is nothing on the screen to compare it with
+        assertTrue(tracker.ofEnemy(0).none { it.type == "TRAIT_ADD" })
+    }
+
+    @Test
     fun buffForOneAlly() {
         tracker.onUsed(AiAction.ServantSkill(servantIdx = 0, skillIdx = 2, allyTargetIdx = 2), battle)
 
@@ -90,8 +100,30 @@ class SimpleBuffTrackerTest {
 
         for (choice in kinds.indices) {
             val after = SimpleBuffTracker().apply { onUsed(skill, state, choice) }.addTo(state)
-            assertEquals(listOf(kinds[choice]), after.front[1]!!.buffs.map { it.kind })
+            assertEquals(listOf(kinds[choice]), after.front[1]!!.buffs.map { it.kind } - BuffKind.OTHER)
         }
+    }
+
+    /** Salome's debuff immunity can have the same icon as her defence up, and comes before it. */
+    @Test
+    fun whatHasOnlyANameTakesNoIcon() {
+        val state = battle.copy(front = listOf(ally("260"), mash, cu))
+        tracker.onUsed(AiAction.ServantSkill(servantIdx = 0, skillIdx = 1, allyTargetIdx = 0), state)
+        fun names() = tracker.addTo(state).front[0]!!.buffs.map { it.name }
+        assertEquals(listOf("DEBUFF_IMMUNE", "DEF_UP", "INVULN"), names().filter { it != "OTHER" }.take(3))
+        assertFalse(tracker.ofAlly(0).any { it.kind == BuffKind.OTHER })
+
+        // The immunity is used up, and there is something that nobody knew of
+        val shared = ShownBuff.icon(listOf(BuffKind.DEF_UP, BuffKind.DAMAGE_CUT, BuffKind.OTHER))
+        val shown =
+            listOf(
+                shared,
+                ShownBuff.icon(listOf(BuffKind.INVULN, BuffKind.OTHER)),
+                ShownBuff.icon(listOf(BuffKind.ATK_DOWN)),
+            )
+        tracker.onAllyRead(0, shown, BuffKind.entries.toSet() - BuffKind.OTHER, state)
+
+        assertEquals(setOf("DEF_UP", "INVULN", "ATK_DOWN", "DEBUFF_IMMUNE"), names().toSet())
     }
 
     @Test

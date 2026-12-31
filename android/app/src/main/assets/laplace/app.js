@@ -854,6 +854,7 @@ function resultView(r, quest, put, isNew) {
         h("div", {}, h("strong", {}, fight ? "해 볼 만합니다" : "먼저 키우세요"), costLine(r),
           h("p", { class: "hint" }, r.estimate ? "시바가 싸워 보지 않고 어림한 값이라, 파티끼리 비교하는 데 쓰세요"
             : `적 HP를 평균 ${percent(progress)} 깎았습니다${fight && r.avg_turns ? `. 평균 ${r.avg_turns}턴` : ""}`))),
+      ...(r.stand_ins ?? []).map((name) => h("p", { class: "hint" }, `설정에서 고른 ${name} 대신, 앱에 원래 든 ${name}의 답입니다. 이 화면은 아직 새 모델을 쓰지 못합니다`)),
       deckView(r.best_party),
       put,
       costHint(r),

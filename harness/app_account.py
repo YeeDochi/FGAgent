@@ -28,7 +28,7 @@ def to_roster(account: dict[str, Any], catalog: dict[str, Any]) -> dict[str, Any
         raise ValueError("서번트가 없는 파일입니다. 앱에서 계정을 먼저 읽고 내보내세요")
     servants = {n: Face(collection_no=n, name=name, class_name=kind, rarity=rarity, file=file)
                 for n, name, kind, rarity, file in catalog["servants"]}
-    essences = {n: (name, rarity) for n, name, rarity, _ in catalog["ces"]}
+    essences = {n: (name, rarity) for n, name, rarity, *_ in catalog["ces"]}
     owned = account.get("craftEssences", [])
     if unknown := [s["number"] for s in account["servants"] if s["number"] not in servants] + [
             c["number"] for c in owned if c["number"] not in essences]:

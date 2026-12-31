@@ -62,7 +62,7 @@ class DeckEncoder(private val book: DeckBook, private val quest: DeckQuest) {
 
     private val questNumbers = questNumbers()
     private val servants = HashMap<DeckServant, ServantWorth>()
-    private val craftEssences = HashMap<DeckCeKey, CeWorth>()
+    private val craftEssences = HashMap<Pair<DeckCeKey, Boolean>, CeWorth>()
     private val nobody = ServantWorth(DoubleArray(STATS), Sums(), DoubleArray(enemies.size), DoubleArray(enemies.size))
     private val nothing = CeWorth(0.0, 0.0, 0.0, DoubleArray(KINDS.size), DoubleArray(KINDS.size))
 
@@ -224,21 +224,21 @@ class DeckEncoder(private val book: DeckBook, private val quest: DeckQuest) {
         )
     }
 
-    private fun worth(ce: DeckCeKey?): CeWorth = if (ce == null) {
+    private fun worth(ce: DeckCeKey?, wearer: DeckServant?): CeWorth = if (ce == null || wearer == null) {
         nothing
     } else {
-        craftEssences.getOrPut(ce) {
-            val it = requireNotNull(book.craftEssence(ce)) { "Nothing is known about $ce" }
-            val sums = Sums().apply { add(it.effects) }
+        val it = requireNotNull(book.craftEssence(ce)) { "Nothing is known about $ce" }
+        craftEssences.getOrPut(ce to it.worksFor(wearer.number)) {
+            val sums = Sums().apply { add(it.effects(wearer.number)) }
 
-            CeWorth(it.np, it.atk.toDouble(), it.hp.toDouble(), sums.own, sums.ownRate)
+            CeWorth(it.np(wearer.number), it.atk.toDouble(), it.hp.toDouble(), sums.own, sums.ownRate)
         }
     }
 
     /** One place in the party */
     private inner class Slot(servant: DeckServant?, wears: DeckCeKey?) {
         val worth = worth(servant)
-        val ce = worth(wears)
+        val ce = worth(wears, servant)
         val sums = worth.sums
         private val stats = worth.stats
         val present = stats[0]

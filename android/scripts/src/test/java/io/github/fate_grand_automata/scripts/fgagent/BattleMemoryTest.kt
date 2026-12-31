@@ -11,6 +11,7 @@ import io.github.fate_grand_automata.scripts.hud.EnemyGauge
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -125,6 +126,23 @@ class BattleMemoryTest {
         // The party was not recognised before
         assertEquals(0, after(memory(mysticCode = "").apply { turn() }))
         assertTrue(after(memory().apply { turn() }.apply { turnOffMasterSkills() }) > 0)
+    }
+
+    @Test
+    fun `a skill that shuffles brings all cards back`() {
+        fun left(mysticCode: String, use: BattleMemory.() -> Unit) = memory(mysticCode = mysticCode).run {
+            turn(facts = BattleFacts(turn = 1))
+            turn(facts = BattleFacts(turn = 2))
+            use()
+            state(hand).cardsLeft
+        }
+
+        assertEquals(5, left("mages_association") { masterSkillUsed(0) })
+        assertEquals(10, left("mages_association") { masterSkillUsed(2) })
+        // An Order Change, which brings somebody else in front only when it is seen
+        assertEquals(5, left("combat_uniform") { masterSkillUsed(2) })
+        // Six servants have such a skill as well
+        assertTrue(assertNotNull(tables.find("265")).skills[1].isCardShuffle)
     }
 
     @Test

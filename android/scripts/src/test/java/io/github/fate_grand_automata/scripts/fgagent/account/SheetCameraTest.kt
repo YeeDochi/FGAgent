@@ -9,14 +9,30 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** A phone that shows the details of a servant, whose box is much higher than the screen */
 class SheetCameraTest {
     /**
      * @param classSkills so many are between the skills for battle and the append skills
      * @param below how much is behind the cards. The more there is, the further each pixel of the bar goes
+     * @param loading so many swipes do nothing, because the game is loading. Meanwhile it is dark at the bottom
+     * @param hidden so many pictures have no bar, first or after the first swipe, which does nothing then
+     * @param dark after which slides sparks hide the handle for a moment
+     * @param deaf which slides do nothing, counted from 0
      */
-    private class Phone(val width: Int, classSkills: Int, below: Int, val hasBar: Boolean = true) : MenuScreen {
+    private class Phone(
+        val width: Int,
+        classSkills: Int,
+        below: Int,
+        val hasBar: Boolean = true,
+        private var loading: Int = 0,
+        private val deaf: Set<Int> = emptySet(),
+        private var hidden: Int = 0,
+        private val dark: Set<Int> = emptySet(),
+        private val hidesLater: Boolean = false,
+    ) : MenuScreen {
         private val right = MenuStage(width).shift(Side.Right)
 
         /** As measured at 2340x1080: only the bar is as far from the end of the screen as at 16:9. */
@@ -47,7 +63,9 @@ class SheetCameraTest {
         private val most = length - VIEW.count()
         private var offset = 0.0
         private var shown = 0.0
+        private var isHidden = !hidesLater
         val slides = mutableListOf<Int>()
+        private var sparks = 0
 
         override fun look(): MenuPicture {
             val data = ByteArray(width * 1080 * 3) { 45 }
@@ -61,7 +79,11 @@ class SheetCameraTest {
                     for (c in 0..2) data[(y * width + x + box) * 3 + c] = sheet[x, row, c].toByte()
                 }
             }
-            if (hasBar) {
+            if (isHidden && hidden > 0) {
+                hidden--
+            } else if (sparks > 0) {
+                sparks--
+            } else if (hasBar) {
                 val first = 275 + (top * BAR_WAY / most)
                 for (y in first..first + 98) {
                     for (x in 1868..1887) {
@@ -74,12 +96,20 @@ class SheetCameraTest {
                 }
             }
 
+            if (loading > 0) data.fill(20, 890 * width * 3)
+
             return MenuPicture(Pixels(width, 1080, data))
         }
 
         override fun tap(x: Int, y: Int) = error("Nothing is tapped")
 
         override fun swipe(x: Int, fromY: Int, toY: Int) {
+            if (loading > 0) {
+                loading--
+                return
+            }
+            isHidden = true
+            if (hidden > 0) return
             offset = (offset + fromY - toY).coerceIn(0.0, most.toDouble())
         }
 
@@ -87,6 +117,8 @@ class SheetCameraTest {
             val handle = 275 + shown * BAR_WAY / most
             assertTrue(x == 1877 + right && fromY.toDouble() in handle..handle + 98)
             slides += toY - fromY
+            if (slides.lastIndex in dark) sparks = 6
+            if (slides.lastIndex in deaf) return
             // The first pixels of a finger do nothing
             offset = (offset + (toY - fromY - 8) * most / BAR_WAY).coerceIn(0.0, most.toDouble())
         }
@@ -113,6 +145,47 @@ class SheetCameraTest {
         }
     }
 
+    /** A phone takes about 2 seconds to read a page. After the first servant, nobody waits for that between two pages. */
+    @Test
+    fun `it photographs the next page while the ones before are read`() {
+        var phone = Phone(2340, classSkills = 3, below = 3000)
+        var needed = 0
+        var early = 0
+        val camera = SheetCamera(
+            object : MenuScreen {
+                override val stage get() = phone.stage
+                override fun look() = phone.look()
+                override fun tap(x: Int, y: Int) = phone.tap(x, y)
+                override fun swipe(x: Int, fromY: Int, toY: Int) = phone.swipe(x, fromY, toY)
+                override fun slide(x: Int, fromY: Int, toY: Int) = phone.slide(x, fromY, toY)
+                override fun wait(duration: Duration) = Unit
+            },
+            DetailCanvas.reader,
+            {
+                val now = phone
+                val start = TimeSource.Monotonic.markNow()
+                while (now.slides.size < needed && start.elapsedNow() < 5.seconds) Thread.sleep(5)
+                if (now.slides.size < needed) early++
+                DetailCanvas.codes
+            },
+            AccountValue.ALL,
+        )
+        val all = expected(listOf(0, 0, 24, 0, 0))
+        assertEquals(all, camera.shoot().get().servant(12, 80, 90))
+
+        needed = phone.slides.size
+        phone = Phone(2340, classSkills = 3, below = 3000)
+        assertEquals(all, camera.shoot().get().servant(12, 80, 90))
+        assertEquals(0, early)
+
+        // Those with fewer and with more pages are read all the same
+        needed = 0
+        for (classes in listOf(0, 6, 3)) {
+            phone = Phone(2340, classSkills = classes, below = 3000)
+            assertEquals(all, camera.shoot().get().servant(12, 80, 90), "$classes")
+        }
+    }
+
     @Test
     fun `it ends early if no codes are needed`() {
         val phone = Phone(1920, classSkills = 3, below = 3000)
@@ -121,6 +194,55 @@ class SheetCameraTest {
 
         assertEquals(4 to APPENDS, servant.np to servant.appends)
         assertEquals(emptyList(), servant.details!!.codes)
+    }
+
+    @Test
+    fun `it swipes again while the game is loading the servant`() {
+        for (swipes in 1..3) {
+            val phone = Phone(2340, classSkills = 3, below = 3000, loading = swipes)
+
+            assertEquals(expected(listOf(0, 0, 24, 0, 0)), shoot(phone).servant(12, 80, 90), "$swipes")
+        }
+    }
+
+    @Test
+    fun `it waits while there is no bar yet`() {
+        for (isLater in listOf(false, true)) {
+            val phone = Phone(2340, classSkills = 3, below = 3000, hidden = 12, hidesLater = isLater)
+
+            assertEquals(expected(listOf(0, 0, 24, 0, 0)), shoot(phone).servant(12, 80, 90), "$isLater")
+        }
+    }
+
+    @Test
+    fun `it slides again when the game did not take the finger`() {
+        for (deaf in listOf(setOf(0), setOf(2), setOf(0, 1), setOf(1, 4))) {
+            val phone = Phone(2340, classSkills = 3, below = 3000, deaf = deaf)
+
+            assertEquals(expected(listOf(0, 0, 24, 0, 0)), shoot(phone).servant(12, 80, 90), "$deaf")
+        }
+    }
+
+    @Test
+    fun `sparks around the handle are not the end`() {
+        for (dark in listOf(setOf(0), setOf(1, 3))) {
+            val phone = Phone(2340, classSkills = 3, below = 3000, dark = dark)
+
+            assertEquals(expected(listOf(0, 0, 24, 0, 0)), shoot(phone).servant(12, 80, 90), "$dark")
+        }
+    }
+
+    @Test
+    fun `it stops when no slide does anything`() {
+        val phone = Phone(2340, classSkills = 3, below = 3000, deaf = (0..99).toSet())
+
+        assertNull(shoot(phone).servant(12, 80, 90))
+        assertEquals(3, phone.slides.size)
+    }
+
+    @Test
+    fun `if it never moves the slow way has to do it`() {
+        assertNull(shoot(Phone(2340, classSkills = 3, below = 3000, loading = 100)).servant(12, 80, 90))
     }
 
     @Test

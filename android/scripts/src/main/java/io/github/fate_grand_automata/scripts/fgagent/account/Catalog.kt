@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * @param number the collection number, `0` for embers and Fous
  * @param className in small letters, only of servants
  * @param picture its file without the ending
+ * @param isBond a Craft Essence that a servant gives at bond level 10
  */
 class CardInfo(
     val number: Int,
@@ -22,6 +23,7 @@ class CardInfo(
     val className: String = "",
     val picture: String = "",
     val kind: Kind = Kind.Card,
+    val isBond: Boolean = false,
 ) {
     enum class Kind { Card, Ember, Fou }
 
@@ -54,8 +56,9 @@ class Catalog(
                 servants = rows("servants") {
                     CardInfo(it.number(0), it.text(1), it.number(3), className = it.text(2), picture = it.text(4))
                 }.associateBy { it.number },
-                craftEssences = rows("ces") { CardInfo(it.number(0), it.text(1), it.number(2), picture = it.text(3)) }
-                    .associateBy { it.number },
+                craftEssences = rows("ces") {
+                    CardInfo(it.number(0), it.text(1), it.number(2), picture = it.text(3), isBond = it.number(4) == 1)
+                }.associateBy { it.number },
                 materials = rows("materials") {
                     val kind = if (it.text(1) == "fou") CardInfo.Kind.Fou else CardInfo.Kind.Ember
                     CardInfo(0, it.text(0), it.number(2), kind = kind)

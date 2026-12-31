@@ -12,6 +12,8 @@ import java.util.concurrent.ForkJoinPool
 internal class Later<T>(work: () -> T) {
     private val task = ForkJoinPool.commonPool().submit(Callable { runCatching(work) })
 
+    val isReady get() = task.isDone
+
     /** Waits for it */
     fun value(): T = task.get().getOrThrow()
 

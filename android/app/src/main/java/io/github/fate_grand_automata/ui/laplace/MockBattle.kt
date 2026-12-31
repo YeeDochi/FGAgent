@@ -8,10 +8,12 @@ import io.github.fate_grand_automata.scripts.ai.sheba.DeckLimit
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckPlan
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckPlanner
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckRoster
+import io.github.fate_grand_automata.scripts.ai.sheba.DeckSheba
 import io.github.fate_grand_automata.scripts.ai.sheba.DeckUpgrade
 import io.github.fate_grand_automata.scripts.ai.sheba.FRONT_SIZE
 import io.github.fate_grand_automata.scripts.ai.trismegistus.GrowthAdvice
 import io.github.fate_grand_automata.scripts.ai.trismegistus.GrowthPlanner
+import io.github.fate_grand_automata.scripts.ai.trismegistus.GrowthTrismegistus
 import io.github.fate_grand_automata.scripts.fgagent.account.CardInfo
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckQuest
@@ -214,12 +216,22 @@ class MockBattle @Inject constructor(
         last = Result(key, plan.toJson(key, roster, account.partyLimit, advice), plan.deck, changes)
     }
 
+    /**
+     * This page only knows the models of now. If another [format][io.github.fate_grand_automata.scripts.ai.ModelFormat] is
+     * chosen, those of the app answer instead.
+     *
+     * @return whose place they take
+     */
+    private fun standIns() = mapOf(DeckSheba.Format to "시바", GrowthTrismegistus.Format to "트리스메기스투스")
+        .filterKeys { files.formatOf(it.kind) != it }.values
+
     private fun quest(key: String): DeckQuest? = files.deckBook.bosses.find { it.key == key }?.quest
         ?: files.deckStories.run { battle(key)?.let(::quest) }
 
     private fun DeckPlan.toJson(key: String, roster: DeckRoster, limit: Int?, advice: GrowthAdvice) = buildJsonObject {
         put("decision", if (isReady) "FIGHT" else "FARM_AND_LEVEL")
         put("estimate", true)
+        putJsonArray("stand_ins") { standIns().forEach { add(JsonPrimitive(it)) } }
         put("quest", key)
         put(if (isReady) "win_rate" else "current_win_rate", forecast.win)
         put("unknown", roster.unknown.size)

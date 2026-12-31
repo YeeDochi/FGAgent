@@ -45,6 +45,11 @@ data class BattleSetup(
     /** Collection numbers of the command codes on the five cards of each servant, 0 = none. Empty if they aren't known. */
     val codes: List<List<Int>> = emptyList(),
     /**
+     * How many Rank Up quests each servant has done for the three skills, then for the Noble Phantasm. Empty if that isn't known, as
+     * with a support: then as many as there are in Korea.
+     */
+    @SerialName("rank_ups") val rankUps: List<List<Int>> = emptyList(),
+    /**
      * Of the servants, as on the party screen. 0 = not known, as in the next two. None of them is in the JSON: later, the servants can
      * have grown or have another Craft Essence.
      */
@@ -139,6 +144,7 @@ data class BattleSetup(
                 append2 = names.indices.map { levels[it]?.append2 ?: new.append2[it] },
                 append5 = names.indices.map { levels[it]?.append5 ?: new.append5[it] },
                 codes = names.indices.map { levels[it]?.codes ?: new.codes[it] },
+                rankUps = names.indices.map { levels[it]?.rankUps ?: new.rankUps[it] },
                 levels = names.indices.map { levels[it]?.level ?: 0 },
                 hp = names.indices.map { levels[it]?.hp ?: 0 },
                 atk = names.indices.map { levels[it]?.atk ?: 0 },
@@ -226,6 +232,7 @@ data class BattleSetup(
         append2 = from.map { place -> place?.let { append2.getOrNull(it) } ?: 0 },
         append5 = from.map { place -> place?.let { append5.getOrNull(it) } ?: 0 },
         codes = from.map { place -> place?.let { codes.getOrNull(it) }.orEmpty() },
+        rankUps = from.map { place -> place?.let { rankUps.getOrNull(it) }.orEmpty() },
         levels = from.map { place -> place?.let { levels.getOrNull(it) } ?: 0 },
         hp = from.map { place -> place?.let { hp.getOrNull(it) } ?: 0 },
         atk = from.map { place -> place?.let { atk.getOrNull(it) } ?: 0 },
@@ -311,8 +318,8 @@ class BattlePlan(val setup: BattleSetup, tables: ServantTables) {
             throw BattleSetupException("choice_skills: '$it' is not in the party (use the same spelling)")
         }
 
-        val servants = setup.party.map { name ->
-            tables.find(name)
+        val servants = setup.party.mapIndexed { i, name ->
+            tables.find(name)?.after(setup.rankUps.getOrNull(i).orEmpty())
                 ?: tables.standIn(name).takeIf { name == UNKNOWN || name.toIntOrNull() != null }
                 ?: throw BattleSetupException("There is no servant called '$name'")
         }

@@ -35,7 +35,7 @@ class DeckPlannerTest {
         val ces = listOf(OwnedCraftEssence(KALEIDOSCOPE, copies = 3, limitBreaks = 4, level = 100, fullCopies = 1))
 
         assertEquals(
-            listOf(DeckCeKey(KALEIDOSCOPE, true), DeckCeKey(KALEIDOSCOPE, false), DeckCeKey(KALEIDOSCOPE, false)),
+            listOf(true, false, false).map { DeckCeKey(KALEIDOSCOPE, it, level = 100) },
             roster(craftEssences = ces).craftEssences,
         )
     }

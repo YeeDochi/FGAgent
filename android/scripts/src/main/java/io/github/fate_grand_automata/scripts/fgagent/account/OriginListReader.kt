@@ -8,6 +8,7 @@ import io.github.fate_grand_automata.scripts.hud.round
 import io.github.lib_automata.Pixels
 import java.util.stream.Collectors
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -17,7 +18,8 @@ import kotlin.math.sqrt
  * @param zoom size of the cards compared to the Spirit Origin List with eight in a row, where all else was measured
  * @param left of the first card
  * @param view rows of the screen that show the list
- * @param swipeX beside the cards. If the scroll bar is close to it, it would be dragged instead
+ * @param besideList where to swipe if that is not between the last two columns. If the scroll bar is close to it, it would be
+ * dragged instead
  * @param barX inside the groove of the scroll bar
  * @param barY upper end of its handle at the top of the list, and lower end of it at the bottom
  * @param covered rows of a card with text on the portrait
@@ -29,38 +31,45 @@ enum class ListLayout(
     val zoom: Double,
     val left: Int,
     val view: IntRange,
-    val swipeX: Int,
     val barX: IntRange,
     val barY: IntRange,
     val covered: IntRange? = null,
     val skills: Int = 0,
     private val barSide: Side = Side.Middle,
     val isParty: Boolean = false,
+    besideList: Int? = null,
 ) {
     /** The Spirit Origin List with eight in a row */
-    Origins(8, 1.0, 125, 262..1062, 1809, 1850..1871, 267..1057, barSide = Side.Right),
+    Origins(8, 1.0, 125, 262..1062, 1850..1871, 267..1057, barSide = Side.Right, besideList = 1809),
 
     /** To choose a servant for skill enhancement, with the largest cards */
-    Skills(5, 1.3418, 113, 292..1080, 1210, 1509..1528, 312..1027, covered = 82..114, skills = 3),
+    Skills(5, 1.3418, 113, 292..1080, 1509..1528, 312..1027, covered = 82..114, skills = 3),
 
     /** The same to raise the level. A bonus of the day is written over the portrait, in two lines from 75 to 123. */
-    Levels(5, 1.3418, 113, 292..1080, 1210, 1509..1528, 312..1027, covered = 74..124),
+    Levels(5, 1.3418, 113, 292..1080, 1509..1528, 312..1027, covered = 74..124),
 
     /** The same for append skills */
-    Appends(6, 1.3418, 141, 292..1080, 1520, 1852..1871, 312..1027, covered = 82..114, skills = 5),
+    Appends(6, 1.3418, 141, 292..1080, 1852..1871, 312..1027, covered = 82..114, skills = 5),
 
     /** To choose a servant for a place of a party, with the largest cards */
     PartyServants(
-        6, 1.3418, 141, 270..1080, 1520, 1852..1871, 283..1059,
+        6, 1.3418, 141, 270..1080, 1852..1871, 283..1059,
         covered = 114..140, barSide = Side.Right, isParty = true,
     ),
 
     /** The same for its Craft Essence */
     PartyCraftEssences(
-        6, 1.3418, 145, 538..1080, 1520, 1852..1871, 548..1057,
+        6, 1.3418, 145, 538..1080, 1852..1871, 548..1057,
         covered = 100..180, barSide = Side.Right, isParty = true,
     ),
     ;
+
+    /**
+     * Where to swipe: in the middle between the last two columns. The game takes a touch up to 8 pixels beside a card for one on
+     * the card, and shows that dark until the finger is gone. In the list for a party that looks like a member of it.
+     */
+    val swipeX = besideList
+        ?: (left + zoom * (PITCH_X * (columns - 2) + CARD_WIDTH + PITCH_X * (columns - 1)) / 2).round()
 
     /** Where the cards of a column begin if they go with the middle of the screen, at the size at which they were measured */
     internal fun columnX(stage: MenuStage, column: Int) =
@@ -232,13 +241,25 @@ class OriginListReader(
      */
     fun findTiles(picture: MenuPicture, layout: ListLayout) = findTiles(View(picture, layout), layout)
 
-    private fun findTiles(view: View, layout: ListLayout): List<Tile> {
+    /**
+     * The same, also with a first row whose upper end is above the view. In a list that shows less than two rows, no row may be there
+     * as a whole. These cards only tell that it is the list, and where it stands.
+     */
+    fun findCutTiles(picture: MenuPicture, layout: ListLayout): List<Tile> {
+        val height = (layout.view.last - layout.view.first) / layout.zoom
+        val above = ceil(PITCH_Y + TILE_HEIGHT - height).toInt()
+
+        return if (above <= ABOVE) emptyList() else findTiles(View(picture, layout), layout, above)
+    }
+
+    /** @param above how far a card may start above the view */
+    private fun findTiles(view: View, layout: ListLayout, above: Int = ABOVE): List<Tile> {
         val start = (layout.view.first / layout.zoom).round()
         val end = (layout.view.last / layout.zoom).round()
         val columns = List(layout.columns) { layout.columnX(view.picture.stage, it) }
         val known = mutableMapOf<List<Int>, List<Bands>>()
         fun bandsAt(off: Double) = columns.map { (it + off).round() }
-            .let { xs -> xs to known.getOrPut(xs) { xs.map { Bands(view, it, start - ABOVE, end, !layout.isParty) } } }
+            .let { xs -> xs to known.getOrPut(xs) { xs.map { Bands(view, it, start - above, end, !layout.isParty) } } }
 
         /** Those of the height that shows the most */
         fun tops(phase: Int) = (0..3).map { (start + phase + PITCH_Y * it).round() }.filter { it + TILE_HEIGHT <= end }
@@ -248,7 +269,7 @@ class OriginListReader(
             isRight: (Bands, Int, Strip) -> Boolean = { _, _, _ -> true },
         ): List<Tile> {
             val (xs, bands) = bandsAt(off)
-            val found = (-ABOVE until PITCH_Y.round() - ABOVE step step).map { phase ->
+            val found = (-above until PITCH_Y.round() - above step step).map { phase ->
                 tops(phase).flatMapIndexed { row, top ->
                     xs.indices.mapNotNull { column ->
                         bands[column].metal(top)?.takeIf { isRight(bands[column], top, it) }
@@ -315,19 +336,34 @@ class OriginListReader(
      * How far the cards are to the right of [ListLayout.columnX]. Every list has its own way to stand on a longer screen, so it is
      * looked for: first about, and then to the pixel by the left ends of the strips under the portraits.
      *
+     * From too far away these ends are measured wrong, although all cards seem to be there: a golden strip gets lighter to the
+     * right. So a place only counts for as many cards as are found at it once it is measured. A phone lost its list at the first
+     * silver cards. The wide frame of one of them made the place 2 pixels away show 15 of 16, and the one 10 pixels away all.
+     *
      * @param find the cards that begin that far to the right, or nearly
      */
     private fun columnOffset(view: View, layout: ListLayout, find: (Double) -> List<Tile>): Double {
-        var near = emptyList<Tile>()
+        var best = 0.0
+        var most = 0
         for (off in OFFSETS) {
-            val tiles = find(off / layout.zoom)
-            if (tiles.size > near.size) near = tiles
+            val offset = measuredOffset(view, layout, find(off / layout.zoom)) ?: continue
+            val tiles = find(offset)
+            if (tiles.size > most) {
+                best = offset
+                most = tiles.size
+            }
             // There can't be more
-            if (near.isNotEmpty() && near.size == (near.maxOf { it.row } + 1) * layout.columns) break
+            if (tiles.isNotEmpty() && tiles.size == (tiles.maxOf { it.row } + 1) * layout.columns) break
         }
-        val offsets = near.mapNotNull { tile ->
+
+        return best
+    }
+
+    /** By the left ends of these [tiles]. `null` if none of them is clear */
+    private fun measuredOffset(view: View, layout: ListLayout, tiles: List<Tile>): Double? {
+        val offsets = tiles.mapNotNull { tile ->
             leftEnd(view, tile)?.minus(layout.columnX(view.picture.stage, tile.column))
-        }.sorted().ifEmpty { return 0.0 }
+        }.sorted().ifEmpty { return null }
         val middle = (offsets[(offsets.size - 1) / 2] + offsets[offsets.size / 2]) / 2
 
         return if (abs(middle * layout.zoom) <= EDGE_NOISE) 0.0 else middle
@@ -605,7 +641,7 @@ class OriginListReader(
     private fun Found.isSure() = card != null && score >= MIN_SCORE
 
     private companion object {
-        const val TILE_WIDTH = 184
+        const val TILE_WIDTH = CARD_WIDTH
         const val TILE_HEIGHT = 201
 
         /** A card may start this much above the view: only its frame is cut off. */
@@ -711,6 +747,9 @@ class OriginListReader(
 /** From one row of a list to the next, at the size at which the cards were measured */
 internal const val PITCH_X = 209.6
 internal const val PITCH_Y = 223.6
+
+/** Of a card, at the same size */
+internal const val CARD_WIDTH = 184
 
 /**
  * With all cores, because a phone needs seconds for a page otherwise.

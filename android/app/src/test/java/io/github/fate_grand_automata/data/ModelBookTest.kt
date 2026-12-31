@@ -4,7 +4,8 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
-import io.github.fate_grand_automata.scripts.ai.NetFiles
+import io.github.fate_grand_automata.scripts.ai.AiModel
+import io.github.fate_grand_automata.scripts.ai.BundledModel
 import java.io.File
 import kotlin.test.Test
 
@@ -14,16 +15,16 @@ class ModelBookTest {
 
     @Test
     fun theModelsOfTheAppHaveNames() {
-        val files = mapOf(
-            NetFiles.BATTLE to "라플라스",
-            NetFiles.PARTIES to "시바",
-            NetFiles.GROWTH to "트리스메기스투스",
+        val names = mapOf(
+            AiModel.Battle to "라플라스",
+            AiModel.Parties to "시바",
+            AiModel.Growth to "트리스메기스투스",
         )
 
-        for ((file, name) in files) {
-            val model = parts.modelBook.find(File(assets, file).readBytes())
-            assertThat(model, file).isNotNull()
-            assertThat(model?.model, file).isEqualTo(name)
+        for (bundled in BundledModel.entries) {
+            val model = parts.modelBook.find(File(assets, bundled.path).readBytes())
+            assertThat(model, bundled.key).isNotNull()
+            assertThat(model?.model, bundled.key).isEqualTo(names[bundled.kind])
         }
     }
 

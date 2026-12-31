@@ -1,6 +1,9 @@
 package io.github.fate_grand_automata.scripts.ai.sheba
 
+import io.github.fate_grand_automata.scripts.ai.AiModel
 import io.github.fate_grand_automata.scripts.ai.ModelFiles
+import io.github.fate_grand_automata.scripts.ai.ModelFormat
+import io.github.fate_grand_automata.scripts.ai.ModelParts
 import io.github.fate_grand_automata.scripts.ai.PartyModel
 import io.github.fate_grand_automata.scripts.contract.FriendSearch
 import io.github.fate_grand_automata.scripts.contract.PartyAnswer
@@ -150,11 +153,22 @@ class DeckSheba(private val nets: ModelFiles, private val decks: DeckFiles, priv
 
     private fun nameOf(servant: Int) = accounts.catalog.servants[servant]?.name ?: "No.$servant"
 
-    private companion object {
+    companion object Format : ModelFormat {
         /**
          * To change the party takes most of a minute, so not even somebody who was just raised gets in for less than a
          * point.
          */
-        const val KEEP_OUTDATED_WITHIN = .01
+        private const val KEEP_OUTDATED_WITHIN = .01
+
+        override val kind get() = AiModel.Parties
+
+        override fun open(model: ByteArray) = DeckNet(model)
+
+        override fun check(files: ModelFiles) = files.openDeckNet().use {
+            it.rate(listOf(FloatArray(DeckEncoder.SIZE)))
+            Unit
+        }
+
+        override fun slot(parts: ModelParts) = DeckSheba(parts.nets, parts.decks, parts.accounts)
     }
 }

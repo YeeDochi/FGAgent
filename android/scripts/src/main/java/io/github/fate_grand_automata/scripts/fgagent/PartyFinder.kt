@@ -26,10 +26,14 @@ class PartyFinder @Inject constructor(
 
     /** To recognise Mystic Codes */
     val mysticCodes by lazy { MysticCodeBook(pictures("mystic_codes")) }
+    private val craftEssences by lazy { pictures("ces") }
+
+    /** Before and after all limit breaks, with a "+" between them */
+    val craftEssenceKeys get() = craftEssences.keys
     private val cards by lazy {
         PartyCardReader(
             faces = files.faces,
-            craftEssences = pictures("ces"),
+            craftEssences,
             mysticCodes,
             limitBreak = marks.getValue("limit_break"),
             cardPlaces,

@@ -45,29 +45,52 @@ class ListScroller(
         2 * PITCH_Y * layout.zoom * SPARE,
     ).round()
 
+    /** How far [look] has pushed the list back up since the last swipe */
+    private var pushedBack = 0
+
     // -- looking ----------------------------------------------------------------------------------
 
-    /** The list once it stands still. If it isn't there, nothing else is ever swiped. */
+    /**
+     * The list once it stands still. If it isn't there, nothing else is ever swiped.
+     *
+     * A list that shows less than two rows can stop where no row is there as a whole. Then it goes back up a little.
+     */
     private fun look(): Look {
         var before: Look? = null
+        var cutBefore: Look? = null
+        var seen = "no cards"
         repeat(SETTLE_LOOKS) {
             val picture = screen.look()
             val tiles = reader.findTiles(picture, layout)
-            if (uncover(picture, tiles.isNotEmpty())) {
+            val cutTiles = if (tiles.isEmpty()) reader.findCutTiles(picture, layout) else emptyList()
+            if (uncover(picture, tiles.isNotEmpty() || cutTiles.isNotEmpty())) {
                 before = null
+                cutBefore = null
                 return@repeat
             }
             val look = if (tiles.isEmpty()) null else Look(picture, tiles, layout.barHandle(picture))
+            val cut = if (cutTiles.isEmpty()) null else Look(picture, cutTiles, layout.barHandle(picture))
+            if (cut != null && cutBefore?.let { isSame(cut, it) } == true) {
+                swipe(cut, -PUSH_UP)
+                pushedBack += PUSH_UP
+                cutBefore = null
+                screen.wait(SETTLE_WAIT)
+                return@repeat
+            }
+            cutBefore = cut
             // The first of the two pictures is already being read. The list can still be up to two pixels off on it, so it is not the
             // one to compare with the next page.
             before?.let { if (look != null && isSame(look, it)) return Look(picture, look.tiles, look.bar, it.picture) }
             before = look
-            if (look != null) onLook(picture)
+            if (look != null) {
+                seen = "${look.tiles.size} cards, the first at ${look.top}, the bar at ${look.bar}"
+                onLook(picture)
+            }
             screen.wait(SETTLE_WAIT)
         }
 
         throw ScreenLostException(
-            "This is not a list with ${layout.columns} cards in a row, or it does not stand still",
+            "This is not a list with ${layout.columns} cards in a row, or it does not stand still. Last seen: $seen",
         )
     }
 
@@ -184,9 +207,11 @@ class ListScroller(
         if (!onPage(0, last.first)) return
 
         repeat(MAX_PAGES) {
-            val by = if (isDown) by else -PUSH_UP
-            swipe(last, by)
+            val swiped = if (isDown) by else -PUSH_UP
+            pushedBack = 0
+            swipe(last, swiped)
             val look = lookAfter(last)
+            val by = swiped - pushedBack
             if (isSame(look, last)) {
                 ignored++
                 if (isDown && isEnd(look, ignored, hasMoved = places.size > 1)) return end(isUnsure)

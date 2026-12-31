@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckBook
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckGrowth
+import io.github.fate_grand_automata.scripts.fgagent.decks.DeckRankUps
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckStories
 import io.github.fate_grand_automata.scripts.fgagent.decks.SideQuests
 import io.github.fate_grand_automata.scripts.fgagent.decks.StoryFriend
@@ -44,11 +45,36 @@ class DeckParityTest {
         val skills: List<Int>,
         val append2: Int,
         val append5: Int,
+        val append3: Int,
+        val append4: Int,
         val locked: List<Int>,
+        /** ATK and HP */
+        val fous: List<Int>,
+        val upgrades: RankUps?,
     ) {
-        fun servant() =
-            checkNotNull(Decks.book.servant(number, DeckGrowth(level, np, skills, locked, append2, append5)))
+        fun servant() = checkNotNull(
+            Decks.book.servant(
+                number,
+                DeckGrowth(
+                    level,
+                    np,
+                    skills,
+                    locked,
+                    append2,
+                    append5,
+                    fouAtk = fous[0],
+                    fouHp = fous[1],
+                    rankUps = upgrades?.let { DeckRankUps(it.skills, it.np) },
+                    append3 = append3,
+                    append4 = append4,
+                ),
+            ),
+        )
     }
+
+    /** `null` = not read */
+    @Serializable
+    private class RankUps(val skills: List<Int>, val np: Int)
 
     @Serializable
     private class Party(
@@ -290,6 +316,13 @@ class DeckParityTest {
 }
 
 object Decks {
+    /** Those that the pictures of the Korean app are for */
+    val readable by lazy {
+        val pictures = checkNotNull(File("../app/src/main/assets/Kr/ces").list()).map { it.removeSuffix(".png") }
+
+        book.readableCraftEssences(pictures)
+    }
+
     private fun asset(path: String) = File("../app/src/main/assets/$path")
 
     val book by lazy { DeckBook.parse(asset("decks/decks.json").readText()) }

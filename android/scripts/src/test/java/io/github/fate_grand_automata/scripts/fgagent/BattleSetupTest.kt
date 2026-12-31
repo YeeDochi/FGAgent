@@ -1,18 +1,47 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
+import io.github.fate_grand_automata.scripts.ai.ServantInfo
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.enums.CardTypeEnum
+import io.github.fate_grand_automata.scripts.fgagent.account.Account
+import io.github.fate_grand_automata.scripts.fgagent.account.AccountValue
+import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
+import io.github.fate_grand_automata.scripts.fgagent.account.ServantDetails
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 class BattleSetupTest {
     private val tables = ServantTables.parse(File("../app/src/main/assets/ai/fgo_android_tables.json").readText())
 
     private fun plan(json: String) = BattlePlan(BattleSetup.parse(json), tables)
+
+    /** Emiya has upgrades for all of his skills and for his Noble Phantasm. It was read from the account, and then nobody asked for it. */
+    @Test
+    fun `a battle has the skills that the servant of the account has`() {
+        fun member(details: ServantDetails?): BattlePlan.Member {
+            val levels = Account(listOf(OwnedServant(11, 80, 80, details = details))).levels(11)!!
+            val setup = BattleSetup(listOf("2", "11")).with(cards("2", "11"), mapOf(1 to levels), tables)
+
+            return BattlePlan(BattleSetup.parse(setup.toJson()), tables).members[1]
+        }
+
+        fun ServantInfo.numbers() = skills.map { it.features(10, emptySet()).toList() } to nps.map { it.damageMult(1) }
+        val new = member(ServantDetails(skillUpgrades = listOf(0, 0, 0), npUpgrades = 0)).servant.numbers()
+        val done = member(ServantDetails(skillUpgrades = listOf(1, 1, 2), npUpgrades = 1)).servant.numbers()
+        for (skill in 0..2) assertNotEquals(new.first[skill], done.first[skill], "$skill")
+        assertNotEquals(new.second, done.second)
+
+        // Nobody has read them: as many as Korea has
+        val korean = tables.find("11")!!.numbers()
+        assertEquals(korean, done)
+        assertEquals(korean, member(null).servant.numbers())
+        assertEquals(korean, member(ServantDetails(unread = setOf(AccountValue.RankUps))).servant.numbers())
+    }
 
     @Test
     fun readsTheConfigOfTheHarness() {

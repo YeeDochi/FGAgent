@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.EntryAppends
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.EntryItems
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.EntrySkills
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.FilterDialog
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.HighestFirst
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.HighestOriginFirst
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.NewestFirst
@@ -159,6 +160,7 @@ open class AccountWalk(
             waitFor(TitleOrigins)
             tap(tab)
         }) { opened(tab) }
+        if (picture?.isFiltered() == true) picture = unfiltered(tab)
         repeat(GRID_SIZES) { tries ->
             val list = picture ?: throw ScreenLostException("The tab did not open")
             if (readers.lists.findTiles(list, ListLayout.Origins).isNotEmpty()) return
@@ -173,6 +175,37 @@ open class AccountWalk(
 
     private fun opened(tab: Point) = (0 until LOOKS).firstNotNullOfOrNull {
         shot().takeIf { it.shows(TitleOrigins) && it.isOpen(tab) } ?: null.also { screen.wait(LOOK_WAIT) }
+    }
+
+    /** Lets the list of the open [tab] show all cards. A filter hides cards from the list and changes nothing about them. */
+    private fun unfiltered(tab: Point): MenuPicture {
+        follow({ tap(FILTER) }) { appears(listOf(FilterDialog)) } ?: throw FilterException()
+        follow({
+            waitFor(FilterDialog)
+            tap(FILTER_RESET)
+            tap(FILTER_OK)
+        }) { opened(tab) }
+        repeat(LOOKS) {
+            val list = opened(tab) ?: throw FilterException()
+            if (!list.isFiltered()) {
+                report.note("켜져 있던 필터를 초기화했습니다")
+                return list
+            }
+            screen.wait(LOOK_WAIT)
+        }
+
+        throw FilterException()
+    }
+
+    /** The button for the filter is blue, and orange while the list doesn't show all cards. */
+    private fun MenuPicture.isFiltered(): Boolean {
+        val x = stage.x(FILTER)
+        // Above and below its name
+        return listOf(FILTER.y - 28..FILTER.y - 20, FILTER.y + 24..FILTER.y + 32).all { rows ->
+            val (blue, _, red) = color(x - 40..x + 40, rows)
+
+            red - blue > FILTER_RED
+        }
     }
 
     /** The open tab is red and yellow, the others are blue. */
@@ -391,14 +424,15 @@ open class AccountWalk(
 
     /**
      * All cards of the open tab of the Spirit Origin List. Rows of embers look the same, so a row can be missed or read twice. The
-     * game says on the tab how many cards there are.
+     * game says on the tab how many cards there are, without those that servants give at bond level 10: 712 on a list of 727, 15 of
+     * which were such ones.
      *
      * @throws ScanException if it was another number twice, for example because the player has set a filter
      */
     private fun wholeTab(tab: Point, cards: CardBook? = null): Cards {
         repeat(TAB_READS) {
             val seen = collect(pages(ListLayout.Origins, cards), ListLayout.Origins)
-            if (isWhole(seen.size, tab) != false) return seen
+            if (isWhole(seen.values.count { it.likely?.isBond != true }, tab) != false) return seen
         }
 
         throw ScanException("The game has another number of cards than were read. Is a filter on?")
@@ -553,6 +587,8 @@ open class AccountWalk(
     }
 
     private fun openServantTab() {
+        // Whoever was open when the last scan stopped. The way to the list doesn't know the details
+        if (isDetails(screen.look())) closeDetails()
         toOrigins()
         openTab(SERVANT_TAB)
     }
@@ -608,7 +644,8 @@ open class AccountWalk(
         // Servants of whom something was not certain, for the user to look at
         val open = mutableMapOf<Int, UnclearCard>()
         val seen = mutableSetOf<Int>()
-        var hasRead = false
+        // Going on after the list was lost begins with those who could not be read before
+        var hasRead = opened.isNotEmpty()
         // Two pages have some rows in common
         val places = mutableSetOf<Int>()
         val copies = mutableMapOf<Int, List<OwnedServant>>()
@@ -631,6 +668,7 @@ open class AccountWalk(
             save(account(best, opened.filter { best[it] == servants[it] }))
         }
 
+        val pace = Pace()
         openServantTab()
         originsSorted(BY_LEVEL, SortedByLevel) {
             report.begin("서번트 상세 화면")
@@ -651,19 +689,19 @@ open class AccountWalk(
                     val place = (firstRow + tile.row) * ListLayout.Origins.columns + tile.column
                     if (level == 1 || !places.add(place)) continue
                     if (tile.isDoubt) {
-                        val reading = photograph(tile)
+                        val reading = pace.shot { photograph(tile) }
                         waiting += {
                             val sheet = reading.get()
                             val isRead = sheet.servant(number, level, maxLevel, null, values) != null
                             guesses[place] = if (isRead) sheet else open(tile)
                         }
-                        if (waiting.size > 1) waiting.removeFirst()()
+                        if (waiting.size > 1) pace.reading(waiting.removeFirst())
                         continue
                     }
                     // The first card of a servant is the best one
                     if (!seen.add(number)) {
                         if (!withCopies) continue
-                        val reading = photograph(tile)
+                        val reading = pace.shot { photograph(tile) }
                         waiting += {
                             val copy = reading.get().servant(number, level, maxLevel, null, values)
                                 ?: open(tile).servant(number, level, maxLevel, null, values)
@@ -673,14 +711,18 @@ open class AccountWalk(
                             saveSoFar()
                             report.read(share, places.size, open.size)
                         }
-                        if (waiting.size > 1) waiting.removeFirst()()
+                        if (waiting.size > 1) pace.reading(waiting.removeFirst())
                         continue
                     }
                     if (number in opened && servants[number]?.level == level) continue
                     val before = servants[number]
-                    val reading = photograph(tile)
+                    val reading = pace.shot { photograph(tile) }
                     waiting += {
-                        val servant = reading.get().servant(number, level, maxLevel, before, values)
+                        val photographed = reading.get()
+                        photographed.missing(values).takeIf { it.isNotEmpty() }?.let {
+                            report.note("No.$number: 찍은 것에 없어 다시 엽니다: ${it.joinToString()} (${reading.pages}쪽)")
+                        }
+                        val servant = photographed.servant(number, level, maxLevel, before, values)
                             // Slower, but it looks twice at everything
                             ?: open(tile).let { sheet ->
                                 sheet.servant(number, level, maxLevel, before, values).also {
@@ -702,9 +744,9 @@ open class AccountWalk(
                         report.read(share, seen.size, open.size)
                     }
                     // This one is read while the next one is open
-                    if (waiting.size > 1) waiting.removeFirst()()
+                    if (waiting.size > 1) pace.reading(waiting.removeFirst())
                 }
-                while (waiting.isNotEmpty()) waiting.removeFirst()()
+                while (waiting.isNotEmpty()) pace.reading(waiting.removeFirst())
                 // Nobody has to be opened on most pages
                 report.read(share, seen.size, open.size)
 
@@ -763,6 +805,28 @@ open class AccountWalk(
         if (isOtherAccount(best, tiles.withIndex().associate { (i, tile) -> i to tile })) throw OtherAccountException()
     }
 
+    /** Where the time goes. It says so while it goes on, because a long scan may not come to its end. */
+    private inner class Pace {
+        private var shots = 0
+        private var shooting = 0L
+        private var waiting = 0L
+
+        fun <T> shot(shoot: () -> T): T {
+            val result: T
+            shooting += measureTimeMillis { result = shoot() }
+            if (++shots % PACE_EVERY == 0) {
+                val (each, late) = listOf(shooting, waiting).map { "%.1f".format(it / 1000.0 / shots) }
+                report.note("${shots}명: 한 명에 찍기 ${each}초, 읽기를 기다림 ${late}초")
+            }
+
+            return result
+        }
+
+        fun reading(read: () -> Unit) {
+            waiting += measureTimeMillis(read)
+        }
+    }
+
     private val camera by lazy { SheetCamera(screen, readers.details, { readers.codes }, values) }
 
     /** What the details of the servant on this card say, or an incomplete sheet. The list is open again afterwards. */
@@ -783,9 +847,35 @@ open class AccountWalk(
         }
         if (picture.shows(TitleOrigins)) throw ScreenLostException("The details of a servant did not open")
         val result = read()
-        tap(CLOSE_DETAILS)
+        closeDetails()
 
-        return result.also { waitFor(TitleOrigins) }
+        return result
+    }
+
+    /**
+     * Back to the list. The game doesn't take the tap while it is still loading the servant. It is only tapped again where the
+     * details are certain, because the same place on the list leaves the list.
+     */
+    private fun closeDetails() {
+        tap(CLOSE_DETAILS)
+        repeat(CLOSE_TAPS) {
+            repeat(CLOSE_LOOKS) {
+                if (screen.look().shows(TitleOrigins)) return
+                screen.wait(LOOK_WAIT)
+            }
+            if (isDetails(screen.look())) tap(CLOSE_DETAILS)
+        }
+        waitFor(TitleOrigins)
+    }
+
+    /** Whether something of the details of a servant is on the screen for certain */
+    private fun isDetails(picture: MenuPicture): Boolean {
+        if (picture.shows(TitleOrigins)) return false
+        if (readers.details.head(picture) != null) return true
+        val page = readers.details.page(picture)
+
+        return page.skills.isNotEmpty() || page.np != null || page.appendsFrom != null ||
+            readers.codes.find(picture) != null
     }
 
     /** From the top to the cards, which are the last part that matters. How far down they are depends on the skills. */
@@ -884,6 +974,10 @@ open class AccountWalk(
 
         /** Narrower than on the lists. Right beside it is the picture of the servant, which opens on the whole screen */
         private val CLOSE_DETAILS = Point(57, 63, Side.Left)
+
+        /** The list was there again after 1 second. One of 100 times the tap had no effect. */
+        private const val CLOSE_TAPS = 4
+        private const val CLOSE_LOOKS = 6
         private val IN_DETAILS = Point(1300, 660, Side.Right)
 
         /** As far as the name of a skill can go without being skipped */
@@ -908,7 +1002,16 @@ open class AccountWalk(
         private val CE_TAB = Point(430, 193, Side.Left)
         private val CHOOSE_SERVANT = Point(295, 600)
 
+        private const val PACE_EVERY = 8
         internal val SORT = Point(1687, 194, Side.Right)
+
+        /** Measured at 2340x1080, where red is about 200 above blue with a filter and 200 below it without one */
+        internal val FILTER = Point(1462, 194, Side.Right)
+        private const val FILTER_RED = 60
+
+        // The dialog of that button
+        internal val FILTER_RESET = Point(337, 954)
+        internal val FILTER_OK = Point(1581, 954)
         private val DIRECTION = Point(1869, 200, Side.Right)
 
         // The dialog of the sort button

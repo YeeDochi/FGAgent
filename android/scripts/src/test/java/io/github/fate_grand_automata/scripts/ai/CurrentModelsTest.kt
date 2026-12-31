@@ -37,6 +37,7 @@ import kotlin.test.assertTrue
 class CurrentModelsTest {
     private val models = CurrentModels(
         nets = mockk {
+            every { formatOf(any()) } answers { BundledModel.usual(firstArg()).format }
             every { openDeckNet() } answers { Decks.newNet() }
             every { openGrowthNet() } answers
                 { GrowthNet(File("../app/src/main/assets/ai/trismegistus_mlp_v2.onnx").readBytes()) }
@@ -143,7 +144,7 @@ class CurrentModelsTest {
         val state = mockk<AiBattleState>()
         val asked = next(question.account)
 
-        CurrentModels(battles, parties, growth).use {
+        CurrentModels({ battles }, { parties }, { growth }).use {
             it.prepare()
             it.begin()
             assertEquals(CARD, it.act(state, listOf(CARD)).action)

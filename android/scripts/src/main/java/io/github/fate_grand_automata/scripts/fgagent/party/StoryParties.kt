@@ -87,6 +87,7 @@ class StoryParties @Inject constructor(
         },
         wait = { 1.seconds.wait() },
         ::log,
+        readable = { shown.readable },
     )
 
     /**

@@ -356,7 +356,10 @@ class LaplaceApi @Inject constructor(
         putJsonArray("locked") { LOCKED.forEach { add(JsonPrimitive(it)) } }
     }
 
-    /** A battle model plays from the next run on. The others are opened for each question, so they do at once. */
+    /**
+     * It plays from the next run on. In the one that goes on, that is also so for the battles and for another
+     * [format][io.github.fate_grand_automata.scripts.ai.ModelFormat]. The rest is opened for each question.
+     */
     private fun modelChoice(model: AiModel) = ChoiceSetting(
         "model.${model.name.lowercase()}",
         MODEL_TEXTS.getValue(model).first,
@@ -379,7 +382,7 @@ class LaplaceApi @Inject constructor(
                 "지우기",
             ).takeIf { files.hasOwn(model) },
         )
-    } + ActionSetting(MODEL, "모델 파일 더하기", "어느 모델인지는 파일을 보고 압니다. 고른 파일을 바로 씁니다", "파일 고르기")
+    } + ActionSetting(MODEL, "모델 파일 더하기", "어느 모델인지는 파일을 보고 압니다. 고른 파일을 다음 실행부터 씁니다", "파일 고르기")
 
     private fun versions() = files.modelVersions.let {
         listOf(
@@ -456,7 +459,7 @@ class LaplaceApi @Inject constructor(
         private val MODEL_TEXTS = mapOf(
             AiModel.Battle to ("라플라스" to "전투를 합니다"),
             AiModel.Parties to ("시바" to "파티를 짭니다. 트리스메기스투스도 시바에게 승률을 묻습니다"),
-            AiModel.Growth to ("트리스메기스투스" to "키우고 모을 것을 고릅니다"),
+            AiModel.Growth to ("트리스메기스투스" to "키우고 모을 것을 고릅니다. v3 시험은 키우기를 켜 두면 소환을 고르지 않습니다"),
         )
         const val CHECK_DATA = "check_data"
         const val EXPORT_ACCOUNT = "export_account"

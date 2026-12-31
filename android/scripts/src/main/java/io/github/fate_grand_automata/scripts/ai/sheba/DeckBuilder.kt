@@ -88,14 +88,17 @@ class DeckBuilder(
     /** @param burst prefers damage to a filled gauge */
     private fun fit(s: DeckServant, key: DeckCeKey, isFighter: Boolean, burst: Boolean): Double {
         val ce = book.craftEssence(key) ?: return 0.0
-        fun total(type: String) = ce.effects.filter { it.type == type }.sumOf { it.value }
+        val start = ce.np(s.number)
+        fun total(type: String) = ce.effects(s.number)
+            .filter { it.type == type && (it.needsField.isEmpty() || it.needsField.any(quest.field::contains)) }
+            .sumOf { it.value }
 
         if (!isFighter) {
-            return ce.np / 200 + ce.hp / 3000.0 + total("NP_REGEN") / 10 + total("STAR_REGEN") / 20 -
+            return start / 200 + ce.hp / 3000.0 + total("NP_REGEN") / 10 + total("STAR_REGEN") / 20 -
                 total("HP_DRAIN") / 500
         }
         val missing = max(100 - s.ownTotal("NP_CHARGE"), 0.0)
-        val gauge = min(ce.np, missing) + .3 * (ce.np - missing).coerceIn(0.0, 100.0)
+        val gauge = min(start, missing) + .3 * (start - missing).coerceIn(0.0, 100.0)
         val strength = total("NP_DMG_UP") + total("ATK_UP") + total("BUSTER_UP")
 
         return gauge / 100 * (if (burst) .3 else 3.0) + 1.5 * strength + ce.atk / 4000.0 + total("NP_REGEN") / 50

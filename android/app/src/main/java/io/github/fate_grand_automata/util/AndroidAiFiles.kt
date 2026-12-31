@@ -133,7 +133,7 @@ class AndroidAiFiles @Inject constructor(
         val new = File(folder, "model.part")
         try {
             open().use { from -> new.outputStream().use { from.copyTo(it) } }
-            val kind = NetFiles.kindOf(new.readBytes())
+            val kind = NetFiles.kindOf(new, open = data::open)
             picks.add(kind, new)
 
             return kind

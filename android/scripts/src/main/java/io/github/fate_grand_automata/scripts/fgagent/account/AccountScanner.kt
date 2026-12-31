@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.MysticCodeBook
 import io.github.fate_grand_automata.scripts.fgagent.PartyFinder
 import io.github.fate_grand_automata.scripts.fgagent.RunButton
+import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.lib_automata.dagger.ScriptScope
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -84,12 +85,29 @@ class AccountScanner @Inject constructor(
 
         if (files.values.needDetails) {
             try {
-                return read(AccountPart.Servants, { details(withCopies, files::save) }, memory)
+                return readDetails(withCopies, memory)
             } catch (e: DetailsUnreadableException) {
                 say("${e.message}. 그래서 목록으로 읽습니다. 강화 퀘스트, 포우, 각인은 그대로 둡니다")
             }
         }
         read(AccountPart.Servants, AccountWalk::servants, memory)
+    }
+
+    /**
+     * Whoever was read is saved, so it goes on from there if the list gets lost. That takes a minute, and the user would do the same.
+     * The walk itself makes sure that it knows the screen. It ends when nobody was read since the last time.
+     */
+    internal fun readDetails(withCopies: Boolean = false, memory: ScanMemory = ScanMemory()) {
+        while (true) {
+            val before = files.account().opened.size
+            try {
+                return read(AccountPart.Servants, { details(withCopies, files::save) }, memory)
+            } catch (e: ScreenLostException) {
+                val now = files.account().opened.size
+                if (now <= before) throw e
+                say("목록을 놓쳤습니다(${e.message}). 저장된 ${now}명 다음부터 이어서 읽습니다")
+            }
+        }
     }
 
     /** Which Mystic Codes the account has. Those that the model doesn't know are only in the log. */

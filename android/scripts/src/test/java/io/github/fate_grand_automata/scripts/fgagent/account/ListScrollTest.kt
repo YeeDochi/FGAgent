@@ -45,6 +45,34 @@ class ListScrollTest {
         }
     }
 
+    /**
+     * The list of Craft Essences for a party shows less than two rows, so it can stop with no whole row in view. The app took that
+     * for another screen, and put the whole party in again.
+     */
+    @TestFactory
+    fun `a list that shows less than two rows is seen to its end`() = (0..60 step 4).map { slide ->
+        dynamicTest("$slide") {
+            val layout = ListLayout.PartyCraftEssences
+            assertEquals((0 until 24).toSet(), rowsSeen(CardListPhone(layout, 24, 500, slide), layout))
+        }
+    }
+
+    /**
+     * Measured in the game on 2026-12-31: a swipe at 1524 darkened the card that ends at 1517, and one at 1546 the card from 1551
+     * on. Between 1528 and 1540 none got dark. A dark card counts as a member of the party, so the app went past the Craft Essence
+     * that it was looking for.
+     */
+    @TestFactory
+    fun `a swipe touches no card`() = ListLayout.entries.map { layout ->
+        dynamicTest("$layout") {
+            for (column in 0 until layout.columns) {
+                val left = layout.left + PITCH_X * column * layout.zoom
+                val right = left + CARD_WIDTH * layout.zoom
+                assertTrue(layout.swipeX >= right + 11 || layout.swipeX <= left - 11, "column $column: $left to $right")
+            }
+        }
+    }
+
     /** A strong account begins with servants whose skills are all at 10. The game shows them darker, and once nothing was found. */
     @TestFactory
     fun `servants with every skill at 10 are part of the list`() =

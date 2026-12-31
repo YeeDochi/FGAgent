@@ -63,7 +63,7 @@ class GameData @Inject constructor(@ApplicationContext context: Context) : GameF
 
     /** Reads all of it once in the way in which it is used. A model that needs other numbers fails here as well. */
     private fun check(files: GameFiles) = with(GameParts(files)) {
-        checkModels(tables, files::open)
+        checkModels(tables, open = files::open)
         faces
         catalog
         craftEssenceFaces

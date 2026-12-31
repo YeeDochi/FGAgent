@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
+import io.github.fate_grand_automata.scripts.ai.BundledModel
 import io.github.fate_grand_automata.scripts.ai.CurrentModels
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.ai.sheba.Decks
@@ -91,7 +92,10 @@ class StoryPartiesTest {
         every { deckStories } returns Decks.stories
     }
     private val models = CurrentModels(
-        nets = mockk { every { openDeckNet() } answers { Decks.newNet() } },
+        nets = mockk {
+            every { formatOf(any()) } answers { BundledModel.usual(firstArg()).format }
+            every { openDeckNet() } answers { Decks.newNet() }
+        },
         files,
         decks,
         accounts,
@@ -111,7 +115,10 @@ class StoryPartiesTest {
         decks,
         scanner = mockk(),
         finder = mockk { every { partyScreen.supportPlace(any(), any()) } answers { supportPlace } },
-        shown = mockk { every { read(any()) } answers { inGame } },
+        shown = mockk {
+            every { read(any()) } answers { inGame }
+            every { readable } returns Decks.readable
+        },
         button = button,
         models = CheckedModels(watched),
         missing = MissingServants(accounts),

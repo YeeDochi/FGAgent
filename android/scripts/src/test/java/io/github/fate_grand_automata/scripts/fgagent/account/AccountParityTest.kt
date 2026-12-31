@@ -32,6 +32,66 @@ open class AccountParityTest {
         assertEquals(tiles.replace(" | ", "\n"), seen.joinToString("\n", transform = AccountSamples::text))
     }
 
+    /** Where a scan of a phone lost its list, 12-31 12:37. The cards were all there, and nothing moved. */
+    @Test
+    fun `the list that a phone lost`() {
+        val tiles = AccountSamples.readers.lists.read(AccountSamples.picture("lists-lost-wide.png"), ListLayout.Origins)
+
+        assertEquals(
+            List(5) { 80 to 80 } + List(7) { 70 to 80 } + (70 to 70) + List(2) { 70 to 80 } + (70 to 70),
+            tiles.map { it.level to it.maxLevel },
+        )
+        assert(tiles.all { it.card != null })
+    }
+
+    /** Craft Essences where the same scan lost its list, 16:24 */
+    @Test
+    fun `the Craft Essences that a phone lost`() {
+        val readers = AccountSamples.readers
+        val tiles = readers.lists.read(
+            AccountSamples.picture("lists-lost-wide-2.png"),
+            ListLayout.Origins,
+            readers.craftEssences,
+        )
+
+        assertEquals(24, tiles.size)
+        assert(tiles.all { it.card != null && it.level in 13..15 })
+    }
+
+    /** The game does not count these on the tab: it said 712 for a list of 727. */
+    @Test
+    fun `the Craft Essences of bond level 10`() {
+        val readers = AccountSamples.readers
+        val tiles =
+            readers.lists.read(AccountSamples.picture("bond-ces-wide.png"), ListLayout.Origins, readers.craftEssences)
+
+        assertEquals(15, tiles.size)
+        assert(tiles.all { it.card?.isBond == true })
+        assert(
+            readers.lists.read(
+                AccountSamples.picture("lists-lost-wide-2.png"),
+                ListLayout.Origins,
+                readers.craftEssences,
+            ).none {
+                it.card!!.isBond
+            },
+        )
+    }
+
+    /** The window behind the button that is orange while a filter hides cards */
+    @Test
+    fun `the window of the filter`() {
+        val menus = AccountSamples.readers.menus
+        for (file in listOf("filter-on-wide.png", "filter-off-wide.png")) {
+            // The direction of the list can still be seen beside it
+            val marks = MenuMark.titles + MenuMark.SortDialog + MenuMark.EssenceDialog + MenuMark.FilterDialog
+            val seen = marks.filter { menus.find(AccountSamples.picture(file), it) != null }
+
+            assertEquals(listOf(MenuMark.FilterDialog), seen, file)
+        }
+        assertEquals(null, menus.find(AccountSamples.picture("lists-lost-wide.png"), MenuMark.FilterDialog))
+    }
+
     /** The frames of these cards are dark, which must not be taken for the end of the cards. */
     @Test
     fun `a page of bronze cards on a longer screen`() {

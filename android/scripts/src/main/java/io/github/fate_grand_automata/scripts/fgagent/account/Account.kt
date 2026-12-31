@@ -153,6 +153,8 @@ data class Account(
             append2 = appends.getOrNull(1),
             append5 = appends.getOrNull(4),
             codes = it.details?.takeIf { sheet -> AccountValue.CommandCodes !in sheet.unread }?.codes,
+            rankUps = it.details?.takeIf { sheet -> AccountValue.RankUps !in sheet.unread }
+                ?.let { sheet -> sheet.skillUpgrades + sheet.npUpgrades },
         )
     }
 
@@ -165,8 +167,19 @@ data class Account(
 
             new.level > old.level || new.np > old.np || new.lockedSkills.size < old.lockedSkills.size ||
                 new.skills.zip(old.skills).any { (now, then) -> now > then } ||
-                new.appends.zip(old.appends).any { (now, then) -> now > then }
+                new.appends.zip(old.appends).any { (now, then) -> now > then } ||
+                new.details.isStrongerThan(old.details)
         }
+    }
+
+    /** Only if both were read: to know more than before doesn't make anybody stronger. */
+    private fun ServantDetails?.isStrongerThan(before: ServantDetails?): Boolean {
+        if (this == null || before == null) return false
+        if (fouHp > before.fouHp || fouAtk > before.fouAtk) return true
+        if (AccountValue.RankUps in unread + before.unread) return false
+
+        return npUpgrades > before.npUpgrades ||
+            skillUpgrades.zip(before.skillUpgrades).any { (now, then) -> now > then }
     }
 
     /** After [members] were found in a party of the game, or put there. If they are who was there before, nobody new had a chance yet. */

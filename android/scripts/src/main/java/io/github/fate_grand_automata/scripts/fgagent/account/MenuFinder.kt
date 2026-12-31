@@ -55,6 +55,9 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
     NewestFirst(Point(1828, 142, Side.Right)),
     SortDialog(Point(700, 65)),
 
+    /** Which cards the list shows */
+    FilterDialog(Point(850, 66)),
+
     /** Which Craft Essences the game may choose to raise another one */
     EssenceDialog(Point(816, 64)),
     CloseHelp(Point(1845, 27, Side.Right)),
@@ -126,6 +129,7 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
             HighestOriginFirst -> "order_down_card"
             NewestFirst -> "order_newest"
             SortDialog -> "sort_dialog"
+            FilterDialog -> "filter_dialog"
             EssenceDialog -> "material_dialog"
             CloseHelp -> "help_close"
             CloseNews -> "news_close"

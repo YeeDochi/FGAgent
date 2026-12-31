@@ -72,6 +72,28 @@ class ServantSheet {
         ).keeping(before, values)
     }
 
+    /** What [servant] is `null` for, for the log */
+    fun missing(values: Set<AccountValue>): List<String> {
+        val top = head
+        val upgrades = (1..SKILLS).map { own[it]?.upgrades }
+
+        return listOfNotNull(
+            "위쪽".takeIf { top == null },
+            "스킬 ${(1..SKILLS).filter { own[it]?.level == null }}".takeIf {
+                skills == null &&
+                    AccountValue.Skills in values
+            },
+            "강화 표시 $upgrades, 위쪽에는 ${top?.doneSkills}".takeIf {
+                AccountValue.RankUps in values && top != null &&
+                    (null in upgrades || upgrades.sumOf { it ?: 0 } != top.doneSkills)
+            },
+            "보구".takeIf { np == null && AccountValue.NpLevels in values },
+            "어펜드 ${(1..APPENDS).filter { it !in appends }}".takeIf {
+                appendLevels == null && AccountValue.AppendSkills in values
+            },
+        )
+    }
+
     /** For the user to fill in */
     fun unclear(number: Int, level: Int, maxLevel: Int) =
         UnclearCard(AccountPart.Servants, number, isKnown = true, level, maxLevel, np, skills, appendLevels)
