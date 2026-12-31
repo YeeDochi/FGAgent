@@ -605,10 +605,12 @@ class FreeQuestTest {
         override fun look() = if (isAsking) opens!! else pictures[if (isAtEnd) 1 else 0]
 
         override fun tap(x: Int, y: Int) {
-            val fromMiddle = x - stage.width / 2
+            val fromMiddle = x - look().stage.width / 2
             when {
                 isAsking -> {
-                    check(fromMiddle in 200..350 && y in 800..880)
+                    // The middle of the button is at 300. The drawn one is at 277
+                    check(fromMiddle in 270..305 && y in 835..875) { "Not OK: $fromMiddle, $y" }
+                    isAsking = false
                     isShown = false
                 }
 
@@ -627,9 +629,9 @@ class FreeQuestTest {
 
     /** The question comes with the same buttons as others of the game. */
     private val question by lazy {
-        Drawing(intArrayOf(90, 60, 40)).apply {
+        Drawing(intArrayOf(90, 60, 40), AccountSamples.picture("apples-00.png").stage).apply {
             val ok = BattleSamples.asset("Kr/ok-kr.png")
-            paste(ok, 1237 - ok.width * 3 / 4, 840 - ok.height * 3 / 4, 1.5)
+            on(Side.Middle) { paste(ok, 1237 - ok.width * 3 / 4, 840 - ok.height * 3 / 4, 1.5) }
         }.toPicture()
     }
 
@@ -657,6 +659,33 @@ class FreeQuestTest {
         val full = ApWindow(AccountSamples.picture("apples-02.png"))
         assertThrows<ScreenLostException> { apples(full).eat(listOf(Gold)) }
         assertTrue(full.isShown)
+    }
+
+    @Test
+    fun `the game asks in two ways`() {
+        // How many, if more than one can be used, and otherwise only whether
+        for ((name, y) in listOf("apples-03.png" to 871, "apples-04.png" to 842)) {
+            val picture = AccountSamples.picture(name)
+            val ok = apples(ApWindow(null)).findOk(picture)!!
+            assertTrue(abs(ok.y - y) <= 2 && abs(ok.x - 1260) <= 2, "$name: $ok")
+
+            val window = ApWindow(picture)
+            assertEquals(Silver, apples(window) { window.isShown }.eat(listOf(Silver)))
+            assertFalse(window.isShown)
+        }
+    }
+
+    @Test
+    fun `an apple is not eaten while the game still asks`() {
+        val stuck = object : MenuScreen by ApWindow(question) {
+            private var taps = 0
+            override fun tap(x: Int, y: Int) {
+                taps++
+            }
+
+            override fun look() = if (taps < 2) AccountSamples.picture("apples-00.png") else question
+        }
+        assertThrows<ScreenLostException> { apples(stuck) { false }.eat(listOf(Silver)) }
     }
 
     @Test

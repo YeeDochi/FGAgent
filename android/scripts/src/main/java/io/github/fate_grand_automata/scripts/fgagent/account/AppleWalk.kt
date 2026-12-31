@@ -43,12 +43,14 @@ class AppleWalk(
             screen.wait(AFTER_MOVE)
             val y = row(screen.look(), kind) ?: continue
             screen.tap(Point(ROW_X, y))
-            if (!isAsked()) throw ScreenLostException("The game did not ask about the apple. Nothing more is tapped")
+            val yes = waitForQuestion()
+                ?: throw ScreenLostException("The game did not ask about the apple. Nothing more is tapped")
 
-            screen.tap(OK)
+            screen.tap(yes.x, yes.y)
             repeat(LOOKS) {
                 screen.wait(LOOK_WAIT)
-                if (!isShown()) return kind
+                // The question covers the window
+                if (findOk(screen.look()) == null && !isShown()) return kind
             }
 
             throw ScreenLostException("The apple was not eaten")
@@ -73,15 +75,17 @@ class AppleWalk(
             .takeIf { name[(name.size * 0.95).toInt()] >= MIN_BRIGHT }
     }
 
-    private fun isAsked(): Boolean {
+    /** @return where to tap for one apple. The game asks how many it should be if more than one can be used, and begins with one. */
+    private fun waitForQuestion(): Point? {
         repeat(LOOKS) {
             screen.wait(LOOK_WAIT)
-            val picture = screen.look()
-            if (ok.any { it.isIn(picture, OK_X, OK_Y) }) return true
+            findOk(screen.look())?.let { return it }
         }
 
-        return false
+        return null
     }
+
+    internal fun findOk(picture: MenuPicture) = ok.firstNotNullOfOrNull { it.findIn(picture, OK_X, OK_Y) }
 
     companion object {
         /** The small ones first, so that less of it is too much */
@@ -107,9 +111,10 @@ class AppleWalk(
         /** On the scroll bar */
         private val LIST_START = Point(1522, 225)
         private val LIST_END = Point(1522, 780)
-        private val OK = Point(1237, 840)
         private val OK_X = 1150..1330
-        private val OK_Y = 790..890
+
+        /** Its middle is at 842, and at 871 below the choice of how many */
+        private val OK_Y = 790..925
         private val AFTER_MOVE = 1.seconds
         private val LOOK_WAIT = 500.milliseconds
         private const val LOOKS = 16
