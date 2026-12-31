@@ -14,6 +14,15 @@ import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
 class GameDataStoreTest {
+    @Test
+    fun `only pages of our own releases are ever opened`() {
+        assertThat(AppOffer.parse("""{"code": 101, "name": "0.1.1", "size": 5}""").page)
+            .isEqualTo("https://github.com/YeeDochi/Laplace/releases/tag/v0.1.1")
+        for (name in listOf("../../../other", "0.1", "0.1.1/../x", "")) {
+            assertFailsWith<IllegalArgumentException> { AppOffer.parse("""{"code": 101, "name": "$name"}""") }
+        }
+    }
+
     @TempDir
     lateinit var phone: File
 

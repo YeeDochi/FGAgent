@@ -232,6 +232,7 @@
     <string name="run_paused">Paused</string>
     <string name="run_status">Status</string>
     <string name="run_stop">Stop</string>
+    <string name="laplace_app_new">Version %1$s of the app is out. See “내 계정” in Laplace.</string>
     <string name="laplace_data_new">There is newer game data (%1$.0f MB).</string>
     <string name="laplace_data_get">Download</string>
     <string name="laplace_data_loading">Downloading the game data: %1$d%%</string>

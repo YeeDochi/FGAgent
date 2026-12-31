@@ -136,6 +136,8 @@ fun MainScreen(vm: MainScreenViewModel = viewModel(), navigate: (MainScreenDesti
                 // There is no type of its own for models
                 LaplaceApi.MODEL -> pickModel.launch(arrayOf("*/*"))
 
+                LaplaceApi.APP_PAGE -> vm.laplace.appPage?.let(context::openLinkIntent)
+
                 LaplaceApi.EXPORT_ACCOUNT -> exportAccount.launch("laplace-account.json")
 
                 LaplaceApi.FGA_IMPORT -> pickFga.launch(Uri.EMPTY)

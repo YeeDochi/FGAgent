@@ -232,6 +232,7 @@
     <string name="run_paused">멈췄습니다</string>
     <string name="run_status">상태</string>
     <string name="run_stop">끝내기</string>
+    <string name="laplace_app_new">새 버전의 앱이 나왔습니다 (%1$s). 라플라스의 ‘내 계정’에서 볼 수 있습니다.</string>
     <string name="laplace_data_new">새 게임 데이터가 있습니다 (%1$.0fMB)</string>
     <string name="laplace_data_get">받기</string>
     <string name="laplace_data_loading">게임 데이터 받는 중 %1$d%%</string>

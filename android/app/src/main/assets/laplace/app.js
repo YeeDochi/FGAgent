@@ -335,6 +335,10 @@ async function scanRow(summary, reload, updatable) {
   };
 }
 
+/** A newer app. It is not downloaded here: the button opens its page in the browser. */
+const appRow = ({ data }) => data.app && h("div", { class: "row news", role: "status" }, what("새 버전의 앱이 나왔습니다", `${data.app}. 받는 곳을 인터넷에서 엽니다`),
+  h("button", { type: "button", class: "small", onclick: attempt(() => api("action", { key: "app_page" })) }, "보기"));
+
 /** Newer servants and quests. The page only tells that there are some: nothing is downloaded until the button is tapped. */
 function dataRow({ data }, onget) {
   const size = `${Math.round(data.size / 1e6)}MB`, get = h("button", { type: "button", class: "small", onclick: attempt(onget) }, "받기");
@@ -380,7 +384,7 @@ function phoneRows(state, reload, updatable) {
       : asked ? `${start}게임에서 터미널을 열고 ▶를 누르세요. ‘계정 읽기’가 골라져 있습니다` : help;
   }
   const showSteps = show;
-  const showNews = () => news.replaceChildren(dataRow(state.phone, async () => { state = await api("data", {}); show(); }) ?? "");
+  const showNews = () => news.replaceChildren(...[appRow(state.phone), dataRow(state.phone, async () => { state = await api("data", {}); show(); })].filter(Boolean));
   show = () => { showSteps(); showScan(); showNews(); };
   show();
   return {

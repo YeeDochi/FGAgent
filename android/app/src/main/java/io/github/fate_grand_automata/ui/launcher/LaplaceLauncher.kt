@@ -268,6 +268,7 @@ private fun AndroidAccountFiles.Entry.text() = if (isUnreadable) {
 @Composable
 private fun News(updates: GameDataUpdates) {
     LaunchedEffect(updates) { updates.look() }
+    updates.app?.let { Notice(stringResource(R.string.laplace_app_new, it.name)) }
     when (val now = updates.state) {
         GameDataUpdates.State.Current -> Unit
 

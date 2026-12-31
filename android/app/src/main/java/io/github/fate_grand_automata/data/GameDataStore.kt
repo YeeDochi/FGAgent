@@ -35,6 +35,25 @@ data class GameDataOffer(
     }
 }
 
+/**
+ * A newer version of the app itself, what `app.json` says. The app only tells of it: the user gets it from its [page].
+ *
+ * @param code as in the build, so that a higher one is newer
+ */
+@Serializable
+data class AppOffer(val code: Int, val name: String) {
+    /** It is made here, so that nothing else is ever opened, whatever the answer is */
+    val page get() = "https://github.com/YeeDochi/Laplace/releases/tag/v$name"
+
+    companion object {
+        private val NAME = Regex("""\d{1,3}\.\d{1,2}\.\d{1,2}""")
+
+        /** @throws IllegalArgumentException if it is something else */
+        fun parse(json: String) =
+            JSON.decodeFromString<AppOffer>(json).also { require(NAME.matches(it.name) && it.code > 0) { "$it" } }
+    }
+}
+
 /** The files that can change without the code: those that come with the app, or newer ones */
 fun interface GameFiles {
     /** @throws IOException if there is no such file */

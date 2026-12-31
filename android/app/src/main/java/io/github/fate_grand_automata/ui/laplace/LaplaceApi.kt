@@ -290,9 +290,13 @@ class LaplaceApi @Inject constructor(
         }
     }
 
-    /** What there is to say about newer game data */
+    /** Where the newer app is. `null` = there is none */
+    val appPage get() = updates.app?.page
+
+    /** What there is to say about newer game data, and about a newer app */
     private fun news() = buildJsonObject {
         put("version", data.version)
+        put("app", updates.app?.name)
         fun offer(state: String, offer: GameDataOffer) {
             put("state", state)
             put("summary", offer.summary)
@@ -332,7 +336,7 @@ class LaplaceApi @Inject constructor(
                     put("done", true)
                     put(
                         "say",
-                        when (updates.state) {
+                        updates.app?.let { "새 버전의 앱이 나왔습니다 (${it.name}). ‘내 계정’에서 볼 수 있습니다" } ?: when (updates.state) {
                             is GameDataUpdates.State.Offered -> "새 게임 데이터가 있습니다. ‘내 계정’에서 받을 수 있습니다"
                             GameDataUpdates.State.NeedsApp -> "새 게임 데이터는 새 버전의 앱이 있어야 쓸 수 있습니다"
                             is GameDataUpdates.State.Loading, is GameDataUpdates.State.Waiting -> "새 게임 데이터를 받는 중입니다"
@@ -463,6 +467,9 @@ class LaplaceApi @Inject constructor(
         )
         const val CHECK_DATA = "check_data"
         const val EXPORT_ACCOUNT = "export_account"
+
+        /** The page of the newer app, see [appPage] */
+        const val APP_PAGE = "app_page"
         const val FGA_IMPORT = "fga_import"
         const val FGA_SETTINGS = "fga_settings"
         const val FGA_SCRIPTS = "fga_scripts"

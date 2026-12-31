@@ -6,6 +6,12 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val laplaceVersion = providers.gradleProperty("laplace.version").get()
+val laplaceVersionCode = laplaceVersion.split('.').map { it.toInt() }.let { (major, minor, patch) ->
+    require(minor < 100 && patch < 100) { "laplace.version is $laplaceVersion" }
+    major * 10_000 + minor * 100 + patch
+}
+
 // The app Laplace. It stands on FGA, whose app is the library :app, see docs/FGA_ON_TOP_PLAN.md
 android {
     compileSdk {
@@ -24,13 +30,13 @@ android {
     }
 
     defaultConfig {
-        // Still the one of FGA: with another one, the accounts and settings of the installed app would be gone
-        applicationId = "io.github.fate_grand_automata"
+        // It can never change again: for Android, another one is another app, without the accounts and settings of this one
+        applicationId = "io.github.yeedochi.laplace"
         minSdk = 24
         targetSdk = 36
         // The same as in app/build.gradle.kts
-        versionCode = System.getenv("FGA_VERSION_CODE")?.toInt() ?: 1
-        versionName = System.getenv("FGA_VERSION_NAME") ?: System.getenv("FGA_VERSION_CODE") ?: "0.1.0"
+        versionCode = laplaceVersionCode
+        versionName = laplaceVersion
         manifestPlaceholders["cleartext"] = (findProperty("gameDataUrl") != null).toString()
     }
 
@@ -42,10 +48,11 @@ android {
             keyPassword = "123abc"
         }
         create("release") {
-            storeFile = file("../app/fgautomata.keystore")
-            storePassword = System.getenv("KEYSTORE_PASS")
-            keyAlias = "fgautomata"
-            keyPassword = System.getenv("KEYSTORE_PASS")
+            // Neither the file nor its password is in git, see docs/RELEASE.md
+            storeFile = System.getenv("LAPLACE_KEYSTORE")?.let(::file)
+            storePassword = System.getenv("LAPLACE_KEYSTORE_PASS")
+            keyAlias = "laplace"
+            keyPassword = System.getenv("LAPLACE_KEYSTORE_PASS")
         }
     }
 
@@ -54,7 +61,6 @@ android {
             // Android runs whatever is debuggable without optimizing it, and reading a screen is all calculation.
             // -Plaplace.debuggable=true is for a debugger
             isDebuggable = providers.gradleProperty("laplace.debuggable").orNull == "true"
-            applicationIdSuffix = ".test"
             signingConfig = signingConfigs.getByName("debug")
         }
         getByName("release") {
@@ -64,18 +70,18 @@ android {
                 "../app/proguard-rules.pro",
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("release")
+            // Without the key it comes out unsigned, and no phone takes it
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
+            ndk {
+                //noinspection ChromeOsAbiSupport
+                abiFilters += providers.gradleProperty("laplace.abis").get().split(',')
+            }
         }
         create("ci") {
             initWith(getByName("release"))
+            // A release that can be tried without its key, beside the real one
             applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debug")
-
-            ndk {
-                //noinspection ChromeOsAbiSupport
-                abiFilters.add("armeabi-v7a")
-                abiFilters.add("arm64-v8a")
-            }
         }
     }
     lint {
@@ -86,6 +92,11 @@ android {
     testBuildType = "ci"
 
     namespace = "io.github.fate_grand_automata.laplace"
+}
+
+androidComponents {
+    // The one that is on the phones already. It keeps its accounts
+    onVariants(selector().withBuildType("debug")) { it.applicationId = "io.github.fate_grand_automata.test" }
 }
 
 // The app knows nobody without the portraits of servants and craft essences

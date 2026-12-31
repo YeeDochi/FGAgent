@@ -25,7 +25,7 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * Looks on GitHub whether there is newer [GameData]. It only says so: nothing is downloaded until the user wants it.
+ * Looks on GitHub whether there is newer [GameData], or a newer app. It only says so: nothing is downloaded until the user wants it.
  * This is the only thing for which the app needs the internet, and it tells nothing about the user.
  */
 @Singleton
@@ -58,6 +58,10 @@ class GameDataUpdates @Inject constructor(
     var state by mutableStateOf<State>(State.Current)
         private set
 
+    /** `null` = this one is the newest, as far as it knows */
+    var app by mutableStateOf<AppOffer?>(null)
+        private set
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** When to ask again on its own */
@@ -86,13 +90,8 @@ class GameDataUpdates @Inject constructor(
             if (!isAsked && next?.hasPassedNow() == false) return@withContext
             next = TimeSource.Monotonic.markNow() + AFTER_A_FAILURE
         }
-        val found = connect(VERSION)?.use { answer ->
-            try {
-                GameDataOffer.parse(answer.inputStream.use { it.readBytes() }.decodeToString())
-            } catch (e: IllegalArgumentException) {
-                throw IOException("The version on GitHub can't be read", e)
-            }
-        }
+        app = read(APP, AppOffer::parse)?.takeIf { it.code > BuildConfig.VERSION_CODE }
+        val found = read(VERSION, GameDataOffer::parse)
         synchronized(this@GameDataUpdates) {
             next = TimeSource.Monotonic.markNow() + AFTER_AN_ANSWER
             if (state is State.Loading || state is State.Waiting) return@withContext
@@ -156,6 +155,15 @@ class GameDataUpdates @Inject constructor(
     }
 
     /** @return `null` if there is no such file */
+    private fun <T> read(file: String, parse: (String) -> T): T? = connect(file)?.use { answer ->
+        try {
+            parse(answer.inputStream.use { it.readBytes() }.decodeToString())
+        } catch (e: IllegalArgumentException) {
+            throw IOException("$file on GitHub can't be read", e)
+        }
+    }
+
+    /** @return `null` if there is no such file */
     private fun connect(file: String): HttpURLConnection? {
         val connection = URL(BuildConfig.GAME_DATA_URL + file).openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
@@ -187,6 +195,7 @@ class GameDataUpdates @Inject constructor(
 
     private companion object {
         const val VERSION = "version.json"
+        const val APP = "app.json"
         const val TIMEOUT_MS = 20_000
         const val LOOK_WAIT_MS = 2_000L
         val AFTER_AN_ANSWER = 6.hours

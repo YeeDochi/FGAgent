@@ -7,6 +7,12 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val laplaceVersion = providers.gradleProperty("laplace.version").get()
+val laplaceVersionCode = laplaceVersion.split('.').map { it.toInt() }.let { (major, minor, patch) ->
+    require(minor < 100 && patch < 100) { "laplace.version is $laplaceVersion" }
+    major * 10_000 + minor * 100 + patch
+}
+
 android {
     compileSdk {
         version = release(37) {
@@ -28,9 +34,8 @@ android {
     defaultConfig {
         minSdk = 24
         // A library has no version, but Shizuku and the support images ask for the one of the app. See laplace/build.gradle.kts.
-        buildConfigField("int", "VERSION_CODE", System.getenv("FGA_VERSION_CODE") ?: "1")
-        val versionName = System.getenv("FGA_VERSION_NAME") ?: System.getenv("FGA_VERSION_CODE") ?: "0.1.0"
-        buildConfigField("String", "VERSION_NAME", "\"$versionName\"")
+        buildConfigField("int", "VERSION_CODE", "$laplaceVersionCode")
+        buildConfigField("String", "VERSION_NAME", "\"$laplaceVersion\"")
         // -PgameDataUrl=http://127.0.0.1:8099/ is for tries on this PC, without publishing anything
         val ownUrl = findProperty("gameDataUrl") as String?
         val gameData = ownUrl ?: "https://github.com/YeeDochi/Laplace/releases/download/game-data/"

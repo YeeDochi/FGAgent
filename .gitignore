@@ -51,3 +51,8 @@ harness/assets/samples/*.jpg
 
 # Quests for the training with Chaldeas (python -m laplace.stages)
 data/chaldeas_pool*/
+
+# The keys that sign the app. Only the one for trials is in git
+*.jks
+*.keystore
+!android/app/fgadebug.keystore
