@@ -38,6 +38,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest.Kind
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyWalk
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedItem
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedMaterials
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
@@ -677,7 +678,11 @@ class ComebackRecordingTest {
             every { save(any()) } answers { known = firstArg() }
         }
         private val scanner = mockk<AccountScanner> {
-            every { readers } returns mockk(relaxed = true)
+            every { readers } returns mockk(relaxed = true) {
+                every { menus } returns mockk(relaxed = true) {
+                    every { find(any(), MenuMark.CloseNews) } returns null
+                }
+            }
             every { readChanges() } answers {
                 does("reads the servants")
                 known = known.copy(servants = real.servants)
@@ -1072,7 +1077,7 @@ class ComebackRecordingTest {
         val COMMON = Decks.book.servants(rarity = 3).filter { it in AccountSamples.catalog.servants }
 
         /** Only so that the readers can be made. Nobody looks for them, so a small one does for all. */
-        val PICTURES = listOf("daily", "card_digits").associateWith { AccountSamples.pictures(it).keys }
+        val PICTURES = listOf("daily", "card_digits", "price_digits").associateWith { AccountSamples.pictures(it).keys }
         val PICTURE = AccountSamples.pictures("card_digits").values.first()
 
         /** One of [COMMON] with nothing left to raise, so that only a summon can help */

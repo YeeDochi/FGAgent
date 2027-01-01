@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from harness import japan
+from harness import japan, missions
 from harness.face_cache import Face
 
 ASSETS = Path(__file__).resolve().parent.parent / "android/app/src/main/assets"
@@ -74,3 +74,21 @@ def test_there_is_a_picture_of_every_letter():
 
 def test_every_battle_has_a_japanese_name():
     assert {int(n) for n in load(OWN / "quests/names.json")} == japan.known_quests(ASSETS)
+
+
+def test_missions_ask_for_what_the_quests_count():
+    table = load(OWN / "quests/missions.json")
+    counted = {int(i) for quest in table["daily"] for i in quest["traits"]}
+
+    assert set(table["traits"]) == set(table["names"])
+    assert {missions.ANYBODY, missions.SERVANT, missions.SERVANT_WITH + table["traits"]["人"]} <= counted
+    assert {quest["level"] for quest in table["daily"]} == {5, 10, 25, 40, 60, 80}
+
+
+def test_enemies_with_two_traits():
+    def enemy(*traits):
+        return {"deck": "enemy", "svt": {"className": "saber"}, "traits": [{"id": i} for i in traits]}
+
+    battle = {"stages": [{"enemies": [enemy(1000, 202), enemy(202), enemy(1000)]}]}
+
+    assert missions.enemies(battle, {0, 202, 1000, 1_000_202})[1] == {"0": 3, "202": 2, "1000": 2, "1000202": 1}

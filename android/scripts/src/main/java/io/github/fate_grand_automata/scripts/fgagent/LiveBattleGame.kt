@@ -214,7 +214,6 @@ class LiveBattleGame @Inject constructor(
         return SeenHand(colors.zip(owners) { color, owner -> SeenHand.Card(color, owner) })
     }
 
-    /** The pictures for it are only of the Korean server. */
     private fun reads(value: BattleValue) = hud.isSupported && value in reads
 
     private fun SeenHand.withSmallCodes(screen: Pixels): SeenHand {

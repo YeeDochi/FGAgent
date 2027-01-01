@@ -169,6 +169,7 @@ class StoryPartiesRecordingTest {
                 every { get(any(), any()) } returns picture
             }
             every { pictures } returns mockk<Pictures> pictures@{
+                every { this@pictures.has(any()) } returns true
                 every { this@pictures[any()] } returns picture
                 every { folder(any(), any()) } returns (0..9).associate { "$it" to picture }
             }

@@ -72,10 +72,18 @@ class EquipmentWalk(
         return codes.mapNotNull { it.key }.distinct()
     }
 
+    /** The party screen shows its button a moment before it takes a tap. */
     private fun open() {
-        follow({
-            tapFound(seen("The button for the Master Equipment") { picture -> button(picture) })
-        }) { appears(listOf(TitleEquipment)) } ?: throw ScreenLostException("The Master Equipment did not open")
+        repeat(OPEN_TRIES) {
+            follow({
+                tapFound(
+                    steady { picture -> button(picture) }
+                        ?: throw ScreenLostException("The button for the Master Equipment is not on the screen"),
+                )
+            }) { appears(listOf(TitleEquipment), LOOKS / 2) }?.let { return }
+        }
+
+        throw ScreenLostException("The Master Equipment did not open")
     }
 
     private fun close() {
@@ -217,6 +225,7 @@ class EquipmentWalk(
         val FROM = Point(1323, 450)
         const val SWIPE = 474
         const val TRIES = 4
+        const val OPEN_TRIES = 3
         const val RIGHT = 1
         const val LEFT = -1
 

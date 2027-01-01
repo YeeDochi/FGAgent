@@ -20,7 +20,7 @@ class AccountScanner @Inject constructor(
     private val button: RunButton,
     private val finder: PartyFinder,
 ) : HarnessApi by api {
-    val readers by lazy { accountReaders(files, aiFiles, pictures) }
+    val readers by lazy { accountReaders(files, aiFiles, pictures, prefs.gameServer) }
     val equipment by lazy { EquipmentWalk(screen, readers.menus, finder.mysticCodes, finder::equipmentButton) }
 
     /**
@@ -42,12 +42,16 @@ class AccountScanner @Inject constructor(
         if (!files.values.reads(part)) return say("$part: 이 빌드에서는 읽지 않습니다")
         val report = button.scan ?: return showing(lists = 0) { read(part, read, memory) }
         val before = files.account()
+        // Both servers have many of the same servants, so the cards alone may not tell
+        if (!before.isOn(prefs.gameServer)) throw OtherAccountException()
         val account = AccountWalk(screen, readers, before, report, memory, files.values).read()
         val now = TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis())
 
-        files.save(account.copy(readAt = account.readAt + (part to now)))
+        save(account.copy(readAt = account.readAt + (part to now)))
         ask(before, account)
     }
+
+    private fun save(account: Account) = files.save(account.copy(server = prefs.gameServer.simple))
 
     /** About cards that were not certain, unless the user has already heard of them */
     private fun ask(before: Account, now: Account) {
@@ -101,7 +105,7 @@ class AccountScanner @Inject constructor(
         while (true) {
             val before = files.account().opened.size
             try {
-                return read(AccountPart.Servants, { details(withCopies, files::save) }, memory)
+                return read(AccountPart.Servants, { details(withCopies, ::save) }, memory)
             } catch (e: ScreenLostException) {
                 val now = files.account().opened.size
                 if (now <= before) throw e

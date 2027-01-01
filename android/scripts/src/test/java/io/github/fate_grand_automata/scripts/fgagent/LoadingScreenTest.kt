@@ -58,6 +58,7 @@ class LoadingScreenTest {
         }
         val parts = AiParts(
             files = mockk(relaxed = true) {
+                every { checkAccount() } returns Unit
                 every { setup() } returns null
                 every { storyBattles } returns emptyList()
             },

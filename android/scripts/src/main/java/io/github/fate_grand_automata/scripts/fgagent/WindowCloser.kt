@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.scripts.fgagent
 import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuFinder
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.TerminalWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.pixels
 import io.github.lib_automata.dagger.ScriptScope
@@ -15,7 +16,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 @ScriptScope
 class WindowCloser @Inject constructor(api: HarnessApi, private val screen: LiveMenuScreen) : HarnessApi by api {
-    private val menus by lazy { MenuFinder(pictures.folder("account").pixels()) }
+    private val menus by lazy { MenuFinder(pictures.folder("account").pixels(), MenuFont.of(prefs.gameServer)) }
     private val words by lazy { TouchWords(pictures[Marks.TouchScreen].pixels()) }
 
     /**
@@ -24,7 +25,7 @@ class WindowCloser @Inject constructor(api: HarnessApi, private val screen: Live
      * @return whether it was
      */
     fun leaveMenu(): Boolean {
-        if (prefs.gameServer !is GameServer.Kr || !TerminalWalk(screen, menus).leave()) return false
+        if (!MenuFont.isKnown(prefs.gameServer) || !TerminalWalk(screen, menus).leave()) return false
         talk.say("Went to the Terminal from another menu")
 
         return true

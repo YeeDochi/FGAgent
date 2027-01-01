@@ -5,6 +5,7 @@ import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.account.ItemListReader
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuFinder
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.SummonReader
 import io.github.fate_grand_automata.scripts.fgagent.account.SummonWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.pixels
@@ -42,11 +43,17 @@ class AutoFriendGacha @Inject constructor(
 
     private val walk by lazy {
         val account = pictures.folder("account").pixels()
-        val menus = MenuFinder(account)
+        val menus = MenuFinder(account, MenuFont.of(prefs.gameServer))
         val items =
-            ItemListReader(emptyMap(), account.getValue("item_label"), pictures.folder("item_digits").pixels())
+            ItemListReader(
+                emptyMap(),
+                account.getValue("item_label"),
+                pictures.folder("item_digits").pixels(),
+                MenuFont.of(prefs.gameServer),
+            )
         val icon = images[Images.FriendSummon].pixels()
-        val reader = SummonReader(items, menus, pictures.folder("card_digits").pixels(), icon)
+        val prices = items.withDigits(pictures.folder("price_digits").pixels())
+        val reader = SummonReader(items, menus, pictures.folder("card_digits").pixels(), icon, prices)
         SummonWalk(screen, menus, reader) { images[Images.Menu] in locations.menuScreenRegion }
     }
 

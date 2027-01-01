@@ -40,7 +40,7 @@ class MissionReader(private val items: ItemListReader) {
     /** How much Saint Quartz there is, and how many fragments of it. `null` if it isn't certain */
     fun counts(picture: MenuPicture): Pair<Int, Int>? {
         val (quartz, fragments) = listOf(QUARTZ, FRAGMENTS).map { last ->
-            OFFS.firstNotNullOfOrNull { items.count(picture, picture.stage.x(last) + it / DIGITS, last.y, DIGITS) }
+            items.number(picture, last, items.font.missions)
         }
 
         return (quartz ?: return null) to (fragments ?: return null)
@@ -49,9 +49,7 @@ class MissionReader(private val items: ItemListReader) {
     /** For how much Saint Quartz the window of the shop asks now. `null` if it isn't open, or if its two numbers don't fit */
     fun amount(picture: MenuPicture): Int? {
         val (needed, quartz) = listOf(NEEDED, EXCHANGED).map { last ->
-            OFFS.firstNotNullOfOrNull {
-                items.count(picture, picture.stage.x(last) + it / SHOP_DIGITS, last.y, SHOP_DIGITS)
-            }
+            items.number(picture, last, items.font.shop)
         }
 
         return quartz?.takeIf { needed == it * FRAGMENTS_FOR_ONE }
@@ -89,16 +87,13 @@ class MissionReader(private val items: ItemListReader) {
         private val BUTTON_Y = 306..333
         private const val MIN_LIT_BUTTON = 160
 
-        // The last digits, and how much smaller they are than in the list of items
+        // The last digits
         private val QUARTZ = Point(915, 65)
         private val FRAGMENTS = Point(1202, 65)
-        private const val DIGITS = 1.2
-        private val OFFS = listOf(0, -1, 1)
 
         // The window of the shop goes with the middle of the screen. It is the same at 1920x1080 and 2340x1080
         private val NEEDED = Point(1323, 603)
         private val EXCHANGED = Point(1323, 721)
-        private const val SHOP_DIGITS = 0.88
     }
 }
 

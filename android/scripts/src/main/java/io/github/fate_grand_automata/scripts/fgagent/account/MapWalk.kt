@@ -144,11 +144,17 @@ abstract class MapWalk(private val map: MapScreen, menus: MenuFinder, private va
     /** The part of a list that is in view, without the numbers */
     private fun MenuPicture.banners() = Look(crop(BANNER_LEFT + stage.shift(Side.Right), 150, BANNER_WIDTH, 700))
 
-    private fun <T : Any> overList(isRecord: Boolean, fromEnd: Boolean, find: (MenuPicture) -> T?): T? {
-        if (fromEnd) {
+    /** The list does not listen while it still opens. Then the gate would be in view, and there is nothing else to look at above it. */
+    private fun toEnd(isRecord: Boolean) {
+        repeat(MAX_END_TAPS) {
             tap(LIST_END)
             screen.wait(1.seconds)
+            if (isRecord || !shot().shows(MenuMark.EntryGate)) return
         }
+    }
+
+    private fun <T : Any> overList(isRecord: Boolean, fromEnd: Boolean, find: (MenuPicture) -> T?): T? {
+        if (fromEnd) toEnd(isRecord)
         var before: Look? = null
         repeat(MAX_SCROLLS) {
             if (!isRecord) waitFor(MenuMark.TitleTerminal)
@@ -265,6 +271,9 @@ abstract class MapWalk(private val map: MapScreen, menus: MenuFinder, private va
         const val OPEN_LOOKS = 25
         const val MIDDLE_Y = 420
         val AFTER_MOVE = 900.milliseconds
+
+        /** A short list shows the gate at its end, too. */
+        private const val MAX_END_TAPS = 3
 
         /** The lower end of the scroll bar */
         private val LIST_END = Point(1886, 870, Side.Right)

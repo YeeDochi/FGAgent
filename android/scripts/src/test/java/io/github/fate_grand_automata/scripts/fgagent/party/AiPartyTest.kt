@@ -12,7 +12,7 @@ class AiPartyTest {
     /** The lists look different there. No model is asked for a party either, and none is remembered. */
     @Test
     fun `no party of another server is changed`() {
-        for (server in listOf(GameServer.Jp.Original, GameServer.En.Original, GameServer.Cn, GameServer.Tw)) {
+        for (server in listOf(GameServer.En.Original, GameServer.Cn, GameServer.Tw)) {
             var taps = 0
             val screens = FakeScreens(mockk(relaxed = true) { every { gameServer } returns server })
                 .apply { onTap = { taps++ } }

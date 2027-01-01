@@ -46,6 +46,7 @@ import io.github.fate_grand_automata.scripts.fgagent.StoryChapters
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScan
 import io.github.fate_grand_automata.scripts.fgagent.account.AppleWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.offers
 import io.github.fate_grand_automata.scripts.models.SkillUpgradeState
 import io.github.fate_grand_automata.scripts.prefs.IAppleAllowance
@@ -386,8 +387,8 @@ private fun StoryFacts(prefs: IPreferences, accountFiles: AndroidAccountFiles, a
     val defeats = remember { prefs.storyMaxDefeats }
 
     PartyChoice(prefs, accountFiles, ScriptModeEnum.AiStory)
-    // Only the Korean names and banners are known
-    if (prefs.gameServer is GameServer.Kr) LastChapter(prefs, aiFiles)
+    // The names and banners of the other servers are not known
+    if (MenuFont.isKnown(prefs.gameServer)) LastChapter(prefs, aiFiles)
     Apples(prefs.storyApples)
     var raises by remember { mutableStateOf(prefs.storyRaises) }
     Toggle(stringResource(R.string.laplace_raises), raises) {

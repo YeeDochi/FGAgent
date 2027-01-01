@@ -103,6 +103,7 @@ class AiFarmTest {
 
         private val parts = AiParts(
             files = mockk {
+                every { checkAccount() } returns Unit
                 every { setup() } returns BattleSetup(listOf("2", "17", "37"))
                 every { tables } returns AiFarmTest.tables
                 every { faces } returns mockk()

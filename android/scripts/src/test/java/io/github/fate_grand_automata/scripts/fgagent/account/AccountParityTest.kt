@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.scripts.fgagent.account
 import io.github.fate_grand_automata.scripts.fgagent.FaceBook
 import io.github.fate_grand_automata.scripts.fgagent.RunActivity
 import io.github.fate_grand_automata.scripts.hud.BattleSamples
+import io.github.lib_automata.Pixels
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import java.io.File
@@ -197,8 +198,10 @@ object AccountSamples {
 
     private fun assets(path: String) = File("../app/src/main/assets/$path")
     private fun book(name: String) = FaceBook(BattleSamples.local(assets("faces/$name.bin")).readBytes())
-    fun pictures(folder: String) = assets("Kr/$folder").listFiles()!!
-        .associate { it.nameWithoutExtension to BattleSamples.asset("Kr/$folder/${it.name}") }
+
+    /** None if this server has nothing of its own there */
+    fun pictures(folder: String, server: String = "Kr") = assets("$server/$folder").listFiles().orEmpty()
+        .associate { it.nameWithoutExtension to BattleSamples.asset("$server/$folder/${it.name}") }
 
     val catalog = Catalog.parse(
         assets("account/catalog.json").readText(),
@@ -212,15 +215,16 @@ object AccountSamples {
     /** The portraits of the servants */
     val faces by lazy { book("faces") }
 
-    val readers by lazy {
-        AccountReaders.of(
-            catalog,
-            servants = faces,
-            craftEssences = book("ces"),
-            materials = book("materials"),
-            pictures = ::pictures,
-            codes = { codes },
-            itemPictures = catalog.items.keys.associateWith { BattleSamples.load(assets("Kr/items/$it.png")) },
-        )
-    }
+    val readers by lazy { readers({ pictures(it) }, MenuFont.KOREAN) }
+
+    fun readers(pictures: (String) -> Map<String, Pixels>, font: MenuFont) = AccountReaders.of(
+        catalog,
+        servants = faces,
+        craftEssences = book("ces"),
+        materials = book("materials"),
+        pictures = pictures,
+        codes = { codes },
+        itemPictures = catalog.items.keys.associateWith { BattleSamples.load(assets("Kr/items/$it.png")) },
+        font = font,
+    )
 }

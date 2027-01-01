@@ -17,6 +17,7 @@ import io.github.fate_grand_automata.scripts.fgagent.BattleSetupException
 import io.github.fate_grand_automata.scripts.fgagent.FaceBook
 import io.github.fate_grand_automata.scripts.fgagent.ModelVersions
 import io.github.fate_grand_automata.scripts.fgagent.StoryBattle
+import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import timber.log.Timber
 import java.io.File
@@ -147,6 +148,20 @@ class AndroidAiFiles @Inject constructor(
 
     /** One of the app plays again, if this one did. */
     fun deleteOwn(model: AiModel) = picks.delete(model)
+
+    /** It would get the party and the progress of the other one. */
+    override fun checkAccount() {
+        val account = try {
+            File(accounts.folder, AndroidAccountFiles.FILE).takeIf { it.isFile }?.let { Account.parse(it.readText()) }
+        } catch (e: IllegalArgumentException) {
+            // The pages say that
+            Timber.w(e, "The account is from another version of the app")
+            null
+        }
+        if (account?.isOn(data.server) == false) {
+            throw BattleSetupException(context.getString(R.string.account_other_game, accounts.chosen.name))
+        }
+    }
 
     override fun setup() = setupFile.takeIf { it.isFile }?.let { BattleSetup.parse(it.readText()) }
 

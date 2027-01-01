@@ -103,8 +103,11 @@ internal class LiveBattlePartyReader(buttons: List<Pixels>, private val reader: 
 internal class PartyCostReader(digits: Map<String, Pixels>) {
     private val digits = Glyphs(List(10) { GrayImage.of(digits.getValue(it.toString())) })
 
-    private class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    private class Box(val left: Int, val top: Int, val right: Int, val bottom: Int, private val ink: Int) {
         val height get() = bottom - top + 1
+
+        /** How much of it is ink */
+        val share get() = ink / (height * (right - left + 1)).toDouble()
         val x get() = (left + right + 1) / 2.0
         val y get() = (top + bottom + 1) / 2.0
     }
@@ -127,12 +130,13 @@ internal class PartyCostReader(digits: Map<String, Pixels>) {
                 top = part.minOf { it / area.width },
                 right = part.maxOf { it % area.width },
                 bottom = part.maxOf { it / area.width },
+                ink = part.size,
             )
         }.filter { it.height > MIN_HEIGHT }.sortedBy { it.left }
         if (boxes.size !in 3..7) return null
 
-        // It is taller than the digits
-        val slash = boxes.indices.maxBy { boxes[it].height }
+        // It is the thinnest: 0.22 of its box are ink in Japanese, and 0.36 or more of those of digits
+        val slash = boxes.indices.minBy { boxes[it].share }
         val small = area.resizeArea((area.width * SIZE).round(), (area.height * SIZE).round())
         val texts = listOf(boxes.take(slash), boxes.drop(slash + 1)).map { part ->
             part.map { digit(small, it) ?: return null }.joinToString("")

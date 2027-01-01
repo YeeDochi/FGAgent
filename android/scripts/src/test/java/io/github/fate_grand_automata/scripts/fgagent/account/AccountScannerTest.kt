@@ -41,7 +41,7 @@ internal class AccountScannerTest : ScannerTest() {
         assertEquals(setOf(AccountPart.Items), read.keys)
 
         assertFailsWith<ScanException> { scanner.read(AccountPart.CraftEssences, { throw ScanException("") }) }
-        assertEquals(Account(qp = 5, readAt = read), saves.single())
+        assertEquals(Account(qp = 5, readAt = read, server = "Kr"), saves.single())
         assertNull(button.scan)
     }
 

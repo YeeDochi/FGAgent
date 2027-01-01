@@ -77,8 +77,17 @@ class RaiseWalk(
 
     /** Back to the servant, if there is only a window in the way that says why nothing was done. */
     private fun leaveNotice() {
+        var wasTold = false
         look { picture ->
-            if (buttons.isNews(picture)) tap(RaiseButtons.CLOSE_NEWS)
+            when {
+                buttons.isNews(picture) -> {
+                    tap(RaiseButtons.CLOSE_NEWS)
+                    wasTold = true
+                }
+
+                // Without embers, the dialog for them is still there below the news
+                wasTold && isOffering(picture) -> tap(CLOSE_RECOMMENDED)
+            }
 
             isUncovered(picture).takeIf { it }
         } ?: throw ScreenLostException("An unknown question covers the servant. Nothing more is tapped")
@@ -236,6 +245,7 @@ class RaiseWalk(
 
         /** In the dialog about the recommended embers, which stands in the middle of every screen */
         val USE_RECOMMENDED = Point(1260, 947)
+        val CLOSE_RECOMMENDED = Point(660, 947)
 
         /** Where FGA looks for the word on it. The other dialogs here have their buttons further up. */
         val USE_X = 1147..1372

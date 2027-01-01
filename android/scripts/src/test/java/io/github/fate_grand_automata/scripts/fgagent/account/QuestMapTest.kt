@@ -35,8 +35,16 @@ class QuestMapTest {
         for ((war, y) in chapters) assertTrue(abs(seen.getValue(war) - y) <= 4, "$war at ${seen[war]}")
     }
 
-    /** The Terminal with [open] and a main record with [finished], by their numbers, the newest first */
-    private class Terminal(private val open: List<Int>, private val finished: List<Int>) : MapScreen {
+    /**
+     * The Terminal with [open] and a main record with [finished], by their numbers, the newest first.
+     *
+     * @param deafTaps so many taps on the scroll bar do nothing, as the list still opens
+     */
+    private class Terminal(
+        private val open: List<Int>,
+        private val finished: List<Int>,
+        private var deafTaps: Int = 0,
+    ) : MapScreen {
         override val stage = MenuStage(Drawing.WIDTH)
         private val pictures = AccountSamples.pictures("account")
         private val bars = AccountSamples.pictures("banners")
@@ -52,7 +60,7 @@ class QuestMapTest {
                 paste(pictures.getValue("close_list"), 37, 28)
             } else {
                 paste(pictures.getValue("title_terminal"), 1650, 8)
-                if (300 - scrolled > 130) paste(pictures.getValue("entry_gate"), 1450, 300 - scrolled)
+                if (300 - scrolled > 130) paste(pictures.getValue("entry_gate"), 1250, 300 - scrolled)
             }
             banners.forEachIndexed { i, it ->
                 if (y(i) !in 150..1000) return@forEachIndexed
@@ -67,6 +75,8 @@ class QuestMapTest {
 
         override fun tap(x: Int, y: Int) {
             when {
+                x > 1870 && deafTaps-- > 0 -> Unit
+
                 x > 1870 -> scrolled = maxOf(0, y(banners.lastIndex) + scrolled - 280)
 
                 abs(x - 137) < 30 && abs(y - 63) < 30 -> {
@@ -97,9 +107,14 @@ class QuestMapTest {
     }
 
     /** The globe of the Ordeal Call has places too, but not on a map. */
-    @Test
-    fun `chapters in the main record`() {
-        val terminal = Terminal(listOf(401, 402, 302, 301), listOf(107, 106, 105, 104, 103, 102, 101, 100))
+    @TestFactory
+    fun `chapters in the main record`() = listOf(0, 1).map { deafTaps ->
+        DynamicTest.dynamicTest("$deafTaps") { `chapters in the main record`(deafTaps) }
+    }
+
+    private fun `chapters in the main record`(deafTaps: Int) {
+        val terminal =
+            Terminal(listOf(401, 402, 302, 301), listOf(107, 106, 105, 104, 103, 102, 101, 100), deafTaps)
         val walk = FarmWalk(
             terminal,
             AccountSamples.readers.menus,

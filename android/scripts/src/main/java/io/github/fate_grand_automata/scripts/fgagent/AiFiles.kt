@@ -32,6 +32,9 @@ interface AiFiles {
     /** For showing which models play */
     val modelVersions: ModelVersions
 
+    /** @throws BattleSetupException if the chosen account is on another server than the game */
+    fun checkAccount() = Unit
+
     /**
      * What somebody has written down about a party, e.g. which option of a skill to choose. Nobody has to: who fights is on
      * the screen.

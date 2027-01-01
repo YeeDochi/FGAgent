@@ -34,12 +34,14 @@ enum class SummonKind(
  * @param menus for the word in front of the price
  * @param cardDigits "0" to "9" as they are written on the cards of servants who are picked up
  * @param friendPoints the picture of FGA next to the price in Friend Points
+ * @param prices the same as [items], in the font of the prices
  */
 class SummonReader(
     private val items: ItemListReader,
     private val menus: MenuFinder,
     cardDigits: Map<String, Pixels>,
     friendPoints: Pixels,
+    private val prices: ItemListReader = items,
 ) {
     enum class Screen { Banner, Result, Dialog }
 
@@ -47,8 +49,7 @@ class SummonReader(
     private val icon = FgaPicture(friendPoints, MIN_ICON)
 
     /** How much there is. `null` if it isn't certain */
-    fun counter(picture: MenuPicture, kind: SummonKind) =
-        number(picture, picture.stage.x(kind.counter), kind.counter.y, COUNTER_SIZE)
+    fun counter(picture: MenuPicture, kind: SummonKind) = items.number(picture, kind.counter, items.font.summons)
 
     /** It stands a little higher on a longer screen, like all that belongs to the buttons. */
     fun price(picture: MenuPicture, kind: SummonKind): Int? {
@@ -61,15 +62,11 @@ class SummonReader(
             }
         } ?: return null
 
-        return number(picture, x + kind.price.x, y + kind.price.y, PRICE_SIZE)
+        return prices.number(picture, x + kind.price.x, y + kind.price.y, prices.font.price)
     }
 
     /** Whether the banner for Friend Points has a button for a hundred at once. What that costs is in the dialog. */
     fun offersHundred(picture: MenuPicture) = icon.isIn(picture, HUNDRED_X, PRICE_Y)
-
-    private fun number(picture: MenuPicture, x: Int, y: Int, size: Double) = OFFS.firstNotNullOfOrNull {
-        items.count(picture, x + it / size, y, size)
-    }
 
     /**
      * Banner and result only for a summon that takes this currency, whose icon at the top is lit then. The dialog looks the
@@ -175,13 +172,6 @@ class SummonReader(
     }
 
     private companion object {
-        // How much smaller the digits are than in the list of items
-        const val COUNTER_SIZE = 1.33
-        const val PRICE_SIZE = 0.98
-
-        /** Where a digit may be off by a pixel */
-        val OFFS = listOf(0, -1, 1)
-
         val FP_ICON_X = 1148..1207
         val FP_ICON_Y = 34..93
         const val MIN_FP_LIT = 0.15

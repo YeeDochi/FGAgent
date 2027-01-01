@@ -48,7 +48,7 @@ class LiveSupportList @Inject constructor(
     private var closed = 0
 
     override fun open(tab: SupportClass): Boolean {
-        waitUntilLoaded()
+        waitUntilLoaded(isOnAnyTab = true)
         var isSomebodyThere: Boolean
         do {
             val before = closed
@@ -80,14 +80,20 @@ class LiveSupportList @Inject constructor(
         1.seconds.wait()
     }
 
-    /** @return `false` if nobody is in the list */
-    private fun waitUntilLoaded(): Boolean {
+    /**
+     * @param isOnAnyTab whether it can be the tab with those whom the game recommends. Their cards don't have what tells that a list is
+     * there. So it is enough if the tabs have been in view for a while, as another one is opened next anyway
+     * @return `false` if nobody is in the list
+     */
+    private fun waitUntilLoaded(isOnAnyTab: Boolean = false): Boolean {
+        var tabsSince: TimeSource.Monotonic.ValueTimeMark? = null
         val start = TimeSource.Monotonic.markNow()
         var looked = start
         while (start.elapsedNow() < LOADING_TIMEOUT) {
             if (connectionRetry.needsToRetry()) {
                 connectionRetry.retry()
             } else if (!reader.areTabsVisible(hud.screenshot(), layout)) {
+                tabsSince = null
                 // The first time that somebody is recommended for a quest, the game explains that over the list
                 if (looked.elapsedNow() >= COVERED_FOR) {
                     if (windows.close()) closed++
@@ -107,6 +113,8 @@ class LiveSupportList @Inject constructor(
                     loadedAt = TimeSource.Monotonic.markNow()
                     return isSomebodyThere
                 }
+                val since = tabsSince ?: TimeSource.Monotonic.markNow().also { tabsSince = it }
+                if (isOnAnyTab && since.elapsedNow() >= TABS_FOR) return false
             }
             200.milliseconds.wait()
         }
@@ -120,6 +128,9 @@ class LiveSupportList @Inject constructor(
 
         /** After so long without the tabs, it is no fading any more */
         val COVERED_FOR = 1.5.seconds
+
+        /** A list takes up to two seconds */
+        val TABS_FOR = 4.seconds
         val REFRESH_COOLDOWN = 10.seconds
     }
 }

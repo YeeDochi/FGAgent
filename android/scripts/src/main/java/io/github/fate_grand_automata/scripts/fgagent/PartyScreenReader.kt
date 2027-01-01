@@ -331,7 +331,8 @@ class PartyScreenReader(
                         glyph.top in 10..17 &&
                         part.size < 0.42 * glyph.width * glyph.height
 
-                else -> glyph.height in 2..6 && glyph.width in 5..15 && middle in 17.0..28.0
+                // A dash is at 23. The bar across the icon of the NP is as wide, at 17
+                else -> glyph.height in 2..6 && glyph.width in 5..15 && middle in 20.0..28.0
             }
             if (!fits || bar.outline(glyph) > MAX_OUTLINE) return@mapNotNull null
 

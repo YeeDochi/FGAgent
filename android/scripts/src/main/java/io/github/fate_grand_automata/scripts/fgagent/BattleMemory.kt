@@ -64,6 +64,9 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     private val deck = CardDeck()
     private var spellsAtMost = Int.MAX_VALUE
 
+    /** What the last look saw, if it was less than there can be without one that was used */
+    private var fewerSpells: Int? = null
+
     /** Whether the wave is still that of the battle before the party was revived, see [goesOnFrom] */
     private var isRevived = false
 
@@ -149,14 +152,25 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         }
         // A run can start in the middle of a battle, but it never counts too many
         view.facts.turn?.takeIf { it > turn }?.let { turn = it }
-        // They only become fewer in a battle, so one that was used does not come back because its strokes were still lit
-        commandSpells = view.facts.commandSpells?.let { min(it, spellsAtMost) }?.also { spellsAtMost = it }
+        commandSpells = view.facts.commandSpells?.let(::spells)
         stars = view.hud.stars
         cardStars = view.cardStars
         // After the first turn, enemies are hurt and look like those of no battle
         if (foes.turn == 0 && found?.isLikely != false) recognize(view.hud, view.facts.enemiesLeft)
         foes.see(view.hud, view.facts)
         enemiesLeft = view.facts.enemiesLeft?.takeIf { it >= foes.standing }
+    }
+
+    /**
+     * They only become fewer in a battle, so one that was used does not come back because its strokes were still lit. And without one that
+     * was used here they don't become fewer, unless two looks say so: all are dark as long as an animation dims the screen.
+     */
+    private fun spells(read: Int): Int {
+        val isSudden = spellsAtMost != Int.MAX_VALUE && read < spellsAtMost && read != fewerSpells
+        fewerSpells = read.takeIf { isSudden }
+        if (!isSudden) spellsAtMost = min(read, spellsAtMost)
+
+        return spellsAtMost
     }
 
     /** The first look can be wrong, so one that is certain takes the place of a guess. */

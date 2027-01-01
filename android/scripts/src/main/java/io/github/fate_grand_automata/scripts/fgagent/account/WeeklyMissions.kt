@@ -14,7 +14,10 @@ import kotlin.math.min
 
 /** What a master mission asks for */
 sealed interface MissionGoal {
-    /** To defeat enemies with this trait. @param id of Atlas Academy. @param word what the game calls it */
+    /**
+     * To defeat enemies with this trait. @param id of Atlas Academy, or one of `harness/missions.py` for all enemies and for
+     * servants who have a trait. @param word what the game calls it
+     */
     data class EnemyTrait(val id: Int, val word: String) : MissionGoal
 
     /** To defeat enemies of these classes. @param word what the game calls them */
@@ -56,12 +59,31 @@ class MissionBook(json: String) {
         val classes: Map<String, String>,
         val traits: Map<String, Int>,
         val daily: List<Daily>,
+        val names: Map<String, String> = emptyMap(),
+        val size: Double = 27.5,
+        val isDark: Boolean = false,
+        val start: Double? = null,
     )
 
     private val book = Json { ignoreUnknownKeys = true }.decodeFromString<Book>(json)
     internal val sentences get() = book.sentences
     internal val classes get() = book.classes
     internal val traits get() = book.traits
+
+    /** What the player reads for a word of the game */
+    internal val names get() = book.names
+
+    /** Of the letters, on a screen of 1080 pixels */
+    internal val size get() = book.size
+
+    /** Whether the letters are dark and have a white edge. Otherwise they are white and the edge is dark. */
+    internal val isDark get() = book.isDark
+
+    /**
+     * Where the first letter of every line has its place, from the left end of the part with the sentence, on a screen of 1080
+     * pixels. `null` if it is told by the letter itself. That fails for a “「”, which leaves more free than that of the font.
+     */
+    internal val start get() = book.start
 
     @Serializable
     internal class Daily(
@@ -105,6 +127,14 @@ internal class MissionTextReader(private val letters: QuestLetters, private val 
         return best.goal.takeIf { best.score - other >= MIN_LEAD }
     }
 
+    private val size = book.size * 2 / 3
+
+    /** How far the dark part of a letter goes beyond the letter */
+    private val stroke = if (book.isDark) 0.0 else STROKE
+
+    /** How far below its upper end the picture of a letter begins to be dark. With a dark edge it does at once. */
+    private val above = if (book.isDark) 3 else 0
+
     private class Line(val ink: GrayImage, val left: Double, val right: Double) {
         val fits = HashMap<Pair<Char, Int>, Double>()
     }
@@ -116,7 +146,7 @@ internal class MissionTextReader(private val letters: QuestLetters, private val 
         val count = max(((rows.last() - rows.first() + 1) / LINE.toDouble()).round(), 1)
 
         return (0 until count).mapNotNull { i ->
-            val top = max(rows.first() + i * LINE - AROUND, 0)
+            val top = max(rows.first() + i * LINE - AROUND - above, 0)
             val bottom = min(top + CELL + 2 * AROUND, text.height)
             // Without the ends of the letters in the lines above and below
             val own = top + 2 * AROUND until bottom - 2 * AROUND
@@ -129,7 +159,7 @@ internal class MissionTextReader(private val letters: QuestLetters, private val 
                 text.values.copyOfRange(top * text.width, bottom * text.width),
             )
 
-            Line(ink, columns.first() + STROKE, columns.last() + 1 - STROKE)
+            Line(ink, columns.first() + stroke, columns.last() + 1 - stroke)
         }
     }
 
@@ -181,13 +211,27 @@ internal class MissionTextReader(private val letters: QuestLetters, private val 
         }
 
         private fun goal(kind: String, words: List<String>): MissionGoal? = when (kind) {
-            "EnemyTrait" -> MissionGoal.EnemyTrait(book.traits.getValue(words.single()), words.single())
+            "EnemyTrait" -> trait(words.single()).let { (id, word) -> MissionGoal.EnemyTrait(id, word) }
+
+            "EnemyServant" -> trait(words.single())
+                .let { (id, word) -> MissionGoal.EnemyTrait(SERVANT_WITH + id, "$word 서번트") }
+
+            "Servants" -> MissionGoal.EnemyTrait(SERVANT, "서번트")
+
+            "Anybody" -> MissionGoal.EnemyTrait(ANYBODY, "모든 적")
+
             "EnemyClass" -> MissionGoal.EnemyClass(words.map(book.classes::getValue).toSet(), words.joinToString("·"))
-            "Servant" -> MissionGoal.Servant(book.traits.getValue(words.single()), words.single())
+
+            "Servant" -> trait(words.single()).let { (id, word) -> MissionGoal.Servant(id, word) }
+
             "Drops" -> MissionGoal.Drops
+
             "All" -> MissionGoal.All
+
             else -> null
         }
+
+        private fun trait(word: String) = book.traits.getValue(word) to (book.names[word] ?: word)
 
         /** The word that fits best together with the beginning of what comes after it, and goes on behind it */
         private fun choose(words: Collection<String>, next: String): String? {
@@ -207,29 +251,32 @@ internal class MissionTextReader(private val letters: QuestLetters, private val 
             var total = 0.0
             for (char in text) {
                 if (char == ' ') {
-                    x += SPACE * SIZE
+                    x += SPACE * size
                     continue
                 }
                 val letter = letters[char]
-                if (x.isNaN()) x = lines[line].left - letter.left * SIZE
-                if (x + (letter.left + letter.ink / 2) * SIZE > lines[line].right) {
+                if (x.isNaN()) x = startOf(line, letter)
+                if (x + (letter.left + letter.ink / 2) * size > lines[line].right) {
                     if (++line > lines.lastIndex) return null
-                    x = lines[line].left - letter.left * SIZE
+                    x = startOf(line, letter)
                     best = DoubleArray(best.size) { best.max() }
                 }
-                val left = (x + letter.left * SIZE).round() - EDGE
+                val left = (x + letter.left * size).round() - EDGE
                 val before = best
                 best = DoubleArray(before.size) { i ->
                     (max(i - 1, 0)..min(i + 1, before.size - 1)).maxOf(before::get) +
                         fit(lines[line], char, left + i - SLACK) * letter.ink
                 }
                 total += letter.ink
-                x += letter.advance * SIZE
+                x += letter.advance * size
             }
             if (total == 0.0) return Fit(0.0, 0.0, Place(line, x))
 
             return Fit(best.max(), total, Place(line, x + best.indices.maxBy { best[it] } - SLACK))
         }
+
+        private fun startOf(line: Int, letter: QuestLetters.Letter) =
+            book.start?.let { it * 2 / 3 } ?: (lines[line].left - letter.left * size)
 
         /** How well a letter fits at [x], at any height */
         private fun fit(line: Line, char: Char, x: Int) = line.fits.getOrPut(char to x) {
@@ -249,7 +296,9 @@ internal class MissionTextReader(private val letters: QuestLetters, private val 
         const val LOOK_AHEAD = 3
 
         // See `harness/missions.py`. In pixels, and the space in parts of the size
-        const val SIZE = 27.5 * 2 / 3
+        const val ANYBODY = 0
+        const val SERVANT = 1000
+        const val SERVANT_WITH = 1_000_000
         const val SPACE = 0.4
         const val EDGE = 3
         const val CELL = 24
@@ -275,9 +324,15 @@ internal class MissionTextReader(private val letters: QuestLetters, private val 
  * Reads how much of a mission is done, such as 7/10 below its bar. The letters stand partly on the bar, which may end behind them,
  * so what is left and right of them is taken away from each row.
  *
- * @param pictures of the digits and "slash" at 720 pixels, all equally large
+ * @param pictures of the digits and "slash" at 720 pixels, without what was behind them
  */
-internal class MissionCountReader(pictures: Map<String, Pixels>) {
+internal class MissionCountReader(
+    pictures: Map<String, Pixels>,
+    private val look: MenuFont.MissionCounts = MenuFont.KOREAN.missionCounts,
+) {
+    /** Where there never is a letter */
+    private val right = look.width - 7..look.width - 5
+
     private class Letter(val char: Char, val template: MatchTemplate)
 
     private val letters = pictures.map { (name, picture) ->
@@ -289,14 +344,14 @@ internal class MissionCountReader(pictures: Map<String, Pixels>) {
      * @return what is done and what is wanted
      */
     fun read(text: GrayImage): Pair<Int, Int>? {
-        val grounds = listOf(LEFT, RIGHT).map { without(text, it) }
-        var x = X
+        val grounds = listOf(LEFT, right).map { without(text, it) }
+        var x = look.x
         val found = StringBuilder()
-        while (x + LETTER + SLACK <= RIGHT.first) {
+        while (x + look.letter + SLACK <= right.first) {
             val (letter, score) = letters.map { it to fit(it, grounds, x) }.maxBy { it.second }
             if (score < MIN_SCORE) break
             found.append(letter.char)
-            x += if (letter.char == '/') SLASH else LETTER
+            x += if (letter.char == '/') look.slash else look.letter
         }
         val (done, wanted) = COUNT.matchEntire(found)?.destructured ?: return null
 
@@ -305,7 +360,7 @@ internal class MissionCountReader(pictures: Map<String, Pixels>) {
 
     private fun fit(letter: Letter, grounds: List<GrayImage>, x: Int) = grounds.maxOf { ground ->
         (-SLACK..SLACK).maxOf { dy ->
-            (-SLACK..SLACK).maxOf { dx -> letter.template.scoreAt(ground, x + dx, Y + dy) }
+            (-SLACK..SLACK).maxOf { dx -> letter.template.scoreAt(ground, x + dx, look.y + dy) }
         }
     }
 
@@ -323,19 +378,13 @@ internal class MissionCountReader(pictures: Map<String, Pixels>) {
         /** From the upper end of the label above the bar, and the size, on a screen of 1080 pixels */
         const val DOWN = 27
         const val LEFT_END = 907
-        const val WIDTH = 105
         const val HEIGHT = 45
 
         // Inside of that part, on a screen of 720 pixels
-        private const val X = 9
-        private const val Y = 11
-        private const val LETTER = 10
-        private const val SLASH = 9
         private const val SLACK = 1
 
         /** Where there never is a letter */
         private val LEFT = 4..6
-        private val RIGHT = 63..65
 
         /** Right ones have 0.75, and the ground has up to 0.45. */
         private const val MIN_SCORE = 0.60
@@ -354,9 +403,11 @@ class WeeklyReader(
     book: MissionBook,
     pictures: Map<String, Pixels>,
     digits: Map<String, Pixels>,
+    font: MenuFont = MenuFont.KOREAN,
 ) {
     private val text = MissionTextReader(letters, book)
-    private val counts = MissionCountReader(digits)
+    private val counts = MissionCountReader(digits, font.missionCounts)
+    private val countsWidth = (font.missionCounts.width * SAMPLE_SCALE).round()
     private val label = GrayImage.of(pictures.getValue("progress"))
         .let { it.resizeCubic((it.width * SAMPLE_SCALE).round(), (it.height * SAMPLE_SCALE).round()) }
 
@@ -373,7 +424,7 @@ class WeeklyReader(
     /** @param top of the label above the bar */
     private fun mission(picture: MenuPicture, top: Int): WeeklyMission {
         val (done, wanted) = MissionCountReader.run {
-            counts.read(part(picture, LEFT_END, top + DOWN, WIDTH, HEIGHT))
+            counts.read(part(picture, LEFT_END, top + DOWN, countsWidth, HEIGHT))
         } ?: return WeeklyMission(null, 0, 0)
 
         return WeeklyMission(

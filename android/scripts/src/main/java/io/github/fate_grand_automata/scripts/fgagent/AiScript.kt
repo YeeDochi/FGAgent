@@ -280,6 +280,7 @@ abstract class AiScript(
         val reason = try {
             parts.models.use { models ->
                 models.prepare()
+                parts.files.checkAccount()
                 // Only to complain about it before anything is tapped
                 parts.files.setup()?.let { BattlePlan(it, parts.files.tables) }
                 parts.files.faces

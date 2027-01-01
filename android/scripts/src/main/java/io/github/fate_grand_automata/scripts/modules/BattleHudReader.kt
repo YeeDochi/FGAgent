@@ -4,6 +4,7 @@ import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.BattleReads
 import io.github.fate_grand_automata.scripts.fgagent.BattleValue
 import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.hud.BattleFacts
 import io.github.fate_grand_automata.scripts.hud.BattleHud
 import io.github.fate_grand_automata.scripts.hud.BattleHudLayout
@@ -30,7 +31,13 @@ class BattleHudReader @Inject constructor(api: HarnessApi) : HarnessApi by api {
     private val gauges = EnemyGaugeReader()
     private val classes by lazy { ClassIconReader(load("class_icons", isColor = false)) }
     val buffs by lazy { BuffIconReader(load("buffs", isColor = true)) }
-    val buffWindow by lazy { BuffWindowReader(buffs, load("buff_window", isColor = false)) }
+    val buffWindow by lazy {
+        BuffWindowReader(
+            buffs,
+            load("buff_window", isColor = false),
+            if (prefs.gameServer is GameServer.Jp) BuffWindowReader.Layout.JAPANESE else BuffWindowReader.Layout.KOREAN,
+        )
+    }
 
     private fun load(folder: String, isColor: Boolean) =
         pictures.folder(folder, isColor).mapValues { (_, picture) -> picture.use { it.pixels() } }
@@ -45,18 +52,15 @@ class BattleHudReader @Inject constructor(api: HarnessApi) : HarnessApi by api {
         )
     }
 
-    /** Whether everything on the battle screen can be read. The words and the small digits are only known in Korean */
-    val isSupported get() = prefs.gameServer is GameServer.Kr
-
-    /** Whether [facts] can be read, which are icons and the large numbers. Each server has a font of its own for those */
-    private val hasNumbers get() = isSupported || prefs.gameServer is GameServer.Jp
+    /** Whether everything on the battle screen can be read. Each server has a font of its own */
+    val isSupported get() = MenuFont.isKnown(prefs.gameServer)
 
     /** The game area in color. Takes a new screenshot, so don't call this inside [useSameSnapIn]. */
     fun screenshot(): Pixels = useColor { locations.scriptArea.getPattern("HUD") }.use { it.pixels() }
 
     /** Only what [reads] has. @param screen a [screenshot] of the battle screen */
     fun facts(screen: Pixels, reads: BattleReads): BattleFacts =
-        if (hasNumbers) facts(screen, layout, numbers, classes, reads) else BattleFacts()
+        if (isSupported) facts(screen, layout, numbers, classes, reads) else BattleFacts()
 
     /** @param screen a [screenshot] of the battle screen */
     fun read(screen: Pixels = screenshot()): BattleHud = read(screen, layout, numbers, gauges)

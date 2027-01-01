@@ -1,6 +1,5 @@
 package io.github.fate_grand_automata.scripts.fgagent.party
 
-import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.HarnessApi
 import io.github.fate_grand_automata.scripts.fgagent.RunActivity
@@ -9,6 +8,7 @@ import io.github.fate_grand_automata.scripts.fgagent.RunStatus
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.accountReaders
 import io.github.fate_grand_automata.scripts.fgagent.account.pixels
 import io.github.lib_automata.EntryPoint
@@ -50,7 +50,7 @@ class AiParty @Inject constructor(
         val party = request.number
         button.status = RunStatus(RunActivity.Party)
         val reason = try {
-            if (prefs.gameServer is GameServer.Kr) {
+            if (MenuFont.isKnown(prefs.gameServer)) {
                 var members = emptyList<PartyMember>()
                 val cost = walk().put(party) { limit ->
                     (request.members(limit) ?: throw PartyException(PartyProblem.NoParty)).also { members = it }
@@ -81,7 +81,7 @@ class AiParty @Inject constructor(
     private fun walk() = PartyWalk(
         screen,
         PartyReaders.of(
-            accountReaders(files, aiFiles, pictures),
+            accountReaders(files, aiFiles, pictures, prefs.gameServer),
             pictures.folder("item_digits").pixels(),
             shown = shown,
         ),

@@ -23,8 +23,14 @@ internal fun MenuPicture.inBox(columns: IntRange) =
  * @param label "SKILL" in front of the number of a skill
  * @param digits "0" to "9" and "slash" of the applied Fous, and "skill_1" to "skill_5" behind [label],
  * "level" in front of the level of a skill, and "level_0" to "level_9" behind that
+ * @param font that of the server which these are from
  */
-class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<String, Pixels>) {
+class DetailReader(
+    private val menus: MenuFinder,
+    label: Pixels,
+    digits: Map<String, Pixels>,
+    private val font: MenuFont = MenuFont.KOREAN,
+) {
     private val label = GrayImage.of(label)
     private val glyphs = (List(10) { "$it" } + "slash").map { MatchTemplate(GrayImage.of(digits.getValue(it))) }
     private val numbers = (1..5).map { MatchTemplate(GrayImage.of(digits.getValue("skill_$it"))) }
@@ -225,10 +231,10 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
 
     /** @param x and [y] the upper left corner of "Lv." @param around the picture where a template should have its middle */
     private fun levelBehind(x: Int, y: Int, around: (MatchTemplate, Int, Int) -> GrayImage): Int? {
-        val digitX = x + LEVEL_DIGIT_X
+        val digitX = x + font.levels.digit
         val digitY = y + levels[0].height / 2
         val first = best(levels, around(levels[0], digitX, digitY))?.let { it + 1 } ?: return null
-        val hasZero = (zero.findIn(around(zero, digitX + LEVEL_PITCH, digitY))?.score ?: 0.0) >= MIN_GLYPH
+        val hasZero = (zero.findIn(around(zero, digitX + font.levels.pitch, digitY))?.score ?: 0.0) >= MIN_GLYPH
 
         return when {
             !hasZero -> first
@@ -303,10 +309,6 @@ class DetailReader(private val menus: MenuFinder, label: Pixels, digits: Map<Str
         const val LONG_NAME_END = 900
         val NARROW = (1..10).map { 1 - 0.03 * it }
         const val DARK_NAME = 170
-
-        // From the left end of "Lv." to the middle of the digit behind it, and on to that of the next one
-        const val LEVEL_DIGIT_X = 65
-        const val LEVEL_PITCH = 23
 
         /** Where the title of the append skills and "보구Lv." are, on a screen of 16:9 */
         val APPENDS_X = 760..980

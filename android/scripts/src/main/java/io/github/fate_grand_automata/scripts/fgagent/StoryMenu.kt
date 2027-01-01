@@ -2,6 +2,7 @@ package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.fgagent.account.ChapterReader
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuFinder
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuPicture
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuStage
@@ -50,7 +51,7 @@ class StoryMenu @Inject constructor(
     }
 
     private val chapters by lazy { StoryChapters(files.storyBattles) }
-    private val menus by lazy { MenuFinder(pictures.folder("account").pixels()) }
+    private val menus by lazy { MenuFinder(pictures.folder("account").pixels(), MenuFont.of(prefs.gameServer)) }
     private val banners by lazy { ChapterReader(pictures.folder("banners").pixels()) }
 
     /** The chapter with which the story ends for the player. `null` if it goes on as far as it can */

@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.ServantLevels
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyMember
 import io.github.fate_grand_automata.scripts.fgagent.party.SeenParty
@@ -115,6 +116,7 @@ internal object MysticCodeKeys : JsonTransformingSerializer<List<String>>(ListSe
  * @param unclear what could not be read for certain, for the user to look at
  * @param doneChapters where no free quest with a reward is left: the name of the chapter -> what the number on it looks like, see
  * [NumberLook]
+ * @param server on which it is, as [GameServer.simple] has it. `null` if it was read before there was more than the Korean one
  * @param answers what the user said about such cards: which number they look like -> which one they are
  */
 @Serializable
@@ -138,7 +140,15 @@ data class Account(
     val unclear: List<UnclearCard> = emptyList(),
     val answers: Map<AccountPart, Map<Int, Int>> = emptyMap(),
     val doneChapters: Map<String, String> = emptyMap(),
+    val server: String? = null,
 ) {
+    /** Whether it can be the one in the game of this [server]. One of which nothing was read yet can be any. */
+    fun isOn(server: GameServer) = when {
+        this.server != null -> this.server == server.simple
+        readAt.isEmpty() && servants.isEmpty() -> true
+        else -> server is GameServer.Kr
+    }
+
     /** Whether it is enough to read what changed. Not if the app before this one did not read all of the [values]. */
     fun isComplete(values: Set<AccountValue> = AccountValue.ALL) =
         AccountPart.Servants in readAt && servants.none { servant -> servant.unread.any { it in values } }

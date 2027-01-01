@@ -140,7 +140,8 @@
     <string name="account_done">The account was read.</string>
     <string name="account_unclear_title">Some cards need a look</string>
     <string name="account_unclear">%1$d cards were not certain and were left out. Please check them in the Laplace app under My Account.</string>
-    <string name="account_other_server">Only the Korean server can be read.</string>
+    <string name="account_other_server">Only the Korean and the Japanese server can be read.</string>
+    <string name="account_other_game">The chosen account “%1$s” is on the server of another country. Tap the name of the account at the top of My account in Laplace, and choose the one of this game or make a new one.</string>
     <string name="account_other_account">The game shows another account than the saved “%1$s”, which stays as it was. Tap the name of the account at the top of My account in Laplace, and choose the right one or make a new one to read this into.</string>
     <string name="account_filtered">A filter is on in the list of the game, so some cards are missing. Tap the orange Filter button, switch it off, and start again.</string>
     <string name="account_unreadable">Something could not be read for certain, so this part was not saved. Please try again. %1$s</string>

@@ -54,6 +54,7 @@ class QuestHelpTest {
         }
         override val pictures = mockk<Pictures> {
             every { this@mockk[any()] } answers { fake.pictures[firstArg()] }
+            every { has(any()) } returns true
             every { folder("apples", any()) } returns APPLES.mapValues { Picture(it.value) }
         }
     }

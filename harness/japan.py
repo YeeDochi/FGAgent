@@ -9,13 +9,13 @@ compares with the screen is Japanese, and is used instead of the Korean file.
     added to those for Korea, in servers/Jp
         account/catalog.json, account/costs.json, account/command_codes.json, account/pictures, faces/faces.bin, faces/ces.bin
     instead of them, in servers/Jp
-        account/battle_names.json, faces/name_letters.bin, quests/letters.bin, quests/free_quests.json
+        account/battle_names.json, faces/name_letters.bin, quests/letters.bin, quests/free_quests.json, quests/missions.json,
+        quests/mission_letters.bin
     quests/names.json       the Japanese name of every quest that the other files know, by its number
     Jp/items, Jp/command_codes      added to those in Kr
     Jp/banners                      instead of them
 
-There are no pictures of buttons and digits here. Those have to be cut from the Japanese game, as well as the sentences of the weekly
-missions, of which Atlas Academy only has a few.
+There are no pictures of buttons and digits here. Those have to be cut from the Japanese game.
 
 Needs the free font `quest_row.JAPANESE_FONT`, which every Android has: `adb pull /system/fonts/NotoSansCJK-Regular.ttc harness_cache/fonts`.
 """
@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import struct
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -175,6 +177,66 @@ def banners(wars: list[dict[str, Any]], known: set[int]) -> dict[str, bytes]:
         return dict(filter(None, pool.map(draw, (war for war in wars if war["id"] in known and war.get("banner")))))
 
 
+# -- the missions ----------------------------------------------------------------------------------
+# As `missions.SENTENCES`. Seen in the game on 2027-01-01 or in the data of Atlas Academy, but for the one about 属性, which is the
+# Korean one. How the game asks for classes, drops and servants in the party is not known, and the app says so if it does
+SENTENCES = (
+    ("EnemyTrait", "「{trait}」の力を持つ敵を{n}体倒せ"),
+    ("EnemyTrait", "「{trait}」特性を持つ敵を{n}体倒せ"),
+    ("EnemyTrait", "「{trait}」属性を持つ敵を{n}体倒せ"),
+    ("EnemyServant", "「{trait}」の力を持つサーヴァントを{n}騎倒せ"),
+    ("Servants", "サーヴァントを{n}騎倒せ"),
+    ("Anybody", "敵を{n}体倒せ(一部ボス、"),
+    ("All", "今週のマスターミッションをすべてクリアせよ"),
+)
+# The Japanese word and the Korean one, which the player sees
+TRAITS = {"天": "천", "地": "지", "人": "인", "人型": "인간형", "機械": "기계", "神性": "신성", "超巨大": "초거대", "男性": "남성", "女性": "여성",
+          "竜": "용", "魔性": "마성", "死霊": "사령", "猛獣": "맹수", "巨人": "거인", "ローマ": "로마", "王": "왕", "秩序": "질서", "混沌": "혼돈",
+          "中立": "중립", "善": "선", "悪": "악", "人間": "인간", "魔獣": "마수", "妖精": "요정"}
+ATTRIBUTES = ("天", "地", "人")
+DAILY = re.compile(r"(?:(\S)の修練場|宝物庫の扉を開け)")
+TRAINING = {"剣": "saber", "弓": "archer", "槍": "lancer", "騎": "rider", "術": "caster", "殺": "assassin", "狂": "berserker"}
+# Dark letters with a white edge on light blue, measured on five sentences at 1920x1080
+LETTERS = missions.Look(ROOT / quest_row.JAPANESE_FONT, size=28.1, weight=500, fill=25, line=245,
+                        digits=ROOT / "android/app/src/main/assets/Jp/item_digits", digit_scale=0.784, digit_width=0.72)
+
+
+def mission_traits() -> dict[str, int]:
+    return {word: missions.TRAITS[korean] for word, korean in TRAITS.items()}
+
+
+def counted_traits() -> set[int]:
+    """The numbers that a mission can ask for"""
+    ids = mission_traits()
+    return {*ids.values(), missions.ANYBODY, missions.SERVANT, *(missions.SERVANT_WITH + ids[word] for word in ATTRIBUTES)}
+
+
+def daily_quests(wars: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+    """Those with something for the missions, as in `missions.update`"""
+    out = []
+    for kind, class_name, level, quest in missions.daily_quests(wars, now, DAILY, TRAINING):
+        name = f"daily/{quest['id']}.json"
+        file = (missions.cached(name, f"{missions.API}/nice/NA/quest/{quest['id']}/1")
+                or missions.cached(f"jp/{name}", f"{missions.API}/nice/JP/quest/{quest['id']}/1"))
+        battle = _json(file) if file else {}
+        if any(stage["enemies"] for stage in battle.get("stages", ())):
+            classes, found = missions.enemies(battle, counted_traits())
+            out.append({"kind": kind, "className": class_name, "level": level, "ap": quest["consume"], "classes": classes,
+                        "traits": found, "drops": missions.drops(battle)})
+    return out
+
+
+def mission_files(wars: list[dict[str, Any]], now: float) -> dict[str, bytes]:
+    traits = mission_traits()
+    words = "".join(sentence for _, sentence in SENTENCES) + "".join(traits) + "0123456789"
+    chars = "".join(sorted(set(re.sub(r"{\w+}", "", words))))
+    return {
+        f"{FOLDER}/quests/missions.json": _text({
+            "size": LETTERS.size, "isDark": True, "start": 16.0, "sentences": [{"kind": kind, "text": text} for kind, text in SENTENCES],
+            "classes": {}, "traits": traits, "names": TRAITS, "daily": daily_quests(wars, now)}),
+        f"{FOLDER}/quests/mission_letters.bin": missions.pack_letters(chars, LETTERS)}
+
+
 # -- the files -------------------------------------------------------------------------------------
 def build(assets: Path, say: Callable[[str], None] = print) -> dict[str, bytes]:
     """Every file by its name in the assets"""
@@ -227,8 +289,8 @@ def build(assets: Path, say: Callable[[str], None] = print) -> dict[str, bytes]:
     out[f"{FOLDER}/{battle_names.LETTERS}"] = battle_names.pack_letters((c for name in names for c in name), is_japanese=True)
 
     wars = _json(missions.cached("jp/nice_war.json", f"{missions.API}/export/JP/nice_war.json"))
-    traits = set(_json(assets / "quests" / "missions.json")["traits"].values())
-    listed = free_quests(wars, traits)
+    out |= mission_files(wars, time.time())
+    listed = free_quests(wars, counted_traits())
     known = known_quests(assets)
     quests = quest_names(wars, known)
     if missing := sorted(known - {int(n) for n in quests}):

@@ -15,6 +15,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuest
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyQuestReader
 import io.github.fate_grand_automata.scripts.fgagent.account.DailyWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark
 import io.github.fate_grand_automata.scripts.fgagent.account.RaiseButtons
 import io.github.fate_grand_automata.scripts.fgagent.account.RaiseWalk
@@ -75,7 +76,7 @@ class StoryComeback @Inject constructor(
             screen,
             images[Images.Withdraw].pixels(),
             // There is no such picture for the others
-            if (prefs.gameServer is GameServer.Kr) pictures[Marks.WithdrawQuestion].pixels() else null,
+            if (MenuFont.isKnown(prefs.gameServer)) pictures[Marks.WithdrawQuestion].pixels() else null,
         ) { useSameSnapIn { isLeft() } }
     }
 
@@ -87,7 +88,9 @@ class StoryComeback @Inject constructor(
     private val summons by lazy {
         val icon = images[Images.FriendSummon].pixels()
         val menus = scanner.readers.menus
-        val reader = SummonReader(scanner.readers.items, menus, pictures.folder("card_digits").pixels(), icon)
+        val items = scanner.readers.items
+        val prices = items.withDigits(pictures.folder("price_digits").pixels())
+        val reader = SummonReader(items, menus, pictures.folder("card_digits").pixels(), icon, prices)
         SummonWalk(screen, menus, reader) {
             useSameSnapIn { images[Images.Menu] in locations.menuScreenRegion }
         }
@@ -340,7 +343,7 @@ class StoryComeback @Inject constructor(
     private fun raiseWalk() = RaiseWalk(
         screen,
         scanner.readers,
-        RaiseButtons(listOf(Images.OkKR, Images.Ok).map { images[it].pixels() }, images[Images.Close].pixels()),
+        RaiseButtons(okButtons(), images[Images.Close].pixels()),
         images[Images.Execute].pixels(),
     )
 
@@ -396,11 +399,19 @@ class StoryComeback @Inject constructor(
     private fun toMenus() {
         if (isInMenus) return
         repeat(TERMINAL_LOOKS) {
-            if (scanner.readers.menus.find(screen.look(), MenuMark.TitleTerminal) != null) {
-                isInMenus = true
-                return
+            val picture = screen.look()
+            // If the map closes slowly, the second tap on the way back hits the button for the news, which is at the same place
+            val news = scanner.readers.menus.find(picture, MenuMark.CloseNews)
+            when {
+                news != null -> screen.tap(news.x, news.y)
+
+                scanner.readers.menus.find(picture, MenuMark.TitleTerminal) != null -> {
+                    isInMenus = true
+                    return
+                }
+
+                else -> menu.goBack()
             }
-            menu.goBack()
             2.seconds.wait()
         }
 

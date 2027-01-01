@@ -185,9 +185,19 @@ class QuestRowReader(private val letters: QuestLetters, battles: List<StoryBattl
 
     /** How well each name fits, the best first */
     internal fun scores(screen: Pixels, at: Location): List<Pair<String, Double>> {
-        val part = ink(screen, at, NAME) ?: return emptyList()
+        val part = ink(screen, at, NAME)?.withoutLabel() ?: return emptyList()
 
         return scores(letters, part, quests.keys)
+    }
+
+    /**
+     * The quest that was played last has a label so close above its name that the lower end of it can be in view. It begins further to
+     * the left than the name, so no name would fit.
+     */
+    private fun GrayImage.withoutLabel(): GrayImage {
+        val end = (0 until height).firstOrNull { y -> (0 until width).none { this[it, y] >= MIN_INK } } ?: return this
+
+        return GrayImage(width, height, FloatArray(width * height) { if (it / width < end) 0f else values[it] })
     }
 
     /** The letters are white and the row has a strong color, so its darkest channel shows only them. */

@@ -260,16 +260,17 @@ enum class MenuWord(
  * Looks for a [MenuMark] on the screen.
  *
  * @param pictures the samples by the names of their files
+ * @param font that of the server which they are from
  */
-class MenuFinder(pictures: Map<String, Pixels>) {
+class MenuFinder(pictures: Map<String, Pixels>, private val font: MenuFont = MenuFont.KOREAN) {
     private val samples = MenuMark.entries.associateWith { GrayImage.of(pictures.getValue(it.file)) }
     private val words = MenuWord.entries.associateWith { word ->
         val sample = GrayImage.of(pictures.getValue(word.file))
         word.sizes.map { sample.resizeCubic((sample.width * it).roundToInt(), (sample.height * it).roundToInt()) }
     }
-    private val letters = MenuMark.titles.associateWith { mark ->
+    private val letters = font.titles.mapValues { (mark, title) ->
         val sample = samples.getValue(mark)
-        mark.letters.map {
+        title.letters.map {
             sample.part(firstColumn(it), LETTER_TOP, it.last + 3 - firstColumn(it), letterHeight(sample))
         }
     }
@@ -283,6 +284,9 @@ class MenuFinder(pictures: Map<String, Pixels>) {
         }
 
         mark == MenuMark.TitleTerminal -> findTitle(picture, mark) ?: find(picture, MenuMark.News)
+
+        // The player can choose what is behind it, and on some days the game does: at New Year it was a red and white curtain
+        mark == MenuMark.TitleMyRoom -> findTitle(picture, mark) ?: findTitle(picture, mark, onlyWhite = true)
 
         mark.isTitle -> findTitle(picture, mark)
 
@@ -395,11 +399,12 @@ class MenuFinder(pictures: Map<String, Pixels>) {
     }
 
     private fun findAt(picture: MenuPicture, mark: MenuMark, side: Side): Point? {
+        val at = if (mark == MenuMark.CloseNews) font.closeNews else mark.at
         val sample = samples.getValue(mark)
         val shift = picture.stage.shift(side)
-        val left = (mark.at?.x?.minus(SLACK) ?: ENTRIES_X.first) + shift
-        val top = mark.rows?.first ?: mark.at?.let { it.y - SLACK } ?: ENTRIES_Y.first
-        val area = if (mark.at == null) {
+        val left = (at?.x?.minus(SLACK) ?: ENTRIES_X.first) + shift
+        val top = mark.rows?.first ?: at?.let { it.y - SLACK } ?: ENTRIES_Y.first
+        val area = if (at == null) {
             picture.crop(left, top, ENTRIES_X.last - ENTRIES_X.first, ENTRIES_Y.last - ENTRIES_Y.first)
         } else {
             val height = mark.rows?.let { it.last - it.first } ?: (2 * SLACK)
@@ -407,7 +412,7 @@ class MenuFinder(pictures: Map<String, Pixels>) {
         }
         val match = sample.findFast(
             area,
-            if (mark.at == null) {
+            if (at == null) {
                 2
             } else if (mark.rows != null) {
                 1
@@ -422,26 +427,34 @@ class MenuFinder(pictures: Map<String, Pixels>) {
         return Point(left + match.x + sample.width / 2, top + match.y + sample.height / 2, Side.Left)
     }
 
-    /** Letter by letter from the right end, where all titles stop at about the same place. */
-    private fun findTitle(picture: MenuPicture, mark: MenuMark): Point? {
-        val at = mark.at!!
+    /**
+     * Letter by letter from the right end, where all titles stop at about the same place.
+     *
+     * @param onlyWhite looks at nothing but the white of the letters. No other title may end like this one, because what is in
+     * front of it isn't looked at then
+     */
+    private fun findTitle(picture: MenuPicture, mark: MenuMark, onlyWhite: Boolean = false): Point? {
+        val title = font.titles[mark] ?: return null
+        val at = title.at
         val start = picture.stage.x(at)
         var shift = 0
         val scores = mutableListOf<Double>()
-        for ((letter, columns) in letters.getValue(mark).zip(mark.letters).asReversed()) {
-            val area = picture.crop(
+        for ((sample, columns) in letters.getValue(mark).zip(title.letters).asReversed()) {
+            val letter = if (onlyWhite) sample.whites() else sample
+            val seen = picture.crop(
                 start + firstColumn(columns) + shift - LETTER_SLACK,
                 at.y + LETTER_TOP - SLACK,
                 letter.width + 2 * LETTER_SLACK,
                 letter.height + 2 * SLACK,
             )
+            val area = if (onlyWhite) seen.whites() else seen
             val match = letter.findFast(area, 1) ?: return null
             if (match.score < MIN_LETTER) return null
-            if (area.part(match.x, match.y, letter.width, letter.height).quantile(0.95) < MIN_BRIGHT) return null
+            if (area.part(match.x, match.y, letter.width, letter.height).quantile(WHITE) < MIN_BRIGHT) return null
             scores += match.score
             shift += match.x - LETTER_SLACK
         }
-        val left = start + mark.letters[0].first + shift
+        val left = start + title.letters[0].first + shift
         val before = picture.crop(
             left - WORD_BEFORE.last,
             at.y + WORD_ROWS.first,
@@ -449,10 +462,16 @@ class MenuFinder(pictures: Map<String, Pixels>) {
             WORD_ROWS.count(),
         )
         // For example the title of another screen that ends with the same word
-        if (scores.average() < MIN_LETTERS || before.hasText()) return null
+        if (scores.average() < MIN_LETTERS || (!title.hasMore && !onlyWhite && before.hasText())) return null
 
-        return Point((left + start + mark.letters.last().last) / 2, at.y + samples.getValue(mark).height / 2, Side.Left)
+        return Point(
+            (left + start + title.letters.last().last) / 2,
+            at.y + samples.getValue(mark).height / 2,
+            Side.Left,
+        )
     }
+
+    private fun GrayImage.whites() = GrayImage(width, height, FloatArray(values.size) { maxOf(values[it], DARKER) })
 
     /**
      * White strokes with a dark outline. Bright parts of the background fade out slowly.
@@ -512,8 +531,12 @@ class MenuFinder(pictures: Map<String, Pixels>) {
         /** How far a letter may stand from its place next to the letter after it */
         const val LETTER_SLACK = 20
 
-        /** Titles are white. Under a dialog they are dimmed to 77. */
+        /** Titles are white. Under a dialog they are dimmed to 77. The thinnest letter, a 一, fills only a little of its place. */
+        const val WHITE = 0.98
         const val MIN_BRIGHT = 200.0
+
+        /** What is behind white letters is darker. At New Year all letters scored 0.84 or more, and another title had one below 0.45. */
+        const val DARKER = 215f
         const val SLACK = 3
         const val WORD_SLACK = 12
 

@@ -39,8 +39,8 @@ class AiAccountTest {
 
     /** The lists look different there. */
     @Test
-    fun `only the Korean server is read`() {
-        for (other in listOf(GameServer.Jp.Original, GameServer.En.Original, GameServer.Cn, GameServer.Tw)) {
+    fun `only the Korean and the Japanese server are read`() {
+        for (other in listOf(GameServer.En.Original, GameServer.Cn, GameServer.Tw)) {
             server = other
 
             assertEquals(ExitReason.OtherServer, run().reason, "$other")

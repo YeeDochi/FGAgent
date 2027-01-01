@@ -34,6 +34,7 @@ class AccountReaders(
     val items: ItemListReader,
     val craftEssences: CardBook,
     val details: DetailReader,
+    private val font: MenuFont,
     loadCodes: () -> CodeReader,
 ) {
     internal val enhance = EnhancePlaces(menus)
@@ -42,46 +43,47 @@ class AccountReaders(
     val codes by lazy(loadCodes)
 
     /** The QP on one of the screens of the Enhance menu */
-    fun qp(picture: MenuPicture) = enhance.qp(picture)?.let { items.count(picture, it.x, it.y, QP_SIZE) }
+    fun qp(picture: MenuPicture) = enhance.qp(picture)?.let { items.count(picture, it.x, it.y, font.counts.smaller) }
 
     /**
      * The first number of "371 / 900" on a [tab] of the Spirit Origin List. The text is in the middle, so the place of the number
-     * depends on how long it is.
+     * depends on how long it is. The other one has four digits on an account with much room.
      */
     internal fun total(picture: MenuPicture, tab: Point): Int? {
+        val font = font.counts
         val left = picture.stage.x(tab)
-        fun number(x: Double) = items.count(picture, left + x, tab.y + TAB_NUMBER_Y, QP_SIZE, picture.whites)
+        fun number(x: Double) =
+            items.count(picture, left + x, tab.y + TAB_NUMBER_Y, font.smaller, picture.whites, hasCommas = false)
 
-        return (1..4).firstNotNullOfOrNull { digits ->
-            TAB_SHIFTS.firstNotNullOfOrNull { shift ->
-                val more = (digits - 3) * TAB_DIGIT / 2 + shift
-                val total = number(TAB_TOTAL + more)?.takeIf { it.toString().length == digits }
-                val most = total?.let { number(TAB_MOST + more) }
+        return listOf(3, 4).firstNotNullOfOrNull { mostDigits ->
+            val wider = (mostDigits - 3) * font.tabDigit / 2
+            (1..4).firstNotNullOfOrNull { digits ->
+                TAB_SHIFTS.firstNotNullOfOrNull { shift ->
+                    val more = (digits - 3) * font.tabDigit / 2 + shift
+                    val total = number(font.tabTotal + more - wider)?.takeIf { it.toString().length == digits }
+                    val most = total?.let { number(font.tabMost + more + wider) }
+                        ?.takeIf { it.toString().length == mostDigits }
 
-                total?.takeIf { most != null && most >= it }
+                    total?.takeIf { most != null && most >= it }
+                }
             }
         }
     }
 
     /** What the skill or the ascension on the screen takes */
-    fun neededQp(picture: MenuPicture) = enhance.neededQp(picture)?.let { items.count(picture, it.x, it.y, QP_SIZE) }
+    fun neededQp(picture: MenuPicture) =
+        enhance.neededQp(picture)?.let { items.count(picture, it.x, it.y, font.counts.smaller) }
 
     companion object {
-        /** How much smaller its digits are than in the list of items */
-        private const val QP_SIZE = 1.23
-
-        // The last digits of both numbers, right of the middle of the tab, if the first has three digits
         private const val TAB_NUMBER_Y = 21.5
-        private const val TAB_TOTAL = -23.5
-        private const val TAB_MOST = 58.5
-        private const val TAB_DIGIT = 16.5
 
         /** The game puts the text on whole pixels */
         private val TAB_SHIFTS = listOf(0.0, -1.5, 1.5, -3.0, 3.0)
 
         /**
-         * @param pictures all in a folder for the Korean server, in gray
+         * @param pictures all in a folder for the server, in gray
          * @param itemPictures by their keys in the catalog, in colour
+         * @param font that of the server which the pictures are from
          * @param codes the icons of the command codes by their collection numbers, in colour
          */
         fun of(
@@ -92,11 +94,12 @@ class AccountReaders(
             pictures: (folder: String) -> Map<String, Pixels>,
             itemPictures: Map<String, Pixels>,
             codes: () -> Map<String, Pixels>,
+            font: MenuFont = MenuFont.KOREAN,
         ): AccountReaders {
             // These have no collection numbers of their own, or too large ones, so the file has their places in the catalog
             val essences = catalog.craftEssences.values.toList()
             val menus = pictures("account")
-            val finder = MenuFinder(menus)
+            val finder = MenuFinder(menus, font)
 
             return AccountReaders(
                 catalog,
@@ -107,9 +110,10 @@ class AccountReaders(
                     pictures("list_digits"),
                     pictures("list_badges"),
                 ),
-                ItemListReader(itemPictures, menus.getValue("item_label"), pictures("item_digits")),
+                ItemListReader(itemPictures, menus.getValue("item_label"), pictures("item_digits"), font),
                 CardBook(craftEssences) { essences.getOrNull(it - 1) },
-                DetailReader(finder, menus.getValue("detail_skill"), pictures("detail_digits")),
+                DetailReader(finder, menus.getValue("detail_skill"), pictures("detail_digits"), font),
+                font,
                 loadCodes = { CodeReader(finder, codes()) },
             )
         }

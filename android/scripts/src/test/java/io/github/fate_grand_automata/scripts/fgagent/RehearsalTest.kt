@@ -57,6 +57,7 @@ class RehearsalTest {
         val setup = BattleSetup(PARTY, mysticCode = "combat_uniform")
         val parts = AiParts(
             files = mockk {
+                every { checkAccount() } returns Unit
                 every { setup() } returns setup
                 every { tables } returns RehearsalTest.tables
                 every { faces } returns mockk()

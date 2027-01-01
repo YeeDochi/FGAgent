@@ -8,6 +8,7 @@ import io.github.fate_grand_automata.data.GameData
 import io.github.fate_grand_automata.data.GameParts
 import io.github.fate_grand_automata.prefs.core.AccountBook
 import io.github.fate_grand_automata.runner.LaplaceTalk
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountPart
@@ -30,11 +31,12 @@ class AndroidAccountFiles @Inject constructor(
     private val data: GameData,
     private val book: AccountBook,
 ) : AccountFiles {
-    private val parts get() = data.parts
+    /** The pages show an account without its game, so what it is made of follows the account */
+    private val parts get() = GameParts(data, isJapanese)
     private val file get() = File(book.folder, FILE)
     private val looks get() = CardLooks(File(book.folder, "unclear"))
 
-    override val catalog by data.made { parts.catalog }
+    override val catalog by data.made(::isJapanese) { parts.catalog }
 
     // Large, and only needed while the account is read
     override val craftEssenceFaces get() = parts.craftEssenceFaces
@@ -62,6 +64,23 @@ class AndroidAccountFiles @Inject constructor(
     @Volatile
     var changes = 0
         private set
+
+    private var lastServer: Pair<List<Any>, Boolean?>? = null
+
+    /** Whether the chosen account is on the Japanese server. One that was never read is on that of the game */
+    val isJapanese: Boolean
+        @Synchronized get() {
+            val file = file
+            val state = listOf(file, file.lastModified(), file.length())
+            val known = lastServer?.takeIf { it.first == state }
+                ?: (
+                    state to
+                        account().takeIf { it.servants.isNotEmpty() || it.server != null }?.isOn(GameServer.Jp.Original)
+                    )
+                    .also { lastServer = it }
+
+            return known.second ?: data.isJapanese
+        }
 
     private var remembered: Pair<File, ScanMemory>? = null
 
@@ -310,7 +329,7 @@ class AndroidAccountFiles @Inject constructor(
         null
     }
 
-    private companion object {
+    companion object {
         const val FILE = "account.json"
     }
 }

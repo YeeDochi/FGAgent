@@ -1,7 +1,11 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.IFgoAutomataApi
+import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.enums.GameServer
+import io.github.fate_grand_automata.scripts.fgagent.account.pixels
 import io.github.lib_automata.Pattern
+import io.github.lib_automata.Pixels
 import io.github.lib_automata.dagger.ScriptScope
 import javax.inject.Inject
 
@@ -11,6 +15,11 @@ interface HarnessApi : IFgoAutomataApi {
     val talk: RunTalk
     val pictures: Pictures
 }
+
+/** The button that confirms something. In Korean it says it in two ways. */
+internal fun HarnessApi.okButtons(): List<Pixels> =
+    (if (prefs.gameServer is GameServer.Kr) listOf(Images.OkKR, Images.Ok) else listOf(Images.Ok))
+        .map { images[it].pixels() }
 
 @ScriptScope
 class RealHarnessApi @Inject constructor(

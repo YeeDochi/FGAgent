@@ -13,6 +13,7 @@ build
 # Test pictures cut from screenshots of the game, and what is read from them: they show an account. They stay on the PC
 # where they were made, and the tests that need them are skipped everywhere else.
 /scripts/src/test/resources/account/
+/scripts/src/test/resources/account-jp/
 /scripts/src/test/resources/menus/
 /scripts/src/test/resources/battle-hud/
 /scripts/src/test/resources/battle-names/

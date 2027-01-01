@@ -112,12 +112,21 @@ internal class ColorTemplate(picture: ItemPicture) {
  * Reads how many of each item the account has. This is a port of `harness/item_list.py` in FGAgent.
  *
  * @param pictures of the items, in colour
- * @param label "소지" on a card
- * @param digits "0" to "9" in the font of counts
+ * @param labelPicture "소지" on a card
+ * @param digits "0" to "9" in the [font] of counts
  */
-class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, digits: Map<String, Pixels>) {
-    private val label = GrayImage.of(label)
+class ItemListReader(
+    private val pictures: Map<String, Pixels>,
+    private val labelPicture: Pixels,
+    digits: Map<String, Pixels>,
+    private val menuFont: MenuFont = MenuFont.KOREAN,
+) {
+    internal val font = menuFont.counts
+    private val label = GrayImage.of(labelPicture)
     private val digits = Glyphs(List(10) { GrayImage.of(digits.getValue(it.toString())) })
+
+    /** With room for a place between two digits */
+    private val lookWidth = this.digits.width + LOOK_MORE
     private val coarse by lazy {
         pictures.flatMap { (key, picture) ->
             SCALES.map { scale -> Candidate(key, scale, ColorTemplate(scaled(picture, scale).smaller())) }
@@ -137,6 +146,10 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
 
         return ItemPicture(List(3) { sample.of(picture, it) })
     }
+
+    /** Reads only numbers, and those in another font. @param digits of it. This one if there are none */
+    fun withDigits(digits: Map<String, Pixels>) =
+        if (digits.isEmpty()) this else ItemListReader(emptyMap(), labelPicture, digits, menuFont)
 
     /** Upper left corners of the cards that are completely in view, in the order of the list */
     fun cards(picture: MenuPicture): List<Point> {
@@ -174,7 +187,7 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
         )
         val seen = ItemPicture(List(3) { sample.of(picture.screen, it) })
         val key = keyOf(seen)
-        val count = count(picture, card.x + COUNT_X, card.y + COUNT_Y)
+        val count = count(picture, card.x + font.x, card.y + font.y)
             ?: throw ScanException("The number of ${key.ifEmpty { "an unknown item" }} cannot be read")
 
         ItemCard(key, count, seen)
@@ -209,6 +222,8 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
      * @param x middle of the last digit
      * @param size how much smaller than on the cards it is
      * @param image of the [picture], where it stands out
+     * @param pitch from one digit to the next
+     * @param hasCommas whether the game writes "1,316" there, and not "1316"
      */
     internal fun count(
         picture: MenuPicture,
@@ -216,21 +231,24 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
         y: Number,
         size: Double = 1.0,
         image: GrayImage = picture.gray,
+        hasCommas: Boolean = true,
+        pitch: Double = font.pitch / size,
     ): Int? {
+        val comma = if (hasCommas) font.comma else 0.0
         val step = picture.scale / size
         var text = ""
         for (place in 0 until MAX_DIGITS) {
-            val middle = x.toDouble() - (COUNT_PITCH * place + COUNT_COMMA * (place / 3)) / size
+            val middle = x.toDouble() - pitch * place - comma * (place / 3) / size
             val scores = SHIFTS.map { shift ->
                 val look = CubicSample(
-                    (middle + 0.5) * picture.scale - 0.5 + (shift - (LOOK_WIDTH - 1) / 2.0) * step,
+                    (middle + 0.5) * picture.scale - 0.5 + (shift - (lookWidth - 1) / 2.0) * step,
                     (y.toDouble() + 0.5) * picture.scale - 0.5 - (LOOK_HEIGHT - 1) / 2.0 * step,
                     step,
-                    LOOK_WIDTH,
+                    lookWidth,
                     LOOK_HEIGHT,
                 ).of(image)
 
-                digits.match(look, LOOK_WIDTH / 2 + 0.0, LOOK_HEIGHT / 2 + 0.0).map { it.score }
+                digits.match(look, lookWidth / 2 + 0.0, LOOK_HEIGHT / 2 + 0.0).map { it.score }
             }
             val (first, second) = scores[0].indices.map { digit -> scores.maxOf { it[digit] } }
                 .withIndex().sortedByDescending { it.value }
@@ -243,7 +261,18 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
         return text.takeIf { it.isNotEmpty() && (it[0] != '0' || it == "0") }?.toIntOrNull()
     }
 
+    /** One that stands somewhere else. Its place can be off by a pixel. @param at its last digit on the Korean server */
+    internal fun number(picture: MenuPicture, at: Point, number: MenuFont.Number) =
+        number(picture, picture.stage.x(at), at.y, number)
+
+    internal fun number(picture: MenuPicture, x: Int, y: Int, number: MenuFont.Number) = OFFS.firstNotNullOfOrNull {
+        val last = x + number.shift + it / number.size
+        count(picture, last, y, number.size, pitch = number.pitch ?: (font.pitch / number.size))
+    }
+
     internal companion object {
+        private val OFFS = listOf(0, -1, 1)
+
         /** Left edges of the two cards in a row */
         val COLUMNS = listOf(278, 943)
         val VIEW = 150..1075
@@ -265,12 +294,7 @@ class ItemListReader(private val pictures: Map<String, Pixels>, label: Pixels, d
         const val MIN_ITEM_LEAD = 0.02
         const val CLOSER_LOOKS = 8
 
-        // Middle of the last digit on a card
-        const val COUNT_X = 551
-        const val COUNT_Y = 137
-        const val COUNT_PITCH = 20.25
-        const val COUNT_COMMA = 11.0
-        const val LOOK_WIDTH = 31
+        const val LOOK_MORE = 11
         const val LOOK_HEIGHT = 45
         const val MAX_DIGITS = 10
 

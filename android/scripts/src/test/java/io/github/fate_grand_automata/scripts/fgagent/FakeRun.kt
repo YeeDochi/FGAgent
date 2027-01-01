@@ -88,6 +88,7 @@ internal class FakeRun(first: At, private val setup: BattleSetup = BattleSetup(l
     val models = FakeModels()
     val parts = AiParts(
         files = mockk {
+            every { checkAccount() } returns Unit
             every { setup() } returns setup
             every { tables } returns TABLES
             every { faces } returns mockk()

@@ -67,7 +67,7 @@ class AiAccount @Inject constructor(
         button.status = RunStatus(RunActivity.Account)
         val before = files.account()
         val reason = try {
-            if (prefs.gameServer is GameServer.Kr) {
+            if (MenuFont.isKnown(prefs.gameServer)) {
                 read(files.scan)
                 ExitReason.Done
             } else {
@@ -180,14 +180,16 @@ class AiAccount @Inject constructor(
     }
 }
 
-internal fun accountReaders(files: AccountFiles, aiFiles: AiFiles, pictures: Pictures) = AccountReaders.of(
-    files.catalog,
-    servants = aiFiles.faces,
-    craftEssences = files.craftEssenceFaces,
-    materials = files.materialFaces,
-    pictures = { folder -> pictures.folder(folder).pixels() },
-    itemPictures = pictures.folder("items", isColor = true).pixels(),
-    codes = { pictures.folder("command_codes", isColor = true).pixels() },
-)
+internal fun accountReaders(files: AccountFiles, aiFiles: AiFiles, pictures: Pictures, server: GameServer) =
+    AccountReaders.of(
+        files.catalog,
+        servants = aiFiles.faces,
+        craftEssences = files.craftEssenceFaces,
+        materials = files.materialFaces,
+        pictures = { folder -> pictures.folder(folder).pixels() },
+        itemPictures = pictures.folder("items", isColor = true).pixels(),
+        codes = { pictures.folder("command_codes", isColor = true).pixels() },
+        font = MenuFont.of(server),
+    )
 
 internal fun Map<String, Pattern>.pixels() = mapValues { (_, picture) -> picture.use(Pattern::pixels) }

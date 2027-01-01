@@ -247,6 +247,7 @@ class ComebackWalkTest {
         private val list: MenuScreen? = null,
         private val then: List<String> = listOf("embers", "servant", "question"),
         private val isRefused: Boolean = false,
+        private val afterNotice: String = "servant",
     ) : MenuScreen {
         override val stage = MenuStage(Drawing.WIDTH)
         var at = "menu"
@@ -310,7 +311,8 @@ class ComebackWalkTest {
                 at == "servant" && point.isNear(ENHANCE) -> then[2]
                 at == "question" && point == RaiseButtons.OK -> if (isRefused) at else "servant"
                 at == "question" && point == RaiseButtons.CANCEL -> "servant"
-                at == "notice" && point == RaiseButtons.CLOSE_NEWS -> "servant"
+                at == "notice" && point == RaiseButtons.CLOSE_NEWS -> afterNotice
+                at == "embers" && point == Point(660, 947) -> "servant"
                 else -> error("$point of $at")
             }
         }
@@ -405,6 +407,11 @@ class ComebackWalkTest {
 
     @Test
     fun `nothing is raised if the game says why not`() {
+        // In the Japanese game the dialog is still there below it
+        val below = RaisePhone(then = listOf("embers", "notice", "question"), afterNotice = "embers")
+        assertFalse(below.raise(47, 15))
+        assertEquals("servant", below.at)
+
         val none = RaisePhone(then = listOf("embers", "notice", "question"))
         assertFalse(none.raise(47, 15))
         assertEquals(listOf(Point(1260, 947), Point(959, 843)), none.buttons.drop(1))

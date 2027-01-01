@@ -171,6 +171,13 @@ class BattleMemoryTest {
     }
 
     @Test
+    fun `Command Spells are not gone because one look was dark`() {
+        val memory = memory()
+        fun left(read: Int?) = memory.turn(facts = BattleFacts(commandSpells = read)).commandSpells
+        assertEquals(listOf(2, 2, 2, 2, 0), listOf(2, 0, 2, 0, 0).map { left(it) })
+    }
+
+    @Test
     fun `a Command Spell that was used does not come back`() {
         val memory = memory()
         fun left(read: Int?) = memory.turn(facts = BattleFacts(commandSpells = read)).commandSpells
@@ -178,7 +185,7 @@ class BattleMemoryTest {
         memory.commandSpellUsed()
 
         // The strokes may still be lit, or something covers them
-        assertEquals(listOf(2, 0, 2, 1), listOf(3, null, 2, 1).map(::left))
+        assertEquals(listOf(2, 0, 2, 2, 1), listOf(3, null, 2, 1, 1).map(::left))
         memory.turnOffCommandSpells()
         assertEquals(0, left(1))
     }

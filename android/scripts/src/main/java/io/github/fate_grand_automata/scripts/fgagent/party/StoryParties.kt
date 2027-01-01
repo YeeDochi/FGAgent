@@ -5,7 +5,6 @@ import io.github.fate_grand_automata.scripts.contract.CheckedModels
 import io.github.fate_grand_automata.scripts.contract.NoAnswerException
 import io.github.fate_grand_automata.scripts.contract.PartyAnswer
 import io.github.fate_grand_automata.scripts.contract.PartyQuestion
-import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.enums.SupportClass
 import io.github.fate_grand_automata.scripts.fgagent.AiFiles
 import io.github.fate_grand_automata.scripts.fgagent.FriendChooser
@@ -24,6 +23,7 @@ import io.github.fate_grand_automata.scripts.fgagent.StoryBattle
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.pixels
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckQuest
@@ -67,11 +67,11 @@ class StoryParties @Inject constructor(
     private val costs by lazy { PartyCosts(accounts.catalog) }
     private val walk by lazy {
         val battleParty = LiveBattlePartyReader(
-            listOf(
-                images[Images.StartQuest],
-                pictures[Marks.StartQuestSmall],
-                pictures[Marks.StartBattle],
-            ).map { it.pixels() },
+            // After a scene the button says something else, which is only known on some servers
+            (
+                listOf(images[Images.StartQuest]) +
+                    listOf(Marks.StartQuestSmall, Marks.StartBattle).filter(pictures::has).map(pictures::get)
+                ).map { it.pixels() },
             finder.partyScreen,
         )
         val readers = PartyReaders.of(scanner.readers, pictures.folder("item_digits").pixels(), battleParty, shown)
@@ -178,7 +178,7 @@ class StoryParties @Inject constructor(
     private val lost = mutableSetOf<String>()
 
     /** The lists of servants look different on the other servers. */
-    val isOn get() = prefs.gameServer is GameServer.Kr
+    val isOn get() = MenuFont.isKnown(prefs.gameServer)
 
     private val pick get() = prefs.parties[prefs.scriptMode]
 

@@ -71,7 +71,7 @@ class LaplaceApi @Inject constructor(
     private val updates: GameDataUpdates,
     val fga: Provider<FgaScripts>,
 ) {
-    private val accountPage by data.made { AccountPage(accounts.catalog, accounts.values) }
+    private val accountPage by data.made(accounts::isJapanese) { AccountPage(accounts.catalog, accounts.values) }
 
     /** For what the first page needs, while the browser is still starting */
     suspend fun warmUp() {

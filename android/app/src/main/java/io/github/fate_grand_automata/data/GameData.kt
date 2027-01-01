@@ -45,19 +45,24 @@ class GameData @Inject constructor(@ApplicationContext context: Context, private
 
     /** The parts that belong to the server on which the game is played now */
     val parts get() = GameParts(this, isJapanese)
-    private val isJapanese get() = prefs.gameServer is GameServer.Jp
+    val server get() = prefs.gameServer
+    val isJapanese get() = server is GameServer.Jp
 
     override fun open(path: String) = store.open(path)
 
     fun names(folder: String) = store.names(folder)
 
-    /** Something that is made from the files when it is needed, and again when there are new ones or another server */
-    fun <T : Any> made(make: () -> T) = object : ReadOnlyProperty<Any?, T> {
+    /**
+     * Something that is made from the files when it is needed, and again when there are new ones or another server
+     *
+     * @param server whether it is the Japanese one, if that is not for the game that is played now
+     */
+    fun <T : Any> made(server: () -> Boolean = ::isJapanese, make: () -> T) = object : ReadOnlyProperty<Any?, T> {
         private var last: Pair<Pair<Int, Boolean>, T>? = null
 
         @Synchronized
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T {
-            val now = changes to isJapanese
+            val now = changes to server()
 
             return last?.takeIf { it.first == now }?.second ?: make().also { last = now to it }
         }
@@ -147,11 +152,11 @@ class GameParts(private val files: GameFiles, private val isJapanese: Boolean = 
             QuestLetters(files.read(own("faces/name_letters.bin"))),
         )
 
-    /** The sentences of the weekly missions are only known in Korean */
+    /** The weekly missions, and the quests that have something for them */
     val missions
         get() = MissionFiles(
-            MissionBook(text("quests/missions.json")),
-            QuestLetters(files.read("quests/mission_letters.bin")),
+            MissionBook(text(own("quests/missions.json"))),
+            QuestLetters(files.read(own("quests/mission_letters.bin"))),
             QuestAtlas(text(own("quests/free_quests.json"))),
         )
     val deckBook get() = DeckBook.parse(text("decks/decks.json"))

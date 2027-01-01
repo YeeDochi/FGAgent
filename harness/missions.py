@@ -28,6 +28,7 @@ import urllib.request
 from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -72,35 +73,78 @@ GROUND, FILL, LINE = 160, 235, 20
 ZOOM = 8
 
 
+@dataclass(frozen=True)
+class Look:
+    """The letters of the missions on a server. @param digits a folder with pictures of them, if those of the font are too different, each
+    at `digit_scale` of its size there, and `digit_width` from one to the next, in parts of `size`"""
+    font: str | Path
+    size: float
+    weight: int
+    fill: int = FILL
+    line: int = LINE
+    digits: Path | None = None
+    digit_scale: float = 1.0
+    digit_width: float = 0.0
+
+
+KOREAN = Look(quest_row.FONT, SIZE, WEIGHT)
+
+
 def sentence_letters(words: Iterable[str]) -> str:
     text = "".join(sentence for _, sentence in SENTENCES) + "".join(words) + "”, “0123456789"
     return "".join(sorted(set(re.sub(r"{\w+}", "", text)) - {" "}))
 
 
-def pack_letters(chars: str) -> bytes:
+def pack_letters(chars: str, look: Look = KOREAN) -> bytes:
     """The same format as `port_menus.pack_letters`, for letters with an edge around them."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageFont
 
-    font = ImageFont.truetype(quest_row.FONT, round(SIZE * ZOOM))
-    font.set_variation_by_axes([WEIGHT])
-    scale, side = TO_720 / ZOOM, round(SIZE * ZOOM / 2)
+    font = ImageFont.truetype(str(look.font), round(look.size * ZOOM))
+    font.set_variation_by_axes([look.weight])
+    scale, side = TO_720 / ZOOM, round(look.size * ZOOM / 2)
     height = round(CELL_H / scale)
     parts = [quest_row_magic(), struct.pack(">HB", len(chars), CELL_H)]
     for char in chars:
         plain, edged = Image.new("L", (4 * side, height)), Image.new("L", (4 * side, height), GROUND)
         at = side, -round(TOP / scale)
-        ImageDraw.Draw(plain).text(at, char, font=font, fill=255)
-        ImageDraw.Draw(edged).text(at, char, font=font, fill=FILL, stroke_width=round(STROKE * ZOOM), stroke_fill=LINE)
+        advance = font.getlength(char)
+        if look.digits and char.isdigit():
+            plain, edged, advance = _digit(char, look, edged.size, font.getbbox(char, anchor="ls"), font.getmetrics()[0] + at[1], side)
+        else:
+            _write(plain, edged, at, char, font, look)
         columns = np.flatnonzero(np.array(plain).max(axis=0) > 90)
         left, right = int(columns[0]), int(columns[-1]) + 1
         edge = round(EDGE / scale)
         soft = cv2.GaussianBlur(np.array(edged), (0, 0), SOFT / scale)[:, left - edge : right + edge]
         width = round((right - left) * scale) + 2 * EDGE
         small = cv2.resize(soft, (width, CELL_H), interpolation=cv2.INTER_AREA)
-        em = SIZE * ZOOM
-        parts += [struct.pack(">HfffB", ord(char), (left - side) / em, (right - left) / em, font.getlength(char) / em, width),
+        em = look.size * ZOOM
+        parts += [struct.pack(">HfffB", ord(char), (left - side) / em, (right - left) / em, advance / em, width),
                   small.tobytes()]
     return b"".join(parts)
+
+
+def _write(plain: Any, edged: Any, at: tuple[int, int], char: str, font: Any, look: Look) -> None:
+    from PIL import ImageDraw
+
+    ImageDraw.Draw(plain).text(at, char, font=font, fill=255)
+    ImageDraw.Draw(edged).text(at, char, font=font, fill=look.fill, stroke_width=round(STROKE * ZOOM), stroke_fill=look.line)
+
+
+def _digit(char: str, look: Look, size: tuple[int, int], box: tuple[int, int, int, int], baseline: int, left: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """The same as `_write` with the picture of a digit, whose lower end stands on the line. @return also how wide it is"""
+    picture = cv2.imread(str(look.digits / f"{char}.png"), cv2.IMREAD_GRAYSCALE)
+    ink = cv2.resize(picture, None, fx=look.digit_scale * ZOOM, fy=look.digit_scale * ZOOM, interpolation=cv2.INTER_CUBIC) > 150
+    rows = np.flatnonzero(ink.any(axis=1))
+    ink = ink[rows[0]:rows[-1] + 1]
+    plain = np.zeros(size[::-1], np.uint8)
+    advance = look.digit_width * look.size * ZOOM
+    x, y = left + round((advance - ink.shape[1]) / 2), baseline + box[3] - ink.shape[0]
+    top, start = max(y, 0), max(-y, 0)
+    plain[top:top + ink.shape[0] - start, x:x + ink.shape[1]] = ink[start:] * np.uint8(255)
+    around = cv2.dilate(plain, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * round(STROKE * ZOOM) + 1,) * 2))
+    edged = np.where(plain > 0, look.fill, np.where(around > 0, look.line, GROUND)).astype(np.uint8)
+    return plain, edged, advance
 
 
 def quest_row_magic() -> bytes:
@@ -132,10 +176,17 @@ def free_quests(wars: list[dict[str, Any]]) -> list[tuple[dict, dict, dict]]:
             if quest["type"] == "free" and quest["afterClear"] == "repeatLast" and not quest["name"].startswith("[")]
 
 
+# Missions of Japan that ask for more than one trait get a number of their own, which Atlas Academy does not use
+ANYBODY, SERVANT, SERVANT_WITH = 0, 1000, 1_000_000  # every enemy, the trait of servants, and that added to another trait
+
+
 def enemies(battle: dict[str, Any], ids: set[int]) -> tuple[dict[str, int], dict[str, int]]:
     """How many there are of each class and of each of these traits. Summoned ones do not count for the missions."""
     foes = [e for stage in battle.get("stages", ()) for e in stage["enemies"] if e["deck"] == "enemy"]
-    traits = Counter(str(t["id"]) for e in foes for t in e["traits"] if t["id"] in ids)
+    traits: Counter[str] = Counter()
+    for own in ({t["id"] for t in e["traits"]} for e in foes):
+        own |= {ANYBODY} | ({SERVANT_WITH + i for i in own} if SERVANT in own else set())
+        traits.update(str(i) for i in own & ids)
     return dict(sorted(Counter(e["svt"]["className"] for e in foes).items())), dict(sorted(traits.items(), key=lambda t: int(t[0])))
 
 
@@ -156,12 +207,13 @@ TRAINING = {"검": "saber", "궁": "archer", "창": "lancer", "기": "rider", "�
 DAILY = re.compile(r"^(?:(\S)의 수련장|보물창고의 문을 열어라)《")
 
 
-def daily_quests(wars: list[dict[str, Any]], now: float) -> list[tuple[str, str | None, int, dict]]:
+def daily_quests(wars: list[dict[str, Any]], now: float, names: re.Pattern[str] = DAILY,
+                 training: dict[str, str] = TRAINING) -> list[tuple[str, str | None, int, dict]]:
     """Kind, class, level and quest of the training grounds and the doors to QP. Campaigns have others with the same enemies."""
     found = {}
     for quest in sorted((q for w in wars if w["id"] == GATE for s in w["spots"] for q in s["quests"]), key=lambda q: q["id"]):
-        if (name := DAILY.search(quest["name"])) and quest["openedAt"] <= now < quest["closedAt"]:
-            class_name = TRAINING.get(name[1]) if name[1] else None
+        if (name := names.search(quest["name"])) and quest["openedAt"] <= now < quest["closedAt"]:
+            class_name = training.get(name[1]) if name[1] else None
             if name[1] and not class_name:
                 continue
             found["Training" if class_name else "Qp", class_name, int(quest["recommendLv"])] = quest

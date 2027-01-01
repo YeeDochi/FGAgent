@@ -2,10 +2,10 @@ package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.Images
 import io.github.fate_grand_automata.scripts.entrypoints.isInSupport
-import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
 import io.github.fate_grand_automata.scripts.fgagent.account.AppleWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.MissionReader
 import io.github.fate_grand_automata.scripts.fgagent.account.MissionRewards
 import io.github.fate_grand_automata.scripts.fgagent.account.MissionWalk
@@ -31,12 +31,11 @@ class QuestHelp @Inject constructor(
             screen,
             images[Images.Withdraw].pixels(),
             // There is no such picture for the others
-            if (prefs.gameServer is GameServer.Kr) pictures[Marks.WithdrawQuestion].pixels() else null,
+            if (MenuFont.isKnown(prefs.gameServer)) pictures[Marks.WithdrawQuestion].pixels() else null,
         ) { useSameSnapIn { isLeft() } }
     }
     private val refill by lazy {
-        val ok = listOf(Images.OkKR, Images.Ok).map { images[it].pixels() }
-        AppleWalk(screen, pictures.folder("apples").pixels(), ok) { useSameSnapIn { isOutOfAp() } }
+        AppleWalk(screen, pictures.folder("apples").pixels(), okButtons()) { useSameSnapIn { isOutOfAp() } }
     }
 
     /** How many apples were eaten */
@@ -103,7 +102,9 @@ class QuestHelp @Inject constructor(
     fun leaveParty() {
         repeat(MAX_BACK) {
             // After a scene the game asks whether to stop the quest, and says that this costs no AP
-            if (useSameSnapIn { pictures[Marks.StopQuestion] in places.stopQuestionRegion }) {
+            val isAsked = pictures.has(Marks.StopQuestion) &&
+                useSameSnapIn { pictures[Marks.StopQuestion] in places.stopQuestionRegion }
+            if (isAsked) {
                 places.stopYesClick.click()
             } else {
                 screen.tap(BACK)

@@ -13,7 +13,9 @@ import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountSamples
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScanner
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
+import io.github.fate_grand_automata.scripts.fgagent.account.Point
 import io.github.fate_grand_automata.scripts.fgagent.account.RaiseWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.ReviveWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.SummonKind
@@ -70,6 +72,9 @@ class StoryRaiseTest {
     private var used = 0
     private var server: GameServer = GameServer.Kr
     private val log = mutableListOf<String>()
+
+    /** They cover the Terminal until their X is tapped */
+    private var isNewsOpen = false
 
     @BeforeEach
     fun replaceScreens() {
@@ -137,10 +142,16 @@ class StoryRaiseTest {
 
         return StoryComeback(
             api,
-            screen = mockk(relaxed = true),
+            screen = mockk(relaxed = true) {
+                every { tap(NEWS.x, NEWS.y) } answers { isNewsOpen = false }
+            },
             accounts,
             scanner = mockk<AccountScanner>(relaxUnitFun = true) {
-                every { readers } returns mockk(relaxed = true)
+                every { readers } returns mockk(relaxed = true) {
+                    every { menus } returns mockk(relaxed = true) {
+                        every { find(any(), MenuMark.CloseNews) } answers { NEWS.takeIf { isNewsOpen } }
+                    }
+                }
                 every { readChanges() } answers { known = onRead(known) }
             },
             decks = mockk<DeckFiles> {
@@ -170,6 +181,19 @@ class StoryRaiseTest {
         override fun goals() = listOf(BATTLE.key)
         override fun ask(battle: String, ahead: Ahead) = story.ask(battle, ahead)
         override fun open(quest: FarmQuest) = false
+    }
+
+    /** On the way back from the map, a second tap can open them. */
+    @Test
+    fun `the news are closed on the way to the Terminal`() {
+        isNewsOpen = true
+        known = Account(listOf(FIRST))
+        val story = story(models())
+
+        assertNull(story.onDefeat(BATTLE))
+        assertNull(story.prepare())
+        assertFalse(isNewsOpen)
+        assertEquals(listOf(FIRST.number), tried)
     }
 
     @Test
@@ -383,10 +407,10 @@ class StoryRaiseTest {
         assertTrue(log.any { "Never heard of it" in it }, "$log")
     }
 
-    /** The title of the question is only known in Korean. */
+    /** The title of the question is only known in Korean and Japanese. */
     @Test
     fun `the battle can be left on every server`() {
-        server = GameServer.Jp.Original
+        server = GameServer.Tw
 
         assertNull(story(models()).onDefeat(BATTLE))
     }
@@ -399,6 +423,8 @@ class StoryRaiseTest {
         val BATTLE = StoryBattle(Decks.stories.wars.first().battles.first().key, "", emptySet(), emptyList())
         val COSTS = GrowthCosts.parse(File("../app/src/main/assets/account/costs.json").readText())
         val WALKS = arrayOf(WithdrawWalk::class, ReviveWalk::class, TerminalWalk::class, RaiseWalk::class)
+
+        val NEWS = Point(1866, 52)
 
         /** Only so that the readers can be made. Nobody looks for it. */
         val PICTURE = AccountSamples.pictures("card_digits").values.first()

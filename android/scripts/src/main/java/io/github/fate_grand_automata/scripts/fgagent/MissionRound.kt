@@ -7,6 +7,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.DailyWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.FarmWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.FreeQuestReader
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuFont
 import io.github.fate_grand_automata.scripts.fgagent.account.MissionReader
 import io.github.fate_grand_automata.scripts.fgagent.account.MissionWalk
 import io.github.fate_grand_automata.scripts.fgagent.account.PlaceReader
@@ -40,6 +41,7 @@ class MissionRound @Inject constructor(
             files.missions.book,
             pictures.folder("missions").pixels(),
             pictures.folder("mission_digits").pixels(),
+            MenuFont.of(prefs.gameServer),
         )
     }
     private val daily by lazy {

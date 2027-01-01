@@ -57,7 +57,7 @@ class MockBattle @Inject constructor(
     private var last: Result? = null
         get() = field?.takeIf { it.changes == accounts.changes }
 
-    private val costs by data.made { PartyCosts(accounts.catalog) }
+    private val costs by data.made(accounts::isJapanese) { PartyCosts(accounts.catalog) }
 
     /** The quest whose party the user wants to have in the game */
     private var asked = ""

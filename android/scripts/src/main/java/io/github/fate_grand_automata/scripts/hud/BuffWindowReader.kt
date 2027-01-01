@@ -23,7 +23,31 @@ data class SeenBuff(val icon: BuffIcon?, val turns: Int?, val times: Int?) {
  * @param words the digits "0" to "9", "title" over the list, "turn" in front of the turns and "times" behind the uses, for a
  * screen that is 720 high
  */
-class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pixels>) {
+class BuffWindowReader(
+    private val icons: BuffIconReader,
+    words: Map<String, Pixels>,
+    private val layout: Layout = Layout.KOREAN,
+) {
+    /**
+     * What is at another place on each server.
+     *
+     * @param texts "턴 3" and below it "횟수 1회", which both end on the right
+     * @param atk the left ends of the digits of the ATK from the right, with a comma after the third one, from the middle of the screen
+     * @param atkName the last letter of "ATK"
+     */
+    class Layout internal constructor(
+        internal val texts: IntRange,
+        internal val atk: List<Int>,
+        internal val atkName: Int,
+    ) {
+        companion object {
+            val KOREAN = Layout(920..1023, listOf(393, 379, 365, 345, 331, 317), 290)
+
+            /** Its digits are wider. Measured on three windows on 2027-01-01 */
+            val JAPANESE = Layout(908..1023, listOf(390, 373, 355, 330, 313), 290)
+        }
+    }
+
     /**
      * Where the list is, in pixels at 720p. On longer screens it is in the middle, too.
      *
@@ -73,10 +97,14 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
             .takeWhile { it + place.iconY + place.size <= place.rows.last && hasText(screen, shift, it) }
         val buffs = mutableListOf<SeenBuff>()
         for (y in rows) {
-            val texts = GrayImage.of(screen, TEXTS_X.first + shift, y - SLACK, TEXTS_X.count(), ROW_TEXT)
+            val texts = GrayImage.of(screen, layout.texts.first + shift, y - SLACK, layout.texts.count(), ROW_TEXT)
             val turnAt = turn.findIn(texts, tops = 0..2 * SLACK)?.takeIf { it.score >= MIN_WORD }
-            val timesAt = times.findIn(texts, tops = LINE - SLACK..texts.height - times.height)
-                ?.takeIf { it.score >= MIN_WORD }
+            // "回数 1回" has the same letter at both ends
+            val timesAt = times.findIn(
+                texts,
+                texts.width / 2..texts.width - times.width,
+                LINE - SLACK..texts.height - times.height,
+            )?.takeIf { it.score >= MIN_WORD }
 
             buffs += SeenBuff(
                 icons.at(screen, place.left + shift, y + place.iconY, place.size),
@@ -92,8 +120,14 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
     private fun firstRow(screen: Pixels, place: Place, shift: Int): Int? {
         val tops =
             ceil(place.rows.first - place.iconY).toInt()..floor(place.rows.last - place.iconY - place.size).toInt()
-        for (y in linesIn(screen, TEXTS_X, shift, tops)) {
-            val line = GrayImage.of(screen, TEXTS_X.first + shift, y - SLACK, TEXTS_X.count(), turn.height + 2 * SLACK)
+        for (y in linesIn(screen, layout.texts, shift, tops)) {
+            val line = GrayImage.of(
+                screen,
+                layout.texts.first + shift,
+                y - SLACK,
+                layout.texts.count(),
+                turn.height + 2 * SLACK,
+            )
             val found = turn.findIn(line)?.takeIf { it.score >= MIN_WORD } ?: continue
 
             return firstOf(y - SLACK + found.y, place)
@@ -124,10 +158,10 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
         }
 
         // It ends on the right. Nothing is between it and its name
-        val length = ATK_DIGITS.takeWhile { !isDark(it) }.size
-        if (length == 0 || !ATK_DIGITS.drop(length).all(::isDark) || isDark(ATK_NAME)) return null
+        val length = layout.atk.takeWhile { !isDark(it) }.size
+        if (length == 0 || !layout.atk.drop(length).all(::isDark) || isDark(layout.atkName)) return null
 
-        val read = ATK_DIGITS.take(length).map { place ->
+        val read = layout.atk.take(length).map { place ->
             val x = place - ATK_X.first
             val found = digits.map { it.findIn(row, x - SLACK..x + SLACK, 0..2 * SLACK)?.score ?: 0.0 }
             found.indices.maxBy { found[it] }.takeIf { found[it] >= MIN_ATK } ?: return null
@@ -213,8 +247,7 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
         private const val WIDTH = 1280
         private const val TITLE_HEIGHT = 56
 
-        // "턴 3" and below it "횟수 1회", which both end on the right, and where the names begin
-        private val TEXTS_X = 920..1023
+        // Where the names begin
         private val NAMES_X = 334..500
 
         /** Of both lines, and how far the second one is below the first */
@@ -223,10 +256,8 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
         private const val SLACK = 3
         private const val ROOM = 2
 
-        // Of the ATK, from the middle of the screen: its digits from the right with a comma after the third, and the "K" of "ATK"
+        // Of the ATK, from the middle of the screen
         private const val ATK_Y = 70
-        private val ATK_DIGITS = listOf(393, 379, 365, 345, 331, 317)
-        private const val ATK_NAME = 290
         private val ATK_X = 285..412
 
         // Letters have up to 255. The pictures behind the window had up to 95
