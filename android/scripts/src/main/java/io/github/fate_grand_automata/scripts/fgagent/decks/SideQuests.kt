@@ -47,6 +47,17 @@ class SideQuests(val quests: List<SideQuest>, private val enemies: List<DeckEnem
         }.flatMap { it.battles }
     }
 
+    /** @param names what they are called on another server than the Korean one, by the number of the quest */
+    fun named(names: Map<Int, String>) = SideQuests(
+        quests.map { quest ->
+            val number = quest.battles.firstOrNull()?.key?.substringBefore('/')?.toInt()
+            val name = names[number] ?: return@map quest
+
+            SideQuest(name, quest.kind, quest.level, quest.className, quest.phases, quest.battles)
+        },
+        enemies,
+    )
+
     companion object {
         /** @throws IllegalArgumentException if it is something else */
         fun parse(text: String) = Json.decodeFromString<SideQuests>(text)

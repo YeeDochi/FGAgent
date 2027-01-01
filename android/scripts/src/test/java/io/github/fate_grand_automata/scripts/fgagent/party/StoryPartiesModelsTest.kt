@@ -127,6 +127,7 @@ class StoryPartiesModelsTest {
         accounts,
         files = mockk { every { lastParty() } returns null },
         decks = mockk {
+            every { sideQuests.quests } returns emptyList()
             every { sideQuests.quest(battle) } returns
                 DeckQuest(KEY, emptySet(), listOf(listOf(DeckEnemy("saber", hp = 1, atk = 1))))
         },

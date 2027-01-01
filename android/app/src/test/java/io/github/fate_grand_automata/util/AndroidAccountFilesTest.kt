@@ -9,12 +9,15 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import io.github.fate_grand_automata.data.GameData
 import io.github.fate_grand_automata.prefs.core.AccountBook
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountPart
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
 import io.github.fate_grand_automata.scripts.fgagent.account.UnclearCard
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyMember
 import io.github.fate_grand_automata.scripts.fgagent.party.SeenParty
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
@@ -34,7 +37,16 @@ class AndroidAccountFilesTest {
     private fun started(): AndroidAccountFiles {
         val context = ContextWrapper(null)
 
-        return AndroidAccountFiles(context, GameData(context), book)
+        return AndroidAccountFiles(
+            context,
+            GameData(
+                context,
+                mockk {
+                    every { gameServer } returns GameServer.Kr
+                },
+            ),
+            book,
+        )
     }
 
     private val file get() = File(book.folder, "account.json")

@@ -79,7 +79,8 @@ class QuestHelp @Inject constructor(
         val takes = prefs.receivesMissionRewards
         if (!takes && quartz == 0) return
         val reader = MissionReader(scanner.readers.items)
-        val visit = MissionWalk(screen, scanner.readers.menus, reader).visit(takes, quartz)
+        val words = TouchWords(pictures[Marks.TouchScreen].pixels())
+        val visit = MissionWalk(screen, scanner.readers.menus, reader, words).visit(takes, quartz)
             ?: return log("The missions did not open")
         visit.rewards?.let {
             log("Mission rewards: $it")

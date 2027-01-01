@@ -100,6 +100,8 @@ class AiStory @Inject constructor(
     override val rewards get() = comeback.rewards
 
     /** If the quest list doesn't tell, the battle does, and after that what comes next. */
+    override val isStory get() = true
+
     override val place get() = parties.place ?: storyBattle?.takeIf { it != won }?.place ?: reached
 
     override fun onWin(turns: Int) {

@@ -49,22 +49,29 @@ class QuestStart @Inject constructor(
     private var cameFromSupports = false
     private var hasGoneBack = false
 
-    fun isSupportList() = isInSupport()
+    fun isSupportList() = isInSupport() || isGuestWanted()
+
+    /**
+     * The first time that the story lends a servant, the game darkens everybody else and waits for a tap on that one, who is the
+     * first of the list. Seen in Fuyuki. The dark list looks less like the usual one: 0.76 to 0.80
+     */
+    private fun isGuestWanted() = pictures[Marks.TouchHere] in places.touchGuestRegion &&
+        locations.support.screenCheckRegion.exists(images[Images.SupportScreen], similarity = MIN_DARK_LIST)
 
     fun isParty() = startButtons in places.startQuestRegion
 
     /** What this quest wants of the party. That comes a moment later than the party. */
-    private fun hasWindow() = isKorean && useSameSnapIn {
+    private fun hasWindow() = knows(Marks.NoticeClose) && useSameSnapIn {
         pictures[Marks.NoticeClose] in places.rulesCloseRegion ||
-            pictures[Marks.AutoParty] in places.autoPartyRegion
+            (knows(Marks.AutoParty) && pictures[Marks.AutoParty] in places.autoPartyRegion)
     }
 
-    private val isKorean get() = prefs.gameServer is GameServer.Kr
+    private fun knows(mark: Marks) = prefs.gameServer is GameServer.Kr || pictures.has(mark)
 
     /** After a scene that comes before the party is chosen, the button only starts the battle. There is only a Korean sample. */
     private val startButtons
         get() = listOf(images[Images.StartQuest], pictures[Marks.StartQuestSmall]) +
-            listOfNotNull(Marks.StartBattle.takeIf { isKorean }?.let { pictures[it] })
+            listOfNotNull(Marks.StartBattle.takeIf(::knows)?.let { pictures[it] })
 
     /** @return `false` if there is nobody to pick */
     fun pickSupport(): Boolean {
@@ -75,6 +82,13 @@ class QuestStart @Inject constructor(
             )
         }
         cameFromSupports = true
+        if (isGuestWanted()) {
+            log("The game wants its guest to come along")
+            support = null
+            locations.support.firstSupportClick.click()
+            waitWhile { isSupportList() }
+            return true
+        }
         repeat(REFRESHES + 1) { i ->
             if (i > 0) list.refresh()
 
@@ -112,7 +126,7 @@ class QuestStart @Inject constructor(
         }
         // After a scene, the way back leaves the quest
         val canGoBack = cameFromSupports && !hasGoneBack &&
-            !(isKorean && pictures[Marks.StartBattle] in places.startQuestRegion)
+            !(knows(Marks.StartBattle) && pictures[Marks.StartBattle] in places.startQuestRegion)
         if (parties.put(canGoBack)) {
             goBack()
             return null
@@ -231,6 +245,8 @@ class QuestStart @Inject constructor(
     private companion object {
         /** How often to ask for other supports if there are none */
         const val REFRESHES = 3
+
+        const val MIN_DARK_LIST = 0.7
         const val BACK_LOOKS = 40
         const val BACK_TAPS_EVERY = 12
         const val WINDOW_LOOKS = 3

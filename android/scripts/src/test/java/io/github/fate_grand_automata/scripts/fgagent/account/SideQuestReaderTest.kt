@@ -49,9 +49,16 @@ class SideQuestReaderTest {
         }
     }
 
-    /** The titles of these begin with the one of the campaign. */
+    /**
+     * The titles of the first ones begin with the one of a campaign, and are squeezed. The others are as on most days. Those could not
+     * be read at all while the dot and the brackets were too narrow, so the party was chosen for other embers.
+     */
     @TestFactory
-    fun `daily quests on the screen`() = (0..4).map { "daily-0$it.png" }.map { file ->
+    fun `daily quests on the screen`() = (
+        (0..4).map {
+            "daily-0$it.png"
+        } + (0..2).map { "daily_plain-0$it.png" }
+        ).map { file ->
         DynamicTest.dynamicTest(file) {
             val picture = AccountSamples.picture(file)
             val quests = DailyQuestReader(AccountSamples.pictures("daily")).read(picture)

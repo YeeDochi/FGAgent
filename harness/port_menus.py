@@ -41,10 +41,10 @@ def pack_faces(matcher: sl.FaceMatcher) -> bytes:
     return b"".join(parts)
 
 
-def pack_letters() -> bytes:
+def pack_letters(folder: Path = quest_row.FOLDER) -> bytes:
     """LETTER_MAGIC, count, height, then for each letter: itself (UTF-16), `left`, `ink` and `advance` of `quest_row.Letter`,
     width, and its pixels. All big-endian."""
-    letters = quest_row.letters()
+    letters = quest_row.letters(folder)
     parts = [LETTER_MAGIC, struct.pack(">HB", len(letters), quest_row.CELL_H)]
     for char, letter in letters.items():
         parts += [struct.pack(">HfffB", ord(char), letter.left, letter.ink, letter.advance, letter.picture.shape[1]),

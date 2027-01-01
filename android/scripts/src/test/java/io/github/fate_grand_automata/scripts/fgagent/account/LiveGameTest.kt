@@ -9,6 +9,7 @@ import io.github.fate_grand_automata.scripts.fgagent.PartyPlaces
 import io.github.fate_grand_automata.scripts.fgagent.PartyScreenReader
 import io.github.fate_grand_automata.scripts.fgagent.QuestAtlas
 import io.github.fate_grand_automata.scripts.fgagent.QuestLetters
+import io.github.fate_grand_automata.scripts.fgagent.TouchWords
 import io.github.fate_grand_automata.scripts.fgagent.growth.GrowthCosts
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyCosts
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyMember
@@ -47,6 +48,13 @@ class LiveGameTest {
     }
 
     private fun raiseWalk() = RaiseWalk(phone, AccountSamples.readers, buttons, BattleSamples.asset("Kr/execute.png"))
+
+    private fun missionWalk() = MissionWalk(
+        phone,
+        AccountSamples.readers.menus,
+        MissionReader(AccountSamples.readers.items),
+        TouchWords(BattleSamples.asset("Kr/touch_screen.png")),
+    )
 
     private fun hasMenu(): Boolean {
         val picture = phone.look().screen
@@ -112,14 +120,14 @@ class LiveGameTest {
 
     @Test
     fun `mission rewards`() {
-        val walk = MissionWalk(phone, AccountSamples.readers.menus, MissionReader(AccountSamples.readers.items))
+        val walk = missionWalk()
         println("They gave ${walk.visit()}")
     }
 
     /** `LIVE_WHO`: how much Saint Quartz there should be. What is missing comes from fragments */
     @Test
     fun `quartz from fragments`() {
-        val walk = MissionWalk(phone, AccountSamples.readers.menus, MissionReader(AccountSamples.readers.items))
+        val walk = missionWalk()
         println(walk.visit(takes = false, quartz = who.single()))
     }
 
@@ -194,7 +202,7 @@ class LiveGameTest {
             AccountSamples.pictures("missions"),
             AccountSamples.pictures("mission_digits"),
         )
-        val walk = MissionWalk(phone, AccountSamples.readers.menus, MissionReader(AccountSamples.readers.items))
+        val walk = missionWalk()
 
         println(walk.weekly(reader))
     }

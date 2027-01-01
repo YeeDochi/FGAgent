@@ -7,15 +7,18 @@ import kotlin.math.min
 /**
  * Reads the numbers of the battle screen.
  *
- * All of them use one font in four sizes: light digits of equal width with a dark outline. The outline is part of the
+ * All of them use one [font] in several sizes: light digits of equal width with a dark outline. The outline is part of the
  * templates because it is what sets a digit apart from the art and the gauges behind it. Each number also has a fixed
  * place, so digits are only looked for where the layout puts them. That way it shows when one is missing.
  *
- * This is a port of `harness/battle_ocr.py` in FGAgent. Both have to read the same from the same picture.
+ * This is a port of `harness/battle_ocr.py` in FGAgent. Both have to read the same from the same picture of a Korean game.
  *
  * @param glyph loads the template of a character. Black pixels are "do not care".
  */
-class NumberReader(private val glyph: (Char) -> Pixels) {
+class NumberReader(private val font: NumberFont = NumberFont.KOREAN, private val glyph: (Char) -> Pixels) {
+    /** See [NumberFont.countersFromLeft] */
+    val countsFromLeft get() = font.countersFromLeft
+
     private val digits by lazy { glyphs(DIGITS) }
 
     // An effect can cover one half of a digit
@@ -26,20 +29,21 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
     private fun glyphs(chars: String, rows: IntRange? = null) = Glyphs(chars.map { GrayImage.of(glyph(it)) }, rows)
 
     /** @param screen the game area at 720p */
-    fun readHp(screen: Pixels, area: HudArea) = strip(screen, area).let {
-        it.number(it.width - RIGHT, commas = true, most = ALLY_HP_DIGITS)
-    }
+    fun readHp(screen: Pixels, area: HudArea) = readHp(screen, area, font.allyHp)
 
-    fun readEnemyHp(screen: Pixels, area: HudArea) = strip(screen, area, ENEMY_FONT).let {
-        it.number(it.width - RIGHT, commas = true)
+    fun readEnemyHp(screen: Pixels, area: HudArea) = readHp(screen, area, font.enemyHp)
+
+    private fun readHp(screen: Pixels, area: HudArea, line: NumberFont.Line) = strip(screen, area, line).let {
+        it.number(it.width - line.edge, line, commas = true)
     }
 
     fun readNp(screen: Pixels, area: HudArea): Int? {
-        val strip = strip(screen, area)
-        val percent = strip.width - PERCENT_RIGHT
+        val line = font.allyNp
+        val strip = strip(screen, area, line)
+        val percent = strip.width - line.edge
 
-        return if (strip.has('%', percent)) {
-            strip.number(percent - PERCENT, commas = false)?.takeIf { it <= MAX_NP }
+        return if (strip.has('%', percent, line.middle)) {
+            strip.number(percent - font.percent, line, commas = false)?.takeIf { it <= MAX_NP }
         } else {
             null
         }
@@ -49,18 +53,21 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
      * The stars that can be used this turn: the "TOTAL" in brackets. The big number to its left is not that.
      */
     fun readStars(screen: Pixels, area: HudArea): Int? {
-        val strip = strip(screen, area, STAR_FONT)
+        val line = font.stars
+        val strip = strip(screen, area, line)
         val center = strip.width / 2.0
 
         // The text is centered
         return listOf(1, 2)
             .mapNotNull { count ->
-                val side = BRACKET + (count - 1) * PITCH / 2
-                if (!strip.has('(', center - side) || !strip.has(')', center + side)) {
+                val side = font.bracket + (count - 1) * line.pitch / 2
+                if (!strip.has('(', center - side, line.middle) || !strip.has(')', center + side, line.middle)) {
                     return@mapNotNull null
                 }
 
-                val found = (0 until count).map { strip.digit(center + (it - (count - 1) / 2.0) * PITCH) }
+                val found = (0 until count).map {
+                    strip.digit(center + (it - (count - 1) / 2.0) * line.pitch, line.middle)
+                }
                 if (found.all { it is Look.Digit } && (count == 1 || found[0] != Look.Digit('0', found[0].x))) {
                     found.joinToString("") { (it as Look.Digit).char.toString() }.toInt()
                 } else {
@@ -71,46 +78,43 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
     }
 
     fun readWave(screen: Pixels, area: HudArea): BattleHud.Wave? {
-        val strip = strip(screen, area, WAVE_FONT)
+        val line = font.wave
+        val strip = strip(screen, area, line)
         val slash = strip.width / 2.0
-        if (!strip.has('/', slash)) {
+        if (!strip.has('/', slash, line.middle)) {
             return null
         }
 
-        val current = strip.digit(slash - WAVE_GAP) as? Look.Digit ?: return null
-        val total = strip.digit(slash + WAVE_GAP) as? Look.Digit ?: return null
+        val current = strip.digit(slash - font.waveGap, line.middle) as? Look.Digit ?: return null
+        val total = strip.digit(slash + font.waveGap, line.middle) as? Look.Digit ?: return null
 
         return BattleHud.Wave(current.char.digitToInt(), total.char.digitToInt())
             .takeIf { it.current in 1..it.total }
     }
 
-    fun readAllyLevel(screen: Pixels, area: HudArea) =
-        strip(screen, area, ALLY_LEVEL_FONT).textNumber(LEVEL_LEFT, ALLY_LEVEL_PITCH)
+    fun readAllyLevel(screen: Pixels, area: HudArea) = strip(screen, area, font.allyLevel).textNumber(font.allyLevel)
 
-    fun readEnemyLevel(screen: Pixels, area: HudArea) =
-        strip(screen, area, ENEMY_LEVEL_FONT).textNumber(LEVEL_LEFT, ENEMY_LEVEL_PITCH)
+    fun readEnemyLevel(screen: Pixels, area: HudArea) = strip(screen, area, font.enemyLevel).textNumber(font.enemyLevel)
 
-    /** One of the counters under the waves */
-    fun readCount(screen: Pixels, area: HudArea) = strip(screen, area, COUNT_FONT).let {
-        it.textNumber(it.width - RIGHT, -PITCH)
-    }
+    /** One of the counters under the waves, see [NumberFont.countersFromLeft] */
+    fun readCount(screen: Pixels, area: HudArea) =
+        strip(screen, area, font.counter).textNumber(font.counter, fromLeft = font.countersFromLeft)
 
     /**
-     * A number that begins or ends at [firstX] and has other text beside it, so nobody can look for halves of digits there.
+     * A number that begins or ends at the edge of its area and has other text beside it, so nobody can look for halves of digits there.
      *
      * The levels are so small that they are less like the templates than the numbers at the gauges.
-     *
-     * @param pitch negative from right to left
      */
-    private fun GrayImage.textNumber(firstX: Double, pitch: Double): Int? {
-        var x = firstX
+    private fun GrayImage.textNumber(line: NumberFont.Line, fromLeft: Boolean = true): Int? {
+        val pitch = if (fromLeft) line.pitch else -line.pitch
+        var x = if (fromLeft) line.edge else width - line.edge
         var text = ""
 
         while (text.length < TEXT_DIGITS) {
-            val matches = digits.match(this, x, MIDDLE)
+            val matches = digits.match(this, x, line.middle)
             val (first, second) = matches.withIndex().sortedByDescending { it.value.score }
-            if (first.value.score < TEXT_ABSENT) break
-            if (first.value.score < TEXT_PRESENT || first.value.score - second.value.score < MARGIN) return null
+            if (first.value.score < line.absent) break
+            if (first.value.score < line.present || first.value.score - second.value.score < MARGIN) return null
 
             text = if (pitch > 0) text + DIGITS[first.index] else DIGITS[first.index] + text
             x = first.value.x + pitch
@@ -120,7 +124,12 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
     }
 
     /** The area in gray, scaled so that its characters are as big as the templates. */
-    private fun strip(screen: Pixels, area: HudArea, font: Double = 1.0): GrayImage {
+    private fun strip(screen: Pixels, numberArea: HudArea, line: NumberFont.Line): GrayImage {
+        val size = line.size
+        val area = numberArea.copy(
+            x = numberArea.x - line.moreLeft,
+            width = numberArea.width + line.moreLeft + line.moreRight,
+        )
         val left = (area.x * SCRIPT_TO_IMAGE).round()
         val top = (area.y * SCRIPT_TO_IMAGE).round()
         val right = min(left + (area.width * SCRIPT_TO_IMAGE).round(), screen.width)
@@ -133,8 +142,8 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
         }
 
         return GrayImage.of(screen, max(left, 0), max(top, 0), width, height).resizeCubic(
-            (area.width * TEMPLATE_SCALE / font).round(),
-            (area.height * TEMPLATE_SCALE / font).round(),
+            (area.width * TEMPLATE_SCALE / size).round(),
+            (area.height * TEMPLATE_SCALE / size).round(),
         )
     }
 
@@ -146,8 +155,8 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
         data class Unclear(override val x: Double) : Look
     }
 
-    private fun GrayImage.digit(x: Double): Look {
-        val matches = digits.match(this, x, MIDDLE)
+    private fun GrayImage.digit(x: Double, middle: Double): Look {
+        val matches = digits.match(this, x, middle)
         val (first, second) = matches.withIndex().sortedByDescending { it.value.score }
 
         return when {
@@ -157,10 +166,10 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
         }
     }
 
-    private fun GrayImage.hasHalfDigit(x: Double) = sequenceOf(upperHalves, lowerHalves)
-        .any { halves -> halves.match(this, x, MIDDLE).any { it.score >= HALF_ABSENT } }
+    private fun GrayImage.hasHalfDigit(x: Double, middle: Double) = sequenceOf(upperHalves, lowerHalves)
+        .any { halves -> halves.match(this, x, middle).any { it.score >= HALF_ABSENT } }
 
-    private fun GrayImage.has(char: Char, x: Double, y: Double = MIDDLE) =
+    private fun GrayImage.has(char: Char, x: Double, y: Double) =
         signs.getOrPut(char) { glyphs(char.toString()) }.match(this, x, y).single().score >= PRESENT
 
     /**
@@ -171,16 +180,16 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
      * comma.
      *
      * Stripes in the art behind it can look like half a digit. They don't matter once there are as many digits as can
-     * be ([most]).
+     * be ([NumberFont.Line.most]).
      */
-    private fun GrayImage.number(lastX: Double, commas: Boolean, most: Int = Int.MAX_VALUE): Int? {
+    private fun GrayImage.number(lastX: Double, line: NumberFont.Line, commas: Boolean): Int? {
         val left = digits.width / 2
         var x = lastX
         var text = ""
         var ended = false
 
         while (x >= left) {
-            val look = digit(x)
+            val look = digit(x, line.middle)
             x = look.x
 
             when (look) {
@@ -194,26 +203,26 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
                 }
 
                 is Look.Nothing -> {
-                    if (text.isEmpty() || (text.length < most && hasHalfDigit(x))) {
+                    if (text.isEmpty() || (text.length < line.most && hasHalfDigit(x, line.middle))) {
                         return null
                     }
                     ended = true
                 }
             }
 
-            x -= PITCH
+            x -= line.pitch
 
             if (commas && !ended && text.length % 3 == 0) {
-                val comma = has(',', x + PITCH + COMMA_X, MIDDLE + COMMA_Y)
-                x -= COMMA
-                if (comma != (digit(x) is Look.Digit)) {
+                val comma = has(',', x + line.pitch + font.comma.x, line.middle + font.comma.y)
+                x -= line.commaGap
+                if (comma != (digit(x, line.middle) is Look.Digit)) {
                     return null
                 }
             }
         }
 
         // A number never starts with a zero, and one that does not end within the area is not one of ours
-        return if (ended && (text[0] != '0' || text == "0")) text.toInt() else null
+        return if ((ended || text.length == line.most) && (text[0] != '0' || text == "0")) text.toInt() else null
     }
 
     companion object {
@@ -224,59 +233,10 @@ class NumberReader(private val glyph: (Char) -> Pixels) {
         private const val SCRIPT_TO_IMAGE = 0.5
         private const val MAX_NP = 300
 
-        /** No servant has more */
-        private const val ALLY_HP_DIGITS = 5
-
-        // Lengths below are in template pixels: those of a 1080p screenshot for ally HP and NP (font size 1)
+        /** Pixels of a 1080p screenshot for one of the script */
         private const val TEMPLATE_SCALE = 0.75
         private const val CELL_HEIGHT = 27
-
-        /** Height of the middle of the digits below the top of an area */
-        private const val MIDDLE = 16.0
-
-        /** From one digit to the next */
-        private const val PITCH = 15.2
-
-        /** Extra gap after every third digit */
-        private const val COMMA = 7.3
-
-        // From the middle of the digit to its right
-        private const val COMMA_X = -11.5
-        private const val COMMA_Y = 11.5
-
-        /** From the center of the last digit to the right end of an HP area */
-        private const val RIGHT = 16.0
-
-        /** The same for the "%" of an NP area */
-        private const val PERCENT_RIGHT = 19.0
-
-        /** From the last digit to the "%" */
-        private const val PERCENT = 15.7
-
-        /** From the center of a one-digit star count to its brackets */
-        private const val BRACKET = 12.9
-
-        /** From the "/" of the wave counter to the digits */
-        private const val WAVE_GAP = 18.5
-
-        private const val ENEMY_FONT = 1.1
-        private const val STAR_FONT = 0.8
-        private const val WAVE_FONT = 1.2
-        private const val COUNT_FONT = 1.24
-        private const val ALLY_LEVEL_FONT = 0.81
-        private const val ENEMY_LEVEL_FONT = 0.65
-
-        // From one digit to the next: 8.7 and 7.4 pixels at 720p
-        private const val ALLY_LEVEL_PITCH = 16.1
-        private const val ENEMY_LEVEL_PITCH = 17.1
-
-        /** From the left end of the area to the middle of the first digit */
-        private const val LEVEL_LEFT = 23.0
         private const val TEXT_DIGITS = 3
-
-        // The right digit of an enemy's level scored 0.74 or more, that of an ally 0.88. Where there was none, 0.43
-        private const val TEXT_PRESENT = 0.65
-        private const val TEXT_ABSENT = 0.5
 
         // On the calibration screenshots digits score at least 0.74 and lead the next best by 0.04. Places without one
         // reach 0.45. For half a digit the art behind a number reaches 0.61 (the armor of Gilgamesh, turn after turn),

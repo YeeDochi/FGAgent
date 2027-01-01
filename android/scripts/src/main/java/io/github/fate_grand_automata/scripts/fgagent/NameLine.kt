@@ -58,8 +58,8 @@ internal class NameLine(
     /** How well [name] fits the end of the line, whatever stands before it */
     fun endScore(name: String): Double {
         val natural = naturalWidth(name)
-        // How much the whole line is squeezed is not known
-        val widest = min(min(width, MAX_WIDTH.toInt()) / natural, 1.0)
+        // How much the whole line is squeezed is not known. One that is only a pixel too short is not squeezed at all
+        val widest = min((min(width, MAX_WIDTH.toInt()) + WIDTH_OFF) / natural, 1.0)
 
         return generateSequence(1.0) { it - SQUEEZE_STEP }.takeWhile { it >= MIN_SQUEEZE }.filter { it <= widest }
             .maxOfOrNull { fit(name, it, left + width - natural * it) } ?: 0.0

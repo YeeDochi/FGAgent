@@ -144,7 +144,8 @@ def test_unclear_gauges_read_as_unknown():
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2340, 1080)])
 @pytest.mark.parametrize("left, right", [
     ((255, 255, 255), (255, 255, 255)), ((90, 190, 60), (245, 250, 255)), ((250, 245, 240), (30, 25, 30))])
-def test_words_that_ask_for_a_tap_are_read_over_a_bright_picture(size, left, right):
+@pytest.mark.parametrize("top", [615, 632, 657])
+def test_words_that_ask_for_a_tap_are_read_over_a_bright_picture(size, left, right, top):
     """What a servant got at the end of a chapter comes with a picture. The words are white, with a blue light around them."""
     geo, words = Geometry(*size), load_template("touch_screen", "Kr").astype(np.float32)
     width = round(geo.right / 2)
@@ -152,7 +153,7 @@ def test_words_that_ask_for_a_tap_are_read_over_a_bright_picture(size, left, rig
     picture[:, : width // 2 + 40], picture[:, width // 2 + 40 :] = left, right
     picture += np.random.default_rng(1).integers(-6, 7, picture.shape)
     ink = np.zeros((720, width), np.float32)
-    ink[657 : 657 + words.shape[0], width // 2 - 49 : width // 2 - 49 + words.shape[1]] = np.clip((words - 60) / 160, 0, 1)
+    ink[top : top + words.shape[0], width // 2 - 49 : width // 2 - 49 + words.shape[1]] = np.clip((words - 60) / 160, 0, 1)
     light = np.clip(.6 - .1 * cv2.distanceTransform((ink < .5).astype(np.uint8), cv2.DIST_L2, 5), 0, 1)
 
     def screen(image):

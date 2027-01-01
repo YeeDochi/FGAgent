@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
 import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
+import io.github.fate_grand_automata.scripts.fgagent.TouchWords
 import io.github.fate_grand_automata.scripts.fgagent.account.MissionReader.Companion.FRAGMENTS_FOR_ONE
 import io.github.fate_grand_automata.scripts.hud.median
 import kotlin.math.abs
@@ -105,8 +106,15 @@ class MissionReader(private val items: ItemListReader) {
  * Takes the rewards of the master missions that are done, and exchanges fragments for Saint Quartz in the shop that opens from
  * there. In that part of the shop nothing can be bought. On the summon screen, the button for the same exchange is beside one that
  * buys Saint Quartz, so it isn't used. The present box stays closed.
+ *
+ * @param words with which the game asks for a tap after it has shown something special among the rewards, like a Holy Grail
  */
-class MissionWalk(screen: MenuScreen, menus: MenuFinder, private val reader: MissionReader) : MenuWalk(screen, menus) {
+internal class MissionWalk(
+    screen: MenuScreen,
+    menus: MenuFinder,
+    private val reader: MissionReader,
+    private val words: TouchWords,
+) : MenuWalk(screen, menus) {
     /** The lists of rewards have signs that look like the X of a window. */
     override val findsWindows get() = !isInside
     private var isInside = false
@@ -199,12 +207,14 @@ class MissionWalk(screen: MenuScreen, menus: MenuFinder, private val reader: Mis
         return MAX_TIMES
     }
 
-    /** The game lists the rewards and asks, and then it tells what came. */
+    /** The game lists the rewards and asks. Then it shows each that is special on a screen of its own, and tells what came. */
     private fun confirm(tab: MissionReader.Tab) {
         // The missions are in view between the two windows as well. The tap may have been lost: then there is none of them
         var patience = FEW_LOOKS
         var looksBack = 0
-        repeat(CONFIRM_LOOKS) {
+        var shown = 0
+        var looks = 0
+        while (looks++ < CONFIRM_LOOKS) {
             val picture = shot()
             if (MissionReader.tab(picture) == tab) {
                 if (looksBack++ >= patience) return
@@ -216,6 +226,12 @@ class MissionWalk(screen: MenuScreen, menus: MenuFinder, private val reader: Mis
                 (question ?: result)?.let { screen.tap(it.x, it.y) }
                 if (question != null) patience = RESULT_LOOKS
                 if (result != null) patience = 0
+                if (question == null && result == null && shown < MAX_SHOWN && words.areOn(picture.screen)) {
+                    screen.tap(SHOWN)
+                    shown++
+                    // The next one takes its time too
+                    looks = 0
+                }
             }
             screen.wait(LOOK_WAIT)
         }
@@ -326,6 +342,12 @@ class MissionWalk(screen: MenuScreen, menus: MenuFinder, private val reader: Mis
         private val AFTER_SCROLL = 1100.milliseconds
         private const val MAX_WEEKLY_PAGES = 10
         private const val CONFIRM_LOOKS = 40
+
+        /** On the screen for a special reward, any place will do. */
+        val SHOWN = Point(960, 540)
+
+        /** Taps on such screens, so that one that stays doesn't hold the run forever */
+        private const val MAX_SHOWN = 20
 
         /** How long the result may take to come, about eight seconds. Without it, it goes on */
         private const val RESULT_LOOKS = 20

@@ -346,6 +346,11 @@ class Locations:
         """Where the game asks for a tap anywhere: on its title, and when a servant got something new in the story."""
         return self._rc(-200, 1270, 640, 150)
 
+    @property
+    def touch_words(self) -> Region:
+        """The same words, and where they are higher: on the screens for what the player got."""
+        return self._rc(-200, 1210, 640, 210)
+
     # -- loading -------------------------------------------------------------------------------
     @property
     def loading_tips(self) -> Region:

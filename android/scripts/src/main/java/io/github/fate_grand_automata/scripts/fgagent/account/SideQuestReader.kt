@@ -87,7 +87,7 @@ class SideQuestReader(private val letters: QuestLetters, private val quests: Lis
         /** The golden background of the interludes is brighter than what is behind the names of the story. */
         const val MIN_INK = 80f
 
-        // Right ones have 0.71 or more, and 0.013 more than the next. They only differ in two small letters
+        // Right ones have 0.82 or more, and 0.035 more than the next. They only differ in two small letters
         const val MIN_END = 0.60
         const val MIN_LEAD = 0.01
     }

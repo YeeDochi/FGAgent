@@ -125,6 +125,7 @@ class AiFarmTest {
             button = mockk(relaxed = true),
             windows = mockk { every { close() } returns false },
             loading = mockk { every { isShown() } returns false },
+            battles = mockk { every { finder(any(), any()) } answers { StoryFinder(firstArg()) } },
         )
 
         fun play() = assertFailsWith<AiScript.ExitException> {

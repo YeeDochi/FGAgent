@@ -151,6 +151,7 @@ dependencies {
     }
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.willowtreeapps.assertk)
+    testImplementation(libs.mockk)
 }
 
 tasks.withType<Test>().configureEach {

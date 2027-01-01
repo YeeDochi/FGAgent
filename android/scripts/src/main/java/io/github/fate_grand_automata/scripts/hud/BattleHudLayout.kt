@@ -93,6 +93,10 @@ class BattleHudLayout(
     /** Those of "1턴" next to "TURN" */
     val turnCount = rightOf(wave, 161.5)
 
+    /** The digits of "残り2体" and "2ターン" on the Japanese server, left-aligned. See [NumberFont.countersFromLeft] */
+    val enemiesLeftFromLeft = enemiesLeft.copy(x = wave.x + wave.width / 2 + 30.3)
+    val turnCountFromLeft = turnCount.copy(x = wave.x + wave.width / 2 - 62.0)
+
     /** The place in an image at 720p that is at [x], [y] of a 1280x720 screenshot */
     internal fun commandSpell(x: Int, y: Int) = HudArea(x + (wave.x - WAVE_AT_16_9) / 2, y.toDouble(), 0.0, 0.0)
 

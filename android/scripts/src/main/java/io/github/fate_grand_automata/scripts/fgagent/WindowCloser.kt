@@ -37,8 +37,7 @@ class WindowCloser @Inject constructor(api: HarnessApi, private val screen: Live
      * @return whether there was one
      */
     fun close(): Boolean {
-        // There are only samples of the Korean ones
-        if (prefs.gameServer !is GameServer.Kr) return false
+        if (prefs.gameServer !is GameServer.Kr && !pictures.has(Marks.TouchScreen)) return false
         val picture = screen.look()
         if (words.areOn(picture.screen)) {
             talk.say("The screen asked for a tap")

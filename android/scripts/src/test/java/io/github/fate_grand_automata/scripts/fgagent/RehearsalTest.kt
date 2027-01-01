@@ -76,6 +76,7 @@ class RehearsalTest {
             button = mockk(relaxed = true),
             windows = mockk { every { close() } returns false },
             loading = mockk { every { isShown() } returns false },
+            battles = mockk { every { finder(any(), any()) } answers { StoryFinder(firstArg()) } },
         )
 
         val end = assertFailsWith<AiScript.ExitException> { AiBattle(mockk(), screens, parts).script() }

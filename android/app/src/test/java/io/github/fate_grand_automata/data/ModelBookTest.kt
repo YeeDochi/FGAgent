@@ -11,7 +11,7 @@ import kotlin.test.Test
 
 class ModelBookTest {
     private val assets = File("src/main/assets")
-    private val parts = GameParts { File(assets, it).inputStream() }
+    private val parts = GameParts({ File(assets, it).inputStream() })
 
     @Test
     fun theModelsOfTheAppHaveNames() {

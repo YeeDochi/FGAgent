@@ -29,6 +29,9 @@ class GrowthCosts private constructor(private val servants: Map<Int, List<List<G
     /** From this level to the next. `null` at the highest one */
     fun skill(servant: Int, level: Int) = servants[servant]?.get(1)?.getOrNull(level - 1)
 
+    /** With the servants that only [more] has */
+    operator fun plus(more: GrowthCosts) = GrowthCosts(more.servants + servants)
+
     companion object {
         fun parse(text: String): GrowthCosts {
             val json = Json.parseToJsonElement(text).jsonObject

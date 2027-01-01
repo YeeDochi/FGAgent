@@ -7,10 +7,11 @@ import org.junit.jupiter.api.TestFactory
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** The words over all kinds of pictures. The real one is what Mash gets at the end of Septem, which can't be in here. */
+/** The words over all kinds of pictures. Real ones, like what Mash gets at the end of Septem, can't be in here. */
 class TouchWordsTest {
     private val sample = BattleSamples.asset("Kr/touch_screen.png")
     private val words = TouchWords(sample)
@@ -36,11 +37,37 @@ class TouchWordsTest {
         }
     }
 
-    private fun screen(width: Int, height: Int, behind: Behind, hasWords: Boolean): Pixels {
+    /** They are higher on the screen for a Holy Grail and the like. */
+    @TestFactory
+    fun `the words are found at each height`() = SIZES.flatMap { (width, height) ->
+        listOf(615, 632, 657).map { top ->
+            dynamicTest("$top $width x $height") {
+                assertTrue(words.areOn(screen(width, height, Behind.Black, hasWords = true, top)))
+            }
+        }
+    }
+
+    /** In a battle, the covered parts of pictures like that had the shape of the words, but hardly any light. */
+    @Test
+    fun `a shadow of the words is none`() {
+        val faint = Pixels(
+            1280,
+            720,
+            ByteArray(1280 * 720 * 3) { at ->
+                val (x, y) = at / 3 % 1280 to at / 3 / 1280
+
+                (20 + 4 * ink(x - 591, y - 657)).roundToInt().toByte()
+            },
+        )
+
+        assertFalse(words.areOn(faint))
+    }
+
+    private fun screen(width: Int, height: Int, behind: Behind, hasWords: Boolean, wordsAt: Int = 657): Pixels {
         val random = Random(1)
         val scale = height / 720.0
         val left = width / 2 - 49 * scale
-        val top = 657 * scale
+        val top = wordsAt * scale
         val data = ByteArray(width * height * 3)
         for (y in 0 until height) {
             for (x in 0 until width) {

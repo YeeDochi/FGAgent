@@ -20,11 +20,11 @@ class TurnPlayer(
     private val plan: BattlePlan,
     private val models: CheckedModels,
     private val game: BattleGame,
-    story: List<StoryBattle> = emptyList(),
+    finder: StoryFinder = StoryFinder(emptyList()),
     private val isGimmick: Boolean = false,
     private val log: (String) -> Unit = {},
 ) {
-    private val memory = BattleMemory(plan, StoryFinder(story))
+    private val memory = BattleMemory(plan, finder)
     private val buffs = SimpleBuffTracker()
     private val watch =
         BuffWatch(game, buffs, { isGimmick || storyBattle?.isGimmick == true }, memory::castsOn, log)
@@ -129,8 +129,16 @@ class TurnPlayer(
 
         val found = memory.found
         if (found != null && found !== before) {
-            log("Story battle: $found")
-            storyBattle = found.battles.singleOrNull() ?: storyBattle?.takeIf { it in found.battles }
+            val isStory = found.battles.all { it.isStory }
+            val what = when {
+                found.isLikely -> "Enemies like those of"
+                isStory -> "Story battle:"
+                else -> "Known battle:"
+            }
+            log("$what $found")
+            if (isStory && !found.isLikely) {
+                storyBattle = found.battles.singleOrNull() ?: storyBattle?.takeIf { it in found.battles }
+            }
         }
     }
 

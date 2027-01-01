@@ -12,6 +12,7 @@ import io.github.fate_grand_automata.scripts.hud.BuffWindowReader
 import io.github.fate_grand_automata.scripts.hud.ClassIconReader
 import io.github.fate_grand_automata.scripts.hud.CommandSpellReader
 import io.github.fate_grand_automata.scripts.hud.EnemyGaugeReader
+import io.github.fate_grand_automata.scripts.hud.NumberFont
 import io.github.fate_grand_automata.scripts.hud.NumberReader
 import io.github.fate_grand_automata.scripts.models.FieldSlot
 import io.github.fate_grand_automata.scripts.models.skill1
@@ -24,7 +25,8 @@ import javax.inject.Inject
  */
 @ScriptScope
 class BattleHudReader @Inject constructor(api: HarnessApi) : HarnessApi by api {
-    private val numbers = NumberReader { char -> pictures.glyph(char).use { it.pixels() } }
+    private val font by lazy { if (prefs.gameServer is GameServer.Jp) NumberFont.JAPANESE else NumberFont.KOREAN }
+    private val numbers by lazy { NumberReader(font) { char -> pictures.glyph(char).use { it.pixels() } } }
     private val gauges = EnemyGaugeReader()
     private val classes by lazy { ClassIconReader(load("class_icons", isColor = false)) }
     val buffs by lazy { BuffIconReader(load("buffs", isColor = true)) }
@@ -38,24 +40,34 @@ class BattleHudReader @Inject constructor(api: HarnessApi) : HarnessApi by api {
             isWide = locations.isWide,
             firstSkills = FieldSlot.list.map { locations.battle.locate(it.skill1()) },
             attack = locations.battle.attackClick,
-            stageCountX = locations.battle.master.stageCountRegion.x,
+            stageCountX = locations.battle.master.stageCountRegion.x +
+                if (prefs.gameServer is GameServer.Jp) JAPANESE_COUNTER else 0,
         )
     }
 
-    /** Other servers use other fonts for the numbers. */
+    /** Whether everything on the battle screen can be read. The words and the small digits are only known in Korean */
     val isSupported get() = prefs.gameServer is GameServer.Kr
+
+    /** Whether [facts] can be read, which are icons and the large numbers. Each server has a font of its own for those */
+    private val hasNumbers get() = isSupported || prefs.gameServer is GameServer.Jp
 
     /** The game area in color. Takes a new screenshot, so don't call this inside [useSameSnapIn]. */
     fun screenshot(): Pixels = useColor { locations.scriptArea.getPattern("HUD") }.use { it.pixels() }
 
     /** Only what [reads] has. @param screen a [screenshot] of the battle screen */
     fun facts(screen: Pixels, reads: BattleReads): BattleFacts =
-        if (isSupported) facts(screen, layout, numbers, classes, reads) else BattleFacts()
+        if (hasNumbers) facts(screen, layout, numbers, classes, reads) else BattleFacts()
 
     /** @param screen a [screenshot] of the battle screen */
     fun read(screen: Pixels = screenshot()): BattleHud = read(screen, layout, numbers, gauges)
 
     companion object {
+        /**
+         * FGA measures the place of the counters from the middle of its picture of the menu button. The Japanese picture has its middle
+         * this much further left than the Korean one, and the counters are at the same place.
+         */
+        internal const val JAPANESE_COUNTER = 2
+
         fun facts(
             screen: Pixels,
             layout: BattleHudLayout,
@@ -73,11 +85,21 @@ class BattleHudReader @Inject constructor(api: HarnessApi) : HarnessApi by api {
                 enemiesLeft = if (BattleValue.EnemiesLeft in
                     reads
                 ) {
-                    numbers.readCount(screen, layout.enemiesLeft)
+                    numbers.readCount(
+                        screen,
+                        if (numbers.countsFromLeft) layout.enemiesLeftFromLeft else layout.enemiesLeft,
+                    )
                 } else {
                     null
                 },
-                turn = if (BattleValue.Turn in reads) numbers.readCount(screen, layout.turnCount) else null,
+                turn = if (BattleValue.Turn in reads) {
+                    numbers.readCount(
+                        screen,
+                        if (numbers.countsFromLeft) layout.turnCountFromLeft else layout.turnCount,
+                    )
+                } else {
+                    null
+                },
                 commandSpells = if (BattleValue.CommandSpells in
                     reads
                 ) {

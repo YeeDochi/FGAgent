@@ -4,7 +4,7 @@ import io.github.lib_automata.ExitManager
 
 /**
  * A run through quests outside the main story, one after the other. As in the story, the party model chooses the friend and the party
- * for the enemies of each quest, see [QuestNotes]. The battle model only gets to know what the screen shows.
+ * for the enemies of each quest, see [QuestNotes]. The battle model gets to know them too, see [KnownBattles].
  *
  * AP is refilled with as many apples as the player has allowed, and never with Saint Quartz. In the end it takes the rewards of the
  * master missions, if the player wants that.

@@ -13,7 +13,7 @@
 | 스킬·보구 강화 (강화 퀘스트) | 해야 함 | 많이 바뀌었을 때만 |
 | 새로운 종류의 스킬 효과나 전투 규칙 | 시뮬레이터를 먼저 고쳐야 함 | 꼭 필요 |
 
-**한국 서버 전용입니다.** 일본 서버는 다른 일이 끝난 뒤에 합니다(`TODO.md` 6번).
+**아직 한국 서버 전용입니다.** 일본 서버도 하기로 했고(2027-01-01), 빠진 것은 [`REQUIREMENTS.md`](REQUIREMENTS.md)의 R29에 있습니다.
 
 원본은 Atlas Academy이고, `https://api.atlasacademy.io/info`가 서버별 자료 버전을 알려 줍니다. 앱이 쓰는 서번트와 예장은 **일본 자료 전부**이고, 한국에 이미 있는 것은 KR 자료입니다(`harness/atlas_cards.py`). 스킬과 보구는 강화 단계별로 다 들어 있고, 계정에서 읽은 강화 상태가 어느 것을 쓸지 정합니다. 이름과 그림은 KR 자료, 시뮬레이터의 서번트와 스토리의 적은 아직 NA 자료입니다.
 
@@ -38,6 +38,16 @@
 | 19~21 | 앱과 PC가 같은 답을 내는지 비교하는 시험 자료 |
 
 새 커맨드 코드(각인)는 여기에 없습니다. `chaldeas/data`를 새로 받은 뒤 `-m harness.port_codes`를 따로 돌립니다. 새 버프 아이콘도 여기에 없습니다. `-m harness.port_buffs`를 따로 돌립니다. 두 그림은 데이터 묶음에 넣지 않고 앱과 함께 배포합니다. 이미 설치된 앱은 모르는 파일이 든 묶음을 받지 않기 때문입니다.
+
+**일본 서버의 자료**는 위의 순서에 없습니다. `update`가 끝난 뒤 따로 돌립니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m harness.japan android/app/src/main/assets
+```
+
+한국에 없는 서번트와 예장, 재료, 커맨드 코드는 한국 자료에 더하고(`servers/Jp`, `Jp/items`, `Jp/command_codes`), 화면과 비교하는 이름과 글자, 챕터 배너는 일본 것을 따로 둡니다. 한국 파일은 건드리지 않습니다. 목록은 `harness_cache/jp`와 `harness_cache/atlas/jp`에 남으므로, 새로 받으려면 그 안의 `basic_servant.json`, `basic_equip.json`, `nice_war.json`을 지우고 돌립니다. 글자를 그리는 글꼴(Noto Sans CJK)은 안드로이드의 `/system/fonts/NotoSansCJK-Regular.ttc`를 `harness_cache/fonts`에 복사해 둡니다.
+
+이 파일들은 데이터 묶음(`pack`)에 넣지 않고 앱과 함께 배포합니다. 이미 설치된 앱은 모르는 파일이 든 묶음을 받지 않기 때문입니다.
 
 Windows의 Noto Sans KR 글꼴이 있어야 합니다. 모델은 건드리지 않습니다.
 

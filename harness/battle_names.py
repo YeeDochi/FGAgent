@@ -50,13 +50,12 @@ def names(servants: Iterable[dict[str, Any]]) -> dict[str, list[int]]:
     return {name: sorted(numbers) for name, numbers in sorted(found.items()) if name}
 
 
-def pack_letters(chars: Iterable[str]) -> bytes:
+def pack_letters(chars: Iterable[str], *, is_japanese: bool = False) -> bytes:
     """The same format as `port_menus.pack_letters`, but each picture has the letter twice: on black, and below that on white. What
     is between them is how it looks on any other ground. Each pixel of the screen has `THIRDS` rows."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
 
-    font = ImageFont.truetype(quest_row.FONT, SIZE * ZOOM)
-    font.set_variation_by_axes([WEIGHT])
+    font = quest_row.open_font(SIZE * ZOOM, WEIGHT, is_japanese=is_japanese)
     scale, side = TO_720 / ZOOM, SIZE * ZOOM // 2
     height, edge, em = round(CELL_H / scale), round(EDGE / scale), SIZE * ZOOM
     chars = sorted(set(chars) - {" "})
@@ -77,11 +76,11 @@ def pack_letters(chars: Iterable[str]) -> bytes:
     return b"".join(parts)
 
 
-def write(assets: Path, servants: list[dict[str, Any]]) -> dict[str, list[int]]:
+def write(assets: Path, servants: list[dict[str, Any]], *, is_japanese: bool = False) -> dict[str, list[int]]:
     found = names(servants)
     rows = ",\n".join(f"{json.dumps(name, ensure_ascii=False)}:{json.dumps(numbers, separators=(',', ':'))}" for name, numbers in found.items())
     (assets / NAMES).write_text(f"{{\n{rows}\n}}\n", encoding="utf-8", newline="\n")
-    (assets / LETTERS).write_bytes(pack_letters(char for name in found for char in name))
+    (assets / LETTERS).write_bytes(pack_letters((char for name in found for char in name), is_japanese=is_japanese))
     return found
 
 

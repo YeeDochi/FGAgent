@@ -1,9 +1,13 @@
 package io.github.fate_grand_automata.scripts.fgagent.account
 
+import io.github.fate_grand_automata.scripts.fgagent.ScreenLostException
+import io.github.fate_grand_automata.scripts.fgagent.TouchWords
+import io.github.fate_grand_automata.scripts.hud.BattleSamples
 import org.junit.jupiter.api.TestFactory
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -12,7 +16,7 @@ import kotlin.time.Duration
 class MissionWalkTest {
     /**
      * `missions.tsv`: the open tab, both numbers, whether there are rewards, where 받기 or 닫기 is,
-     * for how much quartz the shop asks, and where it offers that
+     * for how much quartz the shop asks, where it offers that, and whether the game asks for a tap after a special reward
      */
     @TestFactory
     fun `real screens`() = AccountSamples.each("missions") { columns ->
@@ -26,6 +30,7 @@ class MissionWalkTest {
         assertEquals(columns[4], text(MENUS.find(picture, MenuWord.Receive, MissionWalk.BUTTON_ROWS)))
         assertEquals(columns[5], READER.amount(picture)?.toString() ?: "-")
         assertEquals(columns[6], text(MENUS.find(picture, MenuWord.FragmentOffer, MissionWalk.OFFER_ROWS)))
+        assertEquals(columns[7], if (WORDS.areOn(picture.screen)) "yes" else "no")
     }
 
     /**
@@ -34,6 +39,8 @@ class MissionWalkTest {
      * @param isFull the game says that it has no space, and gives nothing
      * @param slips how many taps on the plus of the shop get lost
      * @param gap for how many looks the missions are in view again between the question and the result
+     * @param special how many of the rewards come on a screen of their own, each time
+     * @param slow for how many looks such a screen shows the reward before it asks for a tap
      */
     private class MissionPhone(
         width: Int,
@@ -45,6 +52,8 @@ class MissionWalkTest {
         var fragments: Int = 118,
         private var slips: Int = 0,
         private val gap: Int = 0,
+        private val special: Int = 0,
+        private val slow: Int = 0,
     ) : MenuScreen {
         override val stage = MenuStage(width)
 
@@ -59,6 +68,8 @@ class MissionWalkTest {
         private var amount = 1
         var asked = 0
         private var looksToResult = 0
+        private var specialLeft = 0
+        private var looksToWords = 0
 
         override fun look() = Drawing(intArrayOf(60, 30, 10), stage).run {
             if (at == "terminal") {
@@ -110,6 +121,9 @@ class MissionWalkTest {
                 }
             }
             if (at == "exchanged") paste(SAMPLES.getValue("notice_close"), Point(960 - 100, 842 - 40))
+            if (at == "special" && looksToWords-- <= 0) {
+                on(Side.Middle) { paste(TOUCH, 960 - 74, 948, size = 1.5) }
+            }
             if (at == "ask") paste(SAMPLES.getValue("receive"), Point(RECEIVE.x - 60, RECEIVE.y - 33))
             if (at == "result" &&
                 !isBetween
@@ -165,8 +179,16 @@ class MissionWalkTest {
                         rewards[tab] = rewards.getValue(tab) - 1
                         fragments += 3
                     }
-                    at = "result"
+                    specialLeft = special
+                    looksToWords = slow
+                    at = if (special > 0) "special" else "result"
                     looksToResult = gap
+                }
+
+                // Before that, a tap does nothing
+                at == "special" -> if (looksToWords < 0) {
+                    looksToWords = slow
+                    if (--specialLeft == 0) at = "result"
                 }
 
                 at == "result" && isOn(CLOSE) -> at = "missions"
@@ -189,7 +211,7 @@ class MissionWalkTest {
 
     private fun MissionPhone.receive() = visit()?.rewards
 
-    private fun MissionPhone.visit(quartz: Int = 0) = MissionWalk(this, MENUS, READER).visit(quartz = quartz)
+    private fun MissionPhone.visit(quartz: Int = 0) = MissionWalk(this, MENUS, READER, WORDS).visit(quartz = quartz)
 
     private fun rewards() = mutableMapOf(MissionReader.Tab.Weekly to 1, MissionReader.Tab.Extra to 2)
 
@@ -229,6 +251,27 @@ class MissionWalkTest {
             assertEquals(MissionRewards(times = 3, quartz = 0, fragments = 9), phone.receive(), "$gap")
             assertEquals("terminal", phone.at)
         }
+    }
+
+    /** The game showed a Holy Grail on a screen of its own, and the run ended there. */
+    @Test
+    fun `special rewards are tapped away`() {
+        for (width in listOf(1920, 2340, 2400)) {
+            // Together they take longer than one may
+            for ((special, slow) in listOf(1 to 0, 2 to 5, 4 to 25)) {
+                val phone = MissionPhone(width, rewards(), special = special, slow = slow)
+
+                assertEquals(MissionRewards(times = 3, quartz = 0, fragments = 9), phone.receive(), "$width $special")
+                assertEquals("terminal", phone.at)
+            }
+        }
+    }
+
+    @Test
+    fun `a screen that stays in spite of the taps ends the run`() {
+        val phone = MissionPhone(1920, rewards(), special = Int.MAX_VALUE)
+
+        assertFailsWith<ScreenLostException> { phone.receive() }
     }
 
     @Test
@@ -293,5 +336,7 @@ class MissionWalkTest {
         val SAMPLES by lazy { AccountSamples.pictures("account") }
         val MENUS by lazy { MenuFinder(SAMPLES) }
         val READER by lazy { MissionReader(AccountSamples.readers.items) }
+        val TOUCH by lazy { BattleSamples.asset("Kr/touch_screen.png") }
+        val WORDS by lazy { TouchWords(TOUCH) }
     }
 }

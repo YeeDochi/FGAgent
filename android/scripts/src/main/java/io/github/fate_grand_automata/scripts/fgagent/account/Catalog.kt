@@ -43,6 +43,18 @@ class Catalog(
     /** Collection number -> name */
     val commandCodes: Map<Int, String> = emptyMap(),
 ) {
+    /** With what only [more] has. All that is in here keeps its place, which is how `faces/ces.bin` counts. */
+    operator fun plus(more: Catalog) = Catalog(
+        servants = servants + more.servants.minus(servants.keys),
+        craftEssences = craftEssences + more.craftEssences.minus(craftEssences.keys),
+        materials = materials + more.materials.filter { new -> materials.none { it.name == new.name } },
+        items = items + more.items.minus(items.keys),
+        commandCodes = commandCodes + more.commandCodes.minus(commandCodes.keys),
+    )
+
+    /** From 1, as in `faces/ces.bin`. `null` = there is no such Craft Essence */
+    fun placeOf(craftEssence: Int) = (craftEssences.keys.indexOf(craftEssence) + 1).takeIf { it > 0 }
+
     companion object {
         /** @param codes the names of the command codes, which `python -m harness.port_codes` writes */
         fun parse(text: String, codes: String = "{}"): Catalog {

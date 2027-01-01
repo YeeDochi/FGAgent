@@ -12,10 +12,11 @@ import argparse
 import json
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -33,11 +34,11 @@ LETTERS = "letters"  # .png and .json in FOLDER
 FREE_QUESTS = "free_quests.json"  # from `missions`, only for the letters in the names of its quests and places
 SIDE_QUESTS = "side_quests.json"  # from the script of the same name, for the letters too
 FONT, WEIGHT = "C:/Windows/Fonts/NotoSansKR-VF.ttf", 420
+JAPANESE_FONT = "harness_cache/fonts/NotoSansCJK-Regular.ttc"  # of Android (/system/fonts), under the Open Font License
 EM, TOP, SOFT = 112, -10, 0.75  # pixels of a letter while drawing, where it starts, and how blurred the game shows it
 CELL_W, CELL_H, COLUMNS = 24, 22, 32  # pixels at height 720 of a letter in the picture
 # Pixels at height 720, measured on 13 names. Longer names are squeezed to MAX_W.
-SIZE, SPACE, HALF, MAX_W = 28 * 2 / 3, 0.36, 0.55, 312.0
-NARROW = "《》【】・"  # these are half as wide in the game
+SIZE, SPACE, MAX_W = 28 * 2 / 3, 0.36, 312.0
 
 FLOOR = 50  # the letters are white and the row has a strong colour, so its darkest channel is below this
 MIN_INK, GAP = 50, 27  # a column with a letter in it, and the widest space inside a usual name
@@ -235,15 +236,27 @@ def read_quest(frame: Frame, at: Point) -> NextQuest | None:
 
 
 # -- drawing the letters ---------------------------------------------------------------------------
+def open_font(size: int, weight: int, *, is_japanese: bool = False) -> Any:
+    """The free font that looks like that of the game on this server"""
+    from PIL import ImageFont
+
+    font = ImageFont.truetype(str(FOLDER.parents[2] / JAPANESE_FONT) if is_japanese else FONT, size)
+    font.set_variation_by_axes([weight])
+    return font
+
+
 def draw(folder: Path = FOLDER) -> int:
     """Draw all letters that the names of the story and of all other quests have, and return how many."""
-    from PIL import Image, ImageDraw, ImageFont
-
-    font = ImageFont.truetype(FONT, EM)
-    font.set_variation_by_axes([WEIGHT])
     free = json.loads((folder / FREE_QUESTS).read_text(encoding="utf-8")) if (folder / FREE_QUESTS).exists() else []
     side = json.loads((folder / SIDE_QUESTS).read_text(encoding="utf-8")) if (folder / SIDE_QUESTS).exists() else []
     names = [*_by_name(), *(q["name"] for q in side), *(n for war in free for place in war["places"] for n in (place["name"], *(q["name"] for q in place["quests"])))]
+    return write_letters(folder, names, open_font(EM, WEIGHT))
+
+
+def write_letters(folder: Path, names: Iterable[str], font: Any) -> int:
+    """The letters of these names, as `letters` reads them from the folder"""
+    from PIL import Image, ImageDraw
+
     chars = sorted({c for name in names for c in name} - {" "})
     scale, side = SIZE / EM, 40
     sheet, data = np.zeros((-(-len(chars) // COLUMNS) * CELL_H, COLUMNS * CELL_W), np.uint8), []
@@ -253,14 +266,13 @@ def draw(folder: Path = FOLDER) -> int:
         big = np.array(image)
         columns = np.flatnonzero(big.max(axis=0) > 90)
         left, right = int(columns[0]), int(columns[-1]) + 1
-        ink, advance = (right - left) / EM, HALF if char in NARROW else font.getlength(char) / EM
+        ink, advance = (right - left) / EM, font.getlength(char) / EM
         soft = cv2.GaussianBlur(big, (0, 0), SOFT / scale)
         edge = round(EDGE / scale)
         small = cv2.resize(soft[:, left - edge : right + edge], (_picture_width(ink), CELL_H), interpolation=cv2.INTER_AREA)
         y, x = i // COLUMNS * CELL_H, i % COLUMNS * CELL_W
         sheet[y : y + CELL_H, x : x + small.shape[1]] = small
-        start = (left - side) / EM - (1 - HALF if char in "《【" else (1 - HALF) / 2 if char == "・" else 0)
-        data.append([char, round(start, 4), round(ink, 4), round(advance, 4)])
+        data.append([char, round((left - side) / EM, 4), round(ink, 4), round(advance, 4)])
     (folder / f"{LETTERS}.png").write_bytes(cv2.imencode(".png", sheet)[1].tobytes())
     (folder / f"{LETTERS}.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8", newline="\n")
     letters.cache_clear()

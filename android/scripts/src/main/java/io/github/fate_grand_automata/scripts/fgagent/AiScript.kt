@@ -36,6 +36,7 @@ class AiParts @Inject constructor(
     val button: RunButton,
     val windows: WindowCloser,
     val loading: LoadingScreen,
+    val battles: KnownBattles,
 )
 
 /**
@@ -506,6 +507,9 @@ abstract class AiScript(
     /** Whether the player has said that the battle has a gimmick, so that it is worth the time to look at everything */
     protected open val isGimmick get() = false
 
+    /** Whether this run goes through the story */
+    protected open val isStory get() = false
+
     /** @param mark before all that it logs */
     private fun newPlayer(
         story: List<StoryBattle>,
@@ -519,7 +523,10 @@ abstract class AiScript(
         val plan = BattlePlan(setup, parts.files.tables)
         // After it was revived, the party is still in the same battle
         if (before == null) parts.models.begin()
-        val player = TurnPlayer(plan, parts.models, game(plan), story, isGimmick) { log(mark + it) }
+        val player =
+            TurnPlayer(plan, parts.models, game(plan), parts.battles.finder(story, isStory), isGimmick) {
+                log(mark + it)
+            }
         parts.game.start(setup.party)
         before?.let(player::goesOnFrom)
         before = null
@@ -679,11 +686,12 @@ abstract class AiScript(
     private fun currentScreen() = Screen.entries.firstOrNull { it in screens && isShown(it) }
 
     private fun isShown(screen: Screen) = when (screen) {
-        Screen.ToTitle -> isKorean && pictures[Marks.ToTitle] in places.toTitleRegion
+        Screen.ToTitle -> knows(Marks.ToTitle) && pictures[Marks.ToTitle] in places.toTitleRegion
 
-        Screen.ContinueBattle -> isKorean && pictures[Marks.ContinueBattle] in places.continueBattleRegion
+        Screen.ContinueBattle -> knows(Marks.ContinueBattle) &&
+            pictures[Marks.ContinueBattle] in places.continueBattleRegion
 
-        Screen.Title -> isKorean && pictures[Marks.TitleLink] in places.titleLinkRegion
+        Screen.Title -> knows(Marks.TitleLink) && pictures[Marks.TitleLink] in places.titleLinkRegion
 
         Screen.Battle -> parts.caster.isIdle()
 
@@ -711,25 +719,26 @@ abstract class AiScript(
 
         Screen.InterludeEnd -> images[Images.Close] in locations.interludeEndScreenClose
 
-        // There are only samples of the Korean ones
-        Screen.Notice -> isKorean && pictures[Marks.NoticeClose] in places.noticeCloseRegion
+        Screen.Notice -> knows(Marks.NoticeClose) && pictures[Marks.NoticeClose] in places.noticeCloseRegion
 
-        Screen.News -> isKorean && places.newsCloseRegion.exists(pictures[Marks.NewsClose], similarity = MIN_X)
+        Screen.News -> knows(Marks.NewsClose) &&
+            places.newsCloseRegion.exists(pictures[Marks.NewsClose], similarity = MIN_X)
 
-        Screen.Help -> isKorean && places.helpCloseRegion.exists(pictures[Marks.HelpClose], similarity = MIN_X)
+        Screen.Help -> knows(Marks.HelpClose) &&
+            places.helpCloseRegion.exists(pictures[Marks.HelpClose], similarity = MIN_X)
 
         // The party stands behind it
-        Screen.PartyRules -> isKorean && pictures[Marks.NoticeClose] in places.rulesCloseRegion &&
+        Screen.PartyRules -> knows(Marks.NoticeClose) && pictures[Marks.NoticeClose] in places.rulesCloseRegion &&
             parts.questStart.isParty()
 
-        Screen.AutoParty -> isKorean && pictures[Marks.AutoParty] in places.autoPartyRegion
+        Screen.AutoParty -> knows(Marks.AutoParty) && pictures[Marks.AutoParty] in places.autoPartyRegion
 
-        Screen.AutoPartyDone -> isKorean && pictures[Marks.ConfirmParty] in places.startQuestRegion
+        Screen.AutoPartyDone -> knows(Marks.ConfirmParty) && pictures[Marks.ConfirmParty] in places.startQuestRegion
 
-        Screen.StartQuestion -> isKorean && isAskedToStart()
+        Screen.StartQuestion -> knows(Marks.StartQuestion) && isAskedToStart()
 
         Screen.Touch ->
-            isKorean &&
+            knows(Marks.TouchScreen) &&
                 places.touchScreenRegion.exists(pictures[Marks.TouchScreen], similarity = MIN_TOUCH)
 
         Screen.Menu -> images[Images.Menu] in locations.menuScreenRegion
@@ -747,7 +756,8 @@ abstract class AiScript(
         Screen.CraftEssenceDetails -> images[Images.CEDetails] in locations.resultCeRewardDetailsRegion
     }
 
-    private val isKorean get() = prefs.gameServer is GameServer.Kr
+    /** Some of these have only been seen in Korean */
+    private fun knows(mark: Marks) = prefs.gameServer is GameServer.Kr || pictures.has(mark)
 
     /** Taps [image], which [isShown] has just found there. */
     protected fun tap(image: Pattern, region: Region) = region.find(image)?.region?.click()

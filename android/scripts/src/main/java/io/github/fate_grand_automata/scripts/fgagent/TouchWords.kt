@@ -6,6 +6,7 @@ import io.github.lib_automata.Pixels
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * The words with which the game asks for a tap anywhere, over a picture that can be as bright as they are. A blue light lies
@@ -16,11 +17,13 @@ import kotlin.math.roundToInt
  * @param words how they look on a dark screen that is [HEIGHT] high
  */
 internal class TouchWords(words: Pixels) {
-    private val template = MatchTemplate(GrayImage.of(words).relief())
+    private val sample = GrayImage.of(words).relief()
+    private val template = MatchTemplate(sample)
+    private val contrast = sample.contrast(0, 0)
 
     fun areOn(screen: Pixels) = score(screen) >= MIN_SCORE
 
-    /** Of the words there, it is at least 0.71. Of 180 other screens, at most 0.30 */
+    /** Of the words there, it is at least 0.68. Of 2,330 other screens, at most 0.35 */
     fun score(screen: Pixels): Double {
         val scale = screen.height / HEIGHT.toDouble()
         val left = (screen.width / 2 + X * scale).roundToInt()
@@ -33,7 +36,19 @@ internal class TouchWords(words: Pixels) {
             FloatArray(width * height) { i -> screen[left + i % width, top + i / width, RED].toFloat() },
         )
 
-        return template.findIn(red.resizeCubic(AREA_WIDTH, AREA_HEIGHT).relief())?.score ?: 0.0
+        val area = red.resizeCubic(AREA_WIDTH, AREA_HEIGHT).relief()
+        val match = template.findIn(area) ?: return 0.0
+
+        // Where there is almost nothing, the little that is there can have any shape
+        return if (area.contrast(match.x, match.y) < MIN_SHARE_CONTRAST * contrast) 0.0 else match.score
+    }
+
+    /** Of the part that is as large as the words */
+    private fun GrayImage.contrast(left: Int, top: Int): Double {
+        val all = List(sample.values.size) { this[left + it % sample.width, top + it / sample.width].toDouble() }
+        val mean = all.average()
+
+        return sqrt(all.sumOf { (it - mean) * (it - mean) } / all.size)
     }
 
     /** How much brighter each pixel is than the mean around it */
@@ -62,13 +77,18 @@ internal class TouchWords(words: Pixels) {
         const val RED = 2
         const val MIN_SCORE = 0.5
 
+        /** The words have 0.24 or more, also on a screen that is dimmed. An empty one has up to 0.01. */
+        const val MIN_SHARE_CONTRAST = 0.1
+
         const val HEIGHT = 720
 
         /** From the middle of the screen */
         const val X = -100
-        const val Y = 635
         const val AREA_WIDTH = 320
-        const val AREA_HEIGHT = 75
+
+        /** The top of the words is at 657, or at 632 on the screens for what the player got, or at 615 */
+        const val Y = 605
+        const val AREA_HEIGHT = 105
 
         const val AROUND = 7
         const val MOST = 60f

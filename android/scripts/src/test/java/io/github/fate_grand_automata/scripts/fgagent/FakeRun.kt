@@ -120,6 +120,7 @@ internal class FakeRun(first: At, private val setup: BattleSetup = BattleSetup(l
             every { leaveMenu() } returns false
         },
         loading = mockk { every { isShown() } returns false },
+        battles = mockk { every { finder(any(), any()) } answers { StoryFinder(firstArg()) } },
     )
 
     /** How [run] ends. A mistake of ours is none of the ways. */

@@ -1,0 +1,76 @@
+"""What the app gets for the Japanese server beside the Korean files."""
+import json
+import struct
+from pathlib import Path
+
+import pytest
+
+from harness import japan
+from harness.face_cache import Face
+
+ASSETS = Path(__file__).resolve().parent.parent / "android/app/src/main/assets"
+OWN = ASSETS / japan.FOLDER
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def letters_of(path):
+    data, at, found = path.read_bytes(), 7, set()
+    count, height = struct.unpack(">HB", data[4:7])
+    for _ in range(count):
+        found.add(chr(struct.unpack(">H", data[at : at + 2])[0]))
+        at += 15 + data[at + 14] * height
+    assert at == len(data)
+    return found
+
+
+def test_only_who_korea_does_not_have():
+    faces = [(Face(n, "", "", 5, file), Path(file)) for n, file in ((3, "c"), (1, "a"), (3, "c2"), (2, "b"))]
+    assert {n: str(path) for n, (_, path) in japan.first_faces(faces, {1}).items()} == {2: "b", 3: "c"}
+
+
+def test_costs():
+    def cost(qp, *items):
+        return {"qp": qp, "items": [{"item": {"id": i}, "amount": n} for i, n in items]}
+
+    servant = {"collectionNo": 470, "ascensionMaterials": {"0": cost(5, (6503, 2)), "1": cost(6, (6561, 3), (6564, 1))},
+               "skillMaterials": {str(n): cost(n) for n in range(1, 11)}}
+    # The last item has no picture, so nobody can know whether it is there
+    found = japan.costs([servant])
+    assert found["items"] == ["", "proof", "divine_lens"]
+    assert found["servants"]["470"][0] == [[5, 1, 2], [6, 2, 3, 0, 1]]
+    assert [step[0] for step in found["servants"]["470"][1]] == list(range(1, 11))
+
+
+def test_names_of_quests():
+    wars = [{"spots": [{"quests": [{"id": 5, "name": "燃える\u3000街"}, {"id": 6, "name": "other"}]}]}]
+    assert japan.quest_names(wars, {5}) == {"5": "燃える 街"}
+
+
+@pytest.mark.parametrize("kind", ["servants", "ces"])
+def test_nothing_is_there_twice(kind):
+    korean, new = ({row[0] for row in load(folder / "account/catalog.json")[kind]} for folder in (ASSETS, OWN))
+    assert new and not korean & new
+
+
+def test_every_card_has_a_portrait():
+    names = load(OWN / "account/catalog.json")
+    pictures = {p.stem for p in (OWN / "account/pictures").iterdir()}
+    assert pictures == {row[-1] for row in names["servants"]} | {row[3] for row in names["ces"]}
+    assert struct.unpack_from(">H", (OWN / "faces/ces.bin").read_bytes(), 4)[0] == len(names["ces"])
+    assert {row[0] for row in names["servants"]} <= {int(n) for n in load(OWN / "account/costs.json")["servants"]}
+    assert {key for key, _ in names["items"]} == {p.stem for p in (ASSETS / "Jp/items").iterdir()}
+
+
+def test_there_is_a_picture_of_every_letter():
+    names = load(OWN / "account/battle_names.json")
+    assert {c for name in names for c in name} - {" "} == letters_of(OWN / "faces/name_letters.bin")
+    quests = [*load(OWN / "quests/names.json").values(),
+              *(n for war in load(OWN / "quests/free_quests.json") for p in war["places"] for n in (p["name"], *(q["name"] for q in p["quests"])))]
+    assert {c for name in quests for c in name} - {" "} == letters_of(OWN / "quests/letters.bin")
+
+
+def test_every_battle_has_a_japanese_name():
+    assert {int(n) for n in load(OWN / "quests/names.json")} == japan.known_quests(ASSETS)

@@ -423,12 +423,16 @@ def screen_name(frame: Frame, loc: Locations) -> str | None:
 
 def asks_for_tap(frame: Frame, loc: Locations) -> bool:
     """Like "touch" above, but over a picture that can be as bright as the words, which have a blue light around them. So only
-    red counts, and how much brighter it is than what is around it. The words reach 0.71, 180 other screens 0.30."""
-    area = _relief(frame.crop_colour(loc.touch_screen)[..., 2])
+    red counts, and how much brighter it is than what is around it. The words reach 0.68, 2,330 other screens 0.35.
+    Where there is almost nothing, the little that is there can have any shape: the words have 0.24 or more of their
+    contrast, an empty screen up to 0.01."""
+    area = _relief(frame.crop_colour(loc.touch_words)[..., 2])
     words = _relief(load_template("touch_screen", frame.server))
     if any(a < b for a, b in zip(area.shape, words.shape)):
         return False
-    return float(cv2.matchTemplate(area, words, cv2.TM_CCOEFF_NORMED).max()) >= 0.5
+    _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, words, cv2.TM_CCOEFF_NORMED))
+    seen = area[y : y + words.shape[0], x : x + words.shape[1]]
+    return score >= 0.5 and float(seen.std()) >= 0.1 * float(words.std())
 
 
 def _relief(gray: np.ndarray) -> np.ndarray:

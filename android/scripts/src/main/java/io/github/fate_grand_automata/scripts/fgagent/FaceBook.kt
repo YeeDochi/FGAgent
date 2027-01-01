@@ -25,6 +25,9 @@ class FaceBook(private val data: ByteArray) {
     /** Mash fights with other skills since the second part of the story. These are her faces from before. */
     private val isFirstForm: BooleanArray
 
+    /** The same, to look whether the file fits to others */
+    val places get() = numbers.clone()
+
     internal val count get() = numbers.size
 
     /** Rows of the pictures, from the top */
@@ -128,6 +131,27 @@ class FaceBook(private val data: ByteArray) {
 
             return product / (norms[face] + 1e-6f)
         }
+    }
+
+    /**
+     * These faces and those of [more], which come after them. Both files need pictures of the same size.
+     *
+     * @param numberOf the number that a face of [more] gets instead of its own, `null` = it is left out
+     */
+    fun plus(more: FaceBook, numberOf: (number: Int) -> Int? = { it }): FaceBook {
+        require(more.width == width && more.height == height) { "The faces have another size" }
+        val added = more.numbers.indices.mapNotNull { face -> numberOf(more.numbers[face])?.let { face to it } }
+        val total = count + added.size
+        require(total <= 0xFFFF) { "There are too many faces" }
+        val all = ByteBuffer.allocate(HEADER + total * (NUMBER + size))
+        all.put(data, 0, MAGIC.length).putShort(total.toShort()).put(width.toByte()).put(height.toByte())
+        all.put(data, HEADER, data.size - HEADER)
+        for ((face, number) in added) {
+            all.putShort((if (more.isFirstForm[face]) number or FIRST_FORM else number).toShort())
+            all.put(more.data, more.start(face), size)
+        }
+
+        return FaceBook(all.array())
     }
 
     private fun start(face: Int) = HEADER + face * (NUMBER + size) + NUMBER

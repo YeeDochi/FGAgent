@@ -35,6 +35,9 @@ interface Pictures {
     /** It is kept for all who ask for it, so nobody may close it. */
     operator fun get(mark: Marks): Pattern
 
+    /** Whether there is a picture of it for this server. Nobody has cut all of them on every server */
+    fun has(mark: Marks): Boolean
+
     /**
      * The template of a character in the numbers of the battle screen, as big as on a 1080p screenshot. The caller has to close it.
      *
@@ -43,7 +46,10 @@ interface Pictures {
      */
     fun glyph(char: Char): Pattern
 
-    /** All pictures in a folder for the Korean server, by their names without ".png". They keep their size.
-     * The caller has to close them. */
+    /**
+     * All pictures in a folder, by their names without ".png". They keep their size. The caller has to close them.
+     *
+     * They are those of this server, and the Korean ones of which it has none. Icons are the same everywhere.
+     */
     fun folder(name: String, isColor: Boolean = false): Map<String, Pattern>
 }

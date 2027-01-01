@@ -27,7 +27,12 @@ class MissionRound @Inject constructor(
     private val notes: QuestNotes,
 ) : HarnessApi by api {
     private val missions by lazy {
-        MissionWalk(screen, scanner.readers.menus, MissionReader(scanner.readers.items))
+        MissionWalk(
+            screen,
+            scanner.readers.menus,
+            MissionReader(scanner.readers.items),
+            TouchWords(pictures[Marks.TouchScreen].pixels()),
+        )
     }
     private val weekly by lazy {
         WeeklyReader(

@@ -4,6 +4,7 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.fate_grand_automata.scripts.ai.ServantTables
 import io.github.fate_grand_automata.scripts.ai.checkModels
+import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.BattleNames
 import io.github.fate_grand_automata.scripts.fgagent.FaceBook
 import io.github.fate_grand_automata.scripts.fgagent.MissionFiles
@@ -16,6 +17,8 @@ import io.github.fate_grand_automata.scripts.fgagent.decks.DeckBook
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckStories
 import io.github.fate_grand_automata.scripts.fgagent.decks.SideQuests
 import io.github.fate_grand_automata.scripts.fgagent.growth.GrowthCosts
+import io.github.fate_grand_automata.scripts.prefs.IPreferences
+import kotlinx.serialization.json.Json
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,7 +29,7 @@ import kotlin.properties.ReadOnlyProperty
  * [GameDataUpdates] can put a newer version in its place.
  */
 @Singleton
-class GameData @Inject constructor(@ApplicationContext context: Context) : GameFiles {
+class GameData @Inject constructor(@ApplicationContext context: Context, private val prefs: IPreferences) : GameFiles {
     private val store by lazy {
         GameDataStore(File(context.filesDir, "game_data"), context.assets::open) {
             context.assets.list(it).orEmpty().toList()
@@ -40,17 +43,21 @@ class GameData @Inject constructor(@ApplicationContext context: Context) : GameF
 
     val version get() = store.version
 
+    /** The parts that belong to the server on which the game is played now */
+    val parts get() = GameParts(this, isJapanese)
+    private val isJapanese get() = prefs.gameServer is GameServer.Jp
+
     override fun open(path: String) = store.open(path)
 
     fun names(folder: String) = store.names(folder)
 
-    /** Something that is made from the files when it is needed, and again when there are new ones */
+    /** Something that is made from the files when it is needed, and again when there are new ones or another server */
     fun <T : Any> made(make: () -> T) = object : ReadOnlyProperty<Any?, T> {
-        private var last: Pair<Int, T>? = null
+        private var last: Pair<Pair<Int, Boolean>, T>? = null
 
         @Synchronized
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T {
-            val now = changes
+            val now = changes to isJapanese
 
             return last?.takeIf { it.first == now }?.second ?: make().also { last = now to it }
         }
@@ -62,8 +69,13 @@ class GameData @Inject constructor(@ApplicationContext context: Context) : GameF
     }
 
     /** Reads all of it once in the way in which it is used. A model that needs other numbers fails here as well. */
-    private fun check(files: GameFiles) = with(GameParts(files)) {
-        checkModels(tables, open = files::open)
+    private fun check(files: GameFiles) {
+        checkModels(GameParts(files).tables, open = files::open)
+        // What is only for Japan comes with the app, and has to fit to the new files
+        for (isJapanese in listOf(false, true)) check(GameParts(files, isJapanese))
+    }
+
+    private fun check(parts: GameParts) = with(parts) {
         faces
         catalog
         craftEssenceFaces
@@ -84,36 +96,81 @@ class GameData @Inject constructor(@ApplicationContext context: Context) : GameF
     }
 }
 
-/** Where everything is in the files, and how it is read. Each of these is read again each time. */
-class GameParts(private val files: GameFiles) {
+/**
+ * Where everything is in the files, and how it is read. Each of these is read again each time.
+ *
+ * @param isJapanese whether the game is the Japanese one. It has more cards than the Korean one, and the words on its screens are
+ * others. `python -m harness.japan` in FGAgent makes the files for it.
+ */
+class GameParts(private val files: GameFiles, private val isJapanese: Boolean = false) {
     private fun text(path: String) = files.read(path).decodeToString()
 
+    /** Where a file is that Japan has instead of the Korean one */
+    private fun own(path: String) = if (isJapanese) "$JAPAN/$path" else path
+
+    private fun catalog(folder: String) =
+        Catalog.parse(text("${folder}account/catalog.json"), text("${folder}account/command_codes.json"))
+
+    private val japaneseCatalog get() = catalog("$JAPAN/")
+    private val questNames
+        get() = if (isJapanese) {
+            Json.decodeFromString<Map<Int, String>>(
+                text("$JAPAN/quests/names.json"),
+            )
+        } else {
+            emptyMap()
+        }
+
     val tables get() = ServantTables.parse(text("ai/fgo_android_tables.json"))
-    val faces get() = FaceBook(files.read(FACES))
-    val catalog get() = Catalog.parse(text("account/catalog.json"), text("account/command_codes.json"))
-    val craftEssenceFaces get() = FaceBook(files.read("faces/ces.bin"))
+    val faces get() = FaceBook(files.read(FACES)).let {
+        if (isJapanese) it.plus(FaceBook(files.read("$JAPAN/$FACES"))) else it
+    }
+    val catalog get() = catalog("").let { if (isJapanese) it + japaneseCatalog else it }
+    val craftEssenceFaces: FaceBook
+        get() {
+            val korean = FaceBook(files.read(ESSENCES))
+            if (!isJapanese) return korean
+            // Each file counts the places in its own catalog. Korea can have got some of them since
+            val added = japaneseCatalog.craftEssences.keys.toList()
+            val known = catalog("").craftEssences.keys
+            val all = catalog
+
+            return korean.plus(FaceBook(files.read("$JAPAN/$ESSENCES"))) { place ->
+                added[place - 1].takeIf { it !in known }?.let(all::placeOf)
+            }
+        }
     val materialFaces get() = FaceBook(files.read("faces/materials.bin"))
-    val questLetters get() = QuestLetters(files.read("quests/letters.bin"))
+    val questLetters get() = QuestLetters(files.read(own("quests/letters.bin")))
     val battleNames
-        get() = BattleNames(text("account/battle_names.json"), QuestLetters(files.read("faces/name_letters.bin")))
+        get() = BattleNames(
+            text(own("account/battle_names.json")),
+            QuestLetters(files.read(own("faces/name_letters.bin"))),
+        )
+
+    /** The sentences of the weekly missions are only known in Korean */
     val missions
         get() = MissionFiles(
             MissionBook(text("quests/missions.json")),
             QuestLetters(files.read("quests/mission_letters.bin")),
-            QuestAtlas(text("quests/free_quests.json")),
+            QuestAtlas(text(own("quests/free_quests.json"))),
         )
     val deckBook get() = DeckBook.parse(text("decks/decks.json"))
     val deckStories get() = DeckStories.parse(text("decks/story.json"))
-    val sideQuests get() = SideQuests.parse(text("decks/quests.json"))
-    val growthCosts get() = GrowthCosts.parse(text("account/costs.json"))
+    val sideQuests get() = SideQuests.parse(text("decks/quests.json")).named(questNames)
+    val growthCosts
+        get() = GrowthCosts.parse(text("account/costs.json")).let {
+            if (isJapanese) it + GrowthCosts.parse(text("$JAPAN/account/costs.json")) else it
+        }
 
     val modelBook get() = ModelBook.parse(text("ai/models.json"))
 
     /** @param file one of those in [STORY] */
-    fun storyBattles(file: String) = StoryBattle.parse(text("$STORY/$file"))
+    fun storyBattles(file: String) = StoryBattle.parse(text("$STORY/$file"), questNames)
 
     companion object {
         const val STORY = "story"
         const val FACES = "faces/faces.bin"
+        private const val ESSENCES = "faces/ces.bin"
+        const val JAPAN = "servers/Jp"
     }
 }

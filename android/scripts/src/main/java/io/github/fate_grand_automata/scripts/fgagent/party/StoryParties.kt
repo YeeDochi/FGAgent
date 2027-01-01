@@ -29,6 +29,7 @@ import io.github.fate_grand_automata.scripts.fgagent.decks.DeckFiles
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckQuest
 import io.github.fate_grand_automata.scripts.fgagent.decks.DeckStoryBattle
 import io.github.fate_grand_automata.scripts.fgagent.decks.StoryFriend
+import io.github.fate_grand_automata.scripts.fgagent.decks.known
 import io.github.fate_grand_automata.scripts.fgagent.growth.MissingServants
 import io.github.fate_grand_automata.scripts.modules.BattleHudReader
 import io.github.fate_grand_automata.scripts.prefs.PartyPick
@@ -163,6 +164,13 @@ class StoryParties @Inject constructor(
     var started: StoryBattle? = null
         private set
 
+    /**
+     * What is known about the enemies of the quest that was opened last. Several if it isn't certain which of its battles comes, and
+     * none if nobody knows that quest. A battle that the game starts again has the same ones.
+     */
+    var expected = emptyList<StoryBattle>()
+        private set
+
     /** Who was in the support list the last time. Most of them are there the next time as well. */
     internal var friends = emptyList<StoryFriend>()
 
@@ -204,6 +212,7 @@ class StoryParties @Inject constructor(
         other = null
         last = null
         quest = quests.read(screen, at)
+        expected = quest?.battles.orEmpty()
         quest?.let {
             place = it.place
             log("Next quest: $it")
@@ -218,6 +227,7 @@ class StoryParties @Inject constructor(
         isAgain = false
         isDone = false
         quest = null
+        expected = battles.flatMap(decks.sideQuests::known)
         other = battles.map { Target(it, decks.sideQuests.quest(it), isLimited = it.restricted) }
             .maxByOrNull { target -> target.quest.enemies.sumOf { it.totalHp } }
         last = other

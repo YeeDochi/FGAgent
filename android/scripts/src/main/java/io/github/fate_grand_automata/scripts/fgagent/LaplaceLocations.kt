@@ -43,6 +43,9 @@ class LaplaceLocations @Inject constructor(transforms: IScriptAreaTransforms) :
     /** Where the game asks for a tap anywhere: on its title, and when a servant got something new in the story */
     val touchScreenRegion = Region(-200, 1270, 640, 150).xFromCenter()
 
+    /** The word Touch over an arrow to the first support, while the game accepts nobody else */
+    val touchGuestRegion = Region(-220, 150, 440, 130).xFromCenter()
+
     /** The word TIPS on the screen that is shown while the game loads */
     val loadingTipsRegion = Region(-200, 300, 416, 172).xFromCenter()
 

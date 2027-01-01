@@ -35,7 +35,7 @@ class BattleView(
  *
  * All positions are 0-based. A "member" is a position in [BattlePlan.members].
  *
- * @param story its enemies are used instead of those of the [plan] if this is one of its battles
+ * @param story knows the enemies of many battles. They are used instead of those of the [plan] if this is one of them
  */
 class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder? = null) {
     private val allies = plan.members.map { Ally(it) }
@@ -67,7 +67,7 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     /** Whether the wave is still that of the battle before the party was revived, see [goesOnFrom] */
     private var isRevived = false
 
-    /** What the story database knows about this wave */
+    /** What is known about this wave from outside of the screen */
     var found: StoryFinder.Found? = null
         private set
 
@@ -154,15 +154,22 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
         stars = view.hud.stars
         cardStars = view.cardStars
         // After the first turn, enemies are hurt and look like those of no battle
-        if (foes.turn == 0 && found == null) recognize(view.hud)
+        if (foes.turn == 0 && found?.isLikely != false) recognize(view.hud, view.facts.enemiesLeft)
         foes.see(view.hud, view.facts)
         enemiesLeft = view.facts.enemiesLeft?.takeIf { it >= foes.standing }
     }
 
-    private fun recognize(hud: BattleHud) {
-        val found = story?.look(wave, max(waves, wave), hud) ?: return
+    /** The first look can be wrong, so one that is certain takes the place of a guess. */
+    private fun recognize(hud: BattleHud, enemiesLeft: Int?) {
+        val found = story?.look(wave, max(waves, wave), hud, enemiesLeft) ?: return
+        if (this.found != null && found.isLikely) return
         this.found = found
-        foes = Foes(found.wave.front.values.toList(), found.wave.front.keys.toList(), found.wave.reserve)
+        foes = Foes(
+            found.wave.front.values.toList(),
+            found.wave.front.keys.toList(),
+            found.wave.reserve,
+            isGuess = found.isLikely,
+        )
     }
 
     /** Positions in [AiBattleState.enemies] where somebody else stands since the last call */
@@ -271,8 +278,15 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
     /** One for each wave that is still to come, as the game counts them. Empty where nobody knows who is in it. */
     private fun knownWaves(): List<List<BattleSetup.Enemy?>> {
         val left = max(waves, wave) - wave
-        val known =
-            found?.later?.map { wave -> List(SLOTS) { wave.front[it] } + wave.reserve } ?: plan.setup.waves.drop(wave)
+        val found = found
+        val known = when {
+            found == null -> plan.setup.waves.drop(wave)
+
+            // Others like them will come, but nobody knows who
+            found.isLikely -> emptyList()
+
+            else -> found.later.map { wave -> List(SLOTS) { wave.front[it] } + wave.reserve }
+        }
 
         return List(left) { known.getOrElse(it) { emptyList() } }
     }
@@ -480,7 +494,8 @@ class BattleMemory(private val plan: BattlePlan, private val story: StoryFinder?
                 charge = if (most > 0) (charge + turn - chargeReadAt) % (most + 1) else 0,
                 maxCharge = most,
                 buffs = spec.buffs.map { it.copy(isInnate = true) },
-                attribute = spec.attribute,
+                // Somebody else can have the same HP
+                attribute = spec.attribute.takeIf { !isGuess || className == spec.className },
                 atk = spec.atk,
                 breakBars = breakBars,
                 npAoe = spec.isNpAoe,

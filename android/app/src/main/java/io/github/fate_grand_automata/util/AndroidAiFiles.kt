@@ -61,7 +61,7 @@ class AndroidAiFiles @Inject constructor(
         problem = { path, own -> modelProblem(context, path, own) },
     ),
     DeckFiles {
-    private val parts = GameParts(data)
+    private val parts get() = data.parts
     private val folder get() = aiFolder(context)
     private val setupFile get() = File(folder, "battle.json")
 
@@ -161,6 +161,8 @@ class AndroidAiFiles @Inject constructor(
 
     override val storyBattles: List<StoryBattle>
         get() {
+            // With the names of one server
+            val parts = parts
             val known = data.names(GameParts.STORY).associateWith { name -> { parts.storyBattles(name) } }
             val added = storyFolder.listFiles { file -> file.extension == "json" }.orEmpty()
                 .associate { file -> file.name to { StoryBattle.parse(file.readText()) } }

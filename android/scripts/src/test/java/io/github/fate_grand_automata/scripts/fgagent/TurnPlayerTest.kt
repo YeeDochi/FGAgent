@@ -90,7 +90,7 @@ class TurnPlayerTest {
         player(modelsWith(policy), setup, story)
 
     private fun player(models: Models, setup: BattleSetup = party, story: List<StoryBattle> = emptyList()) =
-        TurnPlayer(BattlePlan(setup, tables), CheckedModels(models), battle, story) { log += it }
+        TurnPlayer(BattlePlan(setup, tables), CheckedModels(models), battle, StoryFinder(story)) { log += it }
 
     @Test
     fun skillsThenCards() {

@@ -70,6 +70,7 @@ class LoadingScreenTest {
             button = mockk(relaxed = true),
             windows = mockk(),
             loading = mockk { every { isShown() } answers { start.elapsedNow() < loadsFor } },
+            battles = mockk { every { finder(any(), any()) } answers { StoryFinder(firstArg()) } },
         )
         val run = object : AiScript(mockk(), screens, parts, setOf(Screen.Menu)) {
             override val patience = 1.seconds

@@ -30,7 +30,7 @@ class AndroidAccountFiles @Inject constructor(
     private val data: GameData,
     private val book: AccountBook,
 ) : AccountFiles {
-    private val parts = GameParts(data)
+    private val parts get() = data.parts
     private val file get() = File(book.folder, FILE)
     private val looks get() = CardLooks(File(book.folder, "unclear"))
 
@@ -296,9 +296,9 @@ class AndroidAccountFiles @Inject constructor(
     }
 
     /** @param name as in the [catalog]. @return `null` if there is no such picture */
-    fun portrait(name: String) = picture("account/pictures/$name.webp")
+    fun portrait(name: String) = "account/pictures/$name.webp".let { picture(it) ?: picture("${GameParts.JAPAN}/$it") }
 
-    fun item(key: String) = picture("Kr/items/$key.png")
+    fun item(key: String) = picture("Kr/items/$key.png") ?: picture("Jp/items/$key.png")
 
     /** @param name as in [UnclearCard.picture] */
     fun look(name: String) = looks.read(name)
