@@ -233,7 +233,21 @@ class ItemListReader(
         image: GrayImage = picture.gray,
         hasCommas: Boolean = true,
         pitch: Double = font.pitch / size,
-    ): Int? {
+    ): Int? = text(picture, x, y, size, image, hasCommas, pitch)?.toIntOrNull()
+
+    /** The same for QP, of which an account can have more than an [Int] holds */
+    internal fun qp(picture: MenuPicture, at: Point): Long? =
+        text(picture, at.x, at.y, font.smaller, picture.gray, hasCommas = true, font.pitch / font.smaller)?.toLong()
+
+    private fun text(
+        picture: MenuPicture,
+        x: Number,
+        y: Number,
+        size: Double,
+        image: GrayImage,
+        hasCommas: Boolean,
+        pitch: Double,
+    ): String? {
         val comma = if (hasCommas) font.comma else 0.0
         val step = picture.scale / size
         var text = ""
@@ -258,7 +272,7 @@ class ItemListReader(
             text = first.index.toString() + text
         }
 
-        return text.takeIf { it.isNotEmpty() && (it[0] != '0' || it == "0") }?.toIntOrNull()
+        return text.takeIf { it.isNotEmpty() && (it[0] != '0' || it == "0") }
     }
 
     /** One that stands somewhere else. Its place can be off by a pixel. @param at its last digit on the Korean server */

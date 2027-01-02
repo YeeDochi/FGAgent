@@ -76,7 +76,7 @@ class GameData @Inject constructor(@ApplicationContext context: Context, private
     /** Reads all of it once in the way in which it is used. A model that needs other numbers fails here as well. */
     private fun check(files: GameFiles) {
         checkModels(GameParts(files).tables, open = files::open)
-        // What is only for Japan comes with the app, and has to fit to the new files
+        // Those for Japan are added to the Korean ones, so both have to fit together
         for (isJapanese in listOf(false, true)) check(GameParts(files, isJapanese))
     }
 

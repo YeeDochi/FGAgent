@@ -30,6 +30,7 @@ STAGES = 4  # ascension faces: 0 = first art to 3 = final art
 WORKERS = 6
 ATTEMPTS = 5
 PNG_MAGIC = b"\x89PNG"
+MORE = "moreFaces"  # in our copy of the index, see `with_more`
 
 
 # Mash in the armour that she wears since the second part of the story
@@ -76,17 +77,31 @@ def faces_of(index: list[dict[str, Any]]) -> list[Face]:
             continue
         files = [f"f_{row['id']}{stage}.png" for stage in range(STAGES)]
         files += [f"f_{c['battleCharaId']}0.png" for c in (row.get("costume") or {}).values()]
+        files += row.get(MORE, [])
         out += [Face(row["collectionNo"], row["name"], row["className"], row["rarity"], f) for f in dict.fromkeys(files)]
     return out
+
+
+def with_more(index: list[dict[str, Any]], servants: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The index with the portraits that only the long list of `servants` names. 467 (François Prelati) is two people, and the game
+    shows both on one card."""
+    more = {s["id"]: [url.rsplit("/", 1)[1] for kind, urls in s["extraAssets"]["faces"].items() if kind not in ("ascension", "costume")
+                      for url in urls.values()] for s in servants}
+    return [row | {MORE: files} if (files := more.get(row["id"])) else row for row in index]
 
 
 def materials_of(index: list[dict[str, Any]]) -> list[Face]:
     return [Face(0, row["name"], row["className"], row["rarity"], row["face"].rsplit("/", 1)[1]) for row in index]
 
 
+def _is_bond(row: dict[str, Any]) -> bool:
+    """`flag` is only the first one that Atlas Academy knows, and for 2533 (約束の未来へ) it is "unknown"."""
+    return "svtEquipFriendShip" in (row.get("flag"), *row.get("flags", ()))
+
+
 def ces_of(index: list[dict[str, Any]]) -> list[Face]:
     """All craft essences, also those that only give experience."""
-    return [Face(row["collectionNo"], row["name"], "", row["rarity"], row["face"].rsplit("/", 1)[1], row.get("flag") == "svtEquipFriendShip")
+    return [Face(row["collectionNo"], row["name"], "", row["rarity"], row["face"].rsplit("/", 1)[1], _is_bond(row))
             for row in index if row["collectionNo"]]
 
 
@@ -121,6 +136,9 @@ def update(folder: str | Path = DEFAULT_DIR, region: str = "KR", *, retry: bool 
         rows = [row for url in urls for row in json.loads(_get(url) or "[]")]
         if not rows:
             raise OSError(f"Atlas Academy has no {file} for {region}")
+        # `harness.game_data update` gets it before
+        if file == "basic_servant.json" and (long := Path(folder) / "atlas" / f"nice_servant_{region}.json").is_file():
+            rows = with_more(rows, json.loads(long.read_text(encoding="utf-8")))
         (root / file).write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
         faces += parse(rows)
     # Costume entries that only change the figure in battle have no portrait. They are asked for once.

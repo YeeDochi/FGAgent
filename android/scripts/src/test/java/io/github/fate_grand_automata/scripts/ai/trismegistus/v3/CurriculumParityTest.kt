@@ -116,7 +116,7 @@ class CurriculumParityTest {
             )
         },
         items = samples.items.zip(case.items) { key, count -> OwnedItem(key, count) },
-        qp = case.qp,
+        qp = case.qp.toLong(),
         materials = OwnedMaterials(embers = mapOf("4*/ALL" to case.embers)),
         partyLimit = case.limit,
     )

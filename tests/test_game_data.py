@@ -23,7 +23,8 @@ def assets(tmp_path):
         file = folder / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(name.encode())
-    write(folder, "account/catalog.json", {"servants": [1, 2], "ces": [1]})
+    write(folder, "account/catalog.json", {"servants": [[1], [2]], "ces": [[1]]})
+    write(folder, gd.JAPAN, {"servants": [[2], [3]], "ces": [[7]]})
     write(folder, "quests/free_quests.json", [{"places": [{"quests": [1, 2]}, {"quests": [3]}]}])
     write(folder, "story/war_100.json", {"battles": [1]})
     return folder
@@ -56,9 +57,14 @@ def test_a_version_only_if_something_is_different(assets, tmp_path):
     story.write_bytes(story.read_bytes().replace(b"\n", b"\r\n"))
     assert gd.pack(assets, tmp_path, today=TODAY) is None
 
-    write(assets, "account/catalog.json", {"servants": [1, 2, 3], "ces": [1]})
+    write(assets, "account/catalog.json", {"servants": [[1], [2], [3]], "ces": [[1]]})
     offer = gd.pack(assets, tmp_path, today=TODAY)
+    # Japan had that one before
     assert (offer["version"], offer["summary"]) == (2026122802, "서번트 1개 추가")
+
+    write(assets, gd.JAPAN, {"servants": [[2], [3], [4]], "ces": [[7]]})
+    offer = gd.pack(assets, tmp_path, today=TODAY)
+    assert (offer["version"], offer["summary"]) == (2026122803, "일본 서버의 서번트 1개 추가")
 
 
 def test_the_version_never_goes_back():
@@ -122,7 +128,7 @@ def test_the_app_takes_every_file_of_the_bundle():
     allowed = [re.compile(p) for p in re.findall(r'"""(.+?)"""', code[code.index("private val PATHS"):])]
     names = [*gd.files_of(gd.ASSETS), gd.STAMP]
 
-    assert len(allowed) == 9
+    assert len(allowed) == 14
     assert [n for n in names if not any(p.fullmatch(n) for p in allowed)] == []
     assert f"const val SCHEMA = {gd.SCHEMA}\n" in code.replace("\r\n", "\n")
 

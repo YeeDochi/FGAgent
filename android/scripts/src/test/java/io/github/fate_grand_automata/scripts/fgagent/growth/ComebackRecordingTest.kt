@@ -807,7 +807,7 @@ class ComebackRecordingTest {
             return true
         }
 
-        fun raised(servant: Int, level: Int): Pair<Int, Int>? {
+        fun raised(servant: Int, level: Int): Pair<Int, Long>? {
             if (troubles()) throw ScreenLostException("The list of servants did not come back")
 
             return owned(servant).level.takeIf { it > level }?.let { it to real.qp!! }
@@ -918,7 +918,7 @@ class ComebackRecordingTest {
         val real = Account(
             own,
             items = items,
-            qp = listOf(0, 250_000, 5_000_000, 50_000_000, 50_000_000).random(random),
+            qp = listOf(0L, 250_000, 5_000_000, 50_000_000, 50_000_000).random(random),
             materials = OwnedMaterials(embers = mapOf(EMBERS to listOf(0, 5, 45, 200, 200).random(random))),
             partyLimit = listOf(null, null, 20, 40, 60, 80, 113, 113).random(random),
         )

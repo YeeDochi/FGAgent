@@ -95,6 +95,27 @@ class GameDataStoreTest {
         assertThat(store.text("story/war_101.json")).isEqualTo("101 of the app")
     }
 
+    /** A servant that is new in Japan must not need a new app. */
+    @Test
+    fun whatTheJapaneseServerHasComesWithItToo() {
+        val files = listOf(
+            "servers/Jp/account/catalog.json",
+            "servers/Jp/account/pictures/f_5062000.webp",
+            "servers/Jp/faces/faces.bin",
+            "servers/Jp/quests/letters.bin",
+            "Jp/command_codes/250.png",
+            "Jp/items/reliquary.png",
+        )
+        val store = store()
+        store.install(zip(2026122801, *files.map { it to "new" }.toTypedArray()))
+
+        for (file in files) assertThat(store.text(file)).isEqualTo("new")
+        // Buttons and digits belong to the code
+        for (path in listOf("Jp/ok.png", "Jp/battle_digits/1.png", "servers/Jp/code.so")) {
+            assertFailsWith<GameDataException>(path) { store.install(zip(2026122802, path to "bad")) }
+        }
+    }
+
     @Test
     fun aNewerAppThrowsTheDownloadAway() {
         store().install(zip(2026122801, "decks/decks.json" to "new"))

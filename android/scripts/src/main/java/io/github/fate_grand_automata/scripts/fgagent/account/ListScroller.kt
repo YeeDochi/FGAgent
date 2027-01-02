@@ -166,8 +166,13 @@ class ListScroller(
         if (up > 0) screen.swipe(x, y, y - up) else screen.swipe(x, y + up, y)
     }
 
+    /** A tap at the upper end of the scroll bar goes almost there at once. With swipes alone, 897 cards took 2 minutes. */
     private fun toTop(): Look {
         var look = look()
+        if (look.bar != null && look.bar!!.first > layout.barY.first + FAR_FROM_TOP) {
+            screen.tap(layout.barMiddle(screen.stage), layout.barY.first + BAR_TAP)
+            look = look()
+        }
         var ignored = 0
         repeat(MAX_PAGES) {
             if (look.bar != null && isAtTop(look)) {
@@ -339,6 +344,12 @@ class ListScroller(
         /** Swipes in a row that the game may ignore before the end of the list */
         private const val MAX_IGNORED = 5
         private const val BAR_SLACK = 5
+
+        /** The handle is further down than after a swipe or two of a long list, so a tap on the bar is faster */
+        private const val FAR_FROM_TOP = 20
+
+        /** Where on the bar to tap. This was tried on a phone (2027-01-02), and one tap went from the last row to the second. */
+        private const val BAR_TAP = 8
 
         /** The handle is this close to where it should end: worth a look whether this is the end */
         private const val NEAR_END = 40

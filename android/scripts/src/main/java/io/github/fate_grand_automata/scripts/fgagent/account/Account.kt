@@ -124,7 +124,7 @@ data class Account(
     val servants: List<OwnedServant> = emptyList(),
     val craftEssences: List<OwnedCraftEssence> = emptyList(),
     val items: List<OwnedItem> = emptyList(),
-    val qp: Int? = null,
+    val qp: Long? = null,
     val materials: OwnedMaterials = OwnedMaterials(),
     @SerialName("mystic_codes")
     @Serializable(with = MysticCodeKeys::class)

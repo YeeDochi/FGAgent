@@ -502,7 +502,7 @@ class FreeQuestWalk(
          * Banners that can have a number, but have no map with free quests for Saint Quartz. Those on the globe of the Ordeal Call give
          * something else. Its chapters have banners of their own.
          */
-        val NO_CHAPTERS = listOf(MenuWord.RecordBanner, MenuWord.InterludeBanner, MenuWord.OrdealBanner)
+        val NO_CHAPTERS = RECORDS + MenuWord.InterludeBanner + MenuWord.OrdealBanner
 
         /** From the number of a chapter to its banner */
         const val BANNER_Y = 80

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from harness import japan, missions
-from harness.face_cache import Face
+from harness.face_cache import Face, ces_of, faces_of, with_more
 
 ASSETS = Path(__file__).resolve().parent.parent / "android/app/src/main/assets"
 OWN = ASSETS / japan.FOLDER
@@ -29,6 +29,25 @@ def letters_of(path):
 def test_only_who_korea_does_not_have():
     faces = [(Face(n, "", "", 5, file), Path(file)) for n, file in ((3, "c"), (1, "a"), (3, "c2"), (2, "b"))]
     assert {n: str(path) for n, (_, path) in japan.first_faces(faces, {1}).items()} == {2: "b", 3: "c"}
+
+
+def test_bonds_by_any_flag():
+    """Atlas Academy calls the first flag of 2533 unknown. Then the app counted one card more than the game."""
+    row = {"collectionNo": 2533, "name": "約束の未来へ", "rarity": 4, "face": "https://x/f_93116700.png"}
+    assert ces_of([row | {"flag": "unknown", "flags": ["svtEquipFriendShip"]}])[0].is_bond
+    assert ces_of([row | {"flag": "svtEquipFriendShip"}])[0].is_bond
+    assert not ces_of([row | {"flag": "normal", "flags": []}])[0].is_bond
+    assert next(ce for ce in load(OWN / "account/catalog.json")["ces"] if ce[0] == 2533)[4] == 1
+
+
+def test_portraits_of_two_people_on_one_card():
+    """Only the long list names them"""
+    rows = [{"id": n, "collectionNo": n, "name": "", "className": "caster", "type": "normal", "rarity": 5} for n in (466, 467)]
+    url = "https://x/JP/Faces/f_{}.png"
+    faces = {"ascension": {"1": url.format("4670")}, "costume": {"9": url.format("99")}, "transformGroup": {"1": url.format("4670_group")}}
+    servants = [{"id": 466, "extraAssets": {"faces": {}}}, {"id": 467, "extraAssets": {"faces": faces}}]
+    found = [face.file for face in faces_of(with_more(rows, servants))]
+    assert len(found) == 9 and found[-1] == "f_4670_group.png"
 
 
 def test_costs():

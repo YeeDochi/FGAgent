@@ -662,7 +662,7 @@ class ComebackWalkTest {
         val readers = AccountSamples.readers
 
         assertEquals(columns[1].toIntOrNull(), readers.neededQp(picture))
-        assertEquals(columns[2].toIntOrNull(), readers.qp(picture))
+        assertEquals(columns[2].toLongOrNull(), readers.qp(picture))
         assertEquals(columns[4] == "ok", BUTTONS.isAsking(picture))
     }
 

@@ -115,7 +115,7 @@ abstract class ListPhone(width: Int = Drawing.WIDTH) : MenuScreen {
     protected abstract fun place(): Double
     protected abstract fun draw(place: Double): MenuPicture
 
-    override fun tap(x: Int, y: Int) = error("There is nothing at $x, $y")
+    override fun tap(x: Int, y: Int): Unit = error("There is nothing at $x, $y")
     override fun wait(duration: Duration) = Unit
 }
 
@@ -133,6 +133,7 @@ abstract class ListPhone(width: Int = Drawing.WIDTH) : MenuScreen {
  * @param isDark whether a card can't be chosen, e.g. as its skills are at the highest level
  * @param width of the screen
  * @param off how far the cards are to the right of the middle on a longer screen. Each list of the game has its own way
+ * @param worksBar whether a tap on the scroll bar does anything
  * @param extra what else is there. It gets the upper left corner of a card for its number, from the left end of the screen
  */
 class CardListPhone(
@@ -151,9 +152,14 @@ class CardListPhone(
     private val isDark: (Int) -> Boolean = { false },
     width: Int = Drawing.WIDTH,
     off: Int = 0,
+    private val worksBar: Boolean = true,
     private val extra: Drawing.((Int) -> Point) -> Unit = {},
 ) : ListPhone(width) {
     var offset = scrolled.toDouble()
+        private set
+
+    /** On the scroll bar */
+    var taps = 0
         private set
 
     /** Upper end of the first card at the top of the list */
@@ -223,6 +229,16 @@ class CardListPhone(
         )
 
         return drawing.toPicture()
+    }
+
+    /** The middle of the handle goes where the scroll bar is tapped. */
+    override fun tap(x: Int, y: Int) {
+        if (!hasBar || abs(x - layout.barMiddle(stage)) > 12 || y !in layout.barY) return super.tap(x, y)
+        taps++
+        if (!worksBar) return
+        val way = layout.barY.last - short - layout.barY.first - handle
+        offset = (longest * (y - layout.barY.first - handle / 2) / way).coerceIn(0.0, longest)
+        isMoving = true
     }
 
     override fun swipe(x: Int, fromY: Int, toY: Int) {

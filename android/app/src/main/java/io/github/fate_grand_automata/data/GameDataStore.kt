@@ -180,7 +180,7 @@ class GameDataStore(
 
     companion object {
         /** Which form the files have. Goes up together with the one in `harness/game_data.py` */
-        const val SCHEMA = 3
+        const val SCHEMA = 4
         private const val STAMP = "game_data.json"
         private const val MAX_SIZE = 400_000_000L
 
@@ -194,7 +194,13 @@ class GameDataStore(
             """faces/\w+\.bin""",
             """quests/\w+\.(json|bin)""",
             """story/war_\d+\.json""",
-            """Kr/(banners|ces|items|mystic_codes)/[\w+]+\.png""",
+            """Kr/(banners|ces|command_codes|items|mystic_codes)/[\w+]+\.png""",
+            // What the Japanese server has beside that, or instead of it
+            """Jp/(banners|command_codes|items)/\w+\.png""",
+            """servers/Jp/account/\w+\.json""",
+            """servers/Jp/account/pictures/\w+\.webp""",
+            """servers/Jp/faces/\w+\.bin""",
+            """servers/Jp/quests/\w+\.(json|bin)""",
         ).map(::Regex)
 
         private fun sha256(file: File): String {

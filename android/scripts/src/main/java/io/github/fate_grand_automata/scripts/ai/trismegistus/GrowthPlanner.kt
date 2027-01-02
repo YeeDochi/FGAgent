@@ -216,7 +216,7 @@ class GrowthPlanner(
             it.before
         }
         val chosen = (party.members + others.filter { it !in party.members }).take(GrowthState.SLOTS)
-        val qp = account.qp ?: 0
+        val qp = (account.qp ?: 0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val embers = account.materials.embers.values.sum()
         val limits = account.servants.associate { it.number to it.maxLevel }
         // What stands between them and more levels

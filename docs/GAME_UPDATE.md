@@ -2,6 +2,8 @@
 
 새 서번트, 새 특이점, 새 개념예장이 한국 서버에 나왔을 때의 순서입니다. 명령은 저장소 맨 위 폴더에서 실행합니다.
 
+**사람이 버튼으로 하는 방법은 [`DATA_PAGE.md`](DATA_PAGE.md)에 있습니다.** 아래는 그 버튼이 하는 일과 모델까지 바꿀 때의 순서입니다.
+
 ## 언제 해야 하나
 
 | 나온 것 | 데이터 (1단계) | 모델 재학습 (2단계) |
@@ -24,7 +26,7 @@
 .\.venv\Scripts\python.exe -m harness.game_data update   # 받아서 앱의 파일까지 모두 다시 만들기 (10분쯤, 처음에는 더 걸림)
 ```
 
-`update`가 하는 일은 순서대로 20가지입니다. 앞의 결과를 뒤에서 쓰므로 하나씩 따로 돌리지 않는 것이 좋습니다. 중간에 멈추면 몇 번째였는지 알려 주고, 고친 뒤 `update --from <번호>`로 이어 갑니다.
+`update`가 하는 일은 순서대로 22가지입니다. 앞의 결과를 뒤에서 쓰므로 하나씩 따로 돌리지 않는 것이 좋습니다. 중간에 멈추면 몇 번째였는지 알려 주고, 고친 뒤 `update --from <번호>`로 이어 갑니다.
 
 | 번호 | 만드는 것 |
 |---|---|
@@ -34,20 +36,22 @@
 | 7 | 주간 미션의 단어, 프리 퀘스트와 요일 퀘스트의 적과 재료 드롭률, 챕터 배너 |
 | 8~9 | 스토리 전투. 새 챕터는 스스로 찾아 받음 |
 | 10 | 스토리 밖의 전투: 프리 퀘스트, 요일 퀘스트, 막간의 이야기, 강화 퀘스트. 시바가 파티를 고를 때 씀 |
-| 11~18 | 퀘스트 이름의 글자, 얼굴, 그림, 목록, 파티에 쓰는 서번트와 예장(`atlas_cards`), 파티, 전투 표 (앱이 쓰는 형태) |
-| 19~21 | 앱과 PC가 같은 답을 내는지 비교하는 시험 자료 |
+| 11~17 | 퀘스트 이름의 글자, 얼굴, 그림, 목록, 파티에 쓰는 서번트와 예장(`atlas_cards`), 파티 (앱이 쓰는 형태) |
+| 18 | 일본 서버의 자료 |
+| 19 | 전투 표 |
+| 20~22 | 앱과 PC가 같은 답을 내는지 비교하는 시험 자료 |
 
-새 커맨드 코드(각인)는 여기에 없습니다. `chaldeas/data`를 새로 받은 뒤 `-m harness.port_codes`를 따로 돌립니다. 새 버프 아이콘도 여기에 없습니다. `-m harness.port_buffs`를 따로 돌립니다. 두 그림은 데이터 묶음에 넣지 않고 앱과 함께 배포합니다. 이미 설치된 앱은 모르는 파일이 든 묶음을 받지 않기 때문입니다.
+한국의 새 커맨드 코드(각인)는 여기에 없습니다. `chaldeas/data`를 새로 받은 뒤 `-m harness.port_codes`를 따로 돌리면 묶음에 들어갑니다. 새 버프 아이콘도 여기에 없습니다. `-m harness.port_buffs`를 따로 돌립니다. 이 그림은 이름이 코드와 짝이라 묶음에 넣지 않고 앱과 함께 배포합니다.
 
-**일본 서버의 자료**는 위의 순서에 없습니다. `update`가 끝난 뒤 따로 돌립니다.
+**일본 서버의 자료**(`harness/japan.py`)는 한국에 없는 서번트와 예장, 재료, 커맨드 코드를 한국 자료에 더하고(`servers/Jp`, `Jp/items`, `Jp/command_codes`), 화면과 비교하는 이름과 글자, 챕터 배너, 주간 미션의 문장은 일본 것을 따로 둡니다. 한국 파일은 건드리지 않습니다. 이것만 다시 만들려면 아래처럼 돌립니다. `--fresh`를 빼면 `harness_cache`에 있는 목록을 그대로 씁니다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m harness.japan android/app/src/main/assets
+.\.venv\Scripts\python.exe -m harness.japan android/app/src/main/assets --fresh
 ```
 
-한국에 없는 서번트와 예장, 재료, 커맨드 코드는 한국 자료에 더하고(`servers/Jp`, `Jp/items`, `Jp/command_codes`), 화면과 비교하는 이름과 글자, 챕터 배너, 주간 미션의 문장은 일본 것을 따로 둡니다. 한국 파일은 건드리지 않습니다. 목록은 `harness_cache/jp`와 `harness_cache/atlas/jp`에 남으므로, 새로 받으려면 그 안의 `basic_servant.json`, `basic_equip.json`, `nice_war.json`을 지우고 돌립니다. 글자를 그리는 글꼴(Noto Sans CJK)은 안드로이드의 `/system/fonts/NotoSansCJK-Regular.ttc`를 `harness_cache/fonts`에 복사해 둡니다.
+글자를 그리는 글꼴(Noto Sans CJK)은 안드로이드의 `/system/fonts/NotoSansCJK-Regular.ttc`를 `harness_cache/fonts`에 복사해 둡니다.
 
-이 파일들은 데이터 묶음(`pack`)에 넣지 않고 앱과 함께 배포합니다. 이미 설치된 앱은 모르는 파일이 든 묶음을 받지 않기 때문입니다.
+일본 자료도 묶음에 들어갑니다(형식 4, 0.1.3부터). 0.1.2까지의 앱은 이 묶음을 받지 못하고, `새 버전의 앱이 필요합니다`가 뜹니다.
 
 Windows의 Noto Sans KR 글꼴이 있어야 합니다. 모델은 건드리지 않습니다.
 
@@ -129,7 +133,7 @@ Windows의 Noto Sans KR 글꼴이 있어야 합니다. 모델은 건드리지 �
 데이터만 바뀐 때에는 APK를 새로 깔지 않아도 됩니다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m harness.game_data pack      # 앱의 파일을 묶음 하나로: dist/game-data (23MB쯤, git에 넣지 않음)
+.\.venv\Scripts\python.exe -m harness.game_data pack      # 앱의 파일을 묶음 하나로: dist/game-data (35MB쯤, git에 넣지 않음)
 .\.venv\Scripts\python.exe -m harness.game_data publish   # GitHub 릴리스 `game-data`에 올림. 이때부터 모든 앱에 알림이 뜸
 ```
 

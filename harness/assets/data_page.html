@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>게임 데이터 올리기</title>
+<style>
+:root { --ground: #eef3f9; --card: #fff; --ink: #14233d; --soft: #5b6b84; --line: #cfdaea; --blue: #1f5fc4; --gold: #b8934a; --good: #1c7a4d; --bad: #b3322e; }
+@media (prefers-color-scheme: dark) {
+  :root { --ground: #0c1526; --card: #14213a; --ink: #e8eefb; --soft: #9fb0cc; --line: #2b3d60; --blue: #4c8df0; --gold: #d0ae68; --good: #5cc492; --bad: #f08a83; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 40px 20px; background: var(--ground); color: var(--ink); font: 16px/1.6 "Malgun Gothic", system-ui, sans-serif; word-break: keep-all; }
+main { max-width: 720px; margin: 0 auto; }
+h1 { margin: 0 0 24px; font-size: 26px; }
+ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+li { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: center; padding: 18px 20px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+h2 { margin: 0; font-size: 18px; }
+li p { margin: 0; color: var(--soft); grid-column: 1; }
+li p.good { color: var(--good); } li p.bad { color: var(--bad); }
+li button { grid-column: 2; grid-row: 1 / span 2; }
+button { min-width: 112px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px; background: var(--blue); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+@media (prefers-color-scheme: dark) { button { color: #08111f; } }
+button:disabled { background: var(--line); color: var(--soft); cursor: default; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+button.sure { background: var(--bad); }
+label { grid-column: 1 / -1; display: grid; gap: 4px; margin-top: 10px; color: var(--soft); font-size: 14px; }
+input { width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--ink); font: inherit; }
+progress { grid-column: 1 / -1; width: 100%; height: 8px; margin-top: 10px; accent-color: var(--blue); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 16px; margin: 0 0 24px; }
+dt { color: var(--soft); } dd { margin: 0; font-variant-numeric: tabular-nums; }
+details { margin-top: 20px; } summary { cursor: pointer; color: var(--soft); }
+pre { max-height: 320px; overflow: auto; margin: 8px 0 0; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>게임 데이터 올리기</h1>
+  <dl>
+    <dt>지금 올라가 있는 것</dt><dd id="online"></dd>
+    <dt>올리기를 기다리는 것</dt><dd id="offer"></dd>
+  </dl>
+  <ol>
+    <li><h2>1. 새 자료가 있나</h2><p id="look-text"></p><button data-do="look">보기</button></li>
+    <li><h2>2. 만들기</h2><p id="make-text"></p><button data-do="make">만들기</button><progress id="bar" hidden></progress></li>
+    <li><h2>3. 확인</h2><p id="check-text"></p><button data-do="check">확인</button></li>
+    <li><h2>4. 올리기</h2><p id="publish-text"></p><button data-do="publish">올리기</button>
+      <label id="note-row" hidden>앱에 보일 설명<input id="note" maxlength="80"></label></li>
+  </ol>
+  <details id="more"><summary>자세한 기록</summary><pre id="log" tabindex="0"></pre></details>
+</main>
+<script>
+const at = id => document.getElementById(id);
+const buttons = [...document.querySelectorAll('button[data-do]')];
+let shown = '', sure = 0, isLost = false;
+
+function say(id, text, kind = '') { at(id).textContent = text; at(id).className = kind; }
+function name(data) { return data ? `${data.version} · ${data.summary}` : '없음'; }
+
+function draw(s) {
+  const busy = s.action, failed = a => !busy && s.last.action === a && !s.last.isGood;
+  at('online').textContent = s.online ? name(s.online) : '인터넷에서 못 읽었습니다';
+  at('offer').textContent = name(s.offer);
+  say('look-text', busy === 'look' ? '보는 중입니다' : failed('look') ? '못 봤습니다. 인터넷을 확인해 주세요' :
+    s.isNew === null ? '게임 자료 사이트에 바뀐 것이 있는지 봅니다' : s.isNew ? '새 자료가 있습니다' : '새 자료가 없습니다', failed('look') ? 'bad' : s.isNew ? 'good' : '');
+  const step = s.step.length ? `${s.step[1]}단계 중 ${s.step[0]}단계` : '받는 중입니다';
+  say('make-text', busy === 'make' ? step : failed('make') ? `멈췄습니다. 다시 누르면 ${s.again}단계부터 이어 갑니다` :
+    s.offer ? '묶음이 있습니다' + (s.leftOut.length ? `. 앱이 아직 모르는 스킬 효과 ${s.leftOut.length}개는 뺐습니다: ${s.leftOut.join(', ')}` : '') : s.last.action === 'make' ? '바뀐 것이 없어 만들지 않았습니다' : '10분쯤 걸립니다', failed('make') ? 'bad' : s.offer && !busy ? 'good' : '');
+  at('bar').hidden = busy !== 'make';
+  if (s.step.length) { at('bar').max = s.step[1]; at('bar').value = s.step[0]; } else at('bar').removeAttribute('value');
+  say('check-text', busy === 'check' ? '앱이 읽을 수 있는지 보는 중입니다' : failed('check') ? '통과하지 못했습니다. 올리지 마세요' :
+    s.isChecked ? '통과했습니다' : '앱이 이 묶음을 읽을 수 있는지 봅니다. 2분쯤 걸립니다', failed('check') ? 'bad' : s.isChecked ? 'good' : '');
+  say('publish-text', busy === 'publish' ? '올리는 중입니다' : failed('publish') ? '못 올렸습니다. 다시 눌러 주세요' :
+    !busy && s.last.action === 'publish' ? '올렸습니다. 앱에 곧 알림이 뜹니다' : '올리면 앱을 쓰는 모두에게 알림이 뜹니다',
+    failed('publish') ? 'bad' : s.last.action === 'publish' && !busy ? 'good' : '');
+  const may = { look: true, make: true, check: !!s.offer && !s.isChecked, publish: s.isChecked };
+  for (const b of buttons) b.disabled = !!busy || !may[b.dataset.do];
+  at('note-row').hidden = !s.isChecked;
+  if (s.offer && shown !== s.offer.sha256) { shown = s.offer.sha256; at('note').value = s.offer.summary; }
+  if (!s.isChecked || busy) calm();
+  const log = at('log'), isDown = log.scrollTop + log.clientHeight > log.scrollHeight - 30;
+  log.textContent = s.log.join('\n');
+  if (isDown) log.scrollTop = log.scrollHeight;
+  if (s.last.action && failed(s.last.action)) at('more').open = true;
+}
+
+function calm() { clearTimeout(sure); sure = 0; const b = document.querySelector('[data-do=publish]'); b.textContent = '올리기'; b.classList.remove('sure'); }
+
+async function look() {
+  try { draw(await (await fetch('/state')).json()); isLost = false; }
+  catch { if (!isLost) { isLost = true; buttons.forEach(b => b.disabled = true); say('look-text', '도구가 꺼졌습니다. launch_game_data.bat을 다시 열어 주세요', 'bad'); } }
+}
+
+for (const b of buttons) b.onclick = async () => {
+  const action = b.dataset.do;
+  if (action === 'publish' && !sure) {
+    b.textContent = '정말 올리기'; b.classList.add('sure'); sure = setTimeout(calm, 6000); return;
+  }
+  calm(); b.disabled = true;
+  const answer = await fetch('/do', { method: 'POST', headers: { 'X-Token': '__TOKEN__' }, body: JSON.stringify({ action, note: at('note').value }) });
+  const { problem } = await answer.json().catch(() => ({ problem: '페이지를 새로 고쳐 주세요' }));
+  await look();
+  if (problem ?? !answer.ok) say(`${action}-text`, problem || '페이지를 새로 고쳐 주세요', 'bad');
+};
+look(); setInterval(look, 1000);
+</script>
+</body>
+</html>

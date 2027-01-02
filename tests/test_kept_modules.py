@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).parents[1]
 STAYS = {
     # The files of the app
-    "game_data", "missions", "side_quests", "story_battles", "materials", "face_cache", "support_ces", "port_account", "port_buffs",
+    "game_data", "data_page", "missions", "side_quests", "story_battles", "materials", "face_cache", "support_ces", "port_account", "port_buffs",
     "atlas_cards", "japan",
     "port_codes", "port_decks", "port_growth", "port_menus", "app_account", "draw_circles", "draw_ui",
     # What the app is compared with, and the readers of screens that this needs

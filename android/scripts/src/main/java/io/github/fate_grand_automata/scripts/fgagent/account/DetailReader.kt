@@ -210,7 +210,9 @@ class DetailReader(
         val light = name.values.sorted()[name.values.size * 995 / 1000]
         if (light < DARK_NAME) return 0
         levelWord.findIn(name)?.takeIf { it.score >= MIN_GLYPH }?.let { word ->
-            return levelBehind(left + word.x, top + word.y) { template, x, y -> picture.around(template, x, y) }
+            // A name that is only a little narrower still has the word, but not the digits at their places
+            levelBehind(left + word.x, top + word.y) { template, x, y -> picture.around(template, x, y) }
+                ?.let { return it }
         }
         // The game makes a name narrower that would be too long, so that it ends where the longest others do
         val end = picture.crop(
@@ -305,8 +307,9 @@ class DetailReader(
         val LEVEL_X = 330..1062
         const val LEVEL_EXTRA = 6
 
-        // A name of 23 letters was 0.94 times as wide as its letters are elsewhere, and ended at 1030. "Lv.10" is 100 wide.
-        const val LONG_NAME_END = 900
+        // A name of 23 letters was 0.94 times as wide as its letters are elsewhere, and ended at 1030. "Lv.10" is 100 wide, and up to two
+        // triangles for upgrades stand between it and that end. Each of them is 40 wide.
+        const val LONG_NAME_END = 820
         val NARROW = (1..10).map { 1 - 0.03 * it }
         const val DARK_NAME = 170
 

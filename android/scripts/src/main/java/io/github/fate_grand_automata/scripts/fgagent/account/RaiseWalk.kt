@@ -105,7 +105,7 @@ class RaiseWalk(
      * @param level that it had before
      * @return the level that it has now, and the QP that are left. `null` if no card of this servant is above that level
      */
-    fun raised(servant: Int, level: Int): Pair<Int, Int>? {
+    fun raised(servant: Int, level: Int): Pair<Int, Long>? {
         val qp = qp()
         openServants(MenuMark.TitleLevels, ListLayout.Levels)
         var now: Int? = null
@@ -169,7 +169,7 @@ class RaiseWalk(
         steady { picture -> readers.neededQp(picture)?.takeIf { it == cost.qp } } ?: return false
         val before = qp()
 
-        return confirm(title) && before - qp() == cost.qp
+        return confirm(title) && before - qp() == cost.qp.toLong()
     }
 
     /** @return `false` if nothing was used, because the game did not ask or did not take the answer */

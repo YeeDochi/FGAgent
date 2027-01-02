@@ -43,7 +43,7 @@ class AccountReaders(
     val codes by lazy(loadCodes)
 
     /** The QP on one of the screens of the Enhance menu */
-    fun qp(picture: MenuPicture) = enhance.qp(picture)?.let { items.count(picture, it.x, it.y, font.counts.smaller) }
+    fun qp(picture: MenuPicture) = enhance.qp(picture)?.let { items.qp(picture, it) }
 
     /**
      * The first number of "371 / 900" on a [tab] of the Spirit Origin List. The text is in the middle, so the place of the number

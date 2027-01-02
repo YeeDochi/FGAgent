@@ -68,7 +68,7 @@ class EnhancePlacesTest {
         )) {
             val picture = AccountSamples.picture("$file.png")
             assertEquals(needed, readers.neededQp(picture), file)
-            if (qp != null) assertEquals(qp, readers.qp(picture), file)
+            if (qp != null) assertEquals(qp.toLong(), readers.qp(picture), file)
         }
     }
 

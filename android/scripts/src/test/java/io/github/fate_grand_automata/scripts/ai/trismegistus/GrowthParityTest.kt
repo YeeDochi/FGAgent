@@ -86,7 +86,7 @@ class GrowthParityTest {
                     fullCopies = copies,
                 )
             },
-            qp = qp,
+            qp = qp.toLong(),
             materials = OwnedMaterials(embers = mapOf("5*/ALL" to embers)),
             items = items.map { (key, count) -> OwnedItem(key, count) },
         )
@@ -193,7 +193,7 @@ class GrowthParityTest {
         for ((key, count) in ascension.items) assertEquals(999 - count, after.items.first { it.key == key }.count)
 
         val raised = account.withLevelRaised(servant.number, 30, 1234)
-        assertEquals(30 to 1234, raised.servants[0].level to raised.qp)
+        assertEquals(30 to 1234L, raised.servants[0].level to raised.qp)
 
         val skill = growthCosts.skill(servant.number, 1)!!
         assertEquals(listOf(1, 2, 1), account.withSkillRaised(servant.number, 2, skill).servants[0].skills)

@@ -52,7 +52,7 @@ class GrowthCosts private constructor(private val servants: Map<Int, List<List<G
 }
 
 /** What the account had when it was read. If its items were never read, there is enough for nothing. */
-class Stock(private val qp: Int, private val items: Map<String, Int>) {
+class Stock(private val qp: Long, private val items: Map<String, Int>) {
     constructor(account: Account) : this(
         account.qp ?: 0,
         account.items.groupBy({ it.key }, { it.count }).mapValues { it.value.sum() },
@@ -63,7 +63,7 @@ class Stock(private val qp: Int, private val items: Map<String, Int>) {
 
     /** What is still to be got for it */
     fun missing(cost: GrowthCost) = GrowthCost(
-        maxOf(cost.qp - qp, 0),
+        maxOf(cost.qp - qp, 0).toInt(),
         lacks(cost).associateWith { cost.items.getValue(it) - (items[it] ?: 0) },
     )
 
@@ -104,7 +104,7 @@ internal fun farmClasses(costs: List<GrowthCost>, stock: Stock, classes: List<St
 private val FROM_TRAINING = setOf("skill_blue", "skill_red", "skill_gold", "piece", "monument")
 
 /** After the best card of [servant] was raised to [level] with embers, which left [qp] */
-internal fun Account.withLevelRaised(servant: Int, level: Int, qp: Int) = copy(
+internal fun Account.withLevelRaised(servant: Int, level: Int, qp: Long) = copy(
     qp = qp,
     raised = raised + servant,
     servants = servants.map { if (it.number == servant) it.copy(level = maxOf(it.level, level)) else it },

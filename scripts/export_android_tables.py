@@ -292,6 +292,10 @@ class _StartingBuffs:
         return entries
 
 
+class NotKnown(ValueError):
+    """A new kind of condition. Somebody has to teach it to the app, but nobody else waits for that: the effect is left out."""
+
+
 def same_places(effects: Sequence[Effect], full: Sequence[Effect]) -> list[Effect | None]:
     """The effects of a skill at some level next to `full`, those of all levels. None = only comes at another level."""
     left = list(effects)
@@ -315,12 +319,20 @@ class _SkillBuffs:
 
     def __init__(self, starting: _StartingBuffs) -> None:
         self.everyone, self.asked = starting.everyone, starting.asked
+        self.left_out: dict[str, str] = {}  # by what it is, and who has it
+
+    def _try(self, e: Effect, levels: Sequence[Effect | None], full: Sequence[Effect], owner: Servant | None) -> dict[str, Any] | None:
+        try:
+            return self._entry(e, levels, full, owner)
+        except NotKnown as error:
+            self.left_out[f"{owner.name if owner else 'a Mystic Code'}: {e.effect_type.value}"] = str(error)
+            return None
 
     def entries(self, versions: Sequence[Skill], owner: Servant | None) -> list[dict[str, Any]]:
         """`versions`: the skill at all its levels. `owner`: None for a Mystic Code."""
         full = max((sk.effects for sk in reversed(versions)), key=len)
         by_place = zip(*(self._surer(same_places(sk.effects, full), owner) for sk in versions))
-        return [self._entry(e, levels, full, owner) for e, levels in zip(full, by_place) if e.effect_type not in INSTANT]
+        return [entry for e, levels in zip(full, by_place) if e.effect_type not in INSTANT and (entry := self._try(e, levels, full, owner))]
 
     def shown(self, versions: Sequence[Skill], owner: Servant | None) -> tuple[list[dict[str, Any]], bool]:
         """Changes of NP and stars, and whether there are some that the app can't work out."""
@@ -331,8 +343,10 @@ class _SkillBuffs:
                 continue
             if e.per_state or e.max_stars is not None:  # as many times as there are such buffs, or up to so many stars
                 is_partial = True
+            elif entry := self._try(e, levels, full, owner):
+                found.append(entry)
             else:
-                found.append(self._entry(e, levels, full, owner))
+                is_partial = True
         return found, is_partial
 
     def np_entries(self, versions: Sequence[NoblePhantasm], owner: Servant) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -350,7 +364,8 @@ class _SkillBuffs:
             if e.effect_type in INSTANT or 0 < e.turns <= 1 or is_last and e.target is T.SELF or (
                     (e.after_func or 0) > 0 and full[e.after_func - 1].effect_type is E.INSTANT_DEATH):
                 continue
-            entry = self._entry(e, [row[i] for row in surer], full, owner)
+            if (entry := self._try(e, [row[i] for row in surer], full, owner)) is None:
+                continue
             parts[i >= split].append(entry | self._overcharged([[effects[i] for effects in row] for row in grid]))
         return parts
 
@@ -393,7 +408,7 @@ class _SkillBuffs:
         if any(replace(x, **{key: getattr(e, key) for key in self.BY_LEVEL}) != e for x in known):
             raise ValueError(f"more than numbers changes with the level: {known}")
         if e.while_field or e.max_stars is not None or e.pick not in ("", "random", "first"):
-            raise ValueError(f"the app does not know this condition of a skill: {e}")
+            raise NotKnown(f"this condition of a skill: {e}")
 
         entry: dict[str, Any] = {"target": e.target.value.lower(), "type": e.effect_type.value, "value": number(e.value)}
         if len(values := by_level([number(x.value) for x in known])) > 1:
@@ -454,7 +469,7 @@ class _SkillBuffs:
             return {"needs": list(before.removes or (BUFF_STATE,))}  # there has to be something to remove
         if e.after_func > 0 and before.effect_type not in INSTANT and before.probability >= 1 and before.target is e.target:
             return {}  # that one always works
-        raise ValueError(f"the app does not know what {e} depends on: {before}")
+        raise NotKnown(f"what {e} depends on: {before}")
 
 
 def servant_entry(
@@ -518,7 +533,7 @@ def build_tables() -> dict[str, Any]:
     starting = _StartingBuffs(records)
     lasting = _SkillBuffs(starting)
     probe = _NpProbe(anyone, lasting)
-    return {
+    tables = {
         # The app refuses tables that were made for another model input
         "obs_dim": OBS_DIM, "num_actions": NUM_ACTIONS, "max_turns": MAX_TURNS, "max_waves": MAX_WAVES,
         "class_affinity": class_table(),  # attacker -> defender; 1 for pairs that are not listed
@@ -531,6 +546,9 @@ def build_tables() -> dict[str, Any]:
         "aliases": alias_entries(records),
         "servants": [servant_entry(d, probe, starting, lasting) for d in records],
     }
+    for what, why in lasting.left_out.items():
+        print(f"LEFT OUT, the app does not know it: {what}. {why[:300]}")
+    return tables
 
 
 # ---------- battles ----------

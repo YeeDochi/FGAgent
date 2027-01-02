@@ -180,6 +180,24 @@ class ListScrollTest {
         assertTrue(phone.moves.isEmpty())
     }
 
+    /** Also if the game ignores the tap */
+    @Test
+    fun `a tap on the scroll bar goes back to the top`() = ListLayout.entries.forEach { layout ->
+        fun swipesUp(worksBar: Boolean): Int {
+            val down = (30 * CardListPhone.PITCH * layout.zoom).toInt()
+            val phone = CardListPhone(layout, 60, scrolled = down, worksBar = worksBar)
+            ListScroller(phone, reader, layout).forEachPage { _, _ -> false }
+            assertEquals(0.0, phone.offset)
+            assertEquals(1, phone.taps)
+
+            return phone.moves.size
+        }
+
+        assertTrue(swipesUp(worksBar = true) <= 3)
+        // Lists with large cards can stop halfway up where no whole row is in view
+        if (layout.columns == 8) assertTrue(swipesUp(worksBar = false) > 10)
+    }
+
     /** With hundreds of cards the bar stands at its top while a whole row is still above the screen. */
     @Test
     fun `a very long list begins with its first row`() {

@@ -32,7 +32,7 @@ ASSETS = ROOT / "android" / "app" / "src" / "main" / "assets"
 OUT = ROOT / "dist" / "game-data"  # not in git
 CACHE = ROOT / "harness_cache" / "atlas"
 
-SCHEMA = 3
+SCHEMA = 4
 STAMP = "game_data.json"  # which version the files are. Also in the app, for the files that come with it
 VERSION = "version.json"
 REPOSITORY, TAG = "YeeDochi/Laplace", "game-data"
@@ -43,11 +43,20 @@ SERVER_WITH_ALL = "JP"  # some skills and Noble Phantasms are only there yet
 
 # What can change without the code: the same list as in GameDataStore.kt. Pictures of buttons and digits belong to the code.
 CONTENTS = ("account/*.json", "account/pictures/*.webp", "ai/*.json", "ai/*.onnx", "decks/*.json", "faces/*.bin", "quests/*.json",
-            "quests/*.bin", "story/war_*.json", "Kr/banners/*.png", "Kr/ces/*.png", "Kr/items/*.png", "Kr/mystic_codes/*.png")
+            "quests/*.bin", "story/war_*.json", "Kr/banners/*.png", "Kr/ces/*.png", "Kr/command_codes/*.png",
+            "Kr/items/*.png", "Kr/mystic_codes/*.png",
+            # What `harness.japan` makes
+            "Jp/banners/*.png", "Jp/command_codes/*.png", "Jp/items/*.png", "servers/Jp/account/*.json", "servers/Jp/account/pictures/*.webp",
+            "servers/Jp/faces/*.bin", "servers/Jp/quests/*.json", "servers/Jp/quests/*.bin")
+JAPAN = "servers/Jp/account/catalog.json"
 NEEDED = ("account/catalog.json", "account/costs.json", "ai/models.json", "ai/fgo_android_tables.json", "decks/decks.json", "decks/story.json",
           "decks/quests.json", "faces/faces.bin", "faces/ces.bin", "faces/materials.bin", "quests/letters.bin",
           "account/battle_names.json", "faces/name_letters.bin",
-          "quests/missions.json", "quests/mission_letters.bin", "quests/free_quests.json")
+          "quests/missions.json", "quests/mission_letters.bin", "quests/free_quests.json",
+          JAPAN, "servers/Jp/account/costs.json", "servers/Jp/account/command_codes.json", "servers/Jp/account/battle_names.json",
+          "servers/Jp/faces/faces.bin", "servers/Jp/faces/ces.bin", "servers/Jp/faces/name_letters.bin", "servers/Jp/quests/letters.bin",
+          "servers/Jp/quests/names.json", "servers/Jp/quests/missions.json", "servers/Jp/quests/mission_letters.bin",
+          "servers/Jp/quests/free_quests.json")
 
 
 def _json(path: Path) -> Any:
@@ -60,7 +69,7 @@ def upstream() -> dict[str, str]:
     request = urllib.request.Request(f"{API}/info", headers={"User-Agent": AGENT})
     with urllib.request.urlopen(request, timeout=60) as answer:
         info = json.load(answer)
-    return {region: info[region]["hash"] for region in ("KR", "NA")}
+    return {region: info[region]["hash"] for region in ("KR", "NA", SERVER_WITH_ALL)}
 
 
 def status(assets: Path) -> bool:
@@ -105,6 +114,8 @@ def steps(assets: Path) -> list[tuple[str, list[str]]]:
         ("Lists for the app", ["-m", "harness.port_account", "assets", out]),
         ("Servants and craft essences for parties", ["-m", "harness.atlas_cards"]),
         ("Parties for the app", ["-m", "harness.port_decks", "assets", out]),
+        # After everything that is for Korea: most of it is only what Korea does not have
+        ("What the Japanese server has", ["-m", "harness.japan", out, "--fresh"]),
         ("Battle tables for the app", ["scripts/export_android_tables.py", "--tables", f"{out}/ai/fgo_android_tables.json"]),
         # What Python makes of the new files. The tests of the app have to get the same
         ("Moves to compare the app with", [f"{compared}/ai/export_policy_parity.py", f"{out}/ai/fgo_sim_ppo_v9_best.onnx"]),
@@ -114,7 +125,8 @@ def steps(assets: Path) -> list[tuple[str, list[str]]]:
 
 
 def run(arguments: list[str]) -> None:
-    subprocess.run([sys.executable, *arguments], cwd=ROOT, check=True)
+    # Korean Windows could not print Japanese names otherwise
+    subprocess.run([sys.executable, "-X", "utf8", *arguments], cwd=ROOT, check=True)
 
 
 def fetch_wars() -> None:
@@ -177,12 +189,19 @@ def digest(files: dict[str, bytes]) -> str:
 
 
 def counts_of(files: dict[str, bytes]) -> dict[str, int]:
-    catalog = json.loads(files["account/catalog.json"])
+    catalog, japan = (json.loads(files[name]) for name in ("account/catalog.json", JAPAN))
+
+    def in_japan(kind: str) -> int:
+        """All cards there, so that one that comes to Korea doesn't count as new again"""
+        return len({row[0] for row in (*catalog[kind], *japan[kind])})
+
     return {
         "서번트": len(catalog["servants"]),
         "개념예장": len(catalog["ces"]),
         "스토리 전투": sum(len(json.loads(data)["battles"]) for name, data in files.items() if name.startswith("story/")),
         "프리 퀘스트": sum(len(place["quests"]) for war in json.loads(files["quests/free_quests.json"]) for place in war["places"]),
+        "일본 서버의 서번트": in_japan("servants"),
+        "일본 서버의 개념예장": in_japan("ces"),
     }
 
 

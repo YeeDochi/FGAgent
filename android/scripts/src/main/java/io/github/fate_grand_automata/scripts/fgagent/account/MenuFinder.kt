@@ -167,11 +167,13 @@ enum class MenuMark(internal val at: Point? = null, internal val letters: List<I
  * @param file the name of its picture
  * @param sizes in which it is looked for, the usual ones first
  * @param halvings how much smaller the picture may get for the first look, see [findFast]. Fewer if something like it is near.
+ * @param isOptional whether a server may have no picture of it. It is never found there.
  */
 enum class MenuWord(
     internal val file: String,
     internal val sizes: List<Double> = listOf(1.0),
     internal val halvings: Int = 2,
+    internal val isOptional: Boolean = false,
 ) {
     /** A place of a party without a servant */
     Select("slot_select"),
@@ -208,6 +210,9 @@ enum class MenuWord(
 
     /** On the banners of the Terminal that open one of these lists, the interludes of the story, and the globe */
     RecordBanner("banner_record"),
+
+    /** The one of the second part is so bright that its letters look different. Not every server has it yet. */
+    BrightRecordBanner("banner_record_2", isOptional = true),
     InterludeBanner("banner_interlude"),
     OrdealBanner("banner_ordeal"),
 
@@ -265,6 +270,7 @@ enum class MenuWord(
 class MenuFinder(pictures: Map<String, Pixels>, private val font: MenuFont = MenuFont.KOREAN) {
     private val samples = MenuMark.entries.associateWith { GrayImage.of(pictures.getValue(it.file)) }
     private val words = MenuWord.entries.associateWith { word ->
+        if (word.isOptional && word.file !in pictures) return@associateWith emptyList()
         val sample = GrayImage.of(pictures.getValue(word.file))
         word.sizes.map { sample.resizeCubic((sample.width * it).roundToInt(), (sample.height * it).roundToInt()) }
     }

@@ -1,6 +1,6 @@
 """What the app needs for the Japanese server beside the files for the Korean one.
 
-    python -m harness.japan android/app/src/main/assets     # after `harness.game_data update`
+    python -m harness.japan android/app/src/main/assets [--fresh]     # a step of `harness.game_data update`
 
 The portraits are the same on both servers, and Japan has all cards of Korea and more. So most of this is only what Korea does not
 have yet, and the app adds it to its own files. Names are Korean where there is one, because they are for the player. What the app
@@ -39,7 +39,7 @@ import numpy as np
 
 from . import battle_names, missions, port_account, port_codes, port_menus, quest_row, side_quests
 from . import spirit_list as sl
-from .face_cache import CE_URL, DEFAULT_DIR, FACE_URL, INDEX_URL, PNG_MAGIC, WORKERS, Face, _get, ces_of, faces_of, load_faces
+from .face_cache import CE_URL, DEFAULT_DIR, FACE_URL, INDEX_URL, PNG_MAGIC, WORKERS, Face, _get, ces_of, faces_of, load_faces, with_more
 from .materials import ITEM_KEYS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,6 +47,7 @@ CACHE = DEFAULT_DIR / "jp"
 FOLDER = "servers/Jp"
 # Materials that came after the Korean ones, with their pictures from FGA. It has none of 6564 (創生の真珠) and 6565 (黎溟琥珀)
 NEW_ITEMS = {6561: ("divine_lens", "신채의 렌즈"), 6562: ("holy_water_of_destiny", "천명의 성수"), 6563: ("reliquary", "유령함")}
+CODE_URL = "https://api.atlasacademy.io/export/JP/basic_command_code.json"
 DRAWABLES = ROOT / "android/app/src/main/res/drawable"
 
 
@@ -59,7 +60,18 @@ def _text(value: Any) -> bytes:
 
 
 # -- the cards -------------------------------------------------------------------------------------
-def fetch_faces() -> tuple[list[tuple[Face, Path]], list[tuple[Face, Path]]]:
+def _list(name: str, url: str, fresh: bool) -> list[dict[str, Any]]:
+    """A list of Atlas Academy, from the cache unless it has to be new"""
+    file = CACHE / f"{name}.json"
+    if fresh or not file.exists():
+        if not (data := _get(url)):
+            raise OSError(f"Atlas Academy has no {name} for Japan")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+    return _json(file)
+
+
+def fetch_faces(everybody: list[dict[str, Any]], fresh: bool = False) -> tuple[list[tuple[Face, Path]], list[tuple[Face, Path]]]:
     """The portraits of servants and of craft essences that Korea does not have. Downloads what is missing."""
     (CACHE / "faces").mkdir(parents=True, exist_ok=True)
     absent_file = CACHE / "absent.json"
@@ -79,11 +91,9 @@ def fetch_faces() -> tuple[list[tuple[Face, Path]], list[tuple[Face, Path]]]:
 
     out = []
     for name, url, parse, kind in (("basic_servant", INDEX_URL, faces_of, "servants"), ("basic_equip", CE_URL, ces_of, "ces")):
-        index = CACHE / f"{name}.json"
-        if not index.exists():
-            index.write_bytes(_get(url.format(region="JP")) or b"[]")
+        rows = _list(name, url.format(region="JP"), fresh)
         here = {face.file for face, _ in load_faces(kind=kind)}
-        new = [face for face in parse(_json(index)) if face.file not in here]
+        new = [face for face in parse(with_more(rows, everybody) if kind == "servants" else rows) if face.file not in here]
         with ThreadPoolExecutor(WORKERS) as pool:
             list(pool.map(fetch, new))
         out.append([(face, path) for face in new if (path := CACHE / "faces" / face.file).is_file()])
@@ -118,9 +128,9 @@ def costs(servants: Iterable[dict[str, Any]]) -> dict[str, Any]:
     return {"items": list(items), "servants": rows}
 
 
-def new_codes(known: set[int]) -> dict[int, tuple[int, str]]:
+def new_codes(rows: list[dict[str, Any]], known: set[int]) -> dict[int, tuple[int, str]]:
     """Collection number -> (id, name) of the command codes that Korea does not have"""
-    return {r["collectionNo"]: (r["id"], r["name"]) for r in _json(port_codes.DATA / "commandCodes.json") if r["collectionNo"] not in known}
+    return {r["collectionNo"]: (r["id"], r["name"]) for r in rows if r["collectionNo"] not in known}
 
 
 # -- the quests ------------------------------------------------------------------------------------
@@ -238,14 +248,14 @@ def mission_files(wars: list[dict[str, Any]], now: float) -> dict[str, bytes]:
 
 
 # -- the files -------------------------------------------------------------------------------------
-def build(assets: Path, say: Callable[[str], None] = print) -> dict[str, bytes]:
+def build(assets: Path, say: Callable[[str], None] = print, fresh: bool = False) -> dict[str, bytes]:
     """Every file by its name in the assets"""
     korean = _json(assets / "account" / "catalog.json")
     has_servant, has_ce = ({row[0] for row in korean[kind]} for kind in ("servants", "ces"))
     everybody = [s for s in _json(missions.CACHE / "nice_servant_JP.json") if s["type"] in battle_names.OWNED and s["collectionNo"] > 0]
     numbers = {s["collectionNo"] for s in everybody}
 
-    servants, ces = fetch_faces()
+    servants, ces = fetch_faces(everybody, fresh)
     # Somebody can have come out since the servants were downloaded
     if late := sorted({f.collection_no for f, _ in servants} - numbers):
         say(f"Left out, because their skills are not here yet: {late}. Run `harness.game_data update` for them")
@@ -271,7 +281,7 @@ def build(assets: Path, say: Callable[[str], None] = print) -> dict[str, bytes]:
             out[f"{FOLDER}/account/pictures/{Path(face.file).stem}.webp"] = cv2.imencode(
                 ".webp", picture, [cv2.IMWRITE_WEBP_QUALITY, port_account.QUALITY])[1].tobytes()
 
-    codes = new_codes({int(n) for n in _json(assets / "account" / "command_codes.json")})
+    codes = new_codes(_list("basic_command_code", CODE_URL, fresh), {int(n) for n in _json(assets / "account" / "command_codes.json")})
     out[f"{FOLDER}/account/command_codes.json"] = _text({str(n): name for n, (_, name) in sorted(codes.items())})
     folder = CACHE / "codes"
     folder.mkdir(exist_ok=True)
@@ -288,7 +298,7 @@ def build(assets: Path, say: Callable[[str], None] = print) -> dict[str, bytes]:
     out[f"{FOLDER}/{battle_names.NAMES}"] = _text(names)
     out[f"{FOLDER}/{battle_names.LETTERS}"] = battle_names.pack_letters((c for name in names for c in name), is_japanese=True)
 
-    wars = _json(missions.cached("jp/nice_war.json", f"{missions.API}/export/JP/nice_war.json"))
+    wars = _json(missions.cached("jp/nice_war.json", f"{missions.API}/export/JP/nice_war.json", fresh))
     out |= mission_files(wars, time.time())
     listed = free_quests(wars, counted_traits())
     known = known_quests(assets)
@@ -307,9 +317,9 @@ def build(assets: Path, say: Callable[[str], None] = print) -> dict[str, bytes]:
     return out
 
 
-def write(assets: Path) -> dict[str, float]:
+def write(assets: Path, fresh: bool = False) -> dict[str, float]:
     """Returns the size of what was written, in MB."""
-    files = build(assets)
+    files = build(assets, fresh=fresh)
     for folder in (FOLDER, "Jp/banners", "Jp/items", "Jp/command_codes"):
         shutil.rmtree(assets / folder, ignore_errors=True)
     size: dict[str, float] = {}
@@ -324,7 +334,9 @@ def write(assets: Path) -> dict[str, float]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m harness.japan", description=__doc__.splitlines()[0])
     parser.add_argument("assets", type=Path, help="app/src/main/assets of the app")
-    for folder, size in write(parser.parse_args(argv).assets).items():
+    parser.add_argument("--fresh", action="store_true", help="get the lists of Atlas Academy again")
+    args = parser.parse_args(argv)
+    for folder, size in write(args.assets, args.fresh).items():
         print(f"{size:6.2f} MB  {folder}")
     return 0
 

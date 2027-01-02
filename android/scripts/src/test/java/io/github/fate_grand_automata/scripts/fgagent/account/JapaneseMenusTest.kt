@@ -110,7 +110,7 @@ class JapaneseMenusTest {
     )
 
     @Test
-    fun qp() = assertEquals(452_400, JapaneseSamples.readers.qp(picture("skills")))
+    fun qp() = assertEquals(452_400L, JapaneseSamples.readers.qp(picture("skills")))
 
     @Test
     fun `an explanation with several pages`() {

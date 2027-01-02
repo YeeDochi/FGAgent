@@ -89,6 +89,9 @@ enum class ListLayout(
         return picture.barHandle(barX.first + shift..barX.last + shift, view.first - 6..view.last + 6)
     }
 
+    /** The column of the scroll bar on the screen */
+    fun barMiddle(stage: MenuStage) = (barX.first + barX.last) / 2 + stage.shift(barSide)
+
     /** How much of the whole list is above the lower end of the screen. `null` if it is short, or the bar is elsewhere. */
     fun shareSeen(picture: MenuPicture): Double? {
         val bar = barHandle(picture) ?: return null
@@ -211,6 +214,10 @@ class OriginListReader(
     badges: Map<String, Pixels>,
 ) {
     private val levelGlyphs = Glyphs((DIGITS + "slash").map { GrayImage.of(digits.getValue(it)) })
+
+    /** Without the upper edge, which the Japanese label of a Craft Essence that somebody wears (装備中) covers */
+    private val coveredGlyphs =
+        Glyphs((DIGITS + "slash").map { GrayImage.of(digits.getValue(it)) }, rows = COVERED until GLYPH_HEIGHT)
     private val skillGlyphs = Glyphs((DIGITS + "slash" + "dash").map { GrayImage.of(digits.getValue(it)) })
     private val badges = badges.mapValues { (_, picture) -> badgeSignature(GrayImage.of(picture)) }
 
@@ -295,7 +302,9 @@ class OriginListReader(
         val places = flat.map { it.row to it.column }.toSet()
         val tiles = flat + tops.flatMapIndexed { row, top ->
             xs.indices.filter { (row to it) !in places }.mapNotNull { column ->
-                bands[column].pattern(top)?.takeIf { bands[column].startsAt(top, it, PATTERN_EDGE) }
+                // The flat ones tell the row to about a pixel. That is enough for them, but a pattern ends sooner
+                NEAR.firstNotNullOfOrNull { bands[column].pattern(top + it) }
+                    ?.takeIf { bands[column].startsAt(top, it, PATTERN_EDGE) }
                     ?.let { Tile(row, column, xs[column], top, it.metal, isDark = it.isDark) }
             }
         }
@@ -314,8 +323,27 @@ class OriginListReader(
         return if (firstRow.size < layout.columns * MIN_COLUMN_SHARE && (tiles.size > firstRow.size || !isShort)) {
             emptyList()
         } else {
-            everyPlace(tiles, xs, tops, layout, isInParty = false)
+            everyPlace(
+                tiles + listOfNotNull(lastUnknown(view, tiles, xs, tops, layout)),
+                xs,
+                tops,
+                layout,
+                isInParty = false,
+            )
         }
+    }
+
+    /**
+     * The last card of the last row, if it is none of the [tiles] because its metal isn't known, but it shows a level. The strip of
+     * Angra Mainyu, who has no stars, is black. He was the last one on a page, and then a card was missing in the whole list.
+     */
+    private fun lastUnknown(view: View, tiles: List<Tile>, xs: List<Int>, tops: List<Int>, layout: ListLayout): Tile? {
+        val last = tiles.maxOf { it.row * layout.columns + it.column }
+        val row = last / layout.columns
+
+        return (layout.columns - 1 downTo last % layout.columns + 1)
+            .map { Tile(row, it, xs[it], tops[row], metal = null) }
+            .firstOrNull { tile -> atAnyHeight(tile) { level(view, it) } != null }
     }
 
     /** There is a card in every place before the last one, whatever its metal. */
@@ -564,11 +592,11 @@ class OriginListReader(
 
     /** The place of a card can be one pixel off, which is too much for the small characters. */
     private fun <T : Any> atAnyHeight(tile: Tile, read: (Tile) -> T?) =
-        sequenceOf(0, -1, 1).firstNotNullOfOrNull { read(tile.copy(y = tile.y + it)) }
+        NEAR.firstNotNullOfOrNull { read(tile.copy(y = tile.y + it)) }
 
     /** (level, highest level) of "90/90" */
-    private fun level(view: View, tile: Tile): Pair<Int, Int>? {
-        val parts = text(view, tile, LEVEL_X, LEVEL_Y, LEVEL_PITCH, levelGlyphs, MAX_LEVEL_TEXT)?.split('/')
+    private fun level(view: View, tile: Tile, glyphs: Glyphs = levelGlyphs): Pair<Int, Int>? {
+        val parts = text(view, tile, LEVEL_X, LEVEL_Y, LEVEL_PITCH, glyphs, MAX_LEVEL_TEXT)?.split('/')
         if (parts?.size != 2 || parts.any { it.isEmpty() || it[0] == '0' }) return null
         val (level, most) = parts.map { it.toInt() }
         // Grails raise it by 5, and by 2 above 90
@@ -599,7 +627,7 @@ class OriginListReader(
         val view = View(picture, layout)
 
         return findTiles(view, layout).mapAtOnce { found ->
-            val level = atAnyHeight(found) { level(view, it) }
+            val level = atAnyHeight(found) { level(view, it) } ?: atAnyHeight(found) { level(view, it, coveredGlyphs) }
             val tile = found.copy(
                 level = level?.first,
                 maxLevel = level?.second,
@@ -646,6 +674,9 @@ class OriginListReader(
     private companion object {
         const val TILE_WIDTH = CARD_WIDTH
         const val TILE_HEIGHT = 201
+
+        /** The place of a card can be one pixel off */
+        val NEAR = listOf(0, -1, 1)
 
         /** A card may start this much above the view: only its frame is cut off. */
         const val ABOVE = 6
@@ -719,6 +750,10 @@ class OriginListReader(
         const val LEVEL_X = 165.0
         const val LEVEL_Y = 22.8
         const val LEVEL_PITCH = 13.95
+
+        /** So many rows of a character can be below the label */
+        const val COVERED = 5
+        const val GLYPH_HEIGHT = 23
         const val SKILL_X = 166.4
         const val SKILL_Y = 136.6
         const val SKILL_PITCH = 14.2

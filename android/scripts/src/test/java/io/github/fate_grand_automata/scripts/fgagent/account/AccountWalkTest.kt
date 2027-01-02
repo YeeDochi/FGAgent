@@ -90,7 +90,7 @@ class AccountWalkTest {
         val phone = AccountPhone(OLD, qp = 29_085_090, bag = ItemListPhone(bag))
         val now = phone.walk().items()
 
-        assertEquals(29_085_090, now.qp)
+        assertEquals(29_085_090L, now.qp)
         assertEquals(bag, now.items.map { it.key to it.count })
     }
 

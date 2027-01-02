@@ -184,7 +184,7 @@ abstract class MapWalk(private val map: MapScreen, menus: MenuFinder, private va
     }
 
     private fun records(picture: MenuPicture, rows: IntRange): List<Int> {
-        val y = bannerWord(picture, MenuWord.RecordBanner, rows) ?: return emptyList()
+        val y = RECORDS.firstNotNullOfOrNull { bannerWord(picture, it, rows) } ?: return emptyList()
 
         return records(picture, y + BANNER_HEIGHT / 2..rows.last) + y +
             records(picture, rows.first..y - BANNER_HEIGHT / 2)
@@ -279,7 +279,9 @@ abstract class MapWalk(private val map: MapScreen, menus: MenuFinder, private va
         private val LIST_END = Point(1886, 870, Side.Right)
 
         private val TITLE_ROWS = 0..110
-        private const val TITLE_X = 1300
+
+        /** The longest Japanese ones begin at 1225, those of "1.5" and of the Ordeal Call. */
+        private const val TITLE_X = 1200
 
         // The banners of the chapters are all at the same place
         private const val BANNER_X = 1395
@@ -295,6 +297,9 @@ abstract class MapWalk(private val map: MapScreen, menus: MenuFinder, private va
 
         /** The number of the part, at the end of the name */
         private const val RECORD_X = 1530
+
+        /** The banners of the lists with the chapters of a part that is finished */
+        val RECORDS = listOf(MenuWord.RecordBanner, MenuWord.BrightRecordBanner)
 
         /** 0..255. A map that stays has 6, from the lights that move over it, and one that moves has 40. */
         const val MIN_MOVED = 14.0
