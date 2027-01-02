@@ -147,11 +147,28 @@ class ShebaV2(
                 val ce = choices.craftEssences.getOrNull(picks.craftEssences[i])
 
                 PartyMember(servant.number, servant.level, ce?.number, ce?.isFull == true)
-            },
+            }.withFullOnes(choices.craftEssences),
             choices.mysticCodes[picks.mysticCode],
             picks.win,
             isFriendInFront = picks.servants.indexOf(friendRow) <= OWN_FRONT,
         )
+    }
+
+    /**
+     * The model knows the level of one copy only, and sometimes picks one without all limit breaks though there is a full one that
+     * nobody wears. That one costs the same and is never worse. Which Craft Essence somebody wears stays as it was picked.
+     */
+    private fun List<PartyMember>.withFullOnes(ces: List<ShebaCe>): List<PartyMember> {
+        val left = ces.filter { it.isFull }.groupingBy { it.number }.eachCount().toMutableMap()
+        filter { it.isFull }.forEach { left.merge(it.craftEssence!!, -1, Int::plus) }
+
+        return map { member ->
+            val spare = left[member.craftEssence] ?: 0
+            if (member.isFull || spare <= 0) return@map member
+            left[member.craftEssence!!] = spare - 1
+
+            member.copy(isFull = true)
+        }
     }
 
     /** If the party can't be changed, there is nothing else to pick from, and it does not cost too much. */

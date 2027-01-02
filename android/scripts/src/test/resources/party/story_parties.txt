@@ -318,9 +318,9 @@ looking at party null
   The party of the game was seen: 여교황 요한나, 라바/티아마트
 back to the friends
   Next battle: 강화 퀘스트 레오나르도 다 빈치 1/3 (94056771/1)
-  찾는 프렌드: 쿠쿨칸, 완지나, 소돔즈 비스트/드라코 등 77.9점에 가까운 서번트
+  찾는 프렌드: 쿠쿨칸, 완지나, 소돔즈 비스트/드라코 등 77.8점에 가까운 서번트
 tabs: All, Extra, Caster
-  프렌드: 비의 마녀 토네리코 Lv.110. 예상 승률 95%, 점수 76.0점(승률, 턴 수, 생존)으로 3명 중 가장 높음. 다음 후보: 알트리아 펜드래곤 48.4점, 아킬레우스 32.6점
+  프렌드: 비의 마녀 토네리코 Lv.110. 예상 승률 95%, 점수 76.0점(승률, 턴 수, 생존)으로 3명 중 가장 높음. 다음 후보: 알트리아 펜드래곤 48.1점, 아킬레우스 32.1점
   파티: 바꾸지 않고 출격. 95%에 76.0점
 friend of all 3: No.385 Lv.110
 fixed: party null, win 0.952
@@ -330,7 +330,7 @@ the battle starts
 -- 91601801/1, limit 100 and 75, raised [], Own(number=3)
 friend: anybody, to look at the party
 looking at party 3
-party 3 is No.275 Lv.80, No.121 Lv.90, No.296 Lv.90, No.79 Lv.90 + CE 1808 full
+party 3 is No.275 Lv.80, No.121 Lv.90, No.296 Lv.90, No.79 Lv.90 + CE 1808
   Party 3 was seen: 양귀비, 랜슬롯, 네모, 반 호엔하임 파라켈수스
 back to the friends
   Next battle: 세이버 슬레이어 여명 편 1/2 (91601801/1)
@@ -362,7 +362,7 @@ tabs: All, Archer, Saber
 friend of all 30: No.142 Lv.90
   The friend who was chosen is not in the list any more, so the party of before goes
 fixed: party 3, win ?
-  The party in the game is another one: place 1 has No.1; missing: No.275, No.296, No.79 + CE 1808 with all limit breaks
+  The party in the game is another one: place 1 has No.1; missing: No.275, No.296, No.79 + CE 1808
 party 3 is No.1 Lv.80, No.121 Lv.90
   Party 3 was seen: 마슈 키리에라이트, 랜슬롯
 back to the friends
@@ -573,27 +573,27 @@ friend of all 23: nobody
   Next quest: 그대, 별을 어지럽히는 정동 (Ⅲ)
 friend: anybody, to look at the party
 looking at party 3
-party 3 is No.28 Lv.90, No.65 Lv.80 + CE 1486 full
+party 3 is No.28 Lv.90, No.65 Lv.80 + CE 1486
   Party 3 was seen: 알렉산더, 프랜시스 드레이크
 back to the friends
   Next battle: 그대, 별을 어지럽히는 정동 (Ⅲ) 2/2 (3000611/2)
-  찾는 프렌드: 리처드 1세, 이부키도지, 오키타 소지(얼터) 등 69.9점에 가까운 서번트
+  찾는 프렌드: 이부키도지, 리처드 1세, 오키타 소지(얼터) 등 69.9점에 가까운 서번트
 tabs: All, Saber, Archer
   Found somebody as good as that
-  프렌드: 리처드 1세 Lv.90. 예상 승률 93%, 점수 69.9점(승률, 턴 수, 생존)으로 5명 중 가장 높음. 다음 후보: 호연작 28.7점, 미나모토노 라이코 18.5점
-  파티: 바꾸지 않고 출격. 93%에 69.9점
+  프렌드: 리처드 1세 Lv.90. 예상 승률 93%, 점수 69.8점(승률, 턴 수, 생존)으로 5명 중 가장 높음. 다음 후보: 호연작 27.8점, 미나모토노 라이코 17.8점
+  파티: 바꾸지 않고 출격. 93%에 69.8점
 friend at once: No.432 Lv.90
-fixed: party 3, win 0.935
+fixed: party 3, win 0.934
   Party 3 goes as it is
 the battle starts
 it has lost 3000611/1
 -- 3000611/1, limit 100 and 100, raised [], Own(number=3)
   Next quest: 그대, 별을 어지럽히는 정동 (Ⅲ)
   Next battle: 그대, 별을 어지럽히는 정동 (Ⅲ) 2/2 (3000611/2)
-  찾는 프렌드: 리처드 1세, 이부키도지, 오키타 소지(얼터) 등 69.9점에 가까운 서번트
+  찾는 프렌드: 이부키도지, 리처드 1세, 오키타 소지(얼터) 등 69.9점에 가까운 서번트
 tabs: All, Saber, Archer
-  프렌드: 오키타 소지(얼터) Lv.90. 예상 승률 90%, 점수 68.5점(승률, 턴 수, 생존)으로 25명 중 가장 높음. 다음 후보: 베니엔마 66.7점, 알테라 64.7점
-  파티: 바꾸지 않고 출격. 90%에 68.5점
+  프렌드: 오키타 소지(얼터) Lv.90. 예상 승률 90%, 점수 68.4점(승률, 턴 수, 생존)으로 25명 중 가장 높음. 다음 후보: 베니엔마 66.6점, 알테라 64.6점
+  파티: 바꾸지 않고 출격. 90%에 68.4점
 friend of all 25: No.317 Lv.90
   The friend who was chosen is not in the list any more, so the party of before goes
 fixed: party 3, win ?
@@ -604,8 +604,8 @@ No.414 is raised
   Next battle: 강화 퀘스트 스파르타쿠스 3 1/3 (94014401/1)
   찾는 프렌드: 스카사하=스카디, 메타트론・잔느, 쿠쿨칸 등 84.6점에 가까운 서번트
 tabs: All, Extra, Archer
-  프렌드: UDK-바게스트 Lv.90. 예상 승률 100%, 점수 81.3점(승률, 턴 수, 생존)으로 27명 중 가장 높음. 다음 후보: 타카스기 신사쿠 80.3점, 쿠쿨칸 75.6점
-  파티: 바꾸지 않고 출격. 100%에 81.3점
+  프렌드: UDK-바게스트 Lv.90. 예상 승률 100%, 점수 81.4점(승률, 턴 수, 생존)으로 27명 중 가장 높음. 다음 후보: 타카스기 신사쿠 80.3점, 쿠쿨칸 75.6점
+  파티: 바꾸지 않고 출격. 100%에 81.4점
 friend of all 27: No.391 Lv.90
 fixed: party 3, win 0.999
   Party 3 goes as it is
@@ -836,7 +836,7 @@ changed: party 15, win 0.999, now ?
   Somebody has changed party 15, so that one counts as the party of now
   파티: 그대로 둠. 지금 파티는 100%에 79.2점, 새로 짜면 100%에 79.2점
 kept: party 15, win 0.999
-party 15 has No.330 Lv.12 + CE 2055 full, No.1 Lv.25, No.156 Lv.22
+party 15 has No.330 Lv.12 + CE 2055, No.1 Lv.25, No.156 Lv.22
 the battle starts
 No.330 is raised
 it has lost 1000215/2
@@ -849,7 +849,7 @@ tabs: All, Extra, Lancer
   파티: 이 전투에 맞춰 새로 짬
 friend of all 2: No.119 Lv.90
 changed: party 15, win 1.000, now ?
-  The party in the game is another one: place 2 has No.1; place 4 has No.156; missing: No.1 + CE 615 with all limit breaks, No.156 + CE 615 with all limit breaks
+  The party in the game is another one: place 1 has No.330 + CE 2055; place 2 has No.1; place 4 has No.156; missing: No.330 + CE 2055 with all limit breaks, No.1 + CE 615 with all limit breaks, No.156 + CE 615 with all limit breaks
   Putting the chosen party into party 15: No.330, No.1, No.156
 party 15 has No.330 Lv.80, No.1 Lv.25, No.156 Lv.22
 the battle starts
@@ -1159,7 +1159,7 @@ changed: party 15, win 0.553, now ?
   Somebody has changed party 15, so that one counts as the party of now
   파티: 그대로 둠. 지금 파티는 54%에 52.9점, 새로 짜면 55%에 54.3점
 kept: party 15, win 0.537
-party 15 has No.223 Lv.45 + CE 1859 full, No.1 Lv.2, No.7 Lv.35 + CE 536 full
+party 15 has No.223 Lv.45 + CE 1859, No.1 Lv.2, No.7 Lv.35 + CE 536 full
 the battle starts
 -- 2000309/3, limit null and 50, raised [], Ai
   Next quest: 제3가 파라이소(급) 3
@@ -1172,7 +1172,7 @@ tabs: All, Saber, Extra
 friend at once: No.373 Lv.90
 kept: party 15, win 0.537
   Party 15 is the right one already
-party 15 has No.223 Lv.45 + CE 1859 full, No.1 Lv.2, No.7 Lv.35 + CE 536 full
+party 15 has No.223 Lv.45 + CE 1859, No.1 Lv.2, No.7 Lv.35 + CE 536 full
 the battle starts
 No.223 is raised
 -- 1000412/3, limit null and 50, raised [223], Ai
@@ -1512,8 +1512,8 @@ friend of all 1: No.303 Lv.2
 changed: party 15, win 0.952, now ?
   The party in the game is another one: place 1 has No.356 + CE 292; place 2 has No.1; place 4 has No.57; missing: No.338 + CE 292 with all limit breaks, No.389, No.174, No.53, No.1
   Somebody has changed party 15, so that one counts as the party of now
-  파티: 바꿈. 지금 파티는 50%에 38.5점, 새로 짜면 95%에 74.5점
-changed: party 15, win 0.952, now 0.501
+  파티: 바꿈. 지금 파티는 47%에 35.9점, 새로 짜면 95%에 74.5점
+changed: party 15, win 0.952, now 0.468
   Putting the chosen party into party 15: No.338, No.389, No.174, No.53, No.1
 party 15 has No.338 Lv.90 + CE 292 full, No.389 Lv.90, No.174 Lv.1, No.53 Lv.90, No.1 Lv.80
 the battle starts
@@ -1951,7 +1951,7 @@ tabs: All, Extra, Saber
 friend of all 24: No.370 Lv.90
 fixed: party 15, win 0.999
   The party in the game is another one: place 2 has No.317 + CE 142; place 4 has No.1 + CE 1393; missing: No.317 + CE 1393 with all limit breaks
-party 15 is No.219 Lv.46, No.317 Lv.2 + CE 142, No.1 Lv.37 + CE 1393 full
+party 15 is No.219 Lv.46, No.317 Lv.2 + CE 142, No.1 Lv.37 + CE 1393
   Party 15 was seen: 잔 다르크(얼터), 오키타 소지(얼터), 마슈 키리에라이트
 back to the friends
   No party was chosen for 고대 신의 수수께끼 4/5: The account has too few servants for a party that costs at most 30
@@ -2829,7 +2829,7 @@ tabs: All, Extra, Lancer
 friend of all 2: No.213 Lv.90
 fixed: party 15, win 0.925
   The party in the game is another one: place 1 has No.197; place 2 has No.8 + CE 227; place 6 has No.36; missing: No.8, No.36, No.197
-party 15 is No.197 Lv.80, No.8 Lv.90 + CE 227 full, No.432 Lv.80, No.263 Lv.80 + CE 227 full, No.36 Lv.90
+party 15 is No.197 Lv.80, No.8 Lv.90 + CE 227, No.432 Lv.80, No.263 Lv.80 + CE 227 full, No.36 Lv.90
   Party 15 was seen: 알테라 더 산[타], 알테라, 리처드 1세, 카밀라, 볼프강 아마데우스 모차르트
 the battle starts
 -- again

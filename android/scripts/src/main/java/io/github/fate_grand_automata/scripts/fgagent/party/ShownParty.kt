@@ -47,26 +47,40 @@ internal val PartyMember.shown get() = ShownMember(servant, craftEssence)
  * the reserve. The screen doesn't tell levels: of several cards of a servant, the one that is there stays.
  *
  * @param known the party that was put in last. The screen doesn't tell limit breaks for certain
+ * @param mixed see [mixedCraftEssences]
  */
 internal fun List<PartyMember>.staying(
     shown: ShownParty,
     support: Int,
     known: List<PartyMember>,
+    mixed: Set<Int> = emptySet(),
 ): Map<Int, PartyMember> {
     val front = if (support < FRONT) FRONT - 1 else FRONT
 
     return (shown - support).mapNotNull { (place, who) ->
         val group = if (place < FRONT) take(front) else drop(front)
 
-        group.firstOrNull { who?.isRight(it, known) == true }?.let { place to it }
+        group.firstOrNull { who?.isRight(it, known, mixed) == true }?.let { place to it }
     }.toMap()
 }
 
-/** Whether this is the [member] with the same Craft Essence. See [staying] for [known] */
-internal fun ShownMember.isRight(member: PartyMember, known: List<PartyMember>): Boolean {
-    val wasFull = known.lastOrNull { it.shown == this }?.isFull
+/**
+ * The Craft Essences of which the account has copies with all limit breaks and others. If somebody else has put one of them in,
+ * nobody knows which kind it is.
+ */
+internal val Account.mixedCraftEssences
+    get() = craftEssences.filter { it.fullCopies in 1 until it.copies }.map { it.number }.toSet()
 
-    return this == member.shown && (craftEssence == null || wasFull == null || wasFull == member.isFull)
+/** Whether this is the [member] with the same Craft Essence. See [staying] for [known] and [mixed] */
+internal fun ShownMember.isRight(
+    member: PartyMember,
+    known: List<PartyMember>,
+    mixed: Set<Int> = emptySet(),
+): Boolean {
+    val wasFull = known.lastOrNull { it.shown == this }?.isFull
+    val isSameKind = if (wasFull == null) craftEssence !in mixed else wasFull == member.isFull
+
+    return this == member.shown && (craftEssence == null || isSameKind)
 }
 
 /**
@@ -124,10 +138,15 @@ internal fun ShownParty.wearing(
 }
 
 /** Why these own servants don't count as the ones in the party, for the log. */
-internal fun List<PartyMember>.differenceTo(shown: ShownParty, support: Int?, known: List<PartyMember>): String {
+internal fun List<PartyMember>.differenceTo(
+    shown: ShownParty,
+    support: Int?,
+    known: List<PartyMember>,
+    mixed: Set<Int> = emptySet(),
+): String {
     if (support == null) return "the place of the support is not clear"
 
-    val same = staying(shown, support, known)
+    val same = staying(shown, support, known, mixed)
     val others = (shown - support - same.keys).toSortedMap().map { (place, who) ->
         "place ${place + 1} has ${who?.text ?: "somebody who is not recognised"}"
     }
@@ -145,8 +164,13 @@ internal fun List<PartyMember>.differenceTo(shown: ShownParty, support: Int?, kn
 private val ShownMember.text get() = "No.$servant" + (craftEssence?.let { " + CE $it" } ?: "")
 
 /** Whether exactly these own servants are in the party. See [staying]. */
-fun List<PartyMember>.areIn(shown: ShownParty, support: Int, known: List<PartyMember> = emptyList()): Boolean {
-    val same = staying(shown, support, known).size
+fun List<PartyMember>.areIn(
+    shown: ShownParty,
+    support: Int,
+    known: List<PartyMember> = emptyList(),
+    mixed: Set<Int> = emptySet(),
+): Boolean {
+    val same = staying(shown, support, known, mixed).size
 
     return same == size && same == (shown - support).size
 }
@@ -166,10 +190,16 @@ fun ShownParty.changedFrom(known: List<PartyMember>, support: Int, account: Acco
     return seen.members.takeUnless { known.areIn(this, support, known) }
 }
 
-/** The own servants, with what the [account] says about them. @param known the party that was there before */
+/**
+ * The own servants, with what the [account] says about them. Of [mixedCraftEssences] they count as wearing one without all limit
+ * breaks: then the model can still give them the better one.
+ *
+ * @param known the party that was there before
+ */
 internal fun ShownParty.seen(support: Int, account: Account, known: List<PartyMember>): SeenParty {
     val own = (this - support).toSortedMap()
     val here = own.mapNotNull { (place, who) -> who?.let { place to it } }
+    val mixed = account.mixedCraftEssences
 
     return SeenParty(
         here.map { (_, who) ->
@@ -178,7 +208,9 @@ internal fun ShownParty.seen(support: Int, account: Account, known: List<PartyMe
                 account.servants.firstOrNull { it.number == who.servant }?.level ?: 1,
                 who.craftEssence,
                 known.firstOrNull { it.shown == who }?.isFull
-                    ?: account.craftEssences.any { it.number == who.craftEssence && it.fullCopies > 0 },
+                    ?: account.craftEssences.any {
+                        it.number == who.craftEssence && it.fullCopies > 0 && it.number !in mixed
+                    },
             )
         },
         front = here.count { (place, _) -> place < FRONT },

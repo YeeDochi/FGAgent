@@ -566,7 +566,7 @@ class StoryParties @Inject constructor(
             walk.bringSupportToFront(party)
             val account = accounts.account()
             val known = account.storyParty
-            val there = check.insteadOf(plan.members, known)
+            val there = check.insteadOf(plan.members, known, account.mixedCraftEssences)
             noteRecognised(isSame = there == null)
             if (there == null) {
                 log("Party $party is the right one already")
@@ -606,7 +606,12 @@ class StoryParties @Inject constructor(
             while (true) {
                 val chosenNow = plan
                 try {
-                    walk.putHere(party, known) { limit -> members(question, chosenNow, limit).also { put = it } }
+                    walk.putHere(party, known, account.mixedCraftEssences) { limit ->
+                        members(question, chosenNow, limit).also {
+                            put =
+                                it
+                        }
+                    }
                     break
                 } catch (e: PartyException) {
                     if (e.problem != PartyProblem.NotInList || ++tries > OTHER_PARTIES) throw e

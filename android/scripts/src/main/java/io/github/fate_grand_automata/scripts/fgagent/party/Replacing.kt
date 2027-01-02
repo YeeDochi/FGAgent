@@ -20,6 +20,7 @@ import io.github.fate_grand_automata.scripts.fgagent.decks.DeckCeKey
  * @param bare the places where the screen says that somebody has none
  * @param known the party that was put in last. The screen doesn't tell limit breaks for certain
  * @param readable the Craft Essences that would have been recognised
+ * @param mixed see [mixedCraftEssences]
  */
 internal class Replacing(
     members: List<PartyMember>,
@@ -31,6 +32,7 @@ internal class Replacing(
     private val bare: Set<Int>,
     private val readable: Set<DeckCeKey>,
     private val costs: PartyCosts,
+    private val mixed: Set<Int> = emptySet(),
 ) {
     /**
      * @param isThere whether the servant has this place already
@@ -152,7 +154,7 @@ internal class Replacing(
 
     /** Whether this [member] can have what they wear, either as the same servant or as the one who takes the place */
     private fun Now.suits(member: PartyMember) = isSure && when {
-        servant == member.servant -> shown.isRight(member, known)
+        servant == member.servant -> shown.isRight(member, known, mixed)
 
         craftEssence == null -> member.craftEssence == null
 

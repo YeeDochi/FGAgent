@@ -26,6 +26,7 @@ class ReplacingTest {
         bare: Set<Int> = emptySet(),
         readable: Set<DeckCeKey> = emptySet(),
         known: List<PartyMember> = emptyList(),
+        mixed: Set<Int> = emptySet(),
     ) = Replacing(
         members,
         support = 2,
@@ -36,6 +37,7 @@ class ReplacingTest {
         bare,
         readable,
         costs,
+        mixed,
     )
 
     private fun member(servant: Int, craftEssence: Int? = null) = PartyMember(servant, 1, craftEssence)
@@ -73,6 +75,14 @@ class ReplacingTest {
         assertTrue(replacing(listOf(full, member(2)), there, known = listOf(full)).steps.all { it.isWearing })
         val plan = replacing(listOf(full, member(2)), there, known = listOf(member(1, 4)))
         assertEquals(setOf(0), plan.emptied)
+        assertEquals(listOf(0), plan.steps.filter { !it.isWearing }.map { it.place })
+    }
+
+    @Test
+    fun `nobody knows which copy is worn, so the right one is put on`() {
+        val there = mapOf(0 to (1 to 4), 1 to (2 to null))
+        val plan = replacing(listOf(PartyMember(1, 1, 4, isFull = true), member(2)), there, mixed = setOf(4))
+
         assertEquals(listOf(0), plan.steps.filter { !it.isWearing }.map { it.place })
     }
 

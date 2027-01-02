@@ -25,16 +25,17 @@ internal class PartyCheck(
      * another party, the pictures may still be loading: a second look costs much less than to put somebody in again.
      *
      * @param known the party that was put in last
+     * @param mixed see [mixedCraftEssences]
      */
-    fun insteadOf(members: List<PartyMember>, known: List<PartyMember>): Seen? {
+    fun insteadOf(members: List<PartyMember>, known: List<PartyMember>, mixed: Set<Int> = emptySet()): Seen? {
         fun look() = this.look().run { support?.let { Seen(party.wearing(known, it, readable()), it) } ?: this }
         var seen = look()
         for (i in 1..LOOKS) {
             val (party, support) = seen.run { party to support }
             if (support != null) {
-                if (members.areIn(party, support, known)) return null
+                if (members.areIn(party, support, known, mixed)) return null
                 // Somebody who isn't recognised in the first look may only have been loading
-                if (i > 1 && members.areIn(party.filledFrom(known, support), support, known)) {
+                if (i > 1 && members.areIn(party.filledFrom(known, support), support, known, mixed)) {
                     val strangers = (party - support).filterValues {
                         it == null
                     }.keys.sorted().joinToString { "${it + 1}" }
@@ -51,7 +52,7 @@ internal class PartyCheck(
                 if (isSettled) break
             }
         }
-        log("The party in the game is another one: ${members.differenceTo(seen.party, seen.support, known)}")
+        log("The party in the game is another one: ${members.differenceTo(seen.party, seen.support, known, mixed)}")
 
         return seen
     }

@@ -162,7 +162,7 @@ class StoryPartiesModelsTest {
         assertNull(put)
         assertEquals(before, account.storyParty)
         verify(exactly = 0) {
-            anyConstructed<PartyWalk>().putHere(any(), any(), any())
+            anyConstructed<PartyWalk>().putHere(any(), any(), any(), any())
             anyConstructed<PartyWalk>().bringSupportToFront(any())
             accounts.setStoryParty(any(), any())
             accounts.setOwnParty(any(), any())
@@ -175,8 +175,8 @@ class StoryPartiesModelsTest {
         every { anyConstructed<PartyWalk>().number() } returns STORY_PARTY
         every { anyConstructed<PartyWalk>().show(any()) } returns Unit
         every { anyConstructed<PartyWalk>().bringSupportToFront(any()) } returns Unit
-        every { anyConstructed<PartyWalk>().putHere(any(), any(), any()) } answers {
-            put = thirdArg<(Int) -> List<PartyMember>>()(limit)
+        every { anyConstructed<PartyWalk>().putHere(any(), any(), any(), any()) } answers {
+            put = lastArg<(Int) -> List<PartyMember>>()(limit)
 
             PartyCost(0, limit)
         }
@@ -494,8 +494,8 @@ class StoryPartiesModelsTest {
      */
     @Test
     fun `another party is chosen if somebody is not in the list`() {
-        every { anyConstructed<PartyWalk>().putHere(any(), any(), any()) } answers {
-            val members = thirdArg<(Int) -> List<PartyMember>>()(limit)
+        every { anyConstructed<PartyWalk>().putHere(any(), any(), any(), any()) } answers {
+            val members = lastArg<(Int) -> List<PartyMember>>()(limit)
             if (members.any { it.servant == 2 }) throw PartyException(PartyProblem.NotInList, 2)
             put = members
 
@@ -525,9 +525,9 @@ class StoryPartiesModelsTest {
     fun `the party of before goes if nobody is ever in the list`() {
         var searches = 0
         every { anyConstructed<PartyWalk>().number() } returns 13
-        every { anyConstructed<PartyWalk>().putHere(any(), any(), any()) } answers {
+        every { anyConstructed<PartyWalk>().putHere(any(), any(), any(), any()) } answers {
             searches++
-            throw PartyException(PartyProblem.NotInList, thirdArg<(Int) -> List<PartyMember>>()(limit).last().servant)
+            throw PartyException(PartyProblem.NotInList, lastArg<(Int) -> List<PartyMember>>()(limit).last().servant)
         }
         inGame = shown(members(1, 6))
         val models = FakeModels(

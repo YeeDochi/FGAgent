@@ -50,10 +50,10 @@ class ShownPartyTest {
         // Somebody who isn't recognised is no sign of a change, unless another one is
         assertNull(changed(front + reserve + (1 to null)))
         assertEquals(emptyList(), changed(front + reserve + mapOf(1 to null, 3 to ShownMember(17))))
-        // The front line first, with what the account knows of them
+        // The front line first, with what the account knows of them. Which of the two copies it is, nobody knows
         assertEquals(
             listOf(
-                PartyMember(17, 80, 34, isFull = true),
+                PartyMember(17, 80, 34),
                 PartyMember(12, 60, 34),
                 PartyMember(64, 1),
                 PartyMember(15, 1),
@@ -226,6 +226,25 @@ class ShownPartyTest {
 
         assertTrue(full.areIn(front + reserve, 2, known = full))
         assertFalse(full.areIn(front + reserve, 2, known = party))
+    }
+
+    /** The user had a party with a usual Kaleidoscope, and the app took it for the one with all limit breaks. */
+    @Test
+    fun `of two kinds of copies, nobody knows which one the player has put in`() {
+        val full = party.map { it.copy(isFull = it.craftEssence != null) }
+        fun account(copies: Int) = Account(
+            craftEssences = party.mapNotNull {
+                it.craftEssence
+            }.distinct().map { OwnedCraftEssence(it, copies, 4, 100, 1) },
+        )
+        val mixed = account(copies = 2).mixedCraftEssences
+
+        assertFalse(full.areIn(front + reserve, 2, mixed = mixed))
+        assertTrue(full.areIn(front + reserve, 2, known = full, mixed))
+        assertTrue((front + reserve).seen(2, account(copies = 2), emptyList()).members.none { it.isFull })
+
+        assertEquals(emptySet(), account(copies = 1).mixedCraftEssences)
+        assertTrue((front + reserve).seen(2, account(copies = 1), emptyList()).members.any { it.isFull })
     }
 
     private companion object {

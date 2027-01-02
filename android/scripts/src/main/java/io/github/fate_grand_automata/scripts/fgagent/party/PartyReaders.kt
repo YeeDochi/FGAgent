@@ -154,7 +154,12 @@ internal class PartyCostReader(digits: Map<String, Pixels>) {
 
     private companion object {
         val ROWS = 165..224
-        val COLUMNS = 360..639
+
+        /**
+         * The numbers stand around the middle. In Japanese, "113 / 114" goes from about 350 to 629, and in a list of Craft Essences
+         * 11 further to the right. The frame around "TOTAL COST:" ends at 333.
+         */
+        val COLUMNS = 340..659
         const val MARGIN = 20
         const val INK = 150
         const val MIN_HEIGHT = 25

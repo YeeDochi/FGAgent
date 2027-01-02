@@ -12,7 +12,9 @@ import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.ConfirmCan
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleChooseCraftEssence
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleChooseServant
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuMark.TitleParty
+import io.github.fate_grand_automata.scripts.fgagent.account.MenuPicture
 import io.github.fate_grand_automata.scripts.fgagent.account.MenuWord
+import io.github.lib_automata.Pixels
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import kotlin.math.abs
@@ -86,6 +88,54 @@ class JapanesePartyTest {
         "choose_ce_eight" to PartyCost(21, 59),
     ).map { (name, cost) ->
         DynamicTest.dynamicTest(name) { assertEquals(cost, readers.cost(JapaneseSamples.picture(name))) }
+    }
+
+    private fun MenuPicture.redrawn(from: (x: Int, y: Int) -> Pair<Int, Int>) = MenuPicture(
+        screen.run {
+            val data = ByteArray(width * height * channels) { i ->
+                val (x, y) = from(i / channels % width, i / channels / width)
+
+                this[x, y.coerceIn(0, height - 1), i % channels].toByte()
+            }
+            Pixels(width, height, data)
+        },
+    )
+
+    /**
+     * With three digits, the first one was beyond the left end of what was looked at. So the app put in all of a party for 113 of 114,
+     * couldn't read that, and took everybody out again. Here 21 / 59 gets another 1 on each side of the slash.
+     */
+    @Test
+    fun `a cost with three digits`() {
+        val list = JapaneseSamples.picture("choose_servant_eight")
+        val read = (0..10).associateWith { off ->
+            val picture = list.redrawn { at, y ->
+                val x = at + off
+                when {
+                    y !in 150..240 || at < 340 -> at
+                    x in 345 until 385 -> x + 79
+                    x in 505 until 545 -> x - 81
+                    x in 545 until 640 -> x - 40
+                    else -> x
+                } to y
+            }
+
+            readers.cost(picture)
+        }
+
+        assertEquals(read.mapValues { PartyCost(121, 159) }, read)
+    }
+
+    /** With the first row right at the upper end, the app looked one pixel above what it had copied, and stopped. */
+    @Test
+    fun `a list may stand anywhere`() {
+        val list = JapaneseSamples.picture("choose_servant_eight")
+        val first = readers.lists.findTiles(list, ListLayout.PartyServants).first().y
+        for (top in ListLayout.PartyServants.view.first - 8..ListLayout.PartyServants.view.first + 3) {
+            val moved = list.redrawn { x, y -> x to if (y < 250) y else y + first - top }
+
+            readers.lists.findTiles(moved, ListLayout.PartyServants)
+        }
     }
 
     @Test

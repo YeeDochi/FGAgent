@@ -86,12 +86,14 @@ class PartyWalk(
      *
      * @param party from 1
      * @param known the party that was put in last, see [staying]
+     * @param mixed see [mixedCraftEssences]
      * @param membersFor chooses them once it is known how much a party may cost
      * @throws PartyException if nothing was changed for a reason that the user can do something about
      */
     fun putHere(
         party: Int,
         known: List<PartyMember> = emptyList(),
+        mixed: Set<Int> = emptySet(),
         membersFor: (limit: Int) -> List<PartyMember>,
     ): PartyCost {
         requireParty(party)
@@ -110,13 +112,13 @@ class PartyWalk(
         if (members.size < FRONT - (if (support < FRONT) 1 else 0)) throw PartyException(PartyProblem.TooFewServants)
         if (costs.of(members) > now.limit) throw PartyException(PartyProblem.TooExpensive)
 
-        val there = if (taken.isEmpty()) There() else whoIsThere(members, support, known, now)
+        val there = if (taken.isEmpty()) There() else whoIsThere(members, support, known, now, mixed)
         val stay = there.stay
         if (stay.isNotEmpty()) say("그대로 둘 서번트 ${stay.size}명, 바꿀 서번트 ${members.size - stay.size}명")
-        var cost = orTakeBack(party) { replace(members, support, taken, there, known, now.limit) }
+        var cost = orTakeBack(party) { replace(members, support, taken, there, known, now.limit, mixed) }
         if (cost.isFailure && there.isKnown) {
             say("파티를 처음부터 다시 넣음: ${cost.exceptionOrNull()?.message}")
-            cost = orTakeBack(party) { replace(members, support, taken, There(), known, now.limit) }
+            cost = orTakeBack(party) { replace(members, support, taken, There(), known, now.limit, mixed) }
         }
 
         return cost.getOrThrow().also { save(party) }
@@ -189,7 +191,13 @@ class PartyWalk(
     }
 
     /** Nobody stays if the game shows another cost than that of the servants and Craft Essences that were recognised. */
-    private fun whoIsThere(members: List<PartyMember>, support: Int, known: List<PartyMember>, cost: PartyCost): There {
+    private fun whoIsThere(
+        members: List<PartyMember>,
+        support: Int,
+        known: List<PartyMember>,
+        cost: PartyCost,
+        mixed: Set<Int>,
+    ): There {
         val read = readers.shown ?: return There()
         var others = emptyMap<Int, ShownMember>()
         var bare = emptySet<Int>()
@@ -207,7 +215,7 @@ class PartyWalk(
                 .withoutBare()
             val own = shown.mapNotNull { (place, who) -> who?.let { place to it } }.toMap()
             if (own.size == shown.size && own.values.sumOf(::costOf) == cost.used) {
-                val stay = members.staying(shown, support, known)
+                val stay = members.staying(shown, support, known, mixed)
                 return There(stay, own - stay.keys)
             }
             // Only what is on the screen counts then
@@ -232,6 +240,7 @@ class PartyWalk(
         there: There,
         known: List<PartyMember>,
         limit: Int,
+        mixed: Set<Int>,
     ): PartyCost {
         val stay = there.stay
         val plan = Replacing(
@@ -244,6 +253,7 @@ class PartyWalk(
             there.bare,
             readers.readable(),
             costs,
+            mixed,
         )
 
         // Also those whom nobody recognised

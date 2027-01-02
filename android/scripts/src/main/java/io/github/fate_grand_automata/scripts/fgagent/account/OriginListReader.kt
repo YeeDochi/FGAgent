@@ -269,7 +269,10 @@ class OriginListReader(
         val columns = List(layout.columns) { layout.columnX(view.picture.stage, it) }
         val known = mutableMapOf<List<Int>, List<Bands>>()
         fun bandsAt(off: Double) = columns.map { (it + off).round() }
-            .let { xs -> xs to known.getOrPut(xs) { xs.map { Bands(view, it, start - above, end, !layout.isParty) } } }
+            .let { xs ->
+                xs to
+                    known.getOrPut(xs) { xs.map { Bands(view, it, start - above + NEAR.min(), end, !layout.isParty) } }
+            }
 
         /** Those of the height that shows the most */
         fun tops(phase: Int) = (0..3).map { (start + phase + PITCH_Y * it).round() }.filter { it + TILE_HEIGHT <= end }

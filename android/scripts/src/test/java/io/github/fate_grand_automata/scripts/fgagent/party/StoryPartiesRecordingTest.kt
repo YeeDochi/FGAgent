@@ -85,7 +85,7 @@ class StoryPartiesRecordingTest {
         every { anyConstructed<PartyWalk>().number() } returns STORY_PARTY
         every { anyConstructed<PartyWalk>().show(any()) } returns Unit
         every { anyConstructed<PartyWalk>().bringSupportToFront(any()) } returns Unit
-        every { anyConstructed<PartyWalk>().putHere(any(), any(), any()) } answers { stage.putHere(thirdArg()) }
+        every { anyConstructed<PartyWalk>().putHere(any(), any(), any(), any()) } answers { stage.putHere(lastArg()) }
     }
 
     @AfterEach

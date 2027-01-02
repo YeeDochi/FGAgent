@@ -268,6 +268,25 @@ class ShebaV2Test {
         )
     }
 
+    /** On the phone somebody wore a usual Kaleidoscope while a full one was left. The model alone does that in some battles. */
+    @Test
+    fun `nobody wears a usual copy while a full one is left`() {
+        val rich = account.copy(
+            craftEssences = listOf(OwnedCraftEssence(KALEIDOSCOPE, 4, limitBreaks = 4, level = 100, fullCopies = 2)),
+        )
+        val battles = Decks.stories.wars.flatMap { it.battles }.filterIndexed { i, _ -> i % 40 == 0 }
+        var wearers = 0
+        for (battle in battles) {
+            ShebaV2(NETS, FILES, DECKS, ACCOUNTS).use { fresh ->
+                val asked = question.copy(rich, battle = Decks.quest(battle.key))
+                val worn = assertNotNull(fresh.party(asked)).members.filter { it.craftEssence == KALEIDOSCOPE }
+                wearers += worn.size
+                assertEquals(minOf(worn.size, 2), worn.count { it.isFull }, battle.key)
+            }
+        }
+        assertTrue(wearers > battles.size)
+    }
+
     @Test
     fun `an account without Craft Essences and Mystic Codes`() {
         val answer = answer(question.copy(account.copy(craftEssences = emptyList(), mysticCodes = emptyList())))
