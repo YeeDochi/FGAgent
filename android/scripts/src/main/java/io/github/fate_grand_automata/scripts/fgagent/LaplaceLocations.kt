@@ -36,6 +36,15 @@ class LaplaceLocations @Inject constructor(transforms: IScriptAreaTransforms) :
     val autoPartyRegion = Region(-360, 60, 720, 180).xFromCenter()
     val autoPartyClick = Location(573, 1205).xFromCenter()
 
+    /**
+     * The words on that button. The window is higher if it was opened with the button of [autoPartyButtonRegion]. The button on the
+     * left has the same words, and more.
+     */
+    val autoPartyYesRegion = Region(330, 1040, 520, 240).xFromCenter()
+
+    /** The button below a party that lets the game put one together */
+    val autoPartyButtonRegion = Region(-960, 1220, 420, 200).xFromCenter()
+
     /** Whether to leave a quest after its first scene, before the battle */
     val stopQuestionRegion = Region(-560, 480, 1120, 200).xFromCenter()
     val stopYesClick = Location(400, 1096).xFromCenter()

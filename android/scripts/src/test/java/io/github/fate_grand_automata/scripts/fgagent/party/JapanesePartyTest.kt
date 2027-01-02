@@ -153,11 +153,22 @@ class JapanesePartyTest {
         )
     }
 
-    /** At the size at which the app looks at it */
+    /** The dark place for the one whom the quest wants looks like somebody, but has no HP. */
     @Test
-    fun `who is there`() {
+    fun `only the friend has HP in the empty party of a quest`() {
+        val screen = JapaneseSamples.picture("party_restricted").screen
+
+        assertEquals(
+            listOf(18_752),
+            partyReader.read(screen, centerX = screen.width).levels.values.mapNotNull {
+                it.hp
+            },
+        )
+    }
+
+    private val partyReader by lazy {
         val marks = JapaneseSamples.pictures("marks")
-        val reader = PartyScreenReader(
+        PartyScreenReader(
             JapaneseSamples.pictures("party_digits"),
             PartyPlaces(marks.getValue("party_cost"), marks.getValue("party_mystic_code")),
             PartyNumberReader(
@@ -165,7 +176,12 @@ class JapanesePartyTest {
                 JapaneseSamples.pictures("party_level_digits"),
             ),
         )
-        fun read(name: String) = JapaneseSamples.picture(name).screen.let { reader.read(it, centerX = it.width) }
+    }
+
+    /** At the size at which the app looks at it */
+    @Test
+    fun `who is there`() {
+        fun read(name: String) = JapaneseSamples.picture(name).screen.let { partyReader.read(it, centerX = it.width) }
         val party = read("party1_720")
 
         // In the menu, the blue place of the support looks like somebody

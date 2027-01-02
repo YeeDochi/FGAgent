@@ -418,7 +418,8 @@ abstract class AiScript(
 
         Screen.AutoParty -> {
             parts.questStart.leaveToGame()
-            click(places.autoPartyClick)
+            places.autoPartyYesRegion.find(pictures[Marks.AutoPartyYes])?.region?.click()
+                ?: click(places.autoPartyClick)
             null
         }
 
@@ -732,7 +733,7 @@ abstract class AiScript(
         Screen.PartyRules -> knows(Marks.NoticeClose) && pictures[Marks.NoticeClose] in places.rulesCloseRegion &&
             parts.questStart.isParty()
 
-        Screen.AutoParty -> knows(Marks.AutoParty) && pictures[Marks.AutoParty] in places.autoPartyRegion
+        Screen.AutoParty -> isAskedForAutoParty()
 
         Screen.AutoPartyDone -> knows(Marks.ConfirmParty) && pictures[Marks.ConfirmParty] in places.startQuestRegion
 

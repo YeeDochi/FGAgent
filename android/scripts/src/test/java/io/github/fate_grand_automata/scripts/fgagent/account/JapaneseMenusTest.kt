@@ -205,8 +205,9 @@ class JapaneseMenusTest {
 }
 
 object JapaneseSamples {
-    fun picture(name: String) =
-        MenuPicture(BattleSamples.load(BattleSamples.local(File("src/test/resources/account-jp/$name.png"))))
+    val folder = File("src/test/resources/account-jp")
+
+    fun picture(name: String) = MenuPicture(BattleSamples.load(BattleSamples.local(folder.resolve("$name.png"))))
 
     /** As the app has them: those that are only for this server, and the Korean ones for the rest */
     fun pictures(folder: String) = AccountSamples.pictures(folder) +

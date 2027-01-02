@@ -9,6 +9,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.account.tap
 import io.github.fate_grand_automata.scripts.fgagent.party.StoryParties
 import io.github.fate_grand_automata.scripts.modules.BattleHudReader
+import io.github.lib_automata.Region
 import io.github.lib_automata.dagger.ScriptScope
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
@@ -24,6 +25,14 @@ internal const val MIN_START_QUESTION = 0.5
 /** Whether the game asks if a quest should start. It uses other words if the quest has no battle. */
 internal fun HarnessApi.isAskedToStart() = listOf(Marks.StartQuestion, Marks.StartSceneQuestion).any {
     places.startQuestionRegion.exists(pictures[it], similarity = MIN_START_QUESTION)
+}
+
+/** Whether the game may put together the party. Nobody has seen the title of this question on the Japanese server. */
+internal fun HarnessApi.isAskedForAutoParty(): Boolean {
+    fun isThere(mark: Marks, region: Region) =
+        (prefs.gameServer is GameServer.Kr || pictures.has(mark)) && pictures[mark] in region
+
+    return isThere(Marks.AutoParty, places.autoPartyRegion) || isThere(Marks.AutoPartyYes, places.autoPartyYesRegion)
 }
 
 /**
@@ -49,6 +58,10 @@ class QuestStart @Inject constructor(
     private var cameFromSupports = false
     private var hasGoneBack = false
 
+    /** Whether the quest only takes certain servants, and whether the game was told to put together the party for it */
+    private var isLimited = false
+    private var isFilled = false
+
     fun isSupportList() = isInSupport() || isGuestWanted()
 
     /**
@@ -63,7 +76,7 @@ class QuestStart @Inject constructor(
     /** What this quest wants of the party. That comes a moment later than the party. */
     private fun hasWindow() = knows(Marks.NoticeClose) && useSameSnapIn {
         pictures[Marks.NoticeClose] in places.rulesCloseRegion ||
-            (knows(Marks.AutoParty) && pictures[Marks.AutoParty] in places.autoPartyRegion)
+            isAskedForAutoParty()
     }
 
     private fun knows(mark: Marks) = prefs.gameServer is GameServer.Kr || pictures.has(mark)
@@ -82,6 +95,8 @@ class QuestStart @Inject constructor(
             )
         }
         cameFromSupports = true
+        isLimited = false
+        isFilled = false
         if (isGuestWanted()) {
             log("The game wants its guest to come along")
             support = null
@@ -127,6 +142,8 @@ class QuestStart @Inject constructor(
         // After a scene, the way back leaves the quest
         val canGoBack = cameFromSupports && !hasGoneBack &&
             !(knows(Marks.StartBattle) && pictures[Marks.StartBattle] in places.startQuestRegion)
+        // Afterwards it is about the next quest
+        isLimited = isLimited || parties.isLimited
         if (parties.put(canGoBack)) {
             goBack()
             return null
@@ -153,6 +170,10 @@ class QuestStart @Inject constructor(
                 "${seen.levels.getOrElse(it) { 0 }} ${seen.hp.getOrElse(it) { 0 }}/${seen.atk.getOrElse(it) { 0 }}"
             }}",
         )
+        if (fillByGame(seen)) {
+            support = picked
+            return null
+        }
         finder.remember(seen)
 
         cameFromSupports = false
@@ -160,8 +181,31 @@ class QuestStart @Inject constructor(
         // If it is gone, the next look says what to do
         places.startQuestRegion.find(startButtons)?.region?.click()
         waitWhile { isParty() }
+        if (!useSameSnapIn { isParty() }) {
+            isLimited = false
+            isFilled = false
+        }
 
         return seen
+    }
+
+    /**
+     * A quest with a place for a certain servant has a party of its own, and that is empty at first. The game offers to fill it only
+     * the first time, but there is a button for it. The own parties stay as they are: none of them has only the friend.
+     *
+     * @return whether the game was told to do so
+     */
+    private fun fillByGame(party: BattleSetup): Boolean {
+        if (!isLimited || isFilled || party.hp.count { it > 0 } > 1 || !knows(Marks.AutoPartyButton)) return false
+        val button = places.autoPartyButtonRegion.find(pictures[Marks.AutoPartyButton]) ?: return false
+
+        log("Nobody is in the party of this quest yet, so the game puts it together")
+        isFilled = true
+        parties.leaveToGame()
+        button.region.click()
+        1.seconds.wait()
+
+        return true
     }
 
     /** To the support list. That costs nothing, as the quest has not started yet. */

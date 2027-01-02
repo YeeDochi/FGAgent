@@ -1,6 +1,7 @@
 package io.github.fate_grand_automata.scripts.fgagent
 
 import io.github.fate_grand_automata.scripts.Images
+import io.github.fate_grand_automata.scripts.fgagent.account.AccountFiles
 import io.github.fate_grand_automata.scripts.fgagent.account.LiveMenuScreen
 import io.github.fate_grand_automata.scripts.fgagent.party.StoryParties
 import io.github.fate_grand_automata.scripts.modules.BattleHudReader
@@ -36,9 +37,11 @@ class QuestStartTest {
 
     /** Whether the party wants another friend, as long as it can go back for one */
     private var wantsAnother = false
-    private val parties = mockk<StoryParties> {
+    private var isLimited = false
+    private val parties = mockk<StoryParties>(relaxUnitFun = true) {
         every { isUnseen() } returns false
         every { chooser() } returns null
+        every { isLimited } answers { this@QuestStartTest.isLimited }
         every { put(any()) } answers { firstArg<Boolean>() && wantsAnother }
     }
     private var screenshots = 0
@@ -46,20 +49,22 @@ class QuestStartTest {
     private val hud = mockk<BattleHudReader> {
         every { screenshot() } answers { Pixels(1, 1, ByteArray(3)).also { screenshots++ } }
     }
+    private val finder = mockk<PartyFinder>(relaxUnitFun = true) {
+        every { partyScreen } returns mockk {
+            every { read(any(), any()) } answers { party }
+            every { hasNumbers(any()) } answers { firstArg<ServantLevels?>()?.hp != null }
+        }
+        every { onPartyScreen(any(), any()) } returns PartyCards(emptyList(), null)
+    }
+    private val accounts = mockk<AccountFiles>()
     private val start = QuestStart(
         screens,
         hud,
         list,
-        files = mockk(relaxUnitFun = true) { every { tables } returns mockk() },
-        finder = mockk(relaxUnitFun = true) {
-            every { partyScreen } returns mockk {
-                every { read(any(), any()) } answers { party }
-                every { hasNumbers(any()) } answers { firstArg<ServantLevels?>()?.hp != null }
-            }
-            every { onPartyScreen(any(), any()) } returns PartyCards(emptyList(), null)
-        },
+        files = mockk(relaxUnitFun = true) { every { tables } returns mockk { every { find(any()) } returns null } },
+        finder,
         parties,
-        accounts = mockk(),
+        accounts,
         LiveMenuScreen(screens, hud, swiper = mockk()),
     )
     private val setup = BattleSetup(emptyList())
@@ -87,7 +92,7 @@ class QuestStartTest {
     /** They would be about what the window asks. The party can be seen behind it. */
     @Test
     fun `nothing is tapped if there is a window over the party`() {
-        for (window in listOf(Marks.NoticeClose, Marks.AutoParty)) {
+        for (window in listOf(Marks.NoticeClose, Marks.AutoParty, Marks.AutoPartyYes)) {
             shown = setOf(Images.StartQuest, window)
 
             assertNull(start.start(setup))
@@ -145,7 +150,41 @@ class QuestStartTest {
         assertEquals(2, looks(bar))
     }
 
+    /** That is a party of the quest, and it would not start without the servant whom the quest wants. */
+    @Test
+    fun `the game fills an empty party if only certain servants may go`() {
+        isLimited = true
+        shown = setOf(Marks.StartBattle, Marks.AutoPartyButton)
+
+        assertNull(start.start(setup))
+        verify { parties.leaveToGame() }
+        // The quest is not known any more when the party is there
+        isLimited = false
+        onTap = { shown = emptySet() }
+        assertNotNull(start.start(setup))
+
+        assertEquals(listOf(screens.places.autoPartyButtonRegion.center, screens.places.startQuestRegion.center), taps)
+    }
+
+    @Test
+    fun `the game does not fill other parties`() {
+        shown = setOf(Marks.StartBattle, Marks.AutoPartyButton)
+        onTap = { shown = emptySet() }
+        assertNotNull(start.start(setup))
+
+        isLimited = true
+        shown = setOf(Marks.StartBattle, Marks.AutoPartyButton)
+        party = PartyScreen(listOf(0, 1), 1, mapOf(0 to FULL, 1 to FULL))
+        every { finder.onPartyScreen(any(), any()) } returns
+            PartyCards(List(2) { PartyCards.Member(BattlePlan.UNKNOWN, null) }, null)
+        every { accounts.account() } returns mockk(relaxed = true)
+        assertNotNull(start.start(setup))
+
+        verify(exactly = 0) { parties.leaveToGame() }
+    }
+
     private companion object {
+        val FULL = ServantLevels(listOf(1, 2, 3), 4, hp = 1_854)
         val FIRST = Location(1280, 500)
 
         /** [QuestHelp.BACK] in script coordinates */

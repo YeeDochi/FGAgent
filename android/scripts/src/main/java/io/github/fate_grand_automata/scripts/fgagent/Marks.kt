@@ -19,6 +19,8 @@ enum class Marks(val file: String) {
     StartYes("start_yes.png"),
     StopQuestion("stop_question.png"),
     AutoParty("auto_party.png"),
+    AutoPartyYes("auto_party_yes.png"),
+    AutoPartyButton("auto_party_button.png"),
     ConfirmParty("confirm_party.png"),
     TouchScreen("touch_screen.png"),
     TouchHere("touch_here.png"),

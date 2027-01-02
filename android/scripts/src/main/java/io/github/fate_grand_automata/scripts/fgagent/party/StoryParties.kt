@@ -284,6 +284,9 @@ class StoryParties @Inject constructor(
         return known(ownNumber) == null
     }
 
+    /** Whether the next quest only takes certain servants, as far as that is known */
+    val isLimited get() = target()?.isLimited == true
+
     /** @return `null` if nobody is asked, so that the strongest friend has to go */
     fun chooser(): FriendChooser? {
         choice = null
