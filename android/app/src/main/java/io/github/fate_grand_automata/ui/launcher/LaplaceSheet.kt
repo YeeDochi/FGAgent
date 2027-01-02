@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +50,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawOutline
@@ -69,6 +69,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -79,6 +81,7 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import io.github.fate_grand_automata.R
+import io.github.fate_grand_automata.runner.RunResult
 import io.github.fate_grand_automata.ui.PreventRtl
 import io.github.fate_grand_automata.ui.laplace.GlobeLook
 import io.github.fate_grand_automata.ui.laplace.HexagonButton
@@ -100,27 +103,28 @@ import kotlin.math.sin
 /**
  * What Laplace can be asked to do.
  *
+ * @param about what it does, if the title doesn't say enough
  * @param isTool whether that is only for one screen of the game, see [ScreenTool]
  */
 enum class LaplaceRun(
     @StringRes val title: Int,
-    @StringRes val about: Int,
+    @StringRes val about: Int?,
     val icon: ImageVector,
     val isTool: Boolean = false,
 ) {
-    Summon(R.string.laplace_summon, R.string.laplace_summon_about, LaplaceIcons.summon, isTool = true),
-    Lottery(R.string.p_script_mode_lottery, R.string.laplace_lottery_about, LaplaceIcons.lottery, isTool = true),
+    Summon(R.string.laplace_summon, null, LaplaceIcons.summon, isTool = true),
+    Lottery(R.string.p_script_mode_lottery, null, LaplaceIcons.lottery, isTool = true),
     Presents(R.string.p_script_mode_gift_box, R.string.laplace_presents_about, LaplaceIcons.presents, isTool = true),
     Levels(R.string.laplace_levels, R.string.laplace_levels_about, LaplaceIcons.levels, isTool = true),
     Skills(R.string.laplace_skills, R.string.laplace_skills_about, LaplaceIcons.skills, isTool = true),
     Essences(R.string.laplace_essences, R.string.laplace_essences_about, LaplaceIcons.essences, isTool = true),
-    Story(R.string.laplace_story, R.string.laplace_story_about, LaplaceIcons.story),
-    Raise(R.string.laplace_raise, R.string.laplace_raise_about, LaplaceIcons.levels),
-    Quartz(R.string.laplace_quartz, R.string.laplace_quartz_about, LaplaceIcons.quartz),
-    Interludes(R.string.laplace_interludes, R.string.laplace_interludes_about, LaplaceIcons.interludes),
-    Daily(R.string.laplace_daily, R.string.laplace_daily_about, LaplaceIcons.daily),
-    Battle(R.string.laplace_battle, R.string.laplace_battle_about, LaplaceIcons.battle),
-    Farm(R.string.laplace_farm, R.string.laplace_farm_about, LaplaceIcons.farm),
+    Story(R.string.laplace_story, null, LaplaceIcons.story),
+    Raise(R.string.laplace_raise, null, LaplaceIcons.levels),
+    Quartz(R.string.laplace_quartz, null, LaplaceIcons.quartz),
+    Interludes(R.string.laplace_interludes, null, LaplaceIcons.interludes),
+    Daily(R.string.laplace_daily, null, LaplaceIcons.daily),
+    Battle(R.string.laplace_battle, null, LaplaceIcons.battle),
+    Farm(R.string.laplace_farm, null, LaplaceIcons.farm),
     Party(R.string.laplace_party, R.string.laplace_party_about, LaplaceIcons.party),
     Account(R.string.laplace_account, R.string.laplace_account_about, LaplaceIcons.account),
     ;
@@ -204,7 +208,43 @@ fun LaplaceSheet(
  * @param onCopy `null` if there is nothing to copy
  */
 @Composable
-fun MessageSheet(title: String, message: String, onClose: () -> Unit, onCopy: (() -> Unit)? = null) = PreventRtl {
+fun MessageSheet(title: String, message: String, onClose: () -> Unit, onCopy: (() -> Unit)? = null) =
+    EndSheet(onClose, onCopy, title = { Title(title) }) { Message(message, LaplaceLook.ink) }
+
+/**
+ * How a run has ended, with what came of it in rows
+ *
+ * @param onCopy see [MessageSheet]
+ */
+@Composable
+fun ResultSheet(result: RunResult, onClose: () -> Unit, onCopy: (() -> Unit)?, onShowAccount: () -> Unit) =
+    EndSheet(onClose, onCopy, title = { Title(result.title, isSentence = true) }) {
+        if (result.notes.isNotEmpty()) Message(result.notes, LaplaceLook.muted)
+        result.rows.forEach { row ->
+            Fact(
+                row.name,
+                if (row.isInApp) "${row.value} · ${stringResource(R.string.result_in_app)}" else row.value,
+                row.share,
+                onShowAccount.takeIf { row.isInApp },
+            )
+        }
+    }
+
+@Composable
+private fun Message(text: String, color: Color) = Text(
+    text.typeset(),
+    color = color,
+    style = BODY.copy(fontSize = 15.sp, lineHeight = 22.sp),
+    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+)
+
+@Composable
+private fun EndSheet(
+    onClose: () -> Unit,
+    onCopy: (() -> Unit)?,
+    title: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) = PreventRtl {
     val entrance = rememberEntrance()
 
     OverTheGame(onClose) { screenWidth, screenHeight ->
@@ -216,17 +256,10 @@ fun MessageSheet(title: String, message: String, onClose: () -> Unit, onCopy: ((
                 .drawBehind { drawPaper() }
                 .padding(horizontal = PADDING, vertical = 16.dp),
         ) {
-            Title(title)
-            Text(
-                message,
-                color = LaplaceLook.ink,
-                fontSize = 15.sp,
-                lineHeight = 22.sp,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
+            title()
+            Column(
+                Modifier.weight(1f, fill = false).fillMaxWidth().scrolling(rememberScrollState()),
+                content = content,
             )
             Buttons {
                 onCopy?.let { QuietButton(stringResource(R.string.laplace_copy), it) }
@@ -661,15 +694,18 @@ private fun ColumnScope.Plate(
     }
 }
 
+/** @param isSentence it can be long, so it is smaller and goes on in the next line */
 @Composable
-private fun Title(text: String) {
+private fun Title(text: String, isSentence: Boolean = false) {
     Text(
-        text,
+        text.typeset(),
         color = LaplaceLook.ink,
         fontFamily = LaplaceLook.serif(),
-        fontSize = 25.sp,
-        lineHeight = 32.sp,
-        maxLines = 1,
+        // The lines get about as long as each other
+        style = TextStyle(lineBreak = LineBreak.Heading.copy(wordBreak = LineBreak.WordBreak.Phrase)),
+        fontSize = if (isSentence) 20.sp else 25.sp,
+        lineHeight = if (isSentence) 27.sp else 32.sp,
+        maxLines = if (isSentence) 4 else 1,
         overflow = TextOverflow.Ellipsis,
     )
     Ornament(Modifier.padding(top = 3.dp, bottom = 5.dp))

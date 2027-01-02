@@ -22,4 +22,7 @@ Restart the Service in the Shizuku app, then try again."</string>
     <string name="error_game_server_not_detected">"Laplace couldn't detect which FGO server is running. Leave FGO and open it again, then retry.
 
 If your FGO version isn't recognized or runs inside an app cloner, select your server under %1$s > %2$s > %3$s instead."</string>
+    <string name="error_could_not_create_directory">"Couldn't create directory: '%s'"</string>
+    <string name="error_failed_root_permission">"Failed to get Root permission: %s"</string>
+    <string name="support_img_maker_not_found">"No support images were found on the current screen"</string>
 </resources>

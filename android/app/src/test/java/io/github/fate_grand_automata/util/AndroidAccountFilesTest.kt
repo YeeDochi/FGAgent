@@ -3,6 +3,7 @@ package io.github.fate_grand_automata.util
 import android.content.ContextWrapper
 import assertk.assertThat
 import assertk.assertions.containsExactly
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
@@ -13,9 +14,12 @@ import io.github.fate_grand_automata.scripts.enums.GameServer
 import io.github.fate_grand_automata.scripts.fgagent.account.Account
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountPart
 import io.github.fate_grand_automata.scripts.fgagent.account.OwnedServant
+import io.github.fate_grand_automata.scripts.fgagent.account.ServantChange
 import io.github.fate_grand_automata.scripts.fgagent.account.UnclearCard
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyMember
 import io.github.fate_grand_automata.scripts.fgagent.party.SeenParty
+import io.github.fate_grand_automata.util.AndroidAccountFiles.SeenChange
+import io.github.fate_grand_automata.util.AndroidAccountFiles.SeenChange.Step
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.io.TempDir
@@ -60,6 +64,27 @@ class AndroidAccountFilesTest {
         unclear = listOf(UnclearCard(AccountPart.Servants, guess = 3)),
         readAt = mapOf(AccountPart.Servants to 50L),
     )
+
+    /** A scan that was stopped goes on with the next one, and the user wants to hear of both. */
+    @Test
+    fun whatHasChangedStaysUntilItWasSeen() {
+        fun merlin(level: Int, np: Int = 1) = OwnedServant(150, level = level, maxLevel = 90, np = np)
+        val artoria = OwnedServant(2, level = 1, maxLevel = 50)
+        files.keepChanges(listOf(ServantChange(merlin(60), merlin(70)), ServantChange(null, artoria)))
+        val before = files.changes
+        files.keepChanges(
+            listOf(ServantChange(merlin(70), merlin(80, np = 2)), ServantChange(artoria, artoria.copy(level = 20))),
+        )
+
+        // The pages load the account again
+        assertThat(files.changes).isEqualTo(before + 1)
+        assertThat(started().seenChanges).containsExactly(
+            SeenChange(150, listOf(Step("Level", "60", "80"), Step("Np", "1", "2"))),
+            SeenChange(2, emptyList()),
+        )
+        files.forgetChanges()
+        assertThat(started().seenChanges).isEmpty()
+    }
 
     @Test
     fun anUnreadableFileIsKeptBesideTheNewOne() {

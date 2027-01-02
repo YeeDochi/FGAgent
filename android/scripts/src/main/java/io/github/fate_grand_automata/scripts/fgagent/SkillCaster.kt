@@ -218,16 +218,34 @@ class SkillCaster @Inject constructor(
 
     private fun cancel(open: Dialog): Boolean {
         talk.say("Cancelling a skill that asks for something unknown")
-        close(open)
-        if (waitForCast() != null) throw ScreenLostException("A dialog of a skill could not be closed")
+        if (!closeAll(open)) throw ScreenLostException("A dialog of a skill could not be closed")
 
         return false
     }
 
-    private fun close(dialog: Dialog) = when (dialog) {
-        Dialog.Portraits -> CLOSE_PORTRAITS
-        Dialog.Buttons -> CLOSE_BUTTONS
-    }.xFromCenter().click()
+    /**
+     * Behind a question can be the one whether to use the skill, which has a close button too.
+     *
+     * @return whether the battle screen is back
+     */
+    private fun closeAll(first: Dialog): Boolean {
+        var open = first
+        repeat(MOST_CLOSES) {
+            close(open)
+            open = waitForCast() ?: return true
+        }
+
+        return false
+    }
+
+    private fun close(dialog: Dialog) {
+        val found = CLOSE_BUTTON_REGION.xFromCenter().find(pictures[Marks.DialogClose])?.region?.center
+        val target = found ?: when (dialog) {
+            Dialog.Portraits -> CLOSE_PORTRAITS
+            Dialog.Buttons -> CLOSE_BUTTONS
+        }.xFromCenter()
+        target.click()
+    }
 
     /** @return where the option is, or `null` if the skill has nothing to choose here. Some need an upgrade first. */
     private fun choose(choice: SkillChoice): Location? {
@@ -299,7 +317,8 @@ class SkillCaster @Inject constructor(
         dialog()?.let { close(it) }
         locations.battle.extraInfoWindowCloseClick.click()
 
-        if (waitForCast() != null) throw ScreenLostException("The battle screen did not come back after a master skill")
+        val open = waitForCast() ?: return
+        if (!closeAll(open)) throw ScreenLostException("The battle screen did not come back after a master skill")
     }
 
     private companion object {
@@ -310,6 +329,9 @@ class SkillCaster @Inject constructor(
         val NOT_FADING = 700.milliseconds
 
         const val SETTLE_LOOKS = 10
+
+        /** Two can lie on each other, and a tap can be lost */
+        const val MOST_CLOSES = 3
 
         /** An even part of the Attack button above its text, from [BattleHudLayout.attackButton] */
         val ATTACK_FACE = Region(-100, -104, 147, 67)

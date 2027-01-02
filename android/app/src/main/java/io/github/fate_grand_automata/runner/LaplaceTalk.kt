@@ -3,7 +3,6 @@ package io.github.fate_grand_automata.runner
 import android.Manifest.permission.POST_NOTIFICATIONS
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -38,11 +37,6 @@ class LaplaceTalk @Inject constructor(
             return
         }
 
-        val account = Intent(service, MainActivity::class.java)
-            .addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
-            )
-            .putExtra(MainActivity.SHOWS_ACCOUNT, true)
         val text = service.getString(R.string.account_unclear, count)
 
         NotificationManagerCompat.from(service).notify(
@@ -56,7 +50,7 @@ class LaplaceTalk @Inject constructor(
                     PendingIntent.getActivity(
                         service,
                         UNCLEAR_CARDS,
-                        account,
+                        MainActivity.ofAccount(service),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     ),
                 )

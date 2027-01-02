@@ -7,6 +7,7 @@ import io.github.fate_grand_automata.scripts.fgagent.account.AccountValue
 import io.github.fate_grand_automata.scripts.fgagent.account.CardInfo
 import io.github.fate_grand_automata.scripts.fgagent.account.Catalog
 import io.github.fate_grand_automata.scripts.fgagent.account.ServantDetails
+import io.github.fate_grand_automata.util.AndroidAccountFiles
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,8 +20,31 @@ import kotlinx.serialization.json.putJsonObject
 
 /** The account as the pages show it. `app.js` knows the names. */
 class AccountPage(private val catalog: Catalog, private val values: Set<AccountValue> = AccountValue.ALL) {
-    /** @param isUnreadable whether the page has to say that there is a file of the account that can't be read */
-    fun toJson(account: Account, isUnreadable: Boolean = false): JsonObject = buildJsonObject {
+    /**
+     * @param isUnreadable whether the page has to say that there is a file of the account that can't be read
+     * @param changes who is new or has grown, as far as the user has not seen it yet
+     */
+    fun toJson(
+        account: Account,
+        isUnreadable: Boolean = false,
+        changes: List<AndroidAccountFiles.SeenChange> = emptyList(),
+    ): JsonObject = buildJsonObject {
+        putJsonArray("changes") {
+            for (change in changes) {
+                addJsonObject {
+                    putInfo(change.number, catalog.servants[change.number])
+                    putJsonArray("steps") {
+                        for (step in change.steps) {
+                            addJsonObject {
+                                put("kind", step.kind)
+                                put("before", step.before)
+                                put("now", step.now)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         put("exists", account.readAt.isNotEmpty())
         put("unreadable", isUnreadable)
         putJsonArray("servants") {

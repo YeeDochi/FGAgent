@@ -74,7 +74,7 @@ class FgaFolderTest {
         val result = add(exported(script("QP", "autoskill_cmd" to "a")), exported(script("QP", "autoskill_cmd" to "b")))
 
         assertThat(result).isEqualTo(Scripts(2, 0, 0, namesakes = 1))
-        assertThat(FgaFolder.report(result, null, false)).contains("이름이 같은 다른 스크립트")
+        assertThat(FgaFolder.report(result, null, false)).contains("이름이 같아 따로 등록: 1개")
     }
 
     @Test
@@ -167,8 +167,8 @@ class FgaFolderTest {
         assertThat(report(Scripts(2, 0, 0), Pictures(0, 0, 0), isShared = true)).contains("같이 씁니다")
         assertThat(report(Scripts(2, 1, 1), Pictures(4, 1, 1)))
             .isEqualTo(
-                "배틀 스크립트 2개를 등록했습니다. 스크립트 1개는 이미 있습니다. 스크립트 1개는 읽지 못했습니다. 서포트 사진 4장을 가져왔습니다. " +
-                    "이름은 같고 내용이 다른 사진 1장은 라플라스의 것을 그대로 뒀습니다. 사진 1장은 가져오지 못했습니다",
+                "새 스크립트: 2개\n이미 있는 스크립트: 1개\n읽지 못한 스크립트: 1개\n새 서포트 사진: 4장\n" +
+                    "내용이 달라 그대로 둔 사진: 1장\n가져오지 못한 사진: 1장",
             )
     }
 }

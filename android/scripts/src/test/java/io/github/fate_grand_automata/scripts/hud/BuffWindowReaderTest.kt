@@ -189,4 +189,16 @@ class BuffWindowReaderTest {
 
         assertNull(pages.add(page("ATK_UP-300 3T", "EVADE-305 2T")))
     }
+
+    @Test
+    fun `top row slightly clipped at the upper edge`() {
+        val buffs = listOf(seen("ATK_UP-300 3T"), seen("EVADE-305 1T"))
+        for (place in Place.entries) {
+            // Text is inside rows.first, while the icon above it is clipped by a few pixels
+            for (offset in 8..12) {
+                val page = assertNotNull(reader.read(window(place, buffs, offset = offset), place))
+                assertTrue(page.first + place.iconY >= place.rows.first)
+            }
+        }
+    }
 }

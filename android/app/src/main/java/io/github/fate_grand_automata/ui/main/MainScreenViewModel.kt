@@ -124,7 +124,7 @@ class MainScreenViewModel @Inject constructor(
                 withContext(Dispatchers.IO) {
                     // Before the file is opened, because that empties it
                     val account = accounts.export()
-                        ?: return@withContext "저장된 계정을 읽지 못해 내보내지 않았습니다. ‘내 계정’에서 계정을 다시 읽어 주세요"
+                        ?: return@withContext "저장된 계정을 읽지 못해 내보내지 않았습니다. 게임에서 계정을 다시 읽어 주세요"
                     // Without the t, the end of a longer file would stay
                     val stream = resolver.openOutputStream(file, "wt") ?: throw IOException("Can't open $file")
                     stream.writer().use { it.write(account) }

@@ -161,6 +161,38 @@ class SkillCasterTest {
     }
 
     @Test
+    fun `the question whether to use a skill is closed too if it is behind another one`() {
+        val uses = listOf<BattlePhone.() -> Boolean>(
+            { use() },
+            { game.useMasterSkill(0, target = null) },
+        )
+        for (isUsed in uses) {
+            val phone = phone {
+                asksToConfirm = true
+                isNested = true
+                questions = listOf(Question.ThreePortraits)
+            }
+
+            assertFalse(phone.isUsed())
+            assertEquals(listOf("cancel", "cancel use"), phone.done)
+            assertEquals(At.Battle, phone.at)
+        }
+    }
+
+    @Test
+    fun `the close button is tapped where it is`() {
+        val phone = phone {
+            questions = listOf(Question.TwoButtons)
+            greyed = setOf(0, 1)
+            closeShift = 60
+        }
+
+        assertFalse(phone.use(choice = choice(SkillChoice.Kind.choice2)))
+        assertEquals(listOf("cancel"), phone.done)
+        assertEquals(At.Battle, phone.at)
+    }
+
+    @Test
     fun `a question that can't be closed ends the run`() {
         val phone = phone {
             questions = listOf(Question.ThreePortraits)

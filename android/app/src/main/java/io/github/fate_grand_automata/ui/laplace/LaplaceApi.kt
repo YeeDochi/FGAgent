@@ -127,7 +127,14 @@ class LaplaceApi @Inject constructor(
 
             "action" -> return doAction(body.text("key"), phone)
 
-            "account" -> return accountPage.toJson(accounts.account(), accounts.tellsUnreadable())
+            "account" ->
+                return accountPage.toJson(accounts.account(), accounts.tellsUnreadable(), accounts.seenChanges)
+
+            // Who is new or has grown
+            "account/seen" -> {
+                accounts.forgetChanges()
+                return DONE
+            }
 
             "accounts" -> return accountList()
 
@@ -271,8 +278,6 @@ class LaplaceApi @Inject constructor(
                 "reading",
                 if (accounts.isReading) button.scan?.text().orEmpty() else null,
             )
-            put("asked", accounts.isAsked)
-            put("copies", accounts.values.offers(AccountScan.Copies))
             put("account", accounts.chosen.name)
             put("data", news())
             put("read", accounts.changes)
@@ -357,7 +362,6 @@ class LaplaceApi @Inject constructor(
 
     private fun settings(ofPhone: List<PhoneSetting>) = buildJsonObject {
         putJsonArray("groups") { groups(ofPhone).forEach { add(it.toJson()) } }
-        putJsonArray("locked") { LOCKED.forEach { add(JsonPrimitive(it)) } }
     }
 
     /**
@@ -366,8 +370,8 @@ class LaplaceApi @Inject constructor(
      */
     private fun modelChoice(model: AiModel) = ChoiceSetting(
         "model.${model.name.lowercase()}",
-        MODEL_TEXTS.getValue(model).first,
-        MODEL_TEXTS.getValue(model).second,
+        MODEL_NAMES.getValue(model),
+        "",
         { files.choices(model).associate { it.key to it.name } },
         { files.chosen(model) },
         prefs.models.getValue(model)::set,
@@ -375,25 +379,25 @@ class LaplaceApi @Inject constructor(
 
     /** The user can put a file beside those of the app. Which model it is for can be seen from the file. */
     private fun modelSettings() = AiModel.entries.flatMap { model ->
-        val name = MODEL_TEXTS.getValue(model).first
+        val name = MODEL_NAMES.getValue(model)
 
         listOfNotNull(
             modelChoice(model),
             ActionSetting(
                 DELETE_MODEL.entries.first { it.value == model }.key,
                 "$name: 고른 파일 지우기",
-                "앱에 든 모델만 남깁니다",
+                "",
                 "지우기",
             ).takeIf { files.hasOwn(model) },
         )
-    } + ActionSetting(MODEL, "모델 파일 더하기", "어느 모델인지는 파일을 보고 압니다. 고른 파일을 다음 실행부터 씁니다", "파일 고르기")
+    } + ActionSetting(MODEL, "모델 파일 추가", "", "파일 고르기")
 
     private fun versions() = files.modelVersions.let {
         listOf(
             InfoSetting("version_app", "앱", "", BuildConfig.VERSION_NAME),
             InfoSetting("version_laplace", "라플라스", "전투", it.laplace),
             InfoSetting("version_sheba", "시바", "파티 편성", it.sheba),
-            InfoSetting("version_trismegistus", "트리스메기스투스", "키우고 모을 것", it.trismegistus),
+            InfoSetting("version_trismegistus", "트리스메기스투스", "육성 및 관리", it.trismegistus),
             LICENSES,
         )
     }
@@ -408,7 +412,7 @@ class LaplaceApi @Inject constructor(
                 ActionSetting(
                     CHECK_DATA,
                     "서번트와 퀘스트 정보",
-                    "${versionText(data.version)}. 새 데이터가 나오면 ‘내 계정’과 게임 위의 창에서 알려 줍니다. 버튼을 눌러야만 받습니다",
+                    versionText(data.version),
                     "확인",
                 ),
             ),
@@ -421,8 +425,9 @@ class LaplaceApi @Inject constructor(
                 ActionSetting(
                     EXPORT_ACCOUNT,
                     "계정 내보내기",
-                    "읽어 둔 서번트, 예장, 아이템을 파일로 저장합니다. PC의 시뮬레이터에서 쓸 수 있습니다",
+                    "",
                     "저장",
+                    help = "읽어 둔 서번트, 예장, 아이템을 파일로 저장합니다",
                 ).takeIf { accounts.exists },
             ),
         ),
@@ -459,11 +464,10 @@ class LaplaceApi @Inject constructor(
             "growth_model_reset" to AiModel.Growth,
         )
 
-        /** What each of them is called, and what it does */
-        private val MODEL_TEXTS = mapOf(
-            AiModel.Battle to ("라플라스" to "전투를 합니다"),
-            AiModel.Parties to ("시바" to "파티를 짭니다. 트리스메기스투스도 시바에게 승률을 묻습니다"),
-            AiModel.Growth to ("트리스메기스투스" to "키우고 모을 것을 고릅니다. v3 시험은 키우기를 켜 두면 소환을 고르지 않습니다"),
+        private val MODEL_NAMES = mapOf(
+            AiModel.Battle to "라플라스",
+            AiModel.Parties to "시바",
+            AiModel.Growth to "트리스메기스투스",
         )
         const val CHECK_DATA = "check_data"
         const val EXPORT_ACCOUNT = "export_account"
@@ -479,19 +483,16 @@ class LaplaceApi @Inject constructor(
         internal val LICENSES = TextSetting(
             "licenses",
             "라이선스",
-            "FGA(Fate/Grand Automata)를 바탕으로 만들었습니다",
+            "FGA를 기반으로 제작되었습니다",
             "보기",
             listOf("fga.txt", "fonts.txt"),
         )
-
-        /** `SafetyRules` and the scripts see to it. */
-        val LOCKED = listOf("소환이 아닌 곳에 성정석 쓰기", "과금", "서번트·예장 매각", "성배", "전승결정", "성정석·영주 컨티뉴")
 
         /** 2026122701 is the first one of 27 December 2026 */
         private fun versionText(version: Int) = if (version == 0) {
             "앱에 든 데이터"
         } else {
-            "${version / 1_000_000}년 ${version / 10_000 % 100}월 ${version / 100 % 100}일 데이터"
+            "${version / 1_000_000}년 ${version / 10_000 % 100}월 ${version / 100 % 100}일"
         }
 
         private val DONE = buildJsonObject { put("done", true) }

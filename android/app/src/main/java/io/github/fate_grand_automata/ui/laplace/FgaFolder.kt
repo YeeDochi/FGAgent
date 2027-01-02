@@ -138,7 +138,7 @@ object FgaFolder {
     }.filterNot { (name, _) -> "nomedia" in name.lowercase() }
 
     /**
-     * What to tell the user.
+     * What to tell the user, in lines. `app.js` shows those like "name: value" as a table.
      *
      * @param pictures `null` if the folder has none
      * @param isShared whether Laplace uses the same folder, so that nothing had to be copied
@@ -150,20 +150,20 @@ object FgaFolder {
         return listOfNotNull(
             when {
                 isWithoutScripts -> "배틀 스크립트(.fga)는 없습니다. 1번에서 이 폴더로 내보낸 뒤 다시 고르세요"
-                scripts.added > 0 -> "배틀 스크립트 ${scripts.added}개를 등록했습니다"
+                scripts.added > 0 -> "새 스크립트: ${scripts.added}개"
                 else -> "새로 등록한 배틀 스크립트가 없습니다"
             },
-            "그중 ${scripts.namesakes}개는 이름이 같은 다른 스크립트가 있어 따로 등록했습니다".takeIf { scripts.namesakes > 0 },
-            "스크립트 ${scripts.known}개는 이미 있습니다".takeIf { scripts.known > 0 },
-            "스크립트 ${scripts.failed}개는 읽지 못했습니다".takeIf { scripts.failed > 0 },
+            "이름이 같아 따로 등록: ${scripts.namesakes}개".takeIf { scripts.namesakes > 0 },
+            "이미 있는 스크립트: ${scripts.known}개".takeIf { scripts.known > 0 },
+            "읽지 못한 스크립트: ${scripts.failed}개".takeIf { scripts.failed > 0 },
             when {
                 pictures == null -> "서포트 사진은 없습니다. FGA가 쓰는 폴더도 골라 주세요"
                 isShared -> "서포트 사진은 이 폴더의 것을 같이 씁니다"
-                pictures.added > 0 -> "서포트 사진 ${pictures.added}장을 가져왔습니다"
+                pictures.added > 0 -> "새 서포트 사진: ${pictures.added}장"
                 else -> "새로 가져온 서포트 사진이 없습니다"
             },
-            pictures?.different?.takeIf { it > 0 }?.let { "이름은 같고 내용이 다른 사진 ${it}장은 라플라스의 것을 그대로 뒀습니다" },
-            pictures?.failed?.takeIf { it > 0 }?.let { "사진 ${it}장은 가져오지 못했습니다" },
-        ).joinToString(". ")
+            pictures?.different?.takeIf { it > 0 }?.let { "내용이 달라 그대로 둔 사진: ${it}장" },
+            pictures?.failed?.takeIf { it > 0 }?.let { "가져오지 못한 사진: ${it}장" },
+        ).joinToString("\n")
     }
 }

@@ -92,7 +92,7 @@ fun MainScreen(vm: MainScreenViewModel = viewModel(), navigate: (MainScreenDesti
             ActionSetting(
                 BATTERY,
                 "배터리 제한 풀기",
-                "오래 켜 두면 휴대폰이 라플라스를 끌 수 있습니다. 제한을 풀면 계속 돌아갑니다",
+                "",
                 "허용하기",
             ).takeUnless { access.ignoresBattery },
         )
@@ -190,11 +190,11 @@ private data class PhoneAccess(
 }
 
 private fun steps(access: PhoneAccess, useShizuku: Boolean, isAccessibilityOn: Boolean) = listOf(
-    PhoneStep(OVERLAY, "다른 앱 위에 표시", "게임 위에 ▶ 버튼을 띄웁니다", "허용하기", access.canDrawOverlays),
+    PhoneStep(OVERLAY, "다른 앱 위에 표시", "", "허용하기", access.canDrawOverlays),
     if (useShizuku) {
         PhoneStep(SHIZUKU, "Shizuku", "게임 화면을 읽고 대신 누릅니다", "허용하기", access.isShizukuReady)
     } else {
-        PhoneStep(ACCESSIBILITY, "접근성", "게임 화면을 대신 누릅니다. 목록에서 라플라스를 켜세요", "켜러 가기", isAccessibilityOn)
+        PhoneStep(ACCESSIBILITY, "접근성", "", "켜러 가기", isAccessibilityOn)
     },
 )
 
