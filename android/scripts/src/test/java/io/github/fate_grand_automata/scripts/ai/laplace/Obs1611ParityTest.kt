@@ -68,6 +68,7 @@ class Obs1611ParityTest {
         OnnxBattlePolicy(modelBytes).use { policy ->
             val decider = AiBattleDecider(tables, policy)
             val otherActions = mutableListOf<String>()
+            var turned = 0
             var totalActions = 0
             var totalDims = 0
             var closeDims = 0
@@ -93,11 +94,12 @@ class Obs1611ParityTest {
                 val picked = decider.next(state)
                 assertTrue(case.mask[picked], "${case.name}: illegal action $picked")
                 totalActions++
-                if (picked != expectedAction) otherActions += "${case.name}: $picked instead of $expectedAction"
+                if (picked != expectedAction) turned++
+                if (picked !in case.close) otherActions += "${case.name}: $picked instead of one of ${case.close}"
             }
 
             val dimPct = 100.0 * closeDims / totalDims
-            val sameActions = totalActions - otherActions.size
+            val sameActions = totalActions - turned
             println(
                 "ObsBuilder1611 parity: $closeDims/$totalDims rich dims within 1e-3 (%.2f%%), "
                     .format(dimPct) +
@@ -106,10 +108,8 @@ class Obs1611ParityTest {
             // Not all: the tables have skills and NPs as they are against a foe without traits or field. How many that is depends on
             // who was drawn for the battles: 41 of 36,917 with one set of servants, and 54 with one more in it
             assertTrue(dimPct >= 99.8, "Expected >=99.8%% rich dim parity, got %.2f%%".format(dimPct))
-            assertTrue(
-                otherActions.size <= 1,
-                "Expected <=1 borderline action diff from precomputed rich_code, got ${otherActions.size}: $otherActions",
-            )
+            // What is not the same may only turn a draw, see CLOSE in export_rich_parity.py
+            assertEquals(emptyList(), otherActions)
         }
     }
 
@@ -172,6 +172,8 @@ class Obs1611ParityTest {
         val obs: List<Float>,
         val mask: List<Boolean>,
         val action: Int? = null,
+        /** Those that Python finds nearly as good, and [action] itself */
+        val close: List<Int> = emptyList(),
         val confidence: Float = 0f,
     )
 

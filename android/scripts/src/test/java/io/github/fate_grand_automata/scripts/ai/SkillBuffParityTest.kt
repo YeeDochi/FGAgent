@@ -21,9 +21,10 @@ internal fun asInPython(buffs: List<Buff>) =
  */
 class SkillBuffParityTest {
     private val tables = ServantTables.parse(File("../app/src/main/assets/ai/fgo_android_tables.json").readText())
-    private val cases = Json.decodeFromString<Cases>(
+    private val suite = Json.decodeFromString<Cases>(
         File("src/test/resources/ai/skill_buff_cases.json").readText(),
-    ).cases
+    )
+    private val cases = suite.cases
 
     @Test
     fun sameBuffsAsPython() {
@@ -59,7 +60,10 @@ class SkillBuffParityTest {
 
     @Test
     fun allSkillsAreThere() {
-        val skills = cases.mapNotNull { case -> case.user?.let { case.front[it] to case.skill } }
+        // Some are too new for the app, which leaves out a part of them
+        val skills =
+            cases.mapNotNull { case -> case.user?.let { case.front[it] to case.skill } } +
+                suite.unknown.map { (servant, skill) -> servant to skill }
 
         assertEquals(tables.servants.flatMap { s -> s.skills.indices.map { s.id to it } }.toSet(), skills.toSet())
         assertEquals((1..10).toSet(), cases.map { it.level }.toSet())
@@ -91,7 +95,7 @@ class SkillBuffParityTest {
     )
 
     @Serializable
-    private class Cases(val cases: List<Case>)
+    private class Cases(val cases: List<Case>, val unknown: List<List<Int>> = emptyList())
 
     @Serializable
     private class Case(

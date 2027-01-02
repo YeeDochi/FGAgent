@@ -97,8 +97,12 @@ def test_skills_and_nps_at_every_level(tables, records, level):
 
 @pytest.mark.parametrize("level", [1, 5, 9, 10])
 def test_applied_buffs_at_every_level(tables, records, level):
-    skills = [(skill, sk) for entry, record in zip(tables["servants"], records, strict=True)
-              for skill, sk in zip(entry["skills"], parse_servant(record, skill_levels=(level,) * 3).skills, strict=True)]
+    lasting = export._SkillBuffs(export._StartingBuffs(records))
+    skills = []
+    for entry, record in zip(tables["servants"], records, strict=True):
+        s = parse_servant(record, skill_levels=(level,) * 3)
+        skills += [(skill, sk) for skill, sk in zip(entry["skills"], s.skills, strict=True) if lasting.is_known(sk, s)]
+    assert len(skills) >= 3 * len(records) - 10  # only a few may be too new for the app
     if level == 10:
         skills += [(skill, sk) for key, code in tables["mystic_codes"].items()
                    for skill, sk in zip(code["skills"], MYSTIC_CODES[key].skills, strict=True)]

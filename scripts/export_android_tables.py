@@ -328,6 +328,13 @@ class _SkillBuffs:
             self.left_out[f"{owner.name if owner else 'a Mystic Code'}: {e.effect_type.value}"] = str(error)
             return None
 
+    def is_known(self, sk: Skill, owner: Servant | None) -> bool:
+        """Whether the app can follow all of it. Otherwise nobody can expect the same of both."""
+        kept, self.left_out = self.left_out, {}
+        self.entries([sk], owner)
+        found, self.left_out = self.left_out, kept
+        return not found
+
     def entries(self, versions: Sequence[Skill], owner: Servant | None) -> list[dict[str, Any]]:
         """`versions`: the skill at all its levels. `owner`: None for a Mystic Code."""
         full = max((sk.effects for sk in reversed(versions)), key=len)
@@ -849,10 +856,11 @@ def build_skill_cases(seed: int = 0) -> dict[str, Any]:
     """Every skill once, next to random allies. Passives are left out, because the tables have those on their own."""
     rng = np.random.default_rng(seed)
     records = table_records()
-    asked = _StartingBuffs(records).asked
+    starting = _StartingBuffs(records)
+    asked, lasting = starting.asked, _SkillBuffs(starting)
     waves = [[Enemy(name="", class_name="saber", max_hp=10**6, atk=1) for _ in range(FRONT_SIZE)]]
     eng = BattleEngine(enable_logging=False)
-    cases = []
+    cases, unknown = [], []
 
     def battle(ids: Sequence[int], level: int, code: str | None = None) -> None:
         party = [replace(build_servant(records[i], np_level=NP_LEVELS[-1], skill_levels=(level,) * 3), passives=())
@@ -865,8 +873,12 @@ def build_skill_cases(seed: int = 0) -> dict[str, Any]:
         ids = [*others[:user], i, *others[user:]]
         for k in range(len(build_servant(record).skills)):
             battle(ids, level)
-            cases.append({"name": f"{record['name']}, skill {k + 1}", "front": [records[j]["id"] for j in ids], "user": user,
-                          "skill": k, "level": level} | buff_case(eng, [eng.party[user].skills[k].effects], user, asked, rng))
+            case = {"name": f"{record['name']}, skill {k + 1}", "front": [records[j]["id"] for j in ids], "user": user,
+                    "skill": k, "level": level} | buff_case(eng, [eng.party[user].skills[k].effects], user, asked, rng)
+            if lasting.is_known(build_servant(record).skills[k], build_servant(record)):
+                cases.append(case)
+            else:
+                unknown.append([record["id"], k])
     for key, code in MYSTIC_CODES.items():
         for k, skill in enumerate(code.skills):
             if any(e.effect_type is E.ORDER_CHANGE for e in skill.effects):
@@ -875,7 +887,7 @@ def build_skill_cases(seed: int = 0) -> dict[str, Any]:
             battle(ids, SKILL_LEVELS[-1], key)
             cases.append({"name": f"{code.name}, skill {k + 1}", "front": [records[j]["id"] for j in ids], "mystic_code": key,
                           "skill": k} | buff_case(eng, [skill.effects], None, asked, rng))
-    return {"cases": cases}
+    return {"unknown": unknown, "cases": cases}
 
 
 def build_np_cases(seed: int = 0) -> dict[str, Any]:

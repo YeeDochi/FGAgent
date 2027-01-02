@@ -185,10 +185,12 @@ def handler(desk: Desk, token: str, port: int) -> type[BaseHTTPRequestHandler]:
                 self._answer(404, b"{}")
 
         def do_POST(self) -> None:
+            # Also if it is refused: Windows cuts the connection if something stays unread
+            body = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10_000))
             if not self._is_ours() or not secrets.compare_digest(self.headers.get("X-Token", ""), token):
                 self._answer(403, b"{}")
                 return
-            asked = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10_000)) or b"{}")
+            asked = json.loads(body or b"{}")
             if asked.get("action") not in ("look", "make", "check", "publish"):
                 self._answer(404, b"{}")
                 return

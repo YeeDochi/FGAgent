@@ -27,8 +27,9 @@ class FgaNamesTest {
 
     @Test
     fun `our texts replace one of FGA and take the same values`() {
+        // Those of the default language are what the code gives. A translation of FGA can be broken: one in Korean was only "디렉"
+        val theirs = texts(File(FGA, "values"))
         val wrong = folders.flatMap { folder ->
-            val theirs = texts(File(FGA, folder))
             texts(File(OURS, folder)).filter { (name, text) -> theirs[name]?.values() != text.values() }
                 .map { (name, _) -> "$folder $name" }
         }

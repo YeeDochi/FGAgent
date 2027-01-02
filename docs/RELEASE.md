@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1 -OnlyPassword
 
 1. `android/gradle.properties`의 `laplace.version`을 올립니다. 세 자리이고, 뒤의 두 자리는 100보다 작아야 합니다.
 2. `docs/releases/<버전>.md`에 받는 사람이 읽을 안내를 씁니다.
-3. 전체 시험을 돌립니다. 앱 묶기와 함께 돌리면 메모리가 모자랄 수 있으니 따로 합니다.
+3. 전체 시험을 돌립니다: `android` 폴더에서 `.\gradlew.bat spotlessCheck :scripts:test :app:testCiUnitTest :prefs:testCiUnitTest :laplace:testCiUnitTest`. GitHub도 이 네 모듈을 돌립니다(0.1.3 때 `:laplace`를 빠뜨려 올린 뒤에 알았음). 앱 묶기와 함께 돌리면 메모리가 모자랄 수 있으니 따로 합니다.
 4. 커밋하고 `main`에 머지하고 푸시합니다.
 5. 정식 앱을 만듭니다. 키 비밀번호는 처음 한 번만 묻고, 사용자가 넣습니다(아래 ‘비밀번호 저장’). 자바와 안드로이드 SDK는 스스로 찾고, 못 찾으면 `JAVA_HOME`과 `ANDROID_HOME`을 정하라고 나옵니다.
 
