@@ -14,9 +14,12 @@ import io.github.fate_grand_automata.scripts.fgagent.account.AccountPart
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountScan
 import io.github.fate_grand_automata.scripts.fgagent.account.AccountValue
 import io.github.fate_grand_automata.scripts.fgagent.account.ScanMemory
+import io.github.fate_grand_automata.scripts.fgagent.account.ServantChange
 import io.github.fate_grand_automata.scripts.fgagent.account.UnclearCard
 import io.github.fate_grand_automata.scripts.fgagent.party.PartyMember
 import io.github.fate_grand_automata.scripts.fgagent.party.SeenParty
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
@@ -146,6 +149,62 @@ class AndroidAccountFiles @Inject constructor(
         keep(change(account()))
 
         return true
+    }
+
+    /** What a scan has found out about a servant, as the pages show it. @param steps empty if they are new */
+    @Serializable
+    data class SeenChange(val number: Int, val steps: List<Step>) {
+        /** @param kind a name of [ServantChange.Kind] */
+        @Serializable
+        data class Step(val kind: String, val before: String, val now: String)
+    }
+
+    private val changesFile get() = File(book.folder, "changes.json")
+
+    /** Who is new or has grown, until the user has seen it */
+    @get:Synchronized
+    val seenChanges
+        get() = try {
+            changesFile.takeIf { it.isFile }?.let { Json.decodeFromString<List<SeenChange>>(it.readText()) }.orEmpty()
+        } catch (e: IllegalArgumentException) {
+            Timber.w(e, "The changes are from another version of the app")
+            emptyList()
+        }
+
+    /** Together with those of before that nobody has seen yet, as a scan that was stopped goes on with the next one */
+    @Synchronized
+    fun keepChanges(new: List<ServantChange>) {
+        val all = seenChanges.associateBy { it.number }.toMutableMap()
+        for (change in new) {
+            val number = change.now.number
+            val steps = change.steps.map { (kind, before, now) -> SeenChange.Step(kind.name, before, now) }
+            val old = all[number]
+            all[number] = when {
+                change.before == null || old?.steps?.isEmpty() == true -> SeenChange(number, emptyList())
+                old == null -> SeenChange(number, steps)
+                else -> SeenChange(number, joined(old.steps, steps))
+            }
+        }
+        try {
+            changesFile.writeText(Json.encodeToString(all.values.toList()))
+        } catch (e: IOException) {
+            // The account itself is saved already
+            Timber.w(e, "Can't keep what has changed")
+        }
+        changes++
+    }
+
+    /** From what it was first to what it is now */
+    private fun joined(old: List<SeenChange.Step>, new: List<SeenChange.Step>) =
+        ServantChange.Kind.entries.mapNotNull { kind ->
+            val first = old.find { it.kind == kind.name }
+            val last = new.find { it.kind == kind.name }
+            last?.copy(before = first?.before ?: last.before) ?: first
+        }
+
+    @Synchronized
+    fun forgetChanges() {
+        changesFile.delete()
     }
 
     private fun keep(account: Account) {

@@ -237,7 +237,7 @@ class ScriptManager @Inject constructor(
                         val msg = context.getString(R.string.support_img_maker_not_found)
 
                         messages.notify(msg)
-                        messageBox.show(scriptExitedString, msg)
+                        messageBox.show(RunResult.of(msg))
                     }
 
                     SupportImageMaker.ExitReason.Success -> showSupportImageNamer(context, storageProvider)
@@ -251,7 +251,7 @@ class ScriptManager @Inject constructor(
                 }
 
                 messages.notify(msg)
-                messageBox.show(scriptExitedString, msg)
+                messageBox.show(RunResult.of(msg))
             }
 
             is AutoGiftBox.ExitException -> {
@@ -266,7 +266,7 @@ class ScriptManager @Inject constructor(
                 }
 
                 messages.notify(msg)
-                messageBox.show(scriptExitedString, msg)
+                messageBox.show(RunResult.of(msg))
             }
 
             is AutoFriendGacha.ExitException -> {
@@ -278,7 +278,7 @@ class ScriptManager @Inject constructor(
                 }
 
                 messages.notify(msg)
-                messageBox.show(scriptExitedString, msg)
+                messageBox.show(RunResult.of(msg))
             }
 
             is AutoBattle.ExitException -> {
@@ -292,28 +292,31 @@ class ScriptManager @Inject constructor(
             }
 
             is AiScript.ExitException -> {
-                val msg = aiMessage(e)
-                RunLog.add(msg)
+                val result = aiResult(e)
+                RunLog.add(result.text)
+                // Of no use to most players
+                if (e.fallbackTurns > 0) RunLog.add(context.getString(R.string.ai_battle_fallback, e.fallbackTurns))
 
                 if (e.reason !is AiScript.ExitReason.Abort) {
-                    messages.notify(msg)
-                    messageBox.show(context.getString(R.string.ai_battle_title), msg, e.cause as? Exception)
+                    messages.notify(result.text)
+                    messageBox.show(result, e.cause as? Exception)
                 }
             }
 
             is AiAccount.ExitException -> {
-                val msg = accountMessage(e)
-                RunLog.add("${AiAccount.MARK} $msg")
-                // The message only has the first ones
-                e.changes.drop(SHOWN_CHANGES).forEach { RunLog.add(changeText(it)) }
+                val result = accountResult(e)
+                RunLog.add("${AiAccount.MARK} ${result.text}")
+                e.changes.forEach { RunLog.add(changeText(it)) }
+                // The page of the account shows them
+                if (e.changes.isNotEmpty()) accountFiles.keepChanges(e.changes)
                 // The other one only comes for cards that were not there before
                 if (e.saved.isNotEmpty() && e.account.unclear.isNotEmpty()) {
                     talk.unclearCards(e.account.unclear.size)
                 }
 
                 if (e.reason !is AiAccount.ExitReason.Abort) {
-                    messages.notify(msg)
-                    messageBox.show(context.getString(R.string.laplace_account), msg, e.cause as? Exception)
+                    messages.notify(result.text)
+                    messageBox.show(result, e.cause as? Exception)
                 }
             }
 
@@ -324,7 +327,7 @@ class ScriptManager @Inject constructor(
 
                 if (e.reason !is AiParty.ExitReason.Abort) {
                     messages.notify(msg)
-                    messageBox.show(context.getString(R.string.laplace_party), msg, e.cause as? Exception)
+                    messageBox.show(RunResult.of(msg), e.cause as? Exception)
                 }
             }
 
@@ -357,15 +360,16 @@ class ScriptManager @Inject constructor(
                     messages.notify(msg)
                     val isRaised = e.reason !is AutoServantLevel.ExitReason.NoServantSelected &&
                         e.reason !is AutoServantLevel.ExitReason.Unexpected
-                    messageBox.show(context.getString(R.string.laplace_levels), msg + readAgain(isRaised))
+                    messageBox.show(RunResult.of(msg + readAgain(isRaised)))
                 }
             }
 
             is AutoSkillUpgrade.ExitException -> if (e.reason !is AutoSkillUpgrade.ExitReason.Abort) {
-                val msg = skillMessage(e)
-                messages.notify(msg)
+                val skills = e.summaries.mapIndexedNotNull(::skillRow)
                 val isRaised = e.summaries.any { (it.endLevel ?: 0) > (it.startLevel ?: 0) }
-                messageBox.show(context.getString(R.string.laplace_skills), msg + readAgain(isRaised), e.reason.cause)
+                val result = RunResult.of(skillMessage(e) + readAgain(isRaised), skills)
+                messages.notify(result.text)
+                messageBox.show(result, e.reason.cause)
             }
 
             is ScriptAbortException -> {
@@ -373,31 +377,35 @@ class ScriptManager @Inject constructor(
             }
 
             is AutoCraftEssence.ExitException -> {
-                val msg = listOfNotNull(
-                    context.getString(
-                        when (e.end) {
-                            EssenceWalk.End.NothingChosen -> R.string.essences_nothing_chosen
-                            EssenceWalk.End.HighestLevel -> R.string.essences_highest
-                            EssenceWalk.End.NothingLeft -> R.string.essences_nothing_left
-                            EssenceWalk.End.TooRare -> R.string.essences_too_rare
-                        },
-                    ),
-                    e.times.takeIf { it > 0 }?.let { context.getString(R.string.essences_times, it) },
-                ).joinToString("\n")
-                messages.notify(msg)
-                messageBox.show(context.getString(R.string.laplace_essences), msg + readAgain(e.times > 0))
+                val end = context.getString(
+                    when (e.end) {
+                        EssenceWalk.End.NothingChosen -> R.string.essences_nothing_chosen
+                        EssenceWalk.End.HighestLevel -> R.string.essences_highest
+                        EssenceWalk.End.NothingLeft -> R.string.essences_nothing_left
+                        EssenceWalk.End.TooRare -> R.string.essences_too_rare
+                    },
+                )
+                val times = e.times.takeIf { it > 0 }?.let {
+                    RunResult.Row(
+                        context.getString(R.string.laplace_essences),
+                        context.getString(R.string.result_times, it),
+                    )
+                }
+                val result = RunResult.of(end + readAgain(e.times > 0), listOfNotNull(times))
+                messages.notify(result.text)
+                messageBox.show(result)
             }
 
             is ScreenLostException -> {
                 val msg = context.getString(R.string.ai_battle_screen_lost, e.message)
                 messages.notify(msg)
-                messageBox.show(scriptExitedString, msg, e)
+                messageBox.show(RunResult.of(msg), e)
             }
 
             is ForbiddenTapException -> {
                 val msg = context.getString(R.string.error_forbidden_tap)
                 messages.notify(msg)
-                messageBox.show(scriptExitedString, msg, e)
+                messageBox.show(RunResult.of(msg), e)
             }
 
             is KnownException -> {
@@ -425,47 +433,45 @@ class ScriptManager @Inject constructor(
     private fun readAgain(isRaised: Boolean) =
         if (isRaised) "\n\n${context.getString(R.string.raised_read_again)}" else ""
 
-    /** Why it ended, and what became of each skill */
-    private fun skillMessage(e: AutoSkillUpgrade.ExitException): String {
-        val reason = when (val reason = e.reason) {
-            AutoSkillUpgrade.ExitReason.Done -> context.getString(
-                if (e.summaries.any { it.result == AutoSkillUpgrade.SkillResult.OutOfMaterials }) {
-                    R.string.skills_out_of_materials
-                } else {
-                    R.string.skill_upgrade_done
-                },
-            )
+    /** Why it ended */
+    private fun skillMessage(e: AutoSkillUpgrade.ExitException) = when (val reason = e.reason) {
+        AutoSkillUpgrade.ExitReason.Done -> context.getString(
+            if (e.summaries.any { it.result == AutoSkillUpgrade.SkillResult.OutOfMaterials }) {
+                R.string.skills_out_of_materials
+            } else {
+                R.string.skill_upgrade_done
+            },
+        )
 
-            AutoSkillUpgrade.ExitReason.RanOutOfQP -> context.getString(R.string.skill_upgrade_ran_out_of_qp)
+        AutoSkillUpgrade.ExitReason.RanOutOfQP -> context.getString(R.string.skill_upgrade_ran_out_of_qp)
 
-            AutoSkillUpgrade.ExitReason.NoServantSelected -> context.getString(R.string.laplace_skills_nobody)
+        AutoSkillUpgrade.ExitReason.NoServantSelected -> context.getString(R.string.laplace_skills_nobody)
 
-            AutoSkillUpgrade.ExitReason.ServantDeselected ->
-                context.getString(R.string.skill_upgrade_servant_deselected)
+        AutoSkillUpgrade.ExitReason.ServantDeselected ->
+            context.getString(R.string.skill_upgrade_servant_deselected)
 
-            AutoSkillUpgrade.ExitReason.NoProgress -> context.getString(R.string.skill_upgrade_no_progress)
+        AutoSkillUpgrade.ExitReason.NoProgress -> context.getString(R.string.skill_upgrade_no_progress)
 
-            AutoSkillUpgrade.ExitReason.Abort -> context.getString(R.string.stopped_by_user)
+        AutoSkillUpgrade.ExitReason.Abort -> context.getString(R.string.stopped_by_user)
 
-            is AutoSkillUpgrade.ExitReason.Unexpected -> reason.cause.displayMessage(context)
-        }
-        val skills = e.summaries.mapIndexedNotNull { i, skill ->
-            val levels = skill.startLevel?.let { from ->
-                skill.endLevel?.takeIf { it > from }?.let {
-                    context.getString(R.string.skill_upgrade_level_change, from, it)
-                }
+        is AutoSkillUpgrade.ExitReason.Unexpected -> reason.cause.displayMessage(context)
+    }
+
+    /** What became of a skill. `null` if nothing */
+    private fun skillRow(index: Int, skill: AutoSkillUpgrade.Summary): RunResult.Row? {
+        val levels = skill.startLevel?.let { from ->
+            skill.endLevel?.takeIf { it > from }?.let {
+                context.getString(R.string.skill_upgrade_level_change, from, it)
             }
-            val missing = when (skill.result) {
-                AutoSkillUpgrade.SkillResult.OutOfMaterials -> R.string.skill_upgrade_out_of_materials
-                AutoSkillUpgrade.SkillResult.OutOfQP -> R.string.skill_upgrade_out_of_qp
-                else -> null
-            }?.let { context.getString(it) }
-
-            listOfNotNull(levels, missing).joinToString(", ").ifEmpty { null }
-                ?.let { "${context.getString(R.string.skill_upgrade_skill_number, i + 1)}: $it" }
         }
+        val missing = when (skill.result) {
+            AutoSkillUpgrade.SkillResult.OutOfMaterials -> context.getString(R.string.skill_upgrade_out_of_materials)
+            AutoSkillUpgrade.SkillResult.OutOfQP -> context.getString(R.string.skill_upgrade_out_of_qp)
+            else -> null
+        }
+        val text = listOfNotNull(levels, missing).joinToString(" · ").ifEmpty { return null }
 
-        return (listOf(reason) + skills).joinToString("\n")
+        return RunResult.Row(context.getString(R.string.skill_upgrade_skill_number, index + 1), text)
     }
 
     /** Says what to do about it, if that is known. */
@@ -475,8 +481,8 @@ class ScriptManager @Inject constructor(
         else -> context.getString(R.string.unexpected_error)
     }
 
-    private fun aiMessage(e: AiScript.ExitException): String {
-        val result = when (val reason = e.reason) {
+    private fun aiResult(e: AiScript.ExitException): RunResult {
+        val message = when (val reason = e.reason) {
             AiScript.ExitReason.Won -> context.getString(R.string.ai_battle_won, e.turns)
 
             AiScript.ExitReason.Defeated -> context.getString(R.string.ai_battle_defeated)
@@ -528,9 +534,9 @@ class ScriptManager @Inject constructor(
 
             AiScript.ExitReason.FirstReward -> context.getString(R.string.farm_first_reward)
 
-            is AiScript.ExitReason.DailyDone -> dailyMessage(reason)
+            is AiScript.ExitReason.DailyDone -> context.getString(R.string.daily_end)
 
-            is AiScript.ExitReason.Rehearsed -> rehearsalMessage(reason)
+            is AiScript.ExitReason.Rehearsed -> rehearsalMessage(reason.steps)
 
             AiScript.ExitReason.NotRehearsable -> context.getString(R.string.rehearsal_no_battle)
 
@@ -543,37 +549,73 @@ class ScriptManager @Inject constructor(
 
             is AiScript.ExitReason.Unexpected -> unexpected(reason.cause)
         }
-        // Only the message for one battle has its turns in it already
-        val total = context.getString(R.string.ai_battle_total, e.wins, e.turns)
-            .takeIf { e.turns > 0 && e.reason != AiScript.ExitReason.Won && e.reason !is AiScript.ExitReason.Rehearsed }
-        val apples = e.apples.takeIf { it > 0 }?.let { context.getString(R.string.free_quests_apples, it) }
-        val rewards = e.rewards?.let {
-            when {
-                it.times == 0 -> context.getString(R.string.rewards_none)
-                it.quartz + it.fragments > 0 -> context.getString(R.string.rewards_quartz, it.quartz, it.fragments)
-                else -> context.getString(R.string.rewards_other)
-            }
-        }
-        val fallback = e.fallbackTurns.takeIf { it > 0 }?.let { context.getString(R.string.ai_battle_fallback, it) }
-        val story = e.storyBattle?.let { context.getString(R.string.ai_battle_story, it.name) }
+        val daily = (e.reason as? AiScript.ExitReason.DailyDone)?.let(::dailyRows).orEmpty()
 
-        val isRaise = preferences.scriptMode == ScriptModeEnum.AiRaise
-        val comebacks = with(e.comebacks) {
-            listOfNotNull(
-                context.getString(R.string.ai_story_comebacks, defeats, raises, dailyQuests)
-                    .takeIf { defeats > 0 || (raises > 0 && !isRaise) },
-                context.getString(R.string.raise_total, raises, dailyQuests)
-                    .takeIf { isRaise && defeats == 0 && raises + dailyQuests > 0 },
-                context.getString(R.string.ai_story_summons, summons, quartzSummons)
-                    .takeIf { summons + quartzSummons > 0 },
-                context.getString(R.string.ai_story_revivals, revivals).takeIf { revivals > 0 },
-            ).joinToString("\n").ifEmpty { null }
-        }
+        val rehearsed = (e.reason as? AiScript.ExitReason.Rehearsed)?.let { rehearsalRows(it.steps) }.orEmpty()
 
-        return listOfNotNull(story, result, total, apples, comebacks, rewards, fallback).joinToString("\n")
+        return RunResult.of(message, daily + rehearsed + runRows(e), about = e.storyBattle?.name)
     }
 
-    private fun rehearsalMessage(reason: AiScript.ExitReason.Rehearsed): String {
+    /** What the run did and what it used, without what never happened */
+    private fun runRows(e: AiScript.ExitException): List<RunResult.Row> {
+        fun row(name: String, value: String) = RunResult.Row(name, value)
+        fun times(name: String, count: Int) =
+            if (count > 0) row(name, context.getString(R.string.result_times, count)) else null
+
+        val defeats = e.comebacks.defeats
+        // The message for one battle has its turns in it already
+        val battles = if (e.turns == 0 || e.reason == AiScript.ExitReason.Won ||
+            e.reason is AiScript.ExitReason.Rehearsed
+        ) {
+            null
+        } else if (defeats > 0) {
+            context.getString(R.string.result_wins_defeats, e.wins, defeats, e.turns)
+        } else {
+            context.getString(R.string.result_wins, e.wins, e.turns)
+        }
+        val summons = with(e.comebacks) {
+            listOfNotNull(
+                if (summons > 0) context.getString(R.string.result_friend_summons, 10 * summons) else null,
+                if (quartzSummons > 0) context.getString(R.string.result_quartz_summons, 11 * quartzSummons) else null,
+            ).joinToString(" · ")
+        }
+        val rewards = e.rewards?.takeIf { it.times > 0 }?.let {
+            listOfNotNull(
+                if (it.quartz > 0) context.getString(R.string.result_quartz, it.quartz) else null,
+                if (it.fragments > 0) context.getString(R.string.result_fragments, it.fragments) else null,
+            ).joinToString(" · ").ifEmpty { context.getString(R.string.result_no_quartz) }
+        }
+
+        return listOfNotNull(
+            battles?.let { row(context.getString(R.string.result_battles), it) },
+            if (e.apples >
+                0
+            ) {
+                row(context.getString(R.string.result_apples), context.getString(R.string.result_count, e.apples))
+            } else {
+                null
+            },
+            times(context.getString(R.string.result_raises), e.comebacks.raises),
+            times(context.getString(R.string.result_farmed), e.comebacks.dailyQuests),
+            if (summons.isNotEmpty()) row(context.getString(R.string.result_summons), summons) else null,
+            times(context.getString(R.string.result_revivals), e.comebacks.revivals),
+            rewards?.let { row(context.getString(R.string.result_rewards), it) },
+        )
+    }
+
+    private fun rehearsalMessage(steps: List<RehearsedStep>): String {
+        val isUnsure = steps.any { it !is RehearsedStep.Target && it !is RehearsedStep.Attack }
+        val note = when {
+            steps.lastOrNull() is RehearsedStep.OrderChange -> context.getString(R.string.rehearsal_until_order)
+            isUnsure -> context.getString(R.string.rehearsal_unsure)
+            else -> null
+        }
+
+        return listOfNotNull(context.getString(R.string.rehearsal_done), note).joinToString("\n")
+    }
+
+    /** One for each step, in their order */
+    private fun rehearsalRows(steps: List<RehearsedStep>): List<RunResult.Row> {
         fun name(who: RehearsedStep.Who) = accountFiles.catalog.servants[who.number]?.name ?: who.name
         fun on(target: RehearsedStep.Who?) = target?.let { " → ${name(it)}" }.orEmpty()
 
@@ -589,8 +631,8 @@ class ScriptManager @Inject constructor(
             return card.who?.let { "$kind(${name(it)})" } ?: kind
         }
 
-        val steps = reason.steps.mapIndexed { i, step ->
-            "${i + 1}. " + when (step) {
+        return steps.mapIndexed { i, step ->
+            val text = when (step) {
                 is RehearsedStep.Skill ->
                     context.getString(R.string.rehearsal_skill, name(step.who), step.skill + 1) + on(step.target)
 
@@ -609,50 +651,50 @@ class ScriptManager @Inject constructor(
 
                 is RehearsedStep.Attack -> step.cards.joinToString(", ", transform = ::text)
             }
+            RunResult.Row("${i + 1}", text)
         }
-        val isUnsure = reason.steps.any { it !is RehearsedStep.Target && it !is RehearsedStep.Attack }
-        val note = when {
-            reason.steps.lastOrNull() is RehearsedStep.OrderChange -> context.getString(R.string.rehearsal_until_order)
-            isUnsure -> context.getString(R.string.rehearsal_unsure)
-            else -> null
-        }
-
-        return (listOf(context.getString(R.string.rehearsal_done)) + steps + listOfNotNull(note)).joinToString("\n")
     }
 
-    private fun dailyMessage(reason: AiScript.ExitReason.DailyDone): String {
+    /** What is left to do, or that there is nothing */
+    private fun dailyRows(reason: AiScript.ExitReason.DailyDone): List<RunResult.Row> {
         val daily = reason.givenUp?.let { givenUp ->
-            if (givenUp.isEmpty()) {
-                context.getString(R.string.daily_done)
+            val value = if (givenUp.isEmpty()) {
+                context.getString(R.string.result_daily_done)
             } else {
-                context.getString(R.string.daily_given_up, givenUp.joinToString(", ") { context.getString(it.title) })
+                context.getString(
+                    R.string.result_daily_missed,
+                    givenUp.joinToString(", ") { context.getString(it.title) },
+                )
             }
+            RunResult.Row(context.getString(R.string.result_daily), value)
         }
         val weekly = reason.weekly?.let { left ->
             if (left.isEmpty()) {
-                context.getString(R.string.weekly_done)
+                val done = context.getString(R.string.result_weekly_done)
+                listOf(RunResult.Row(context.getString(R.string.result_weekly), done))
             } else {
-                context.getString(R.string.weekly_left, left.joinToString(", ", transform = ::missionText))
+                left.map(::missionRow)
             }
         }
 
-        return listOfNotNull(daily, weekly).joinToString("\n")
+        return listOfNotNull(daily) + weekly.orEmpty()
     }
 
-    private fun missionText(mission: WeeklyMission): String {
+    private fun missionRow(mission: WeeklyMission): RunResult.Row {
         val what = when (val goal = mission.goal) {
             is MissionGoal.EnemyTrait -> context.getString(R.string.weekly_enemies, goal.word)
             is MissionGoal.EnemyClass -> context.getString(R.string.weekly_enemies, goal.word)
             is MissionGoal.Servant -> context.getString(R.string.weekly_servant, goal.word)
             MissionGoal.Drops -> context.getString(R.string.weekly_drops)
-            MissionGoal.All, null -> return context.getString(R.string.weekly_unknown)
+            MissionGoal.All, null -> return RunResult.Row(context.getString(R.string.weekly_unknown), "")
         }
+        val share = if (mission.wanted > 0) mission.done.toFloat() / mission.wanted else 0f
 
-        return "$what ${mission.done}/${mission.wanted}"
+        return RunResult.Row(what, "${mission.done} / ${mission.wanted}", share)
     }
 
-    private fun accountMessage(e: AiAccount.ExitException): String {
-        val result = when (val reason = e.reason) {
+    private fun accountResult(e: AiAccount.ExitException): RunResult {
+        val message = when (val reason = e.reason) {
             AiAccount.ExitReason.Done -> context.getString(R.string.account_done)
 
             AiAccount.ExitReason.Abort -> context.getString(R.string.script_exited)
@@ -673,29 +715,52 @@ class ScriptManager @Inject constructor(
 
             is AiAccount.ExitReason.Unexpected -> unexpected(reason.cause)
         }
+
+        fun row(name: String, value: String, isInApp: Boolean = false) = RunResult.Row(name, value, isInApp = isInApp)
+
+        fun kinds(name: String, count: Int) = row(name, context.getString(R.string.result_kinds, count))
+
         val saved = e.saved.map {
             when (it) {
-                AccountPart.Servants -> context.getString(R.string.account_servants, e.account.servants.size)
+                AccountPart.Servants ->
+                    row(
+                        context.getString(R.string.result_servants),
+                        context.getString(R.string.result_people, e.account.servants.size),
+                    )
 
-                AccountPart.CraftEssences ->
-                    context.getString(R.string.account_ces, e.account.craftEssences.size)
+                AccountPart.CraftEssences -> kinds(context.getString(R.string.result_ces), e.account.craftEssences.size)
 
-                AccountPart.Items -> context.getString(R.string.account_items, e.account.items.size)
+                AccountPart.Items -> kinds(context.getString(R.string.result_items), e.account.items.size)
 
-                AccountPart.MysticCodes ->
-                    context.getString(R.string.account_mystic_codes, e.account.mysticCodes.size)
+                AccountPart.MysticCodes -> kinds(
+                    context.getString(R.string.result_mystic_codes),
+                    e.account.mysticCodes.size,
+                )
             }
         }
+        val at = if (e.reason != AiAccount.ExitReason.Done && e.at.isNotEmpty()) {
+            row(context.getString(R.string.result_stopped_at), e.at)
+        } else {
+            null
+        }
+        val changed = e.changes.size.takeIf { it > 0 }
+            ?.let {
+                row(
+                    context.getString(R.string.result_changed),
+                    context.getString(R.string.result_people, it),
+                    isInApp = true,
+                )
+            }
         val unclear = e.account.unclear.size.takeIf { it > 0 && e.saved.isNotEmpty() }
-            ?.let { context.getString(R.string.account_unclear, it) }
-        val at = context.getString(R.string.account_stopped_at, e.at)
-            .takeIf { e.reason != AiAccount.ExitReason.Done && e.at.isNotEmpty() }
+            ?.let {
+                row(
+                    context.getString(R.string.result_unclear),
+                    context.getString(R.string.result_cards, it),
+                    isInApp = true,
+                )
+            }
 
-        val changes = e.changes.take(SHOWN_CHANGES).map(::changeText)
-        val more = (e.changes.size - changes.size).takeIf { it > 0 }
-            ?.let { context.getString(R.string.account_more_changes, it) }
-
-        return (listOfNotNull(result, at) + saved + changes + listOfNotNull(more, unclear)).joinToString("\n")
+        return RunResult.of(message, listOfNotNull(at) + saved + listOfNotNull(changed, unclear))
     }
 
     /** "+ Merlin", or "Merlin: Level 80 → 90, NP 1 → 2" */
@@ -1084,7 +1149,5 @@ class ScriptManager @Inject constructor(
     }
 
     private companion object {
-        /** How many servants the message after a scan names */
-        const val SHOWN_CHANGES = 8
     }
 }

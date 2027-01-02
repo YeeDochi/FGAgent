@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.ui.main
 
+import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.os.Bundle
@@ -140,6 +141,13 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         /** In an intent that leads to the account. It is the first tab, so this only matters while the app is open. */
-        const val SHOWS_ACCOUNT = "shows_account"
+        private const val SHOWS_ACCOUNT = "shows_account"
+
+        /** From outside of the app to its page of the account */
+        fun ofAccount(context: Context): Intent = Intent(context, MainActivity::class.java)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+            .putExtra(SHOWS_ACCOUNT, true)
     }
 }

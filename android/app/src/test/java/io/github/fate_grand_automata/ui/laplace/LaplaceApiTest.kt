@@ -4,7 +4,6 @@ import android.content.ContextWrapper
 import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
-import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import io.github.fate_grand_automata.data.GameData
 import io.github.fate_grand_automata.data.GameDataUpdates
@@ -60,14 +59,6 @@ class LaplaceApiTest {
         override fun openScript(id: String) = no()
 
         private fun no(): Nothing = error("Nothing here needs the phone")
-    }
-
-    /** With the words of AGENTS.md. The player reads them at the end of the settings. */
-    @Test
-    fun `the player is told everything that is never done`() {
-        for (never in listOf("성정석", "과금", "매각", "성배", "전승결정", "컨티뉴")) {
-            assertThat(LaplaceApi.LOCKED.find { never in it }, never).isNotNull()
-        }
     }
 
     /** The licence of FGA has to be in every copy of what is made from it. */

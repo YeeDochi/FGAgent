@@ -1,5 +1,6 @@
 package io.github.fate_grand_automata.ui.launcher
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -8,7 +9,9 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -29,6 +33,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,17 +57,32 @@ import kotlin.time.Duration.Companion.milliseconds
 
 // What stands on the plate of the [LaplaceSheet]
 
+/** Scrolls, and fades out below while it goes on there */
+internal fun Modifier.scrolling(scroll: ScrollState) = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        if (scroll.canScrollForward) {
+            val from = 1 - 26.dp.toPx() / size.height
+            drawRect(
+                Brush.verticalGradient(from to Color.Black, 1f to Color.Transparent),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }
+    .verticalScroll(scroll)
+
 @Composable
 internal fun About(text: String) =
-    Text(text, color = LaplaceLook.ink, style = BODY, modifier = Modifier.padding(bottom = 7.dp))
+    Text(text.typeset(), color = LaplaceLook.ink, style = BODY, modifier = Modifier.padding(bottom = 7.dp))
 
 @Composable
 internal fun Note(text: String) =
-    Text(text, color = LaplaceLook.muted, style = SMALL, modifier = Modifier.padding(vertical = 5.dp))
+    Text(text.typeset(), color = LaplaceLook.muted, style = SMALL, modifier = Modifier.padding(vertical = 5.dp))
 
 @Composable
 internal fun Problem(text: String) =
-    Text(text, color = LaplaceLook.bad, style = SMALL, modifier = Modifier.padding(vertical = 5.dp))
+    Text(text.typeset(), color = LaplaceLook.bad, style = SMALL, modifier = Modifier.padding(vertical = 5.dp))
 
 /** Something to know beside the run. @param button what can be done about it, or `null` */
 @Composable
@@ -70,7 +95,12 @@ internal fun Notice(text: String, button: String? = null, onClick: () -> Unit = 
         .heightIn(min = 36.dp)
         .padding(start = 10.dp),
 ) {
-    Text(text, color = LaplaceLook.ink, style = SMALL, modifier = Modifier.weight(1f).padding(vertical = 4.dp))
+    Text(
+        text.typeset(),
+        color = LaplaceLook.ink,
+        style = SMALL,
+        modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+    )
     if (button != null) {
         Box(
             contentAlignment = Alignment.Center,
@@ -84,24 +114,39 @@ internal fun Notice(text: String, button: String? = null, onClick: () -> Unit = 
     }
 }
 
-/** One line of what is set */
+/**
+ * One line of what is set, or of what came of a run
+ *
+ * @param share how long the bar below it is, from 0 to 1. `null` = there is none
+ * @param onClick `null` if it leads nowhere
+ */
 @Composable
-internal fun Fact(name: String, value: String) {
+internal fun Fact(name: String, value: String, share: Float? = null, onClick: (() -> Unit)? = null) {
     Rule()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp).padding(horizontal = 1.dp, vertical = 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .heightIn(min = if (onClick != null) 44.dp else 28.dp)
+            .padding(horizontal = 1.dp, vertical = 2.dp),
     ) {
         Text(name, color = LaplaceLook.muted, style = SMALL)
         Text(
-            value,
-            color = LaplaceLook.ink,
+            value.typeset(),
+            color = if (onClick != null) LaplaceLook.blue else LaplaceLook.ink,
             fontFamily = LaplaceLook.serif(),
             style = SMALL,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1f),
         )
+    }
+    if (share != null) {
+        val bar = RoundedCornerShape(3.dp)
+        Box(Modifier.fillMaxWidth().padding(bottom = 8.dp).height(6.dp).background(LaplaceLook.ice, bar)) {
+            Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).fillMaxHeight().background(LaplaceLook.blue, bar))
+        }
     }
 }
 
@@ -134,7 +179,7 @@ private fun Mark(text: String, isOn: Boolean, modifier: Modifier) = Row(
             }
         },
     )
-    Text(text, color = LaplaceLook.ink, style = SMALL)
+    Text(text.typeset(), color = LaplaceLook.ink, style = SMALL)
 }
 
 /** A number between two buttons. Holding one of them goes on, faster and faster. */

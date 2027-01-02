@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Texts of FGA that say its name, with ours. The app takes these, as they have the same names. -->
+<!-- Texts of FGA that say its name, with ours, and those that are too long or wrong. The app takes these, as they have the same names. -->
 <resources>
     <string name="accessibility_disabled_message">"라플라스는 안드로이드의 접근성 기능을 사용하여 FGO 화면을 터치하여 사용자가 선택한 기능을 실행합니다.
 
 시스템 설정에서 접근성 서비스 사용을 활성화 하십시오. 이미 활성화 되어 있다면 비활성화 후 다시 활성화 하십시오."</string>
     <string name="draw_overlay_disabled_message">"다른 앱 위에 그리기를 허용해주세요. 라플라스의 시작 버튼 배치를 위해 사용됩니다."</string>
+    <string name="error_could_not_create_directory">"폴더를 만들지 못했습니다: '%s'"</string>
+    <string name="error_failed_root_permission">"루트 권한을 얻지 못했습니다: %s"</string>
     <string name="error_game_server_not_detected">"라플라스가 실행 중인 FGO 서버를 감지하지 못했습니다. FGO를 나갔다가 다시 연 후 재시도하세요.
 
 FGO 버전이 인식되지 않거나 앱 복제 앱 안에서 실행 중이라면 대신 %1$s &gt; %2$s &gt; %3$s에서 서버를 선택하세요."</string>
@@ -22,5 +24,6 @@ Shizuku 앱에서 서비스를 다시 시작한 후 다시 시도하세요."</st
     <string name="p_welcome">"라플라스에 오신걸 환영합니다!"</string>
     <string name="p_welcome_description">"라플라스 사용에 필요한 설정법을 안내드리겠습니다."</string>
     <string name="setup_folder">"라플라스 파일용 폴더"</string>
+    <string name="support_img_maker_not_found">"현재 화면에서 서포트 이미지를 찾을 수 없습니다"</string>
     <string name="support_menu_extract_default_support_images_summary">"라플라스에 포함된 서포트 이미지를 폴더에 다시 복사합니다"</string>
 </resources>

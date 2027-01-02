@@ -35,6 +35,10 @@ async function api(path, body) {
   return answer;
 }
 
+/** Every sentence begins a line, and what belongs together stays on one: "80 → 90", "오후 3:53", "(서번트)을". `Typeset.kt` is the same. */
+const typeset = (text) => text.replace(/(?<=[가-힣%]\.) (?=\S)/g, "\n").replace(/ → /g, "\u00a0→\u00a0").replace(/ · /g, "\u00a0· ")
+  .replace(/(오전|오후|Lv\.|\d월|(?<![가-힣])[못안]) (?=[\d가-힣])/g, "$1\u00a0").replace(/(?<=[가-힣])=/g, "\u2060=").replace(/([)’”⋮▶])(?=[가-힣])/g, "$1\u2060");
+
 /** h("p", { class: "x", onclick: f }, "text", child, null). Text is never read as HTML. */
 function h(tag, props = {}, ...children) {
   const svg = ["svg", "path"].includes(tag);
@@ -45,13 +49,13 @@ function h(tag, props = {}, ...children) {
     else if (name in el && !svg && !["list", "style"].includes(name)) el[name === "class" ? "className" : name] = value;
     else el.setAttribute(name, value === true ? "" : value);
   }
-  el.append(...children.flat(9).filter((c) => c != null && c !== false).map((c) => (c instanceof Node ? c : String(c))));
+  el.append(...children.flat(9).filter((c) => c != null && c !== false).map((c) => (c instanceof Node ? c : typeset(String(c)))));
   return el;
 }
 
 let toastTimer;
 function say(text) {
-  toast.textContent = text;
+  toast.textContent = typeset(text);
   toast.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
@@ -250,15 +254,26 @@ function confirmSheet(item, action) {
     h("button", { type: "button", class: "small quiet", onclick: () => sheet.close() }, "그만두기")));
 }
 
+/** The name of a setting. What it does is folded away behind a "?". */
+function helped({ label, help }, ...below) {
+  if (!help) return h("span", { class: "what" }, label, ...below);
+  const text = h("small", { hidden: true, class: "help-text", onclick: (e) => e.preventDefault() }, help); // not the switch of the row
+  const button = h("button", { type: "button", class: "help", "aria-label": `${label} 설명`, "aria-expanded": "false", onclick: () => {
+    text.hidden = !text.hidden;
+    button.setAttribute("aria-expanded", String(!text.hidden));
+  } }, h("i", { "aria-hidden": "true" }, "?"));
+  return [h("span", { class: "what" }, label, button, ...below), text];
+}
+
 function settingRow(item) {
   const save = (value) => saveSetting(item.key, value);
   if (item.kind === "switch") {
     const box = h("input", { type: "checkbox", class: "switch", role: "switch", checked: item.value,
       onchange: async () => { if (!(await save(box.checked))) box.checked = !box.checked; } });
-    return h("label", { class: "row" }, what(item.label, item.summary), box);
+    return h("label", { class: "row" }, helped(item), box);
   }
   if (item.kind === "number") {
-    return h("div", { class: "row" }, what(item.label, item.summary),
+    return h("div", { class: "row" }, helped(item),
       stepper({ value: item.value, min: item.min, max: item.max, label: item.label, onchange: save }));
   }
   if (item.kind === "decimal") {
@@ -267,7 +282,7 @@ function settingRow(item) {
     const box = stepper({ value: item.value, min: item.min, max: item.max, step: item.step, label: `${item.label} (${item.unit})`,
       onchange: async (value) => { const ok = await save(value); if (ok) mark(value); return ok; } });
     mark(item.value);
-    return h("div", { class: "row" }, h("span", { class: "what" }, item.label, item.summary && h("small", {}, item.summary), usual), box);
+    return h("div", { class: "row" }, helped(item, usual), box);
   }
   if (item.kind === "info") return h("div", { class: "row" }, what(item.label, item.summary), h("span", { class: "version" }, item.value));
   if (item.kind === "text") {
@@ -284,7 +299,7 @@ function settingRow(item) {
       if (answer.done) await open();
       if (answer.say) say(answer.say);
     };
-    return h("div", { class: "row" }, what(item.label, item.summary), h("button", { type: "button", class: "small quiet",
+    return h("div", { class: "row" }, item.help ? helped(item) : what(item.label, item.summary), h("button", { type: "button", class: "small quiet",
       onclick: attempt(async () => (item.confirm ? confirmSheet(item, act) : act())) }, item.button));
   }
   if (item.kind === "ces") return cePicker(item, save);
@@ -343,7 +358,7 @@ const appRow = ({ data }) => data.app && h("div", { class: "row news", role: "st
 function dataRow({ data }, onget) {
   const size = `${Math.round(data.size / 1e6)}MB`, get = h("button", { type: "button", class: "small", onclick: attempt(onget) }, "받기");
   const text = {
-    offered: ["새 게임 데이터가 있습니다", { Internet: "받지 못했습니다. 인터넷 연결을 확인하고 다시 누르세요", Files: "받은 파일을 쓸 수 없어 지금 데이터를 그대로 씁니다" }[data.problem] ?? `${data.summary}. ${size}`],
+    offered: ["새 게임 데이터가 있습니다", { Internet: "받지 못했습니다. 인터넷 연결을 확인하고 다시 누르세요", Files: "받은 파일을 쓸 수 없어 지금 데이터를 그대로 씁니다" }[data.problem] ?? `${data.summary} · ${size}`],
     loading: ["게임 데이터 받는 중", `${data.percent}%, ${size}`],
     waiting: ["게임 데이터를 받았습니다", "게임에서 지금 하는 일이 끝나면 넣습니다"],
     needsApp: ["새 게임 데이터가 나왔습니다", "새 버전의 앱을 설치해야 쓸 수 있습니다"],
@@ -352,9 +367,9 @@ function dataRow({ data }, onget) {
     data.state === "loading" && h("progress", { max: 100, value: data.percent, "aria-label": text[0] }));
 }
 
-/** Instead of `scanRow` on the phone: what the app still needs, its main button, and reading the account. That starts with
- *  the button over the game too, so what is chosen here only waits there. */
-function phoneRows(state, reload, updatable) {
+/** Instead of `scanRow` on the phone: what the app still needs, and its main button. The account is read with the button over
+ *  the game, and shown here as soon as there is something new. */
+function phoneRows(state, reload) {
   const act = (label, action, look = "small") => h("button", { type: "button", class: look, onclick: attempt(action) }, look.startsWith("go") && h("i"), label);
   const news = h("div"), steps = h("div"), dock = h("div", { class: "dock" });
   let show = () => {
@@ -365,34 +380,17 @@ function phoneRows(state, reload, updatable) {
           state = await api("step", { key: s.key });
           show();
         })))]
-      : [h("p", { role: "status" }, h("strong", { class: "title" }, service ? "게임 위에 ▶ 버튼을 띄웠습니다" : "시작할 준비가 끝났습니다"),
-        h("small", { class: "hint" }, service ? "게임에서 누르고 ‘스토리’나 ‘지금 전투’를 고르면 라플라스가 이어서 합니다"
-          : "시작하면 화면 공유를 묻습니다. ‘앱 하나 공유’에서 Fate/Grand Order를 고르세요"))]));
+      : service ? [] : [h("p", { role: "status" }, h("strong", { class: "title" }, "시작할 준비가 끝났습니다"),
+        h("small", { class: "hint" }, "시작하면 화면 공유를 묻습니다. ‘앱 하나 공유’에서 Fate/Grand Order를 고르세요"))]));
     dock.replaceChildren(act(service ? "라플라스 중지" : "라플라스 시작",
       async () => { state = await api(service ? "stop" : "start", {}); show(); }, service ? "go first stop" : "go first"));
   };
-  const text = h("small"), help = updatable ? "새로 생겼거나 레벨, 스킬, 보구가 오른 서번트만 읽습니다. 1분 이상 걸립니다"
-    : "서번트, 예장, 아이템을 게임에서 읽어 옵니다. 3분 이상, 레벨을 올린 서번트가 많으면 한 명에 약 6초씩 더 걸립니다. 멈추면 다음에 이어서 읽습니다";
-  const read = (scan, label, look) => act(label, async () => {
-    state = await api("scan", { scan });
-    show();
-  }, look);
-  function showScan() {
-    const { reading, asked } = state.phone;
-    const start = state.phone.service ? "" : "아래의 ‘라플라스 시작’을 누른 뒤, ";
-    text.textContent = reading != null ? `읽는 중: ${reading || "게임 화면을 찾는 중"}`
-      : asked ? `${start}게임에서 터미널을 열고 ▶를 누르세요. ‘계정 읽기’가 골라져 있습니다` : help;
-  }
   const showSteps = show;
   const showNews = () => news.replaceChildren(...[appRow(state.phone), dataRow(state.phone, async () => { state = await api("data", {}); show(); })].filter(Boolean));
-  show = () => { showSteps(); showScan(); showNews(); };
+  show = () => { showSteps(); showNews(); };
   show();
   return {
     steps, dock, news, every: () => (state.phone.data.state === "loading" ? 700 : state.phone.reading != null ? 1500 : 5000),
-    row: h("div", { class: "row stack" }, h("span", { class: "what", role: "status" }, "게임에서 계정 읽기", text), h("div", { class: "pair" },
-      ...(updatable ? [read("Changes", "바뀐 서번트 읽기"), read("Everything", "전부 다시 읽기", "small quiet")]
-        : [read("Everything", "계정 읽기")]),
-      state.phone.copies && read("Copies", "같은 서번트 여러 장도 모두 읽기", "small quiet"))),
     refresh: async () => {
       const { read: before, data } = state.phone;
       state = await api("state");
@@ -515,6 +513,27 @@ function unclearCards(account, reload) {
   return h("section", { class: "plate" }, h("h2", { class: "ribbon" }, `확인할 카드 ${cards.length}`),
     h("p", { class: "hint" }, "확실하지 않아 빼고 저장한 카드입니다. 왼쪽이 게임에 나온 모습입니다"), h("ul", { class: "doubts" }, cards.map(row)));
 }
+
+const KINDS = { Level: "Lv.", Np: "보구", Skills: "스킬", Appends: "어펜드" };
+/** Who is new or has grown since the user looked last */
+function changedServants(account) {
+  const all = account.changes ?? [];
+  if (!all.length) return null;
+  const list = h("ul", { class: "changed" }), text = (s) => `${KINDS[s.kind]} ${s.before} → ${s.now}`;
+  const row = (c) => h("li", { class: "row" }, face(c), h("span", { class: "what" }, c.name, c.steps.length > 1 && h("small", {}, c.steps.slice(1).map(text).join(" · "))),
+    h("b", {}, c.steps.length ? text(c.steps[0]) : "새로 얻음"));
+  const more = h("button", { type: "button", class: "small quiet", onclick: () => { list.append(...all.slice(SHOWN_CHANGES).map(row)); more.remove(); } }, `${all.length - SHOWN_CHANGES}기 더 보기`);
+  const seen = h("button", { type: "button", class: "small", onclick: attempt(async () => {
+    await api("account/seen", {});
+    account.changes = [];
+    plate.remove();
+  }) }, "확인");
+  list.append(...all.slice(0, SHOWN_CHANGES).map(row));
+  const plate = h("section", { class: "plate" }, h("h2", { class: "ribbon" }, `바뀐 서번트 ${all.length}`), list,
+    h("div", { class: "pair" }, seen, all.length > SHOWN_CHANGES && more));
+  return plate;
+}
+const SHOWN_CHANGES = 5;
 
 const valueRow = (part, name, lost, input) => h("div", { class: "row stack" },
   what(VALUES[part][name], lost.includes(name) && h("span", { class: "wrong" }, "못 읽었습니다. 게임에서 보고 골라 주세요")), input);
@@ -672,12 +691,12 @@ function manageSheet(a) {
       await open();
       await accountsSheet();
     })),
-    row("진행도 처음부터 다시 보기", "돌 캐기가 다 본 챕터도 다시 살펴봅니다. 서번트는 그대로 둡니다", "다시 보기", attempt(async () => {
+    row("진행도 처음부터 다시 보기", "프리퀘스트 진척도를 초기화합니다", "다시 보기", attempt(async () => {
       await api("accounts/progress", { id: a.id });
       await closeAndOpen();
       say(`‘${a.name}’의 진행도를 처음부터 다시 봅니다`);
     })),
-    row("계정 지우기", "앱에 저장한 것만 지웁니다. 게임에는 아무 일도 없습니다", "지우기", () => confirmSheet({ label: `‘${a.name}’을(를) 지울까요?`, button: "지우기",
+    row("계정 지우기", "앱에 저장한 것만 지웁니다", "지우기", () => confirmSheet({ label: `‘${a.name}’을(를) 지울까요?`, button: "지우기",
       confirm: `읽어 온 서번트 ${number(a.servants)}기와 예장, 아이템, 진행도, 이 계정의 설정을 앱에서 지웁니다. 되돌릴 수 없고, 다시 보려면 게임에서 새로 읽어야 합니다` },
     async () => { await api("accounts/delete", { id: a.id }); await closeAndOpen(); say(`‘${a.name}’을(를) 지웠습니다`); }), "stop"));
 }
@@ -694,13 +713,13 @@ async function accountScreen(view) {
   const { account } = owned;
   // The mock battle is probably next
   setTimeout(() => { unusable.get().then(battles.get).catch(() => {}); }, 800);
-  const scan = phone ? phoneRows(state, open, account.updatable) : await scanRow(account.updatable ? UPDATE_HELP : SCAN_HELP, open, account.updatable);
+  const scan = phone ? phoneRows(state, open) : await scanRow(account.updatable ? UPDATE_HELP : SCAN_HELP, open, account.updatable);
   const top = (text) => (phone ? accountTitle(state.phone.account, text) : top_("내 계정", text));
   if (!account.exists) {
-    const [title, text] = account.unreadable ? ["저장된 계정을 읽지 못했습니다", "라플라스가 최신 버전이 아니면 먼저 업데이트해 보세요. 그래도 그대로면 아래에서 계정을 다시 읽어 주세요. 읽지 못한 파일은 지우지 않고 앱 안에 따로 남겨 둡니다."]
-      : ["아직 읽어 온 계정이 없습니다", "모의전과 덱 추천에 쓸 서번트와 예장을 게임에서 읽어 옵니다."];
+    const [title, text] = account.unreadable ? ["저장된 계정을 읽지 못했습니다", "라플라스가 최신 버전이 아니면 먼저 업데이트해 보세요. 그래도 그대로면 게임에서 계정을 다시 읽어 주세요. 읽지 못한 파일은 지우지 않고 앱 안에 따로 남겨 둡니다."]
+      : ["아직 읽어 온 계정이 없습니다"];
     fill(view, top(phone ? (account.unreadable ? "저장된 계정을 읽지 못했습니다" : "아직 읽지 않았습니다") : undefined), scan.dock, group(null, scan.news, scan.steps,
-      h("div", { class: "empty", role: account.unreadable && "alert" }, h("strong", {}, title), h("p", {}, text)), scan.row));
+      h("div", { class: "empty", role: account.unreadable && "alert" }, h("strong", {}, title), text && h("p", {}, text)), scan.row));
     return scan;
   }
   const stacks = new Map();  // the game splits an item by the date it expires
@@ -750,6 +769,7 @@ async function accountScreen(view) {
   fill(view,
     top(`${day(account.updated * 1000)}에 읽음`),
     scan.dock,
+    changedServants(account),
     unclearCards(account, open),
     group(null, account.unreadable && h("p", { class: "notice", role: "alert" }, "전에 저장한 계정 파일을 읽지 못해, 지우지 않고 앱 안에 따로 남겨 두었습니다. 지금 보이는 것은 새로 읽은 계정입니다"),
       scan.news, scan.steps,
@@ -821,7 +841,7 @@ function gauge(label, share, text, isNew = false) {
 }
 
 const upgradeRow = (u, effect) => h("div", { class: "row" }, face(u),
-  what(u.label, [upgradeText(u), effect].join(", ")));
+  h("span", { class: "what" }, u.label, h("small", {}, upgradeText(u)), h("small", {}, effect)));
 const STEPS = { FIGHT: "지금 싸우기", FARM_EMBER: "종화 모으기", FARM_QP: "QP 모으기", FARM_MAT: "재료 모으기" };
 const RAISE = (s) => (s.action === "SKILL_UP" ? "스킬 올리기" : s.ascend ? "영기재림" : "레벨 올리기");
 
@@ -856,9 +876,7 @@ function resultView(r, quest, put, isNew) {
       h("div", { class: "verdict" },
         r.estimate ? gauge("예상 승률", rate, [Math.round(rate * 100), h("i", {}, "%")], isNew) : gauge("이긴 판", rate, [won(rate), h("i", {}, ` / ${r.battles}`)], isNew),
         h("div", {}, h("strong", {}, fight ? "해 볼 만합니다" : "먼저 키우세요"), costLine(r),
-          h("p", { class: "hint" }, r.estimate ? "시바가 싸워 보지 않고 어림한 값이라, 파티끼리 비교하는 데 쓰세요"
-            : `적 HP를 평균 ${percent(progress)} 깎았습니다${fight && r.avg_turns ? `. 평균 ${r.avg_turns}턴` : ""}`))),
-      ...(r.stand_ins ?? []).map((name) => h("p", { class: "hint" }, `설정에서 고른 ${name} 대신, 앱에 원래 든 ${name}의 답입니다. 이 화면은 아직 새 모델을 쓰지 못합니다`)),
+          !r.estimate && h("p", { class: "hint" }, `적 HP를 평균 ${percent(progress)} 깎았습니다${fight && r.avg_turns ? `. 평균 ${r.avg_turns}턴` : ""}`))),
       deckView(r.best_party),
       put,
       costHint(r),
@@ -869,12 +887,12 @@ function resultView(r, quest, put, isNew) {
 }
 
 function upgradeText(u) {
-  const parts = [];
-  if (u.to_level !== u.from_level) parts.push(`레벨 ${u.from_level}에서 ${u.to_level}까지`);
-  if (String(u.to_skill_levels) !== String(u.from_skill_levels)) parts.push(`스킬 ${u.to_skill_levels.join("/")}까지`);
-  if (u.to_append2 !== u.from_append2) parts.push(`어펜드 2를 ${u.to_append2}까지`);
-  if (u.grails) parts.push(`성배 ${u.grails}개 필요`);
-  return parts.join(", ");
+  const parts = [], change = (name, from, to) => String(from) !== String(to) && parts.push(`${name} ${from} → ${to}`);
+  change("Lv.", u.from_level, u.to_level);
+  change("스킬", u.from_skill_levels.join("/"), u.to_skill_levels.join("/"));
+  change("어펜드 2번", u.from_append2, u.to_append2);
+  if (u.grails) parts.push(`성배 ${u.grails}개`);
+  return parts.join(" · ");
 }
 
 async function mockScreen(view) {
@@ -952,6 +970,12 @@ async function mockScreen(view) {
 }
 
 // -- 3. FGA ------------------------------------------------------------------------------------
+/** What was brought over: a table of the lines like "name: value", and the others as they are */
+function cameView(text) {
+  const lines = text.split("\n").map((line) => line.split(": ")), rows = lines.filter((l) => l.length === 2);
+  return h("div", { role: "status" }, lines.filter((l) => l.length !== 2).map((l) => h("p", {}, l.join(": "))), rows.length > 0 && facts(rows));
+}
+
 /** The functions of FGA itself, and how to bring over what was made in an FGA that is on the phone already. */
 let sought = "", scrolledTo = null; // stay while the screen is drawn again
 
@@ -990,7 +1014,7 @@ async function fgaScreen(view) {
     const found = scripts.filter((s) => `${s.name}\n${s.notes}`.toLowerCase().includes(wanted));
     list.replaceChildren(...found.map(row));
     none.hidden = found.length > 0;
-    none.textContent = scripts.length ? "찾는 스크립트가 없습니다" : state.busy ? "" : "아직 없습니다. 새로 만들거나 쓰던 FGA에서 가져오세요";
+    none.textContent = typeset(scripts.length ? "찾는 스크립트가 없습니다" : state.busy ? "" : "아직 없습니다. 새로 만들거나 쓰던 FGA에서 가져오세요");
   }
   // Fewer can be seen at a glance
   const search = scripts.length > 8 && h("input", { type: "search", class: "search", placeholder: "이름, 메모로 찾기", "aria-label": "배틀 스크립트 찾기", value: sought,
@@ -1001,7 +1025,7 @@ async function fgaScreen(view) {
   view.replaceChildren(top_("FGA"), group("배틀 스크립트",
     h("div", { class: "chips" }, chip("새로 만들기", attempt(() => api("fga/new", {})), true), chip("가져오기", () => { guided = state; guide(state); }), chip("더 보기", more)),
     state.fgaOn && h("div", { class: "row" }, h("span", { class: "what notice" }, "FGA의 접근성이 켜져 있습니다", h("small", {}, "두 앱이 함께 켜져 있으면 터치가 서로 취소됩니다")), turnOff()),
-    state.busy ? h("p", { class: "came", role: "status" }, "가져오는 중입니다") : state.result && h("div", { class: "came" }, h("p", { role: "status" }, state.result),
+    state.busy ? h("p", { class: "came", role: "status" }, "가져오는 중입니다") : state.result && h("div", { class: "came" }, cameView(state.result),
       h("button", { type: "button", "aria-label": "가져온 결과 닫기", onclick: attempt(async (e) => { const came = e.currentTarget.parentNode; await api("fga/seen", {}); state.result = null; came.remove(); }) }, "×")),
     search, list, none));
   return {
@@ -1047,12 +1071,10 @@ function logSheet({ lines }) {
 }
 
 async function settingsScreen(view) {
-  const { groups, locked } = await api("settings");
+  const { groups } = await api("settings");
   const at = (place) => groups.filter((g) => g.place === place).map((g) => group(g.title, g.items.map(settingRow)));
   view.replaceChildren(top_("설정"),
-    h("div", { class: "columns" }, at("app"),
-      h("section", { class: "veil" }, h("h2", { class: "title" }, "항상 막혀 있는 것"), h("p", {}, locked.join(", ")),
-        h("p", { class: "hint" }, "어떤 설정으로도 풀 수 없습니다. 필요하면 게임에서 직접 하세요"))),
+    h("div", { class: "columns" }, at("app")),
     h("details", { class: "advanced", open: advancedOpen, ontoggle: (e) => { advancedOpen = e.target.open; } },
       h("summary", { class: "plate bare" }, h("span", { class: "what" }, "고급", h("small", {},
         [...groups.filter((g) => g.place === "advanced").map((g) => g.title), "실행 기록"].join(", ")))),

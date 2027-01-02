@@ -14,7 +14,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlin.math.roundToInt
 
-/** A row of the settings screen, as `settingRow` in `app.js` reads it. */
+/** A row of the settings screen, as `settingRow` in `app.js` reads it. `help` is folded away there, and `summary` is not. */
 sealed interface PhoneSetting {
     val key: String
 
@@ -31,7 +31,7 @@ sealed interface ChangeableSetting : PhoneSetting {
 class NumberSetting(
     override val key: String,
     private val label: String,
-    private val summary: String,
+    private val help: String,
     private val limits: IntRange,
     private val read: () -> Int,
     private val write: (Int) -> Unit,
@@ -40,7 +40,7 @@ class NumberSetting(
         put("key", key)
         put("kind", "number")
         put("label", label)
-        put("summary", summary)
+        put("help", help)
         put("min", limits.first)
         put("max", limits.last)
         put("value", read())
@@ -57,7 +57,7 @@ class NumberSetting(
 class SwitchSetting(
     override val key: String,
     private val label: String,
-    private val summary: String,
+    private val help: String,
     private val read: () -> Boolean,
     private val write: (Boolean) -> Unit,
 ) : ChangeableSetting {
@@ -65,7 +65,7 @@ class SwitchSetting(
         put("key", key)
         put("kind", "switch")
         put("label", label)
-        put("summary", summary)
+        put("help", help)
         put("value", read())
     }
 
@@ -142,13 +142,14 @@ class InfoSetting(
     }
 }
 
-/** Opens something, or does it at once. @param confirm what the user is asked first */
+/** Opens something, or does it at once. @param help see [PhoneSetting]. @param confirm what the user is asked first */
 class ActionSetting(
     override val key: String,
     private val label: String,
     private val summary: String,
     private val button: String,
     private val confirm: String? = null,
+    private val help: String = "",
 ) : PhoneSetting {
     override fun toJson() = buildJsonObject {
         put("key", key)
@@ -156,6 +157,7 @@ class ActionSetting(
         put("label", label)
         put("summary", summary)
         put("button", button)
+        put("help", help)
         confirm?.let { put("confirm", it) }
     }
 }
@@ -168,7 +170,7 @@ class ActionSetting(
 class DelaySetting(
     override val key: String,
     private val label: String,
-    private val summary: String,
+    private val help: String,
     private val stored: IntRange,
     private val scale: Int,
     private val unit: String,
@@ -176,14 +178,14 @@ class DelaySetting(
     private val read: () -> Int,
     private val write: (Int) -> Unit,
 ) : ChangeableSetting {
-    constructor(key: String, label: String, summary: String, stored: IntRange, pref: Pref<Int>) :
-        this(key, label, summary, stored, scale = 1000, unit = "초", pref.defaultValue, pref::get, pref::set)
+    constructor(key: String, label: String, help: String, stored: IntRange, pref: Pref<Int>) :
+        this(key, label, help, stored, scale = 1000, unit = "초", pref.defaultValue, pref::get, pref::set)
 
     override fun toJson() = buildJsonObject {
         put("key", key)
         put("kind", "decimal")
         put("label", label)
-        put("summary", summary)
+        put("help", help)
         put("min", shown(stored.first))
         put("max", shown(stored.last))
         put("step", if (shown(stored.last) <= 2) 0.05 else 0.1)
@@ -273,8 +275,8 @@ fun accountSettings(prefs: PrefsCore) = listOf(
     NumberSetting(
         "story.revivals",
         "졌을 때 영맥석으로 이어하기",
-        "스토리 한 번 실행에 영맥석을 이 개수까지 씁니다. 0이면 쓰지 않습니다. 쓸지는 AI가 정하는데, " +
-            "지금 모델은 아직 배우지 않아서 쓰지 않고 철수합니다. 성정석과 영주로는 이어하지 않습니다",
+        "스토리 한 번 실행에 영맥석을 이 개수까지 씁니다. 0이면 쓰지 않습니다. 쓸지는 AI가 정합니다. " +
+            "성정석과 영주로는 이어하지 않습니다",
         0..20,
         prefs.storyRevivals::get,
         prefs.storyRevivals::set,
@@ -286,7 +288,7 @@ fun lookSettings(prefs: PrefsCore) = listOf(
     SwitchSetting(
         "animations",
         "애니메이션 연출",
-        "끄면 앱과 게임 위 창이 움직임 없이 바로 바뀌고, 진행 중 표시도 돌지 않습니다",
+        "",
         prefs.animations::get,
         prefs.animations::set,
     ),
