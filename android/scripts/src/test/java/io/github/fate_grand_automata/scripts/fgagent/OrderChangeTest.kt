@@ -66,6 +66,20 @@ class OrderChangeTest {
         assertEquals(listOf<Int?>(0, 1, 3), phone.game.members())
     }
 
+    @Test
+    fun `another skill in its place is closed even if two questions lie on each other`() {
+        val phone = BattlePhone().start().apply {
+            masterLeadsTo = At.Question
+            questions = listOf(Question.ThreePortraits)
+            asksToConfirm = true
+            isNested = true
+        }
+
+        assertFalse(phone.game.changeOrder(slot = 1, back = 0))
+        assertEquals(listOf("cancel", "cancel use"), phone.done)
+        assertEquals(At.Battle, phone.at)
+    }
+
     /** The third skill of another Mystic Code. Where the servants would be to swap, its dialog has allies. */
     @Test
     fun `another skill in its place is closed without an answer`() {

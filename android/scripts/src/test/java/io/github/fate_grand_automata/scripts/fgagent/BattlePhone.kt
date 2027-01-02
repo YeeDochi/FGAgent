@@ -81,6 +81,12 @@ internal class BattlePhone(
     /** Buttons that can't be chosen now */
     var greyed = emptySet<Int>()
     var canClose = true
+
+    /** Closing a question leads back to the one whether to use the skill, which can be closed as well. */
+    var isNested = false
+
+    /** How far below its usual place the close button of a question is */
+    var closeShift = 0
     var animation = 2.seconds
     var onUsed: () -> Unit = {}
 
@@ -213,7 +219,8 @@ internal class BattlePhone(
 
         At.Battle, At.Master -> battle()
 
-        At.Confirm -> battle() + Drawn(Images.SkillUse, fromMiddle(0, 362))
+        At.Confirm -> battle() + Drawn(Images.SkillUse, fromMiddle(0, 362)) +
+            listOfNotNull(Drawn(Marks.DialogClose, confirmClose).takeIf { isNested })
 
         At.Spells -> battle() + Drawn(Marks.DialogClose, spellsClose)
 
@@ -276,7 +283,9 @@ internal class BattlePhone(
 
     private fun face(slot: Int) = "Face of ${front[slot]?.let { looks[it] }}"
     private fun fromMiddle(x: Int, y: Int) = Location(middle + x, y)
-    private fun closeButton() = if (asked.first().hasPortraits) fromMiddle(916, 302) else fromMiddle(938, 360)
+    private fun closeButton() =
+        if (asked.first().hasPortraits) fromMiddle(916, 302 + closeShift) else fromMiddle(938, 360 + closeShift)
+    private val confirmClose = fromMiddle(938, 360)
     private val spellsClose = fromMiddle(928, 300)
 
     /** Below the icon, on both shapes of screens */
@@ -297,6 +306,9 @@ internal class BattlePhone(
             At.Confirm -> if (hits(fromMiddle(400, 850))) {
                 okTaps++
                 goOn()
+            } else if (isNested && hits(confirmClose)) {
+                done += "cancel use"
+                screen = At.Battle
             }
 
             At.Question -> {
@@ -307,7 +319,7 @@ internal class BattlePhone(
                 if (hits(closeButton())) {
                     if (!canClose) return
                     done += "cancel"
-                    screen = At.Battle
+                    screen = if (isNested) At.Confirm else At.Battle
                 } else if (option >= 0 && (question.hasPortraits || option !in greyed)) {
                     done += "answer ${option + 1}"
                     asked.removeFirst()
