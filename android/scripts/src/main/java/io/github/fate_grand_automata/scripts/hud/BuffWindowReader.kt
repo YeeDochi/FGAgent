@@ -145,8 +145,12 @@ class BuffWindowReader(private val icons: BuffIconReader, words: Map<String, Pix
     }
 
     /** The highest row that is in view if there is one at [y] */
-    private fun firstOf(y: Int, place: Place) =
-        generateSequence(y) { it - PITCH }.takeWhile { it + place.iconY >= place.rows.first }.last()
+    private fun firstOf(y: Int, place: Place): Int {
+        var top = y
+        while (top + place.iconY < place.rows.first) top += PITCH
+        while (top - PITCH + place.iconY >= place.rows.first) top -= PITCH
+        return top
+    }
 
     /** The name. What lies behind the window is dark. */
     private fun hasText(screen: Pixels, shift: Int, y: Int) =
